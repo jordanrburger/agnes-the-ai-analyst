@@ -34,6 +34,8 @@ const KINDS: Record<string, KindStyle> = {
   admin_queue: { label: 'Admin queue', glyph: 'fallback', tone: 'neutral' },
   artifact_access_request: { label: 'Access request', glyph: 'doc', tone: 'library' },
   artifact_access_request_declined: { label: 'Access request', glyph: 'doc', tone: 'library' },
+  connection_access_request: { label: 'Connection access', glyph: 'connection', tone: 'neutral' },
+  connection_access_decision: { label: 'Connection access', glyph: 'connection', tone: 'neutral' },
   artifact_expiry: { label: 'Expiry', glyph: 'doc', tone: 'library' },
   artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
   artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },

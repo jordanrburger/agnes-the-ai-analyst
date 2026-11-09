@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.agent_runs import TERMINAL_STATUSES
+from src.db_pg import create_pg_engine
 from src.knowledge_repository.locks import advisory_key
 from src.knowledge_repository.reader import RepositoryReader
 
@@ -29,7 +30,7 @@ def _lock_engine(engine: Engine) -> Engine:
     key = engine.url.render_as_string(hide_password=False)
     with _lock_engines_guard:
         if key not in _lock_engines:
-            _lock_engines[key] = sa.create_engine(
+            _lock_engines[key] = create_pg_engine(
                 engine.url,
                 pool_size=MAX_CONCURRENT_WRITES,
                 max_overflow=0,

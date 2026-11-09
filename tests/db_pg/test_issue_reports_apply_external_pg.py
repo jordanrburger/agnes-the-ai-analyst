@@ -381,6 +381,25 @@ class TestResolutionBookkeeping:
 
         assert repo.get(issue["id"])["resolved_at"] == T0
 
+    def test_the_trackers_resolver_keeps_its_first_name_until_the_report_reopens(self, repo, issue):
+        def push(minutes: int, status: str, resolved_by: str | None = None):
+            repo.apply_external_change(
+                issue["id"],
+                status=status,
+                external_category=None,
+                external_updated_at=T0 + timedelta(minutes=minutes),
+                comments=[],
+                resolved_by=resolved_by,
+            )
+            return repo.get(issue["id"])["resolved_by"]
+
+        assert push(0, "resolved") is None
+        assert push(1, "resolved", "Jane Agent") == "Jane Agent"
+        assert push(2, "resolved", "Automation") == "Jane Agent"
+        assert push(3, "resolved") == "Jane Agent"
+        assert push(4, "open", "Automation") is None
+        assert push(5, "resolved", "Automation") == "Automation"
+
 
 class TestActivityAndResolutionBookkeeping:
     """Devin review on #2611 — three fields the apply was leaving stale."""

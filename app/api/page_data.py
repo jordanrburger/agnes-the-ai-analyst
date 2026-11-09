@@ -84,6 +84,8 @@ class ChatPageData(BaseModel):
     pin_to_home: bool
     voice: VoiceState
     stream_block_sealing: bool
+    merge_follow_ups: bool
+    quick_choices: bool
 
 
 class PersonalAgentPageData(BaseModel):
@@ -170,24 +172,27 @@ def artifacts_page_data(_user: dict = Depends(get_current_user)):
 def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     """What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links."""
     from app.chat.agent_conversations import conversations_enabled
+    from app.instance_config import get_agent_profiles_enabled
+    from app.switches import switch_value
     from app.web.page_flags import (
         chat_pin_to_home_enabled,
         voice_enabled,
         voice_page_state,
         web_journey_metrics_enabled,
     )
-    from app.switches import switch_value
     from app.web.spa import _artifact_settings, _chat_media_upload, _chat_user_memory, _is_view_as
 
     return {
         "artifacts": _artifact_settings(),
-        "agent_conversations": conversations_enabled(),
+        "agent_conversations": conversations_enabled() and get_agent_profiles_enabled(),
         "web_journey_metrics": web_journey_metrics_enabled(),
         "user_memory": _chat_user_memory(user),
         "media_upload": _chat_media_upload(),
         "pin_to_home": chat_pin_to_home_enabled(request) and not _is_view_as(user),
         "voice": voice_page_state() if voice_enabled() else {"available": False, "ready": False},
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
+        "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
+        "quick_choices": bool(switch_value("quick_choices")),
     }
 
 
@@ -195,9 +200,13 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
 def personal_agent_page_data(_user: dict = Depends(get_current_user)):
     """Which parts of the personal agent page are switched on."""
     from app.chat.agent_conversations import conversations_enabled
+    from app.instance_config import get_agent_profiles_enabled
     from app.web.spa import _standing_instructions_enabled
 
-    return {"agent_conversations": conversations_enabled(), "standing_instructions": _standing_instructions_enabled()}
+    return {
+        "agent_conversations": conversations_enabled() and get_agent_profiles_enabled(),
+        "standing_instructions": _standing_instructions_enabled(),
+    }
 
 
 @router.get("/home", response_model=HomePageData)

@@ -70,7 +70,11 @@ searchModels = softwareSystem "Search model server" "Embedding and re-ranking mo
     tags "Vendor" "AI"
 }
 
-llmDispatcher = softwareSystem "LLM dispatcher" "Optional proxy the broker forwards /v1/messages to instead of Anthropic." {
+llmDispatcher = softwareSystem "LLM dispatcher" "Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it." {
+    tags "Vendor" "AI"
+}
+
+llmGateway = softwareSystem "LLM gateway" "An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway." {
     tags "Vendor" "AI"
 }
 
@@ -123,6 +127,10 @@ externalMcpServers = softwareSystem "Upstream MCP servers" "Admin-registered rem
 }
 
 slack = softwareSystem "Slack" "Events over HTTP or Socket Mode, threaded replies and artifact watch digests." {
+    tags "Vendor" "Messaging"
+}
+
+msTeams = softwareSystem "Microsoft Teams" "Bot Framework Connector: signed activities from 1:1 chats with the Teams bot, and the bot's replies." {
     tags "Vendor" "Messaging"
 }
 
@@ -183,6 +191,10 @@ clientApp = softwareSystem "Client application" "Calls a named agent profile wit
 }
 
 iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications." {
+    tags "Vendor"
+}
+
+edgeIdentityProxy = softwareSystem "Identity-aware edge proxy" "A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it." {
     tags "Vendor"
 }
 

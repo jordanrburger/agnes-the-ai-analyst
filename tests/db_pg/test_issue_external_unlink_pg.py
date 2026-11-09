@@ -265,6 +265,31 @@ def test_unlinking_leaves_status_and_resolution_alone(state_backend, seeded_app_
     assert after["resolved_at"] is not None
 
 
+def test_a_report_the_tracker_resolved_by_name_still_relinks_after_an_unlink(state_backend, seeded_app_both):
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _mirror(row["id"])
+    issue_reports_repo().apply_external_change(
+        row["id"],
+        status="resolved",
+        external_key="EXT-123",
+        external_category="Bug",
+        external_updated_at=datetime(2026, 9, 17, 12, 0, tzinfo=UTC),
+        comments=[],
+        resolved_by="Jane Agent",
+    )
+    assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
+    assert _row(row["id"])["resolved_by"] == "Jane Agent"
+
+    relinked = _push(row["id"], when=datetime(2026, 9, 18, 9, 0, tzinfo=UTC), status="resolved")
+
+    assert relinked["applied"] is True
+    assert _row(row["id"])["external_key"] == "EXT-123"
+
+
 def test_unlinking_does_not_touch_the_comment_thread(state_backend, seeded_app_both):
     """Scope. Repairing a thread merged onto the wrong report is a different
     repair; clearing ``external_comment_id`` here would orphan comments the

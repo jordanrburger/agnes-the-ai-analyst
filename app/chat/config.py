@@ -50,9 +50,6 @@ class ChatConfig:
     # materializes; the engine is loopback/compose-network-only by design,
     # so this is never a public URL.
     kai_agent_url: str = "http://kai-agent:3000"
-    # Agent harness id — which engine drives the in-sandbox session
-    # (app/chat/harness.py seam; validated against APPROVED_HARNESSES at
-    # boot). ``claude-code`` is the only production harness today.
     harness: str = "claude-code"
     concurrency_per_user: int = 3
     idle_ttl_seconds: int = 30 * 60

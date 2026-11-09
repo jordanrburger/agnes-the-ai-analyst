@@ -7,6 +7,7 @@ default rather than producing an external-host redirect.
 """
 
 from __future__ import annotations
+
 import tempfile
 import uuid
 
@@ -90,6 +91,30 @@ def test_root_redirect_authed_user_uses_home_route(fresh_db, monkeypatch):
     resp = c.get("/", cookies={"access_token": sess})
     assert resp.status_code == 302
     assert resp.headers["location"] == "/home"
+
+
+def test_root_redirect_sends_to_setup_only_until_seen(fresh_db, monkeypatch):
+    monkeypatch.setenv("AGNES_HOME_ROUTE", "/home")
+
+    from src.db import close_system_db, get_system_db
+
+    conn = get_system_db()
+    try:
+        _uid, sess = _make_user_and_session(conn)
+    finally:
+        conn.close()
+        close_system_db()
+
+    c = _client()
+    first = c.get("/", cookies={"access_token": sess})
+    assert first.headers["location"] == "/home#connect"
+
+    seen = c.post("/api/me/journey/use-anywhere", cookies={"access_token": sess})
+    assert seen.status_code == 200
+
+    again = c.get("/", cookies={"access_token": sess})
+    assert again.status_code == 302
+    assert again.headers["location"] == "/home"
 
 
 def test_root_redirect_unauthed_goes_to_login(fresh_db):

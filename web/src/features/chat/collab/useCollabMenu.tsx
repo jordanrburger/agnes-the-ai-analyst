@@ -14,6 +14,7 @@ import {
   EMPTY_SCOPE,
   collabApi,
   collabKeys,
+  useCollaborativeSessionsOn,
   sessionHref,
   type CollabClient,
   type HarnessScope,
@@ -269,9 +270,11 @@ export const useCollabMenu = ({
 }): { items: OverflowMenuItem[]; dialogs: ReactNode } => {
   const client = useMemo(() => collabApi(api), [api])
   const [open, setOpen] = useState<'promote' | 'list' | null>(null)
+  const enabled = useCollaborativeSessionsOn()
   const available = useQuery({
     queryKey: collabKeys.list,
     queryFn: client.list,
+    enabled,
     retry: false,
     meta: { errorShownInline: true },
   })

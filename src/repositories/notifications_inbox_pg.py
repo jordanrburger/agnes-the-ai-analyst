@@ -205,31 +205,32 @@ class NotificationsInboxPgRepository:
             ).all()
         return [(str(user_id), str(target_id)) for user_id, target_id in rows]
 
-    def open_by_event_prefix(self, prefix: str) -> list[dict[str, Any]]:
+    def open_by_event_prefix(self, kind: str, prefix: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT user_id, event_key, title, url, target_type, target_id FROM notifications "
-                        "WHERE starts_with(event_key, :prefix) AND resolved_at IS NULL ORDER BY created_at"
+                        "WHERE kind = :kind AND resolved_at IS NULL AND starts_with(event_key, :prefix) "
+                        "ORDER BY created_at"
                     ),
-                    {"prefix": prefix},
+                    {"kind": kind, "prefix": prefix},
                 )
                 .mappings()
                 .all()
             )
         return [dict(r) for r in rows]
 
-    def open_by_event_suffix(self, prefix: str, suffix: str) -> list[dict[str, Any]]:
+    def open_by_event_suffix(self, kind: str, prefix: str, suffix: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT user_id, event_key, title, url, target_type, target_id FROM notifications "
-                        "WHERE starts_with(event_key, :prefix) AND right(event_key, char_length(CAST(:suffix AS text))) = :suffix "
-                        "AND resolved_at IS NULL ORDER BY created_at"
+                        "WHERE kind = :kind AND resolved_at IS NULL AND starts_with(event_key, :prefix) "
+                        "AND right(event_key, char_length(CAST(:suffix AS text))) = :suffix ORDER BY created_at"
                     ),
-                    {"prefix": prefix, "suffix": suffix},
+                    {"kind": kind, "prefix": prefix, "suffix": suffix},
                 )
                 .mappings()
                 .all()

@@ -1,3 +1,4 @@
+import { useRouteContext } from '@tanstack/react-router'
 import type { ApiClient } from '../../../api/client'
 import { unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
@@ -103,3 +104,6 @@ export const collabKeys = {
 
 export const sessionHref = (id: string, threadId?: string | null): string =>
   `/chat?channel=${encodeURIComponent(id)}${threadId ? `&channel_thread=${encodeURIComponent(threadId)}` : ''}`
+
+export const useCollaborativeSessionsOn = (): boolean =>
+  useRouteContext({ from: '__root__' }).bootstrap.flags?.guards.collaborative_sessions === true

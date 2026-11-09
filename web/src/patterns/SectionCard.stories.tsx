@@ -90,3 +90,14 @@ export const WithoutDivider: Story = {
 export const CollapsedWithoutDivider: Story = {
   args: { title: 'Advanced settings', collapsible: 'closed', divider: false },
 }
+
+export const Compact: Story = {
+  args: { id: 'about', title: 'About', density: 'compact', collapsible: 'open' },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 296 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}

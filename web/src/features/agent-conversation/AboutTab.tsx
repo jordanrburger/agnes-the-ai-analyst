@@ -2,35 +2,20 @@ import { useQuery } from '@tanstack/react-query'
 import { Button, ButtonInline } from '@keboola/design'
 import { AppLink, ReadMore } from '../../patterns'
 import { ResourceChip } from '../../patterns/ResourceChip'
+import { ReachChips } from './ReachChips'
 import { SHARING_DECLINED, SHARING_LABEL, SHARING_PENDING } from '../../patterns/sharing'
 import type { AgentReach, AgentsListApi } from '../agents-list/api'
 import { ADMIN_ADDED_WORDS, agentAccess } from '../agents-list/AgentAccess'
-import { hiddenKind, reachChip, reachGroups } from '../agents-list/AgentDetail'
+import { reachGroups } from '../agents-list/AgentDetail'
 import { Ledger, LedgerRow, SectionHead } from '../agents-list/agentParts'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { cadenceWords } from '../agent-schedules/cadence'
 import { conversationApi } from './api'
-import { pluralize } from '../../patterns/pluralize'
 
-const CHIPS = 8
 export const PRIVATE_CONVERSATIONS = 'Conversations stay private to each person.'
 
-type ReachItem = ReturnType<typeof reachGroups>[number]['items'][number]
-
 const lower = (words: string) => words.charAt(0).toLowerCase() + words.slice(1)
-
-function itemTrouble(item: ReachItem, owner: string | null): string | null {
-  if (item.state === 'expired') return 'sign-in expired'
-  if (item.state === 'not_connected') return 'not connected'
-  if (
-    owner &&
-    item.acts_as_owner &&
-    (item.owner_state === 'expired' || item.owner_state === 'not_connected')
-  )
-    return `not connected for ${owner}`
-  return null
-}
 
 function GroupChip({ name }: { name: string }) {
   return <ResourceChip kind="group" name={name} title={name} size="sm" neutral />
@@ -144,7 +129,6 @@ export function AboutTab({
   const canEdit = !recipient && agent.editable && !agent.is_default
   const access = agentAccess(agent)
   const sharedAtAll = recipient || access.everyone || access.groups.length > 0
-  const actsAs = recipient ? owner : null
   return (
     <div className="agent-panel-about">
       {agent.role ? <p className="agent-panel-about__lead">{agent.role}</p> : null}
@@ -190,55 +174,7 @@ export function AboutTab({
         )}
         {groups.length > 0 || missing > 0 ? (
           <LedgerRow label="Works with" text>
-            <div className="agent-panel-about__stack">
-              {groups.length > 0 ? (
-                <ul className="agent-detail__chips">
-                  {groups.flatMap((g) => [
-                    ...g.items.slice(0, CHIPS).map((item) => {
-                      const trouble = itemTrouble(item, actsAs)
-                      return (
-                        <li
-                          key={`${item.type}:${item.id ?? item.name}`}
-                          className="agent-panel-about__line"
-                        >
-                          <ResourceChip size="sm" neutral {...reachChip(item, actsAs)} />
-                          {trouble ? (
-                            <span className="agent-panel-about__trouble">· {trouble}</span>
-                          ) : null}
-                        </li>
-                      )
-                    }),
-                    ...g.hidden.map((h) => (
-                      <li key={`hidden:${g.key}:${h.type}`}>
-                        <ResourceChip
-                          size="sm"
-                          kind={hiddenKind(h.type, g.key)}
-                          name={h.label}
-                          state="pending"
-                          stateLabel={
-                            recipient
-                              ? `Shared with ${owner}, not with you. Ask ${owner} or an admin for access.`
-                              : 'Not shared with you. Ask an admin for access.'
-                          }
-                        />
-                      </li>
-                    )),
-                  ])}
-                </ul>
-              ) : null}
-              {missing > 0 ? (
-                <span
-                  className="agent-panel-about__state"
-                  title={
-                    recipient
-                      ? 'They were deleted, so the agent can’t use them.'
-                      : 'They were deleted. Choose other data in Edit agent.'
-                  }
-                >
-                  {`${pluralize(missing, 'attached item')} no longer available`}
-                </span>
-              ) : null}
-            </div>
+            <ReachChips groups={groups} missing={missing} recipient={recipient} owner={owner} />
           </LedgerRow>
         ) : null}
         {agent.is_default ? null : (

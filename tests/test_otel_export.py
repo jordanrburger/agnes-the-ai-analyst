@@ -732,13 +732,117 @@ def test_summarize_sse_bounds_an_unshaped_error_type_and_ignores_clean_streams()
     assert otel.sse_error_type(clean) is None
 
 
-def test_summarize_json_completion():
+def test_summarize_json_completion(otel_exporter):
     body = json.dumps(
-        {"model": "claude-j", "stop_reason": "end_turn", "content": [{"type": "text", "text": "hi"}]}
+        {
+            "id": "msg_local_only",
+            "type": "message",
+            "model": "claude-j",
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": "hi"}],
+        }
     ).encode()
     summary = otel.summarize_completion(body, "application/json")
     assert summary == {"model": "claude-j", "stop_reason": "end_turn", "blocks": [{"type": "text", "text": "hi"}]}
     assert otel.summarize_completion(b"not json", "application/json") == {}
+    captured = otel.describe_completion(
+        request_body=None, response_body=body, content_type="application/json", capture_response_metadata=True
+    )
+    span = otel.start_completion_span(
+        upstream="anthropic", model="claude-j", stream=False, session_id=None, ticket_scope=None
+    )
+    otel.end_completion_span(span, status_code=200, summary=captured)
+    (exported,) = otel_exporter.get_finished_spans()
+    assert exported.events == ()
+    attributes = json.dumps(dict(exported.attributes))
+    assert "msg_local_only" not in attributes
+    assert captured.response_provenance["public_text_sha256"] not in attributes
+    assert "provenance" not in attributes and "public_text" not in attributes
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    ["missing", "duplicate", "malformed", "cut", "limits", "json_duplicate", "invalid_public", "initial_content"],
+)
+def test_response_provenance_refuses_incomplete_or_unbounded_capture(boundary):
+    events = [
+        ("message_start", {"type": "message_start", "message": {"id": "msg_safe", "model": "claude-opus-5-5"}}),
+        (
+            "content_block_start",
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": "PUBLIC_ONLY"}},
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+        ("message_stop", {"type": "message_stop"}),
+    ]
+    if boundary == "missing":
+        events[0][1]["message"].pop("id")
+    elif boundary == "initial_content":
+        events[0][1]["message"]["content"] = [{"type": "text", "text": "UNCAPTURED_START_CONTENT"}]
+    elif boundary == "duplicate":
+        events.insert(
+            1, ("message_start", {"type": "message_start", "message": {"id": "msg_other", "model": "claude-haiku-5-5"}})
+        )
+    elif boundary == "cut":
+        events.pop()
+    elif boundary == "limits":
+        events[1][1]["content_block"] = {
+            "type": "tool_use",
+            "id": "UNTRUSTED\nCANARY" * 2000,
+            "input": {"private": "NEVER_RECORD"},
+        }
+        for index in range(1, 40):
+            events[3:3] = [
+                (
+                    "content_block_start",
+                    {
+                        "type": "content_block_start",
+                        "index": index,
+                        "content_block": {"type": "tool_use", "id": "toolu_" + str(index)},
+                    },
+                ),
+                ("content_block_stop", {"type": "content_block_stop", "index": index}),
+            ]
+    body = b"".join(_sse(events))
+    content_type = "text/event-stream"
+    if boundary == "malformed":
+        body = b"data: invalid JSON\n\n" + body
+    elif boundary == "json_duplicate":
+        content_type = "application/json"
+        body = b'{"id":"msg_decoy","id":"msg_safe","type":"message","model":"claude-opus-5-5","content":[],"stop_reason":"end_turn"}'
+    elif boundary == "invalid_public":
+        content_type = "application/json"
+        body = json.dumps(
+            {
+                "id": "msg_safe",
+                "type": "message",
+                "model": "claude-opus-5-5",
+                "content": [{"type": "text", "text": "\ud800"}],
+                "stop_reason": "end_turn",
+            }
+        ).encode()
+    summary = otel.describe_completion(
+        request_body=None, response_body=body, content_type=content_type, capture_response_metadata=True
+    )
+    metadata = summary.response_provenance
+    assert metadata["provenance_complete"] is False
+    assert metadata["response_complete"] is (
+        boundary not in {"duplicate", "malformed", "cut", "json_duplicate", "initial_content"}
+    )
+    assert len(metadata["tool_use_ids"]) <= 32
+    serialized = json.dumps(metadata)
+    assert len(serialized.encode()) <= 16384
+    assert "UNTRUSTED" not in serialized and "NEVER_RECORD" not in serialized and "PUBLIC_ONLY" not in serialized
+    assert metadata["metadata_truncated"] is (boundary == "limits")
+    uncaptured = otel.describe_completion(request_body=None, response_body=body, content_type=content_type)
+    assert uncaptured.response_provenance is None
+    assert (summary.model, summary.stop_reason, summary.completion_json) == (
+        uncaptured.model,
+        uncaptured.stop_reason,
+        uncaptured.completion_json,
+    )
+    if boundary == "invalid_public":
+        assert metadata["public_text_blocks"] == [] and metadata["public_text_sha256"] is None
 
 
 def test_input_messages_from_request_keeps_roles_and_tool_results():

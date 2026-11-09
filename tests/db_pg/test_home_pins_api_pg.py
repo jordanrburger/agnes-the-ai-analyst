@@ -422,4 +422,3 @@ def test_metric_that_is_not_one_number_comes_back_as_a_failing_number(state_back
     assert value["rows"] == [] and value["error"]
     refused = c.post("/api/me/home/pins/metric", json={"metric_id": "mrr_by_plan"}, headers=tok)
     assert refused.status_code == 422 and refused.json()["detail"]["error"] == "metric_not_a_number"
-

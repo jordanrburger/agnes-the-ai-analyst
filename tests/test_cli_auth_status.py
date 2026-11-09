@@ -721,6 +721,7 @@ def test_main_top_level_net_via_a_real_subprocess_no_traceback():
             env["AGNES_SERVER"] = f"http://127.0.0.1:{port}"
             result = subprocess.run(
                 [sys.executable, "-c", driver, "--json"],
+                check=False,
                 cwd=repo_root,
                 env=env,
                 capture_output=True,

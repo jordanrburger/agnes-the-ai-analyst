@@ -12,6 +12,8 @@ from tests.test_api_stack_views import (
 )
 
 
+from tests._page_refusal import refused_with
+
 def _metric(**over):
     return {"id": "m/x", "name": "x", "display_name": "X", **over}
 
@@ -147,8 +149,8 @@ def test_term_pages_resolve_literal_percent_and_hide_filtered_terms(seeded_app, 
     monkeypatch.setattr("app.web.spa.get_knowledge_enabled", lambda: True)
     glossary_repo().create(id="odd%20id", term="Odd", definition="d")
     client, headers = seeded_app["client"], _auth(seeded_app["admin_token"])
-    literal = "/knowledge/definitions/term/odd%252520id"
-    assert client.get(literal, headers=headers).status_code == 200
-    assert client.get("/knowledge/definitions/term/odd%2520id", headers=headers).status_code == 404
+    literal = "/knowledge/definitions/term/odd%20id"
+    assert refused_with(client, literal, headers=headers) is None
+    assert refused_with(client, "/knowledge/definitions/term/odd id", headers=headers) == 404
     monkeypatch.setattr("app.api.glossary.glossary_term_filter", lambda user: lambda t: False)
-    assert client.get(literal, headers=headers).status_code == 404
+    assert refused_with(client, literal, headers=headers) == 404

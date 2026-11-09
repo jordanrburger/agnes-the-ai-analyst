@@ -244,6 +244,7 @@ def test_a_session_plugins_changed_refusal_matches_the_protocol():
 
 def test_every_status_stream_frame_matches_the_protocol(chat_client):
     from app.chat.session_status import publish_session_status
+    from app.coordination.factory import coordination
 
     ticket = chat_client.post("/api/chat/status/ticket").json()["ws_ticket"]
     with chat_client.websocket_connect(f"/api/chat/status/stream?ticket={ticket}") as ws:
@@ -261,7 +262,19 @@ def test_every_status_stream_frame_matches_the_protocol(chat_client):
             },
         )
         received.append(ws.receive_json())
+        coordination().publish(
+            "chat-status:alice@test.com",
+            json.dumps(
+                {
+                    "type": "background_result_ready",
+                    "chat_id": "chat-a",
+                    "message_id": "result-a",
+                    "run_id": "run-a",
+                }
+            ),
+        )
+        received.append(ws.receive_json())
 
-    assert [frame["type"] for frame in received] == ["ready", "pong", "session_status"]
+    assert [frame["type"] for frame in received] == ["ready", "pong", "session_status", "background_result_ready"]
     for frame in received:
         status_frames.validate_python(frame)

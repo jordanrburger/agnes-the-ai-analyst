@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_startup_chat_provider_toggle.py",
+  "exception": "non_obvious_logic"
+}

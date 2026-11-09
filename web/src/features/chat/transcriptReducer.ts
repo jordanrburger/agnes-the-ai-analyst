@@ -1,6 +1,7 @@
 import type {
   ApprovalRequestFrame,
   AssistantMessageFrame,
+  ContextClearedFrame,
   QuestionRequestFrame,
   ErrorFrame,
   JsonValue,
@@ -26,6 +27,7 @@ import type {
   ApprovalDecision,
   ChatMessage,
   ChatNotice,
+  ContextCleared,
   DecisionCard,
   QuestionSpec,
   HistoryMessage,
@@ -34,14 +36,19 @@ import type {
   ToolState,
   TranscriptItem,
   TranscriptState,
+  ApprovalChoice,
 } from './model'
 import { artifactsFromHistory } from './artifactStrip'
 import { emptyTranscript } from './model'
 import { isFailedResult } from './toolText'
+import { mergeSteering } from './steering'
+import type { TurnRecord } from './turnStatus'
 
 export type TranscriptAction =
   | { type: 'reset' }
   | { type: 'history'; messages: readonly HistoryMessage[]; brand: string }
+  | { type: 'canonicalPosts'; messages: readonly HistoryMessage[] }
+  | { type: 'turnStatus'; turns: readonly TurnRecord[] }
   | {
       type: 'send'
       clientMsgId: string
@@ -54,6 +61,7 @@ export type TranscriptAction =
     }
   | { type: 'localExchange'; clientMsgId: string; text: string; reply: string; at: string }
   | { type: 'localReply'; id: string; text: string; at: string }
+  | { type: 'steer'; clientMsgId: string; text: string; turnId: string; at: string }
   | { type: 'resend'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'undelivered'; clientMsgIds: readonly string[] }
@@ -65,10 +73,54 @@ export type TranscriptAction =
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
-  | { type: 'decisionSending'; requestId: string; sending: boolean; submitted?: 'allow' | 'deny' }
+  | {
+      type: 'decisionSending'
+      requestId: string
+      sending: boolean
+      submitted?: ApprovalChoice
+    }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
+type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
+
+const INTERRUPTED_TOOL_RESULT =
+  'Tool interrupted before a completion result was received; effects may have occurred.'
+
+const requestedStop = (row: HistoryMessage) =>
+  row.role === 'assistant' &&
+  row.tool_calls?.some((call) => call.interrupted === true && call.reason === 'stopped_by_user') ===
+    true
+
+const stoppedParts = (parts: readonly (HistoryPart | MessagePart)[]) =>
+  !parts.some((part) => part.type === 'tool' && part.state === 'output-error') ||
+  parts.some(
+    (part) =>
+      part.type === 'tool' &&
+      part.state === 'output-error' &&
+      part.result === INTERRUPTED_TOOL_RESULT,
+  )
+
+export const stopProofCandidates = (messages: readonly HistoryMessage[]) => {
+  const answered = new Set(
+    messages.filter((row) => row.role === 'assistant').map((row) => row.turn_id),
+  )
+  return [
+    ...new Set(
+      [...messages]
+        .reverse()
+        .flatMap((row) =>
+          row.turn_id &&
+          ((row.role === 'user' &&
+            !answered.has(row.turn_id) &&
+            !row.parts?.some((part) => part.type === 'text' && part.steering)) ||
+            (requestedStop(row) && stoppedParts(historyToMessage(row)?.parts ?? [])))
+            ? [row.turn_id]
+            : [],
+        ),
+    ),
+  ]
+}
 
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -96,7 +148,7 @@ const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
 const asApproval = (value: string | null | undefined): ApprovalDecision | undefined =>
   APPROVAL_DECISIONS.find((d) => d === value)
 
-const fromStoredPart = (part: HistoryPart | FramePart): MessagePart =>
+const fromStoredPart = (part: StoredPart | FramePart): MessagePart =>
   part.type === 'text'
     ? { type: 'text', text: part.text }
     : {
@@ -117,9 +169,41 @@ const fromStoredCall = (call: StoredToolCall, key: string): ToolPart => ({
   args: isRecord(call.args) ? call.args : {},
 })
 
+const producerRunId = (row: HistoryMessage): string | undefined => {
+  if (row.role !== 'assistant') return undefined
+  const producer = /^agent_post:run:([A-Za-z0-9_-]+):[^:]+$/.exec(row.client_msg_id ?? '')
+  if (row.client_msg_id !== null && row.client_msg_id !== undefined && !producer) return undefined
+  for (const part of row.parts ?? []) {
+    if (part.type !== 'text') continue
+    const background = 'background_run_result' in part
+    if (
+      background &&
+      producer &&
+      row.client_msg_id !== `agent_post:run:${producer[1]}:background-result-v1`
+    )
+      continue
+    const marker = background ? part.background_run_result : part.scheduled_run_result
+    if (
+      marker !== null &&
+      typeof marker === 'object' &&
+      !Array.isArray(marker) &&
+      'v' in marker &&
+      marker.v === 1 &&
+      'run_id' in marker &&
+      typeof marker.run_id === 'string' &&
+      /^run_[A-Za-z0-9_-]+$/.test(marker.run_id) &&
+      (!producer || marker.run_id === producer[1])
+    )
+      return marker.run_id
+  }
+  return undefined
+}
+
 export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
   if (row.role !== 'user' && row.role !== 'assistant') return null
-  const stored = row.parts?.map(fromStoredPart) ?? []
+  const stored =
+    row.parts?.flatMap((part) => (part.type === 'context_cleared' ? [] : [fromStoredPart(part)])) ??
+    []
   const calls =
     stored.length === 0
       ? (row.tool_calls ?? []).flatMap((c, i) =>
@@ -136,8 +220,17 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     createdAt: row.created_at ?? undefined,
     senderEmail: row.sender_email ?? undefined,
     clientMsgId: row.client_msg_id ?? undefined,
+    producerRunId: producerRunId(row),
+    steering:
+      row.role === 'user'
+        ? row.parts?.flatMap((part) =>
+            part.type === 'text' && part.steering ? [part.steering] : [],
+          )[0]
+        : undefined,
     turnId: row.turn_id ?? undefined,
+    ...(requestedStop(row) ? { stopRequested: true } : {}),
     agentQuestion: row.role === 'assistant' ? (row.agent_question ?? undefined) : undefined,
+    agentHandoff: row.role === 'assistant' ? (row.agent_handoff ?? undefined) : undefined,
     files: row.role === 'assistant' && row.files?.length ? row.files : undefined,
     sources: row.role === 'assistant' ? (row.sources ?? undefined) : undefined,
     standing:
@@ -192,7 +285,20 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
 
 const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', notice })
 
+const isClearedRow = (row: HistoryMessage) =>
+  row.role === 'system' && (row.parts ?? []).some((part) => part.type === 'context_cleared')
+
+const clearedItem = (cleared: ContextCleared): TranscriptItem => ({ kind: 'cleared', cleared })
+
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
+  if (isClearedRow(row))
+    return [
+      clearedItem({
+        id: row.id,
+        createdAt: row.created_at ?? undefined,
+        clientMsgId: row.client_msg_id ?? undefined,
+      }),
+    ]
   const message = historyToMessage(row)
   const note = row.role === 'assistant' ? interruptionNotice(row, brand) : null
   const contentIsFallback = (row.parts ?? []).length === 0
@@ -201,7 +307,9 @@ const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
       ? { ...message, parts: message.parts.filter((p) => p.type === 'tool') }
       : message
   return [
-    ...(shown && shown.parts.length > 0 ? [messageItem(shown)] : []),
+    ...(shown && (shown.parts.length > 0 || shown.stopRequested)
+      ? [messageItem(note?.retry ? { ...shown, status: 'failed' } : shown)]
+      : []),
     ...(note ? [noticeItem(note)] : []),
   ]
 }
@@ -316,6 +424,12 @@ const hasMessage = (items: readonly TranscriptItem[], clientMsgId: string) =>
       item.kind === 'message' &&
       item.message.role === 'user' &&
       item.message.clientMsgId === clientMsgId,
+  )
+
+const dropOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
+  items.filter(
+    (i) =>
+      !(i.kind === 'message' && i.message.role === 'assistant' && i.message.streaming === true),
   )
 
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
@@ -453,6 +567,7 @@ const addDecision = (
     turnInFlight: true,
     activity: null,
     decisions: { ...state.decisions, [card.requestId]: card },
+    activeTurnId: frame.turn_id ?? state.activeTurnId,
     items: card.kind === 'approval' ? withToolApproval(placed, toolUseId, 'waiting') : placed,
   }
 }
@@ -467,6 +582,7 @@ export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   toolUseId: frame.tool_use_id ?? undefined,
   decision: null,
   sending: false,
+  sessionAllowed: frame.allow_session !== false && !frame.plan,
 })
 
 export const questionSpecs = (frame: QuestionRequestFrame): QuestionSpec[] =>
@@ -568,6 +684,9 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
     parts,
     streaming: false,
     turnId: frame.turn_id ?? message.turnId,
+    ...(message.stopRequested || frame.interrupted_reason === 'stopped_by_user'
+      ? { stopRequested: true }
+      : {}),
     senderEmail: frame.sender_email ?? message.senderEmail,
     sources: frame.sources ?? message.sources,
   }
@@ -596,9 +715,18 @@ const notice = (state: TranscriptState, value: ChatNotice): TranscriptItem[] => 
 
 const endTurn = (state: TranscriptState, items: TranscriptItem[]): TranscriptState => ({
   ...state,
-  items,
-  turnInFlight: false,
-  activity: null,
+  items: mapMessages(
+    items,
+    (message) => message.steering?.status === 'requested',
+    (message) => ({
+      ...message,
+      status: undefined,
+      steering: message.steering ? { ...message.steering, status: 'unconfirmed' } : undefined,
+    }),
+  ),
+  turnInFlight: (state.queuedTurnIds?.length ?? 0) > 0,
+  activeTurnId: undefined,
+  activity: state.queuedTurnIds?.length ? { kind: 'starting', tool: null } : null,
 })
 
 const setDelivery = (
@@ -606,18 +734,48 @@ const setDelivery = (
   clientMsgId: string | null | undefined,
   status: ChatMessage['status'],
   messageId?: string | null,
+  turnId?: string | null,
 ) =>
   clientMsgId
     ? mapMessages(
         items,
         (m) => m.role === 'user' && m.clientMsgId === clientMsgId,
-        (m) => ({ ...m, status, persistedId: messageId ?? m.persistedId }),
+        (m) => ({
+          ...m,
+          status,
+          persistedId: messageId ?? m.persistedId,
+          turnId: turnId ?? m.turnId,
+        }),
       )
     : [...items]
 
 const knownMessage = (items: readonly TranscriptItem[], id: string | null | undefined) =>
   !!id &&
-  items.some((i) => i.kind === 'message' && (i.message.persistedId === id || i.message.id === id))
+  items.some((i) =>
+    i.kind === 'cleared'
+      ? i.cleared.id === id
+      : i.kind === 'message' && (i.message.persistedId === id || i.message.id === id),
+  )
+
+const onContextCleared = (state: TranscriptState, frame: ContextClearedFrame): TranscriptState => {
+  const id = frame.message_id ?? frame.id ?? `cleared-${state.items.length}`
+  if (knownMessage(state.items, id)) return state
+  const items = frame.client_msg_id
+    ? mapMessages(
+        state.items,
+        (m) => m.role === 'user' && m.clientMsgId === frame.client_msg_id,
+        () => null,
+      )
+    : [...state.items]
+  return endTurn(state, [
+    ...closeOpenAssistant(items),
+    clearedItem({
+      id,
+      createdAt: frame.created_at ?? undefined,
+      clientMsgId: frame.client_msg_id ?? undefined,
+    }),
+  ])
+}
 
 const answeredTurn = (items: readonly TranscriptItem[], turnId: string | null | undefined) =>
   !!turnId &&
@@ -631,6 +789,24 @@ const answeredTurn = (items: readonly TranscriptItem[], turnId: string | null | 
 
 const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: string) => {
   const kind = frame.kind
+  if (kind === 'context_clear_refused') {
+    const items = frame.client_msg_id
+      ? mapMessages(
+          state.items,
+          (m) => m.role === 'user' && m.clientMsgId === frame.client_msg_id,
+          () => null,
+        )
+      : [...state.items]
+    const refused = [
+      ...items,
+      noticeItem({
+        id: `notice-${frame.id ?? frame.seq ?? now}`,
+        tone: 'info',
+        text: chatErrorCopy(brand, frame.message ?? '', kind),
+      }),
+    ]
+    return frame.reason === 'turn_running' ? { ...state, items: refused } : endTurn(state, refused)
+  }
   if (kind === 'agent_access') {
     const delivered =
       frame.client_msg_id && frame.persisted === false
@@ -654,10 +830,73 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
   const raw = frame.message ?? ''
   const resumable = canResumeError(kind, frame.resumable)
   const answersSubmit = kind === 'delivery_failed' || !!frame.client_msg_id
+  if (
+    !answersSubmit &&
+    (!state.turnInFlight ||
+      (!state.activeTurnId && (state.queuedTurnIds?.length ?? 0) > 0 && !frame.turn_id)) &&
+    !hasSending(state) &&
+    kind === 'subprocess_crashed' &&
+    frame.auto_respawn === true
+  )
+    return state
+  const answerIndex = lastAnswerIndex(state.items)
+  const answer = state.items[answerIndex]
+  const staleTurn =
+    !!frame.turn_id &&
+    (state.activeTurnId
+      ? frame.turn_id !== state.activeTurnId
+      : state.items.some(
+          (item) =>
+            item.kind === 'message' &&
+            item.message.role === 'assistant' &&
+            item.message.turnId === frame.turn_id,
+        ))
+  if (
+    !answersSubmit &&
+    ((staleTurn && !isReadOnlyKind(kind)) ||
+      ((!state.turnInFlight || (!state.activeTurnId && (state.queuedTurnIds?.length ?? 0) > 0)) &&
+        /^(engine_error|subprocess_crashed)$/.test(kind) &&
+        !(
+          kind === 'subprocess_crashed' &&
+          state.items.some(
+            (item) => item.kind === 'notice' && item.notice.id === RESTARTING_NOTICE_ID,
+          )
+        )))
+  ) {
+    const at = openAssistantIndex(state.items)
+    const index = at === -1 ? state.items.length : at
+    return {
+      ...state,
+      items: [
+        ...state.items.slice(0, index),
+        noticeItem({
+          id: `notice-${frame.id ?? frame.seq ?? now}`,
+          tone: 'info',
+          text: 'A problem was reported. Your saved messages are still available; try continuing here.',
+          details: chatErrorDetail(raw, kind) || undefined,
+          retry: false,
+        }),
+        ...state.items.slice(index),
+      ],
+    }
+  }
+  const retry = chatErrorRetryable(kind)
+  const currentAnswer =
+    answer?.kind === 'message' &&
+    (answer.message.streaming ||
+      (!!state.activeTurnId && answer.message.turnId === state.activeTurnId))
   const delivered =
     answersSubmit && frame.client_msg_id
       ? setDelivery(state.items, frame.client_msg_id, frame.persisted ? undefined : 'failed')
-      : [...state.items]
+      : state.items.map((item, index) =>
+          state.turnInFlight &&
+          currentAnswer &&
+          retry &&
+          index === answerIndex &&
+          item.kind === 'message'
+            ? messageItem({ ...item.message, status: 'failed' })
+            : item,
+        )
   const text = chatErrorCopy(brand, raw, kind, {
     canResume: resumable,
     persisted: !!frame.persisted,
@@ -673,7 +912,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       text,
       details: chatErrorDetail(raw, kind) || undefined,
       resumable,
-      retry: chatErrorRetryable(kind),
+      retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
     },
   )
@@ -703,6 +942,8 @@ const onFrame = (
   brand: string,
 ): TranscriptState => {
   switch (frame.type) {
+    case 'admission_ready':
+      return frame.protocol === 1 ? { ...state, queuedTurnIds: state.queuedTurnIds ?? [] } : state
     case 'runner_ready':
       return state.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
         ? { ...state, items: restartedItems(state.items, brand), restartInterruptedTurn: false }
@@ -722,6 +963,7 @@ const onFrame = (
       return {
         ...state,
         turnInFlight: true,
+        activeTurnId: frame.turn_id ?? state.activeTurnId,
         activity: null,
         items: withOpenAssistant(state, seedFor(state, frame, now), (m) => ({
           ...m,
@@ -735,7 +977,13 @@ const onFrame = (
         activity: { kind: frame.kind, tool: frame.tool ?? null },
       }
     case 'tool_call':
-      return { ...state, turnInFlight: true, activity: null, items: onToolCall(state, frame, now) }
+      return {
+        ...state,
+        turnInFlight: true,
+        activeTurnId: frame.turn_id ?? state.activeTurnId,
+        activity: null,
+        items: onToolCall(state, frame, now),
+      }
     case 'tool_result':
       return { ...state, items: onToolResult(state, frame, now) }
     case 'assistant_message':
@@ -745,6 +993,9 @@ const onFrame = (
         ...state,
         activity: null,
         items: onAssistantMessage(state, frame, now),
+        activeTurnId: state.turnInFlight
+          ? (frame.turn_id ?? state.activeTurnId)
+          : state.activeTurnId,
         artifacts: Array.isArray(frame.artifacts) ? frame.artifacts : state.artifacts,
       }
     case 'attachment_progress':
@@ -760,7 +1011,20 @@ const onFrame = (
         ],
       }
     case 'done': {
-      const closed = cancelOpenDecisions(state)
+      const settled =
+        frame.turn_id && state.queuedTurnIds
+          ? { ...state, queuedTurnIds: state.queuedTurnIds.filter((id) => id !== frame.turn_id) }
+          : state
+      const advanced =
+        frame.turn_id && state.queuedTurnIds !== undefined
+          ? {
+              ...settled,
+              resolvedAdmissionTurnIds: [
+                ...new Set([...(state.resolvedAdmissionTurnIds ?? []), frame.turn_id]),
+              ],
+            }
+          : settled
+      const closed = cancelOpenDecisions(advanced)
       return endTurn(closed, closeOpenAssistant(closed.items))
     }
     case 'approval_request':
@@ -847,6 +1111,8 @@ const onFrame = (
         ],
       }
     }
+    case 'turn_merged':
+      return { ...state, activity: null, items: dropOpenAssistant(state.items) }
     case 'cancelled':
       return endTurn(
         cancelOpenDecisions(state),
@@ -867,12 +1133,146 @@ const onFrame = (
       )
     case 'error':
       return onError(state, frame, now, brand)
-    case 'user_message_ack':
+    case 'context_cleared':
+      return onContextCleared(state, frame)
+    case 'steer_result': {
+      const clientMsgId = `steer:${frame.client_msg_id}`
+      const items = setDelivery(state.items, clientMsgId, undefined, frame.message_id)
       return {
         ...state,
-        items: setDelivery(state.items, frame.client_msg_id, undefined, frame.message_id),
+        items: mapMessages(
+          items,
+          (m) => m.clientMsgId === clientMsgId,
+          (m) => {
+            if (frame.status === 'rejected' && !m.persistedId) return null
+            return {
+              ...m,
+              steering: mergeSteering(m.steering, {
+                turn_id: frame.turn_id ?? m.turnId ?? '',
+                client_msg_id: frame.client_msg_id,
+                status: frame.status,
+                reason: frame.reason,
+              }),
+            }
+          },
+        ),
       }
+    }
+    case 'turn_state': {
+      if (frame.exec_state === 'pending' && !frame.outcome) {
+        if (state.resolvedAdmissionTurnIds?.includes(frame.turn_id)) return state
+        return {
+          ...state,
+          queuedTurnIds: [...new Set([...(state.queuedTurnIds ?? []), frame.turn_id])],
+          turnInFlight: true,
+        }
+      }
+      const advanced =
+        frame.stop === 'confirmed' ||
+        !!frame.outcome ||
+        (!!frame.exec_state && frame.exec_state !== 'pending')
+      const next = {
+        ...state,
+        ...(state.queuedTurnIds
+          ? {
+              queuedTurnIds: state.queuedTurnIds.filter((id) => id !== frame.turn_id),
+            }
+          : {}),
+        ...(advanced
+          ? {
+              resolvedAdmissionTurnIds: [
+                ...new Set([...(state.resolvedAdmissionTurnIds ?? []), frame.turn_id]),
+              ],
+            }
+          : {}),
+        ...(frame.outcome || frame.stop === 'confirmed'
+          ? {
+              terminalAdmissionTurnIds: [
+                ...new Set([...(state.terminalAdmissionTurnIds ?? []), frame.turn_id]),
+              ],
+            }
+          : {}),
+      }
+      if (frame.outcome || frame.stop === 'confirmed') {
+        const latestUser = [...state.items]
+          .reverse()
+          .find((item) => item.kind === 'message' && item.message.role === 'user')
+        const currentAnswer = [...state.items]
+          .reverse()
+          .find(
+            (item) =>
+              item.kind === 'message' &&
+              item.message.role === 'assistant' &&
+              item.message.streaming,
+          )
+        const currentTurnId =
+          state.activeTurnId ??
+          (currentAnswer?.kind === 'message' ? currentAnswer.message.turnId : undefined) ??
+          (latestUser?.kind === 'message' ? latestUser.message.turnId : undefined)
+        const queueEnded =
+          state.queuedTurnIds?.includes(frame.turn_id) &&
+          next.queuedTurnIds?.length === 0 &&
+          !state.activeTurnId &&
+          !currentAnswer
+        return currentTurnId === frame.turn_id || queueEnded
+          ? endTurn(next, closeOpenAssistant(next.items))
+          : next
+      }
+      if (frame.exec_state === 'reserved' || frame.exec_state === 'delivered')
+        return { ...next, activeTurnId: state.activeTurnId ?? frame.turn_id, turnInFlight: true }
+      return next
+    }
+    case 'user_message_ack': {
+      const terminal =
+        !!frame.turn_id &&
+        (state.terminalAdmissionTurnIds?.includes(frame.turn_id) ||
+          ['completed', 'stopped', 'failed', 'not_answered', 'interrupted'].includes(
+            frame.state ?? '',
+          ))
+      const next = {
+        ...state,
+        ...(frame.state === 'queued' &&
+        frame.turn_id &&
+        !terminal &&
+        !state.resolvedAdmissionTurnIds?.includes(frame.turn_id)
+          ? {
+              queuedTurnIds: [...new Set([...(state.queuedTurnIds ?? []), frame.turn_id])],
+              turnInFlight: true,
+            }
+          : {}),
+        ...(terminal && frame.turn_id
+          ? {
+              queuedTurnIds: (state.queuedTurnIds ?? []).filter((id) => id !== frame.turn_id),
+              resolvedAdmissionTurnIds: [
+                ...new Set([...(state.resolvedAdmissionTurnIds ?? []), frame.turn_id]),
+              ],
+              terminalAdmissionTurnIds: [
+                ...new Set([...(state.terminalAdmissionTurnIds ?? []), frame.turn_id]),
+              ],
+            }
+          : {}),
+        items: setDelivery(
+          state.items,
+          frame.client_msg_id,
+          undefined,
+          frame.message_id,
+          frame.turn_id,
+        ),
+      }
+      const latestUser = [...state.items]
+        .reverse()
+        .find((item) => item.kind === 'message' && item.message.role === 'user')
+      const savedOnly =
+        frame.state === 'saved' && !state.activeTurnId && openAssistantIndex(next.items) === -1
+      return (terminal || savedOnly) &&
+        latestUser?.kind === 'message' &&
+        latestUser.message.clientMsgId === frame.client_msg_id &&
+        (!state.activeTurnId || state.activeTurnId === frame.turn_id)
+        ? endTurn(next, next.items)
+        : next
+    }
     case 'user_message_nack': {
+      if (frame.reason === 'context_clear_refused') return state
       const nacked = setDelivery(state.items, frame.client_msg_id, 'failed')
       const items =
         frame.reason === 'agent_access'
@@ -930,12 +1330,19 @@ const answerUnderway = (state: TranscriptState) =>
 const isIdleCrash = (state: TranscriptState, kind: ErrorFrame['kind']) =>
   kind === 'subprocess_crashed' && !answerUnderway(state)
 
-const keepUnsent = (items: readonly TranscriptItem[], loaded: readonly ChatMessage[]) => {
-  const known = new Set(loaded.flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])))
+const keepUnsent = (
+  items: readonly TranscriptItem[],
+  loaded: readonly ChatMessage[],
+  cleared: readonly ContextCleared[],
+) => {
+  const known = new Set(
+    [...loaded, ...cleared].flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])),
+  )
   return items.filter(
     (i) =>
       i.kind === 'message' &&
-      i.message.status !== undefined &&
+      (i.message.status !== undefined ||
+        (!i.message.persistedId && i.message.steering?.status === 'unconfirmed')) &&
       !(i.message.clientMsgId && known.has(i.message.clientMsgId)),
   )
 }
@@ -949,8 +1356,13 @@ const keepLiveAnswer = (items: readonly TranscriptItem[], loaded: readonly ChatM
   return persisted ? [] : [item]
 }
 
-const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessage[]) => {
+const keepOlder = (
+  items: readonly TranscriptItem[],
+  loaded: readonly ChatMessage[],
+  cleared: readonly ContextCleared[],
+) => {
   const ids = new Set(loaded.flatMap((m) => (m.persistedId ? [m.persistedId] : [])))
+  const clearedIds = new Set(cleared.map((c) => c.id))
   const firstShared = items.findIndex(
     (i) => i.kind === 'message' && !!i.message.persistedId && ids.has(i.message.persistedId),
   )
@@ -961,7 +1373,9 @@ const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessag
         .filter((i) =>
           i.kind === 'message'
             ? i.message.persistedId !== undefined
-            : i.notice.id.startsWith('interrupted-') || i.notice.id.startsWith('stopped-'),
+            : i.kind === 'cleared'
+              ? !clearedIds.has(i.cleared.id)
+              : i.notice.id.startsWith('interrupted-') || i.notice.id.startsWith('stopped-'),
         )
 }
 
@@ -1075,6 +1489,110 @@ const keepKeys = (
 const keepRestartNotice = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   items.filter((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
 
+const rememberStopProof = (
+  state: TranscriptState,
+  turnId: string,
+  fields: {
+    outcome?: string | null
+    exec_state?: string | null
+    evidence?: string | null
+    stop?: string | null
+  },
+): TranscriptState => {
+  const previous = state.stopProofs?.[turnId]
+  return {
+    ...state,
+    stopProofs: {
+      ...state.stopProofs,
+      [turnId]: {
+        stopped: previous?.stopped === true || fields.outcome === 'stopped',
+        ended: previous?.ended === true || fields.exec_state === 'ended',
+        verified: previous?.verified === true || fields.evidence === 'verified',
+        confirmed: previous?.confirmed === true || fields.stop === 'confirmed',
+      },
+    },
+  }
+}
+
+const projectConfirmedStops = (state: TranscriptState): TranscriptState => {
+  const confirmed = new Set(
+    Object.entries(state.stopProofs ?? {}).flatMap(([id, proof]) =>
+      proof.stopped && proof.ended && proof.verified && proof.confirmed ? [id] : [],
+    ),
+  )
+  if (confirmed.size === 0) return state
+  const messages = state.items.flatMap((item) =>
+    item.kind === 'message' &&
+    item.message.role === 'assistant' &&
+    item.message.stopRequested &&
+    item.message.turnId &&
+    confirmed.has(item.message.turnId) &&
+    stoppedParts(item.message.parts)
+      ? [item.message]
+      : [],
+  )
+  const answered = new Set(
+    state.items.flatMap((item) =>
+      item.kind === 'message' && item.message.role === 'assistant' ? [item.message.turnId] : [],
+    ),
+  )
+  const users = new Set(
+    state.items.flatMap((item) =>
+      item.kind === 'message' &&
+      item.message.role === 'user' &&
+      !item.message.steering &&
+      item.message.turnId &&
+      confirmed.has(item.message.turnId) &&
+      !answered.has(item.message.turnId)
+        ? [item.message.id]
+        : [],
+    ),
+  )
+  if (
+    messages.length === 0 &&
+    users.size === 0 &&
+    !state.items.some((item) => item.kind === 'message' && item.message.stopConfirmed)
+  )
+    return state
+  const ids = new Set(messages.map((message) => message.id))
+  const notices = new Set(
+    messages.flatMap((message) => [
+      `interrupted-${message.id}`,
+      `interrupted-${message.persistedId ?? message.id}`,
+    ]),
+  )
+  return {
+    ...state,
+    items: state.items.flatMap((item): TranscriptItem[] => {
+      if (item.kind === 'notice' && notices.has(item.notice.id)) return []
+      if (item.kind === 'message' && item.message.role === 'user')
+        return users.has(item.message.id)
+          ? [messageItem({ ...item.message, stopConfirmed: true })]
+          : item.message.stopConfirmed
+            ? [messageItem({ ...item.message, stopConfirmed: false })]
+            : [item]
+      if (item.kind !== 'message' || !ids.has(item.message.id)) return [item]
+      return [
+        messageItem({
+          ...item.message,
+          parts: item.message.parts.map((part) =>
+            part.type === 'tool' &&
+            part.state === 'output-error' &&
+            part.result === INTERRUPTED_TOOL_RESULT
+              ? { ...part, stopped: true }
+              : part,
+          ),
+        }),
+        noticeItem({
+          id: `interrupted-${item.message.persistedId ?? item.message.id}`,
+          tone: 'info',
+          text: 'This answer was stopped.',
+        }),
+      ]
+    }),
+  }
+}
+
 export const transcriptReducer = (
   state: TranscriptState,
   action: TranscriptAction,
@@ -1082,20 +1600,91 @@ export const transcriptReducer = (
   switch (action.type) {
     case 'reset':
       return emptyTranscript
+    case 'turnStatus':
+      return projectConfirmedStops(
+        action.turns.reduce(
+          (current, turn) =>
+            rememberStopProof(current, turn.turn_id, {
+              outcome: turn.state,
+              exec_state: turn.exec_state,
+              evidence: turn.evidence,
+              stop: turn.stop,
+            }),
+          state,
+        ),
+      )
+    case 'canonicalPosts': {
+      const ids = new Set(
+        state.items.flatMap((i) =>
+          i.kind === 'message'
+            ? [i.message.persistedId, i.message.clientMsgId, i.message.producerRunId]
+            : [],
+        ),
+      )
+      const added: TranscriptItem[] = []
+      for (const row of action.messages) {
+        if (!row.parts?.some((part) => part.type === 'text' && 'background_run_result' in part))
+          continue
+        const message = historyToMessage(row)
+        if (
+          !message?.producerRunId ||
+          !message.persistedId ||
+          ids.has(message.persistedId) ||
+          (message.clientMsgId !== undefined && ids.has(message.clientMsgId)) ||
+          ids.has(message.producerRunId)
+        )
+          continue
+        added.push(messageItem(message))
+        ids.add(message.persistedId)
+        if (message.clientMsgId) ids.add(message.clientMsgId)
+        ids.add(message.producerRunId)
+      }
+      const active = openAssistantIndex(state.items)
+      const at = active === -1 ? state.items.length : active
+      return added.length
+        ? { ...state, items: [...state.items.slice(0, at), ...added, ...state.items.slice(at)] }
+        : state
+    }
     case 'history': {
       const rows = keepKeys(state.items, historyRowItems(action.messages, action.brand))
       const withDecisions = keepDecisionParts(state.items, rows)
       const loaded = withDecisions.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
-      return {
+      const cleared = withDecisions.flatMap((i) => (i.kind === 'cleared' ? [i.cleared] : []))
+      return projectConfirmedStops({
         ...state,
         artifacts: artifactsFromHistory(action.messages) ?? state.artifacts,
         items: rehomeDecisions(state.items, [
-          ...keepOlder(state.items, loaded),
+          ...keepOlder(state.items, loaded, cleared),
           ...carryStoppedNotices(state.items, withDecisions),
-          ...keepUnsent(state.items, loaded),
+          ...keepUnsent(state.items, loaded, cleared),
           ...keepLiveAnswer(state.items, loaded),
           ...keepRestartNotice(state.items),
         ]),
+      })
+    }
+    case 'steer': {
+      const at = openAssistantIndex(state.items)
+      const position = at === -1 ? state.items.length : at
+      return {
+        ...state,
+        items: [
+          ...state.items.slice(0, position),
+          messageItem({
+            id: `local-${action.clientMsgId}`,
+            role: 'user',
+            parts: [{ type: 'text', text: action.text }],
+            clientMsgId: `steer:${action.clientMsgId}`,
+            steering: {
+              turn_id: action.turnId,
+              client_msg_id: action.clientMsgId,
+              status: 'requested',
+            },
+            turnId: action.turnId,
+            createdAt: action.at,
+            status: 'sending',
+          }),
+          ...state.items.slice(position),
+        ],
       }
     }
     case 'send':
@@ -1103,13 +1692,14 @@ export const transcriptReducer = (
         return {
           ...state,
           turnInFlight: true,
+          activeTurnId: state.turnInFlight ? state.activeTurnId : undefined,
           items: setDelivery(state.items, action.clientMsgId, 'sending'),
         }
       return {
         ...state,
         turnInFlight: true,
         items: [
-          ...closeOpenAssistant(state.items),
+          ...(state.turnInFlight ? state.items : closeOpenAssistant(state.items)),
           messageItem({
             id: `local-${action.clientMsgId}`,
             role: 'user',
@@ -1124,6 +1714,7 @@ export const transcriptReducer = (
             ...(action.about ? { about: action.about } : {}),
           }),
         ],
+        activeTurnId: state.turnInFlight ? state.activeTurnId : undefined,
       }
     case 'localExchange':
       return {
@@ -1162,6 +1753,7 @@ export const transcriptReducer = (
       return {
         ...state,
         turnInFlight: true,
+        activeTurnId: undefined,
         items: setDelivery(state.items, action.clientMsgId, 'sending'),
       }
     case 'discard':
@@ -1184,8 +1776,12 @@ export const transcriptReducer = (
         ),
       )
     }
-    case 'frame':
-      return onFrame(state, action.frame, action.now, action.brand)
+    case 'frame': {
+      const next = onFrame(state, action.frame, action.now, action.brand)
+      if (action.frame.type === 'turn_state')
+        return projectConfirmedStops(rememberStopProof(next, action.frame.turn_id, action.frame))
+      return action.frame.type === 'assistant_message' ? projectConfirmedStops(next) : next
+    }
     case 'notice':
       return { ...state, items: notice(state, action.notice) }
     case 'turn':
@@ -1199,7 +1795,10 @@ export const transcriptReducer = (
         action.brand,
         true,
       )
-      return { ...state, items: [...rows, ...placeHeldNotice(state.items, held)] }
+      return projectConfirmedStops({
+        ...state,
+        items: [...rows, ...placeHeldNotice(state.items, held)],
+      })
     }
     case 'restoreUnsent': {
       const known = new Set(
@@ -1232,6 +1831,7 @@ export const transcriptReducer = (
       return settleDecision(state, action.requestId, (card) => ({
         ...card,
         sending: action.sending,
+        ...(card.kind === 'approval' && action.submitted ? { submitted: action.submitted } : {}),
       }))
     case 'dropNotice':
       return {

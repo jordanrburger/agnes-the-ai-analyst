@@ -409,6 +409,7 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Artifact Registry is not configured; private sandbox base delivery is unavailable"
           fi
 
       - name: Authenticate to Google Cloud (Artifact Registry mirror)
@@ -428,6 +429,22 @@ jobs:
           registry: ${{ vars.AR_LOCATION }}-docker.pkg.dev
           username: oauth2accesstoken
           password: ${{ steps.gcp_auth.outputs.access_token }}
+
+      - name: Install the pinned registry copier
+        if: steps.armirror.outputs.enabled == 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 60 --output go-containerregistry.tar.gz https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz
+          echo "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0  go-containerregistry.tar.gz" | sha256sum -c -
+          tar -xzf go-containerregistry.tar.gz crane
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Verify the distributed private sandbox base
+        id: sandbox_base
+        if: steps.armirror.outputs.enabled == 'true'
+        timeout-minutes: 15
+        run: python3 scripts/ci/mirror_sandbox_base.py --verify-only
 
       - name: Refuse to replace an existing version image
         id: immutable

@@ -1877,6 +1877,30 @@ def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
     assert not source_dir.exists()
 
 
+def test_an_ingest_after_its_collection_was_deleted_writes_nothing(seeded_app, tmp_path):
+    from pathlib import Path
+
+    import pytest
+
+    from src.ingest import tabular
+    from src.repositories import table_registry_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    corpus_id = c.post("/api/collections", json={"name": "Deleted Mid Ingest"}, headers=admin).json()["id"]
+    up = _upload_csv(seeded_app, corpus_id, "a.csv", b"a,b\n1,2\n", token_key="admin_token")
+    assert up.status_code == 201, up.text
+    assert c.delete(f"/api/collections/{corpus_id}", headers=admin).status_code == 204
+
+    late_member = tmp_path / "member.csv"
+    late_member.write_text("a,b\n3,4\n")
+    with pytest.raises(tabular.CollectionDeleted):
+        tabular.ingest_tabular(corpus_id, "cf_late00000001", str(late_member), "csv", filename="member.csv")
+
+    assert not (Path(seeded_app["env"]["data_dir"]) / "extracts" / f"collection_{corpus_id}").exists()
+    assert not [r for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == corpus_id]
+
+
 def test_ingest_reingest_and_replace_succeed_while_a_reader_holds_the_extract(seeded_app):
     from pathlib import Path
 

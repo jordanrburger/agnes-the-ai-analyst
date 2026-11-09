@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import tarfile
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,6 +40,7 @@ def _mux(stream_id: int, data: bytes) -> bytes:
 class FakeSandboxContainer:
     def __init__(self, name, status="running", attrs=None):
         self.name, self.status = name, status
+        self.id = "a" * 64
         self.attrs = attrs or {"State": {"ExitCode": 0}, "Created": "2026-08-01T10:00:00Z"}
         self.removed = self.paused = self.unpaused = False
         self.stopped_with = None
@@ -138,19 +140,21 @@ def _tar_bytes(members: dict[str, bytes], dirs: tuple[str, ...] = ()) -> bytes:
 class FakeImages:
     def __init__(self):
         self.present = {"agnes-chat-sandbox:dev"}
+        self.contract = "11"
 
     def get(self, name):
         import docker.errors
 
         if name not in self.present:
             raise docker.errors.ImageNotFound(name)
-        return object()
+        return SimpleNamespace(labels={"agnes.chat-sandbox.contract": self.contract})
 
 
 class FakeDocker:
     def __init__(self):
         self.run_calls = []
         self.by_name = {}
+        self.by_id = {}
         self.networks_created = []
         self.images = FakeImages()
         self.pinged = False
@@ -161,16 +165,19 @@ class FakeDocker:
     def run(self, image, **kw):
         self.run_calls.append((image, kw))
         c = FakeSandboxContainer(kw["name"])
+        c.id = format(len(self.run_calls), "064x")
+        self.by_id[c.id] = c
         c.attrs["NetworkSettings"] = {"Networks": {kw["network"]: {}} if kw.get("network") else {}}
         self.by_name[kw["name"]] = c
         return c
 
     def get(self, name):
-        if name not in self.by_name:
+        container = self.by_id.get(name) or self.by_name.get(name)
+        if container is None or container.removed:
             import docker.errors
 
             raise docker.errors.NotFound(name)
-        return self.by_name[name]
+        return container
 
     def list(self, all=True, filters=None, names=None):
         if names is not None:
@@ -867,12 +874,12 @@ def test_pause_resume_rm_and_status(client):
 def test_status_absent_and_exit_code(client):
     c, fake, tmp = client
     r = c.get(f"/sandboxes/{NAME}/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
-    assert r.json() == {"container": "absent", "exit_code": None}
+    assert r.json() == {"container": "absent", "exit_code": None, "container_id": None}
     _up(c, tmp)
     fake.by_name[NAME].status = "exited"
     fake.by_name[NAME].attrs = {"State": {"ExitCode": 3}}
     r = c.get(f"/sandboxes/{NAME}/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
-    assert r.json() == {"container": "stopped", "exit_code": 3}
+    assert r.json() == {"container": "stopped", "exit_code": 3, "container_id": fake.by_name[NAME].id}
 
 
 def test_pause_absent_is_404(client):
@@ -964,8 +971,57 @@ def test_probe_reports_daemon_and_image(client):
         params={"image": "agnes-chat-sandbox:dev"},
     )
     assert r.status_code == 200
-    assert r.json() == {"ok": True, "daemon": True, "image": True, "detail": "docker sandbox runner ready"}
+    assert r.json() == {
+        "ok": True,
+        "daemon": True,
+        "image": True,
+        "contract_version": 11,
+        "container_identity_protocol": 1,
+        "detail": "docker sandbox runner ready",
+    }
     assert fake.pinged is True
+
+
+@pytest.mark.parametrize(
+    "harness,identity,ready,contract,expected",
+    [
+        ("claude-code", None, True, 11, False),
+        ("claude-code", 1, True, 11, True),
+        ("copilot", None, True, 11, False),
+        ("copilot", 1, True, 11, True),
+        ("claude-code", True, True, 11, False),
+        ("claude-code", 1, False, 11, False),
+        ("copilot", 1, True, 9, False),
+    ],
+)
+def test_docker_boot_requires_sidecar_identity_before_any_harness(
+    monkeypatch, harness, identity, ready, contract, expected
+):
+    import asyncio
+
+    import httpx
+
+    from app.main import _chat_docker_sandbox_ok
+
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setenv("APPS_RUNNER_URL", "http://runner.test")
+    original_client = httpx.AsyncClient
+    responses = []
+
+    def respond(request):
+        responses.append((request.url.path, request.url.params.get("image")))
+        return httpx.Response(
+            200, json={"ok": ready, "contract_version": contract, "container_identity_protocol": identity}
+        )
+
+    def client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(respond)
+        return original_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    config = SimpleNamespace(enabled=True, provider="docker", harness=harness, docker_image="sandbox:test")
+    assert asyncio.run(_chat_docker_sandbox_ok(config)) is expected
+    assert responses == [("/sandboxes/probe", "sandbox:test")]
 
 
 def test_probe_reports_missing_image(client):
@@ -1096,3 +1152,52 @@ def test_up_never_replaces_a_foreign_or_unknown_instance_container(client, old_n
     assert result.json()["detail"] == "sandbox_network_conflict"
     assert old.removed is False
     assert fake.run_calls == []
+
+
+def test_old_handle_cleanup_cannot_remove_same_name_replacement(client):
+    import asyncio
+
+    import httpx
+
+    from app.chat.docker_provider import DockerSandboxHandle
+    from app.chat.provider import _StreamReaderAdapter
+    from app.chat.sandbox_runner_client import SandboxRunnerClient
+    from services.apps_runner import api
+
+    c, fake, tmp = client
+    first = _up(c, tmp).json()
+    old = fake.by_name[NAME]
+    assert first["container_id"] == old.id
+    second = _up(c, tmp).json()
+    replacement = fake.by_name[NAME]
+    assert old.id != replacement.id and second["container_id"] == replacement.id
+
+    async def run():
+        transport = httpx.ASGITransport(app=api.app)
+        actual = SandboxRunnerClient(base_url="http://sidecar", token="r" * 40, transport=transport)
+        handle = DockerSandboxHandle(
+            pid=1,
+            sandbox_id=NAME,
+            stdin=None,
+            stdout=_StreamReaderAdapter(),
+            stderr=_StreamReaderAdapter(),
+            _client=actual,
+        )
+        handle.container_id = old.id
+        await handle.kill(grace_sec=0.01)
+        assert not replacement.removed
+        assert (await actual.status(NAME))["container_id"] == replacement.id
+        current = DockerSandboxHandle(
+            pid=1,
+            sandbox_id=NAME,
+            stdin=None,
+            stdout=_StreamReaderAdapter(),
+            stderr=_StreamReaderAdapter(),
+            _client=actual,
+        )
+        current.container_id = replacement.id
+        await current.kill(grace_sec=0.01)
+        assert replacement.removed
+        assert (await actual.status(NAME))["container"] == "absent"
+
+    asyncio.run(run())

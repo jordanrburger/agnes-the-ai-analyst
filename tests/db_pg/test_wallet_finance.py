@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from app.auth.jwt import create_access_token
 from src.wallet.limits import ReservationSettings
 from src.wallet.refusals import Refusal, WalletRefused
+from tests._page_refusal import page_bootstrap, refused_with
 from tests.wallet.fake_chain import FakeChain
 
 API = "/api/v1/wallet"
@@ -538,7 +539,9 @@ def test_resume_scan_needs_a_reason(env):
 def test_resume_scan_of_a_retired_wallet_by_id(env):
     env["repo"].create_wallet("0x" + "ef" * 20, "base-sepolia", ASSET)
     _halt(env)
-    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": env["wallet"]["id"], "reason": "checked"})
+    r = env["client"].post(
+        f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": env["wallet"]["id"], "reason": "checked"}
+    )
     assert r.status_code == 200, r.text
     assert r.json()["after"]["status"] == "retired"
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None
@@ -670,24 +673,26 @@ def _wallet_switch(monkeypatch, on):
     monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "wallet" else real(name))
 
 
-@pytest.mark.usefixtures("server_rail")
+def _rail_has_wallet(client, headers) -> bool:
+    return page_bootstrap(client, "/library", headers=headers)["nav"]["can"]["can_wallet"]
+
+
+def _admin_nav_hrefs(client, headers) -> set[str]:
+    sections = page_bootstrap(client, "/admin/news", headers=headers)["nav"]["admin"]["sections"]
+    return {entry["href"] for section in sections for entry in (*section["tabs"], *section["items"])}
+
+
 @pytest.mark.parametrize("who", ["admin", "fin"])
 def test_wallet_page_and_rail_for_admin_and_grant_holder(env, monkeypatch, who):
     _wallet_switch(monkeypatch, True)
-    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
-    assert page.status_code == 200, page.text[:300]
-    assert 'id="nav-wallet"' in page.text
-    other = env["client"].get("/library", headers=env[who])
-    assert 'id="nav-wallet"' in other.text
+    assert refused_with(env["client"], "/wallet", headers=env[who]) is None
+    assert _rail_has_wallet(env["client"], env[who])
 
 
 def test_wallet_page_and_rail_refused_to_plain_user(env, monkeypatch):
     _wallet_switch(monkeypatch, True)
-    page = env["client"].get("/wallet", headers=env["owner"], follow_redirects=False)
-    assert page.status_code == 403
-    other = env["client"].get("/library", headers=env["owner"])
-    assert other.status_code == 200
-    assert 'id="nav-wallet"' not in other.text
+    assert refused_with(env["client"], "/wallet", headers=env["owner"]) == 403
+    assert not _rail_has_wallet(env["client"], env["owner"])
 
 
 def test_funding_user_reaches_only_wallet_settings(env, monkeypatch):
@@ -695,16 +700,15 @@ def test_funding_user_reaches_only_wallet_settings(env, monkeypatch):
     from src.repositories import users_repo
 
     _wallet_switch(monkeypatch, True)
-    settings = env["client"].get("/wallet/settings", headers=env["owner"], follow_redirects=False)
-    assert settings.status_code == 200, settings.text[:300]
-    assert env["client"].get("/wallet", headers=env["owner"], follow_redirects=False).status_code == 403
-    assert env["client"].get("/wallet/allowances", headers=env["owner"], follow_redirects=False).status_code == 403
+    assert refused_with(env["client"], "/wallet/settings", headers=env["owner"]) is None
+    assert refused_with(env["client"], "/wallet", headers=env["owner"]) == 403
+    assert refused_with(env["client"], "/wallet/allowances", headers=env["owner"]) == 403
     users_repo().create(id="plain1", email="plain@test.com", name="Plain")
     plain = {"Authorization": f"Bearer {create_access_token('plain1', 'plain@test.com')}"}
-    assert env["client"].get("/wallet/settings", headers=plain, follow_redirects=False).status_code == 403
+    assert refused_with(env["client"], "/wallet/settings", headers=plain) == 403
     _wallet_switch(monkeypatch, False)
     _drop_wallets(env)
-    assert env["client"].get("/wallet/settings", headers=env["owner"], follow_redirects=False).status_code == 403
+    assert refused_with(env["client"], "/wallet/settings", headers=env["owner"]) == 403
 
 
 def test_addressed_notice_recipient_reaches_only_wallet_settings(env, monkeypatch):
@@ -716,16 +720,15 @@ def test_addressed_notice_recipient_reaches_only_wallet_settings(env, monkeypatc
     users_repo().create(id="bystander1", email="bystander@test.com", name="Bystander")
     addressed = {"Authorization": f"Bearer {create_access_token('addressed1', 'addressed@test.com')}"}
     bystander = {"Authorization": f"Bearer {create_access_token('bystander1', 'bystander@test.com')}"}
-    assert env["client"].get("/wallet/settings", headers=addressed, follow_redirects=False).status_code == 403
+    assert refused_with(env["client"], "/wallet/settings", headers=addressed) == 403
     env["repo"].enqueue_notice(
         "allowance.100:addressed1:2026-10", "allowance.100", {"user_id": "addressed1"}, {"window": "2026-10"}
     )
-    settings = env["client"].get("/wallet/settings", headers=addressed, follow_redirects=False)
-    assert settings.status_code == 200, settings.text[:300]
-    assert env["client"].get("/wallet", headers=addressed, follow_redirects=False).status_code == 403
-    assert env["client"].get("/wallet/allowances", headers=addressed, follow_redirects=False).status_code == 403
+    assert refused_with(env["client"], "/wallet/settings", headers=addressed) is None
+    assert refused_with(env["client"], "/wallet", headers=addressed) == 403
+    assert refused_with(env["client"], "/wallet/allowances", headers=addressed) == 403
     assert env["client"].get("/api/v1/wallet/overview", headers=addressed).status_code == 403
-    assert env["client"].get("/wallet/settings", headers=bystander, follow_redirects=False).status_code == 403
+    assert refused_with(env["client"], "/wallet/settings", headers=bystander) == 403
 
 
 def _drop_wallets(env):
@@ -734,40 +737,33 @@ def _drop_wallets(env):
             conn.execute(sa.text(f"DELETE FROM {table}"))
 
 
-@pytest.mark.usefixtures("server_rail")
 @pytest.mark.parametrize("who", ["admin", "fin"])
 def test_wallet_page_and_rail_stay_with_switch_off_once_a_wallet_exists(env, monkeypatch, who):
     _wallet_switch(monkeypatch, False)
-    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
-    assert page.status_code == 200, page.text[:300]
-    other = env["client"].get("/library", headers=env[who])
-    assert 'id="nav-wallet"' in other.text
+    assert refused_with(env["client"], "/wallet", headers=env[who]) is None
+    assert _rail_has_wallet(env["client"], env[who])
 
 
 @pytest.mark.parametrize("who", ["admin", "fin"])
 def test_wallet_page_and_rail_gone_with_switch_off_and_no_wallet(env, monkeypatch, who):
     _wallet_switch(monkeypatch, False)
     _drop_wallets(env)
-    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
-    assert page.status_code == 403
-    other = env["client"].get("/library", headers=env[who])
-    assert 'id="nav-wallet"' not in other.text
+    assert refused_with(env["client"], "/wallet", headers=env[who]) == 403
+    assert not _rail_has_wallet(env["client"], env[who])
 
 
 @pytest.mark.parametrize("who", ["admin", "fin"])
 def test_wallet_page_with_switch_on_and_no_wallet(env, monkeypatch, who):
     _wallet_switch(monkeypatch, True)
     _drop_wallets(env)
-    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
-    assert page.status_code == 200, page.text[:300]
+    assert refused_with(env["client"], "/wallet", headers=env[who]) is None
 
 
-@pytest.mark.usefixtures("server_rail")
 def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
     _wallet_switch(monkeypatch, False)
-    assert 'href="/wallet"' in env["client"].get("/admin/news", headers=env["admin"]).text
+    assert "/wallet" in _admin_nav_hrefs(env["client"], env["admin"])
     _drop_wallets(env)
-    assert 'href="/wallet"' not in env["client"].get("/admin/news", headers=env["admin"]).text
+    assert "/wallet" not in _admin_nav_hrefs(env["client"], env["admin"])
 
 
 def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_on(tmp_path, monkeypatch, pg_engine):
@@ -776,8 +772,8 @@ def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_
     client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
     _wallet_switch(monkeypatch, True)
     headers = {"Authorization": f"Bearer {admin_token}"}
-    assert client.get("/wallet", headers=headers, follow_redirects=False).status_code == 403
-    assert 'id="nav-wallet"' not in client.get("/library", headers=headers).text
+    assert refused_with(client, "/wallet", headers=headers) == 403
+    assert not _rail_has_wallet(client, headers)
 
 
 def test_finance_purchase_kind_is_a_closed_set(env):
