@@ -16,6 +16,7 @@ import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { OwnerPicker, type OwnerChoice } from '../../owner-picker/OwnerPicker'
 import { toast } from '../../../patterns/toast'
 import { agentLabel, digestLabel, surfaceLabel } from '../../artifacts-filters/watchChannelApi'
+import { WEBHOOK_EVENTS } from '../../artifact-detail/webhooks'
 import { humanError } from '../../../api/errorMessages'
 
 type Watch = components['schemas']['ArtifactWatch']
@@ -37,15 +38,12 @@ async function call<T>(
   return data as T
 }
 
-const EVENT_WORD: Record<string, string> = {
-  version: 'New version',
-  comment: 'Comment',
-  read: 'Read',
-  expiry: 'Expiry',
-}
+const EVENT_TITLE: Record<string, string> = Object.fromEntries(
+  WEBHOOK_EVENTS.map((e) => [e.value, e.title]),
+)
 
-const eventWords = (events: string[] | null | undefined) =>
-  (events ?? []).map((e) => EVENT_WORD[e] ?? e).join(', ')
+export const eventWords = (events: readonly string[] | null | undefined) =>
+  (events ?? []).map((e) => EVENT_TITLE[e] ?? e).join(', ')
 
 export function watchTarget(w: Watch): string | null {
   if (w.target_kind !== 'agent') return null

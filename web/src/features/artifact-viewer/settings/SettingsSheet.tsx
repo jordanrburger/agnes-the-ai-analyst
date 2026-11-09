@@ -1,13 +1,12 @@
 import { Button } from '@keboola/design'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { SideNav, SidePanel, StateView } from '../../../patterns'
 import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
 import { PagesSection } from '../../artifact-detail/PagesSection'
 import { SpaceSettings } from './SpaceSettings'
-import { AnalyticsSection } from '../../artifact-detail/AnalyticsSection'
-import { WebhooksSection } from '../../artifact-detail/WebhooksSection'
+import { AnalyticsRows, WebhookRows } from './EngagementSections'
 import { useRouteContext } from '@tanstack/react-router'
 import { NotificationsSection, TransferSection } from './OtherSections'
 import { DataSection } from './DataSection'
@@ -149,7 +148,6 @@ export function SettingsSheet({
   onShare: () => void
 }) {
   const path = { artifact_id: id }
-  const queryClient = useQueryClient()
   const agentProfiles =
     useRouteContext({ from: '__root__' }).bootstrap.flags?.guards.agent_profiles !== false
   const artifact = useQuery({
@@ -417,15 +415,11 @@ export function SettingsSheet({
         hint: a.readership_enabled ? 'Recording opens' : undefined,
         body: (
           <div id="sheet-pd-analytics">
-            <AnalyticsSection
-              client={artifactDetailApi(api)}
-              artifactId={id}
+            <AnalyticsRows
+              api={api}
+              id={id}
               recording={a.readership_enabled === true}
-              visibility={a.visibility}
-              publicUrl={a.url}
-              onChanged={() =>
-                void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
-              }
+              publicUrl={a.visibility === 'public' ? (a.url ?? null) : null}
             />
           </div>
         ),
@@ -438,13 +432,13 @@ export function SettingsSheet({
         body: (
           <div id="sheet-pd-notifications">
             {manage && (a.owner_user_id === me || !isAdmin) ? (
-              <WebhooksSection
-                client={artifactDetailApi(api)}
-                apiClient={api}
-                finalEventsEnabled={pageContext.data?.settings_redesign_enabled === true}
-                artifact={{ id, title: a.title ?? '' }}
-                agentProfiles={agentProfiles}
+              <WebhookRows
+                api={api}
+                id={id}
+                title={a.title ?? ''}
                 trashed={trashed}
+                agentProfiles={agentProfiles}
+                finalEvents={pageContext.data?.settings_redesign_enabled === true}
               />
             ) : (
               <NotificationsSection api={api} id={id} trashed={trashed} />

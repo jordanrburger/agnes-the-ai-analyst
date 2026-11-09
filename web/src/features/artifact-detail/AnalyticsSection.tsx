@@ -23,7 +23,6 @@ export interface AnalyticsSectionProps {
   recording: boolean
   visibility?: string | null
   publicUrl?: string | null
-  onChanged?: () => void
 }
 
 const summaryText = (recording: boolean, total: number) =>
@@ -41,7 +40,6 @@ export function AnalyticsSection({
   recording,
   visibility,
   publicUrl,
-  onChanged,
 }: AnalyticsSectionProps) {
   const queryClient = useQueryClient()
   const VisitsHeading = useSectionSubheadingTag()
@@ -61,7 +59,6 @@ export function AnalyticsSection({
       toast.success(on ? 'Recording turned on' : 'Recording turned off')
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
       void queryClient.invalidateQueries({ queryKey: KEYS.reads(artifactId) })
-      onChanged?.()
     },
     onError: () => toast('Could not change the recording setting', 'error'),
   })
