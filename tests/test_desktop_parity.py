@@ -238,6 +238,24 @@ def test_a_react_rail_row_changes_with_its_label_gate_or_destination():
     assert ("nav-wallet", "changed") in changed(moved)
 
 
+REACT_MENU_LINK_BEFORE = """
+  {user.admin ? (
+    <MenuLink className="app-user-menu-item" icon="settings" href="/admin" id="rail-admin-link" active={adminPage}>
+      Admin
+    </MenuLink>
+  ) : null}
+"""
+
+
+def test_a_react_rail_row_without_a_label_prop_is_labelled_by_its_child_text():
+    renamed = REACT_MENU_LINK_BEFORE.replace("      Admin\n", "      Console\n")
+
+    assert "label=Admin;" in dict(dp.jsx_rail_rows(REACT_MENU_LINK_BEFORE))["rail-admin-link"]
+    assert [(c.ref, c.change) for c in dp.rail_changes(REACT_MENU_LINK_BEFORE, renamed)] == [
+        ("rail-admin-link", "changed")
+    ]
+
+
 def test_an_operation_id_rename_is_a_change_matched_by_either_id():
     before = {"GET /api/v1/chat-channels/rail": {"operation_id": "rail_get", "digest": "d1"}}
     after = {"GET /api/v1/chat-channels/rail": {"operation_id": "channel_rail_get", "digest": "d1"}}

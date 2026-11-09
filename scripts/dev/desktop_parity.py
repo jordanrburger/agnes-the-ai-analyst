@@ -105,6 +105,7 @@ RAIL_TOKEN = re.compile(
     re.DOTALL,
 )
 JSX_ROW_START = re.compile(r"<(?P<tag>[A-Z][\w.]*)\b")
+JSX_EXPRESSION = re.compile(r"\{[^{}]*\}")
 JSX_LABEL = re.compile(r'\blabel=(?:"([^"]*)"|\{)')
 JSX_GATE = re.compile(r"(?:^|[=({:]|return)\s*(?P<gate>[^=\n]*?\S)\s*(?:\?|&&)\s*\(?\s*$")
 JINJA_BLOCK = re.compile(r"\{%.*?%\}|\{#.*?#\}", re.DOTALL)
@@ -687,10 +688,16 @@ def jsx_gate(text: str, start: int) -> str:
     return " ".join(match.group("gate").lstrip("{( ").split()) if match else "-"
 
 
+def jsx_child_text(text: str, start: int) -> str:
+    end = text.find("<", start)
+    return " ".join(JSX_EXPRESSION.sub(" ", text[start : end if end != -1 else len(text)]).split())
+
+
 def jsx_rail_rows(text: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for start in JSX_ROW_START.finditer(text):
-        attributes = text[start.end() : jsx_opening_tag_end(text, start.end())]
+        tag_end = jsx_opening_tag_end(text, start.end())
+        attributes = text[start.end() : tag_end]
         ident = RAIL_ID.search(attributes)
         href = RAIL_HREF_ANY.search(attributes)
         anchor = ident.group(1) if ident else href.group(1) if href and href.group(1).startswith("/") else None
@@ -698,7 +705,7 @@ def jsx_rail_rows(text: str) -> list[tuple[str, str]]:
             continue
         label_match = JSX_LABEL.search(attributes)
         if label_match is None:
-            label = ""
+            label = "" if attributes.rstrip().endswith("/") else jsx_child_text(text, tag_end + 1)
         elif label_match.group(1) is not None:
             label = label_match.group(1)
         else:
