@@ -1,7 +1,3 @@
-test_chat_stream.py::test_long_answer_turn_completes:
-  issue: keboola/agnes-the-ai-analyst#3222
-  note: long streamed chat answers are cut at about 1.5k chars with engine_error
-  match: "a long streamed answer must complete .*errors=\\[.*'kind': 'engine_error'"
 test_findings.py::test_table_page_offers_route_to_full_data:
   issue: TEAG-778
   note: the table detail page offers no route to the full data, and the React page is not server-rendered for the test

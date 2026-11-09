@@ -26,6 +26,7 @@ from src.record_route import (
     RecordReconcileBusy,
     RecordRouteOff,
     RecordSwitchOn,
+    organisation_review,
     remove_records,
     run_reconcile,
 )
@@ -161,6 +162,7 @@ class RecordKindReport(BaseModel):
     below_floor: int
     would_delete: Optional[int] = None
     anchors: Optional[int] = None
+    ambiguous: Optional[int] = None
 
 
 class RecordReconcileResult(BaseModel):
@@ -214,7 +216,7 @@ def graph_records_reconcile(
 class RecordRemoveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["skill", "memory"]
+    kind: Literal["skill", "memory", "organisation"]
 
 
 class RecordRemoveResult(BaseModel):
@@ -262,6 +264,62 @@ def graph_records_remove(
         )
     log_safe(user_id=user_id, action="graph.records.remove", params=result)
     return RecordRemoveResult(**result)
+
+
+class AmbiguousOrganisation(BaseModel):
+    name: Optional[str] = None
+    row_ids: List[str]
+    mentioned_by: List[str] = []
+    node_id: Optional[str] = None
+    names: List[str] = []
+
+
+class OrganisationNameSeen(BaseModel):
+    node_id: str
+    names: List[str]
+
+
+class ProposedOrganisationMerge(BaseModel):
+    canonical_id: str
+    merged_id: str
+
+
+class OrganisationReviewResult(BaseModel):
+    enabled: bool
+    table: Optional[str]
+    refusal: Optional[str]
+    rows: int
+    names_too_short: int
+    ambiguous: List[AmbiguousOrganisation]
+    names_seen: List[OrganisationNameSeen]
+    proposed_merges: List[ProposedOrganisationMerge]
+    truncated: bool
+
+
+@router.get("/organisations/review", response_model=OrganisationReviewResult)
+def graph_organisations_review(
+    limit: int = Query(200, ge=1, le=1000),
+    user: dict = Depends(require_admin),
+    _backend: None = Depends(_source_anchors_on_this_backend),
+) -> OrganisationReviewResult:
+    """What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations
+    from other evidence whose name matches no row, and those that match exactly one row, as merge entries for
+    `POST /api/admin/graph/merges/apply`. Answers for the caller: it needs the list table, and shows only the names
+    and mentioning sources they may read. Nothing is written."""
+    from src.organisation_list import CallerCannotReadOrganisationList, OrganisationListUnreadable
+
+    try:
+        return OrganisationReviewResult(**organisation_review(user, limit=limit))
+    except CallerCannotReadOrganisationList:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "organisation_list_not_readable", "hint": "You need read access to the Entity List table."},
+        )
+    except OrganisationListUnreadable as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "organisation_list_unreadable", "hint": f"The Entity List can't be read: {exc}."},
+        )
 
 
 MAX_MERGES_PER_REQUEST = 100

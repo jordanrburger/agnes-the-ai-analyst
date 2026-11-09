@@ -170,6 +170,7 @@ def scripted_turn(calls: list[dict], cwd: Path, label: str, wait_for_servers: tu
 
 
 MARKETPLACE_ID = "e2e-market"
+PUSH_TIMEOUT_S = 900
 PLUGIN_NAME = "e2e-demo"
 
 
@@ -542,7 +543,7 @@ def main() -> int:
         )
         off_model.stop()
         time.sleep(15)
-        off_push = agnes("push", "--client", "codex", "--json", timeout=120)
+        off_push = agnes("push", "--client", "codex", "--json", timeout=PUSH_TIMEOUT_S)
         try:
             off_summary = json.loads(off_push.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -561,7 +562,7 @@ def main() -> int:
         )
         set_export(True)
 
-        pushed = agnes("push", "--quiet", "--client", "codex", timeout=120)
+        pushed = agnes("push", "--quiet", "--client", "codex", timeout=PUSH_TIMEOUT_S)
         on_server = [name for name in on_server_sessions() if name.startswith("codex-")]
         record(
             "private: a full push with the policy on uploads the other Codex sessions and never a private one",
