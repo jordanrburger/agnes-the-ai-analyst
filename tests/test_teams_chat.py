@@ -97,6 +97,23 @@ def test_sink_keeps_backticks_inside_code_intact(outbox):
     assert outbox.sent[0].startswith("`" * 4 + "python") and outbox.sent[0].endswith("`" * 4)
 
 
+def test_sink_sends_only_the_answer_after_the_last_tool(outbox):
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "token", "text": "I'll start by reading the metric.\n"})
+        await bridge.send_json({"type": "tool_call", "name": "query"})
+        await bridge.send_json({"type": "token", "text": "MRR fell 6%."})
+        await bridge.send_json(
+            {"type": "assistant_message", "content": "I'll start by reading the metric.\nMRR fell 6%."}
+        )
+        await bridge.send_json({"type": "token", "text": "Next turn."})
+        await bridge.send_json({"type": "assistant_message", "content": "Next turn."})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert outbox.sent == ["MRR fell 6%.", "Next turn."]
+
+
 def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch):
     monkeypatch.setattr(sink_mod, "TYPING_INTERVAL_SECONDS", 0.001)
     beat = asyncio.Event()
@@ -159,6 +176,8 @@ class FakeManager:
         self.live_sessions: list[SimpleNamespace] = []
         self.starts_live = live
         self.kill_fails = False
+        self.outbox = None
+        self.typing_before_create: list[int] = []
         self.detached: list[object] = []
 
     def list_live(self):
@@ -166,6 +185,8 @@ class FakeManager:
 
     async def create_session(self, *, user_email, surface, **kw):
         self.created.append((user_email, surface))
+        if self.outbox is not None:
+            self.typing_before_create.append(len(self.outbox.typing))
         return ChatSession(
             id="sess-1",
             user_email=user_email,
@@ -243,7 +264,9 @@ async def _dispatch(activity, app):
 
 def test_linked_message_opens_a_teams_dm_session_attaches_a_sink_and_sends(outbox, linked):
     mgr = FakeManager()
+    mgr.outbox = outbox
     asyncio.run(_dispatch(_activity(), _app(mgr)))
+    assert mgr.typing_before_create and mgr.typing_before_create[0] >= 1
     assert mgr.created == [("dana@x.com", Surface.TEAMS_DM)]
     assert len(mgr.attached) == 1 and isinstance(mgr.attached[0][1], sink_mod.TeamsSinkBridge)
     assert mgr.sent == [("sess-1", "hello", {"client_msg_id": "teams:a:1:act-1"})]

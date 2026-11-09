@@ -12,7 +12,7 @@ from typing import Any
 
 from services.teams_bot import binding, sender
 from services.teams_bot.config import teams_settings
-from services.teams_bot.sink import TeamsSinkBridge
+from services.teams_bot.sink import TYPING_INTERVAL_SECONDS, TeamsSinkBridge
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,7 @@ _BLANK_RUNS = re.compile(r"\n{3,}")
 NEW_COMMAND_TTL_SECONDS = 86400
 CREATE_LOCK_TTL_SECONDS = 30
 CREATE_LOCK_WAIT_SECONDS = 10.0
+PREPARING_TYPING_MAX_SECONDS = 60.0
 NEW_COMMANDS = frozenset({"new", "/new"})
 _background_tasks: set[asyncio.Task[None]] = set()
 
@@ -200,6 +201,10 @@ def _client_msg_id(activity: TeamsActivity) -> str | None:
     return f"teams:{activity.conversation_id}:{activity.activity_id}"
 
 
+def _conversation_sink(mgr: Any, chat_id: str, conversation_id: str) -> TeamsSinkBridge | None:
+    return next((s for s in _teams_sinks(mgr, chat_id) if s.conversation_id == conversation_id), None)
+
+
 def _teams_sinks(mgr: Any, chat_id: str) -> list[TeamsSinkBridge]:
     sinks: list[TeamsSinkBridge] = []
     for live in mgr.list_live():
@@ -278,21 +283,25 @@ def _audit_message(user_id: str, activity: TeamsActivity) -> None:
     )
 
 
-async def _send_or_explain(app: Any, activity: TeamsActivity, make_send: Callable[[], Awaitable[Any]]) -> None:
+async def _send_or_explain(app: Any, activity: TeamsActivity, make_send: Callable[[], Awaitable[Any]]) -> bool:
     from app.chat.claim_retry import send_retrying_claim_busy
     from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
 
     try:
         await send_retrying_claim_busy(app, make_send)
+        return True
     except ConcurrencyCapHit:
         await _reply(activity, at_capacity_message())
+        return False
     except SessionRuntimeUnavailable as exc:
         await _reply(activity, str(exc))
+        return False
     except RuntimeError as exc:
         message = SENDER_LIMIT_MESSAGES.get(str(exc))
         if message is None:
             raise
         await _reply(activity, message)
+        return False
 
 
 async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> None:
@@ -342,7 +351,7 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, session: Any, email: s
 
 async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> None:
     from app.auth.access import can_access
-    from app.chat.manager import ConcurrencyCapHit, is_blank_message
+    from app.chat.manager import is_blank_message
     from app.instance_config import chat_message_max_chars, get_instance_brand
     from app.resource_types import ResourceType
     from src.repositories import users_repo
@@ -372,6 +381,28 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
     if text.strip().lower() in NEW_COMMANDS:
         await _start_new_conversation(app, mgr, activity, email)
         return
+    stop = asyncio.Event()
+    typing = asyncio.create_task(_keep_typing(activity, stop))
+    try:
+        await _deliver(app, mgr, activity, email, text)
+    finally:
+        stop.set()
+        await asyncio.gather(typing, return_exceptions=True)
+
+
+async def _keep_typing(activity: TeamsActivity, stop: asyncio.Event) -> None:
+    deadline = time.monotonic() + PREPARING_TYPING_MAX_SECONDS
+    while not stop.is_set() and time.monotonic() < deadline:
+        await sender.send_typing(activity.service_url, activity.conversation_id)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=TYPING_INTERVAL_SECONDS)
+        except TimeoutError:
+            continue
+
+
+async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text: str) -> None:
+    from app.chat.manager import ConcurrencyCapHit
+
     try:
         session = await _create_dm_session(mgr, email)
     except ConcurrencyCapHit:
@@ -391,7 +422,14 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
     if not attached and not await _attach_sink(mgr, activity, session, email):
         return
     await _drop_other_conversations(mgr, session.id, activity.conversation_id)
-    await _send_or_explain(app, activity, lambda: mgr.send_user_message(session.id, text, client_msg_id=client_msg_id))
+    sink = _conversation_sink(mgr, session.id, activity.conversation_id)
+    if sink is not None:
+        sink.start_typing()
+    sent = await _send_or_explain(
+        app, activity, lambda: mgr.send_user_message(session.id, text, client_msg_id=client_msg_id)
+    )
+    if not sent and sink is not None:
+        await sink.stop_typing()
 
 
 async def dispatch_activity(activity: TeamsActivity, app: Any) -> None:
