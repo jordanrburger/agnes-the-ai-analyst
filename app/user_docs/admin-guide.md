@@ -1289,6 +1289,10 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   conversations into Topics from scratch. Above the table, the counts of
   placed, Unplaced and probe and test conversations cover every analyzed
   conversation, not just the chosen window.
+- **Topic names** stay as they are while a Topic still fits. With **Recheck Conversation Topic names against their
+  conversations** on in server settings (off by default), a Topic whose conversations no longer match its name is
+  asked about after each refit, at most five per refit, and renamed if the name no longer fits. A name you set yourself
+  never changes, and each automatic rename is recorded in the Topic's history.
 - **What changed** lists Topics that appeared, split, merged, went quiet or
   were retired, and every admin edit, since the date you pick (a week ago by
   default).

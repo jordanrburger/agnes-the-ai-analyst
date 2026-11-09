@@ -14,7 +14,13 @@ from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNod
 from src.models.session_topics import SessionTopic, SessionTopicRun
 from src.repositories.memory_signals_pg import KNOWLEDGE_MISSING_KIND
 from src.session_analysis.fit import cosine_matrix
-from src.session_analysis.naming import TOPIC_NAMES_PER_CATEGORY, TaxonomyView, ViewCategory, ViewTheme
+from src.session_analysis.naming import (
+    TOPIC_NAMES_PER_CATEGORY,
+    TaxonomyView,
+    ViewCategory,
+    ViewTheme,
+    clean_description,
+)
 from src.session_analysis.signals import ORGANISATION_KINDS
 from src.session_analysis.taxonomy import FitCluster, MatchPolicy, TaxonomyMatch, TopicNode, match_fit
 
@@ -542,8 +548,10 @@ class SessionTaxonomyPgRepository:
                 continue
             if row["named_at"] is None:
                 queue.append({**row, "drifted": False})
-            elif (placing and row["parent_id"] is None) or _drifted(
-                row["centroid"], row["named_centroid"], rename_check_below
+            elif (
+                (placing and row["parent_id"] is None)
+                or not clean_description(row["description"])
+                or _drifted(row["centroid"], row["named_centroid"], rename_check_below)
             ):
                 queue.append({**row, "drifted": True})
         return queue
@@ -596,14 +604,50 @@ class SessionTaxonomyPgRepository:
             if not _run_is_active(conn, run_id):
                 return False
             _insert_nodes(conn, run_id, now, new_nodes)
+            refused: set[str] = set()
             for node_id, values in updates:
-                conn.execute(
+                changed = conn.execute(
                     update(n.__table__)
                     .where(n.id == node_id, n.name_pinned.is_(False), n.last_run_id == run_id)
                     .values(updated_at=now, **values)
-                )
-            _record(conn, now, None, events, run_id=run_id)
+                ).rowcount
+                if not changed:
+                    refused.add(node_id)
+            _record(conn, now, None, [e for e in events if e["node_id"] not in refused], run_id=run_id)
         return True
+
+    def repair_descriptions(self, *, run_id: str, now: datetime, repairs: list[dict[str, Any]]) -> int:
+        n = SessionTaxonomyNode
+        events = []
+        with self._engine.begin() as conn:
+            if not _run_is_active(conn, run_id):
+                return 0
+            for repair in repairs:
+                changed = conn.execute(
+                    update(n.__table__)
+                    .where(
+                        n.id == repair["id"],
+                        n.status.in_(LIVE_STATUSES),
+                        n.name_pinned.is_(False),
+                        n.description == repair["before"],
+                    )
+                    .values(description=repair["after"], updated_at=now)
+                ).rowcount
+                if changed:
+                    events.append(
+                        {
+                            "kind": "renamed",
+                            "node_id": repair["id"],
+                            "before": {"name": repair["name"], "description": repair["before"]},
+                            "after": {
+                                "name": repair["name"],
+                                "description": repair["after"],
+                                "reason": "description_repaired",
+                            },
+                        }
+                    )
+            _record(conn, now, None, events, run_id=run_id)
+        return len(events)
 
     def apply_rebuild(
         self,
@@ -810,7 +854,16 @@ def _record(
     conn.execute(
         pg_insert(SessionTaxonomyEvent.__table__),
         [
-            {"id": str(uuid.uuid4()), "created_at": now, "run_id": run_id, "actor_user_id": actor_user_id, **event}
+            {
+                "id": str(uuid.uuid4()),
+                "created_at": now,
+                "run_id": run_id,
+                "actor_user_id": actor_user_id,
+                "related_node_id": None,
+                "before": None,
+                "after": None,
+                **event,
+            }
             for event in events
         ],
     )

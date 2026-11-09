@@ -459,7 +459,9 @@ class SessionTopicsPgRepository:
             total, incremental = conn.execute(stmt).one()
         return {"total": int(total), "incremental": int(incremental)}
 
-    def sample_conversations(self, run_id: str, topic_id: int, limit: int) -> list[dict[str, Any]]:
+    def sample_conversations(
+        self, run_id: str, topic_id: int, limit: int, *, spread: bool = False
+    ) -> list[dict[str, Any]]:
         """Members of one topic, most representative (nearest centroid) first."""
         a = SessionTopicAssignment
         f = SessionFacet
@@ -485,7 +487,26 @@ class SessionTopicsPgRepository:
             .where((a.run_id == run_id) & (a.topic_id == topic_id))
             .where(sa.text(not_private_sql(a.__tablename__)))
             .order_by(a.distance.asc(), a.thread_id.asc())
-            .limit(limit)
         )
+        if not spread:
+            stmt = stmt.limit(limit)
         with self._engine.connect() as conn:
-            return [dict(r) for r in conn.execute(stmt).mappings()]
+            rows = [dict(r) for r in conn.execute(stmt).mappings()]
+        if not spread or len(rows) <= limit or limit < 2:
+            return rows[:limit]
+        return [rows[i * (len(rows) - 1) // (limit - 1)] for i in range(limit)]
+
+    def topic_member_labels(self, run_id: str) -> dict[int, list[str]]:
+        a = SessionTopicAssignment
+        f = SessionFacet
+        stmt = (
+            select(a.topic_id, f.task_label)
+            .select_from(a.__table__.join(f.__table__, (a.source == f.source) & (a.thread_id == f.thread_id)))
+            .where(a.run_id == run_id)
+            .where(sa.text(not_private_sql(a.__tablename__)))
+        )
+        labels: dict[int, list[str]] = {}
+        with self._engine.connect() as conn:
+            for row in conn.execute(stmt):
+                labels.setdefault(row.topic_id, []).append(row.task_label or "")
+        return labels

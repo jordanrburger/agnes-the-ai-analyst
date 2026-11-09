@@ -447,6 +447,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_trust_upstream_approval": SweptFlag(
         ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
     ),
+    "session_topic_name_fit_check": SweptFlag(
+        ("features", "session_topic_name_fit_check"), inert_while_off=("session_analysis",)
+    ),
     "personal_memory_capture": SweptFlag(
         ("features", "personal_memory_capture"),
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
