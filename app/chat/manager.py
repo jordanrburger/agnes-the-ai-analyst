@@ -10066,12 +10066,13 @@ class ChatManager:
                 original_text,
                 self._turn_actor_email(live, sender_email),
             )
-        live.turn_buffer.clear()
-        live.live_activity = None
-        live.unpaired_approvals.clear()
+        if not live.turn_in_flight:
+            live.turn_buffer.clear()
+            live.live_activity = None
+            live.unpaired_approvals.clear()
+            live.turn_interrupted_notice_persisted = False
         live.turn_in_flight = True
         live.turn_started_mono = time.monotonic()
-        live.turn_interrupted_notice_persisted = False
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
         # The single funnel every delivery path shares (direct send, the
