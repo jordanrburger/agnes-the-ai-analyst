@@ -64,7 +64,7 @@ function conversations(search: SaSearch, filter: SaSearch): string {
 }
 
 function windowDays(finding: TopicFinding): number {
-  return Math.ceil((Date.parse(finding.window_end) - Date.parse(finding.window_start)) / DAY_MS)
+  return Math.round((Date.parse(finding.detected_at) - Date.parse(finding.window_start)) / DAY_MS)
 }
 
 function pageWindow(days: number): (typeof PAGE_WINDOWS)[number] {
@@ -159,7 +159,9 @@ function lowestCategory(ctx: AttentionContext, shown: TopicFinding[]): Row | nul
 }
 
 function topFailure(ctx: AttentionContext): Row | null {
-  const failures = ctx.summary.by_failure_type.reduce((sum, row) => sum + row.total, 0)
+  const placed = ctx.summary.by_category.reduce((sum, row) => sum + row.total - row.succeeded, 0)
+  const typed = ctx.summary.by_failure_type.reduce((sum, row) => sum + row.total, 0)
+  const failures = Math.max(placed, typed)
   const top = ctx.summary.by_failure_type
     .filter((row) => row.failure_type)
     .sort((a, b) => b.total - a.total)[0]
