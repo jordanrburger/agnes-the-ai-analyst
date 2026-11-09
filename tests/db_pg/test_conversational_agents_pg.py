@@ -386,3 +386,28 @@ def test_source_agent_cannot_create_a_target_beyond_its_own_authority(creation_w
     ]
     if axis == "connections":
         assert agent_action_policy_repo().policy_for_agent(allowed.json()["agent_id"]) == {"finance-read": {}}
+
+
+def test_a_greeting_leads_the_open_check_and_a_settled_agent_asks_nothing(creation_world):
+    from src.repositories import agents_repo, chat_message_repo
+
+    world = creation_world
+    greeting = "I know my job: checking invoices."
+
+    def opened(**changes):
+        made = _create(world, _live_turn(world), **changes)
+        assert made.status_code == 201, made.text
+        body = made.json()
+        messages = chat_message_repo().list_recent_messages(body["conversation_id"])
+        return agents_repo().get_by_id(body["agent_id"]), [m.content for m in messages]
+
+    settled, nothing = opened(
+        key="settled",
+        name="Settled",
+        instructions="Check invoices.\n\nBefore acting, check with me: before any write, send or delete.",
+        greeting=greeting,
+    )
+    assert settled["greeting"] == greeting and nothing == []
+
+    _agent, asked = opened(key="check-open", name="Check Open", greeting=greeting)
+    assert len(asked) == 1 and asked[0].startswith(greeting) and "check with you before acting" in asked[0]

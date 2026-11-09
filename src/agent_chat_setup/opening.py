@@ -51,11 +51,12 @@ def _capital(text: str) -> str:
     return f"{text[0].upper()}{text[1:]}"
 
 
-def opening_text(name: str, *, ask_job: bool, language: str = "en") -> str:
+def opening_text(name: str, *, ask_job: bool, language: str = "en", greeting: str = "") -> str:
     lang = _language(language)
     words = OPENING[lang]
     choices = "\n".join(f"{index}. {_capital(_shown(choice, lang))}" for index, choice in enumerate(CHECK_BEFORE, 1))
-    intro = (words["intro_job"] if ask_job else words["intro"]).format(name=name)
+    own_greeting = "" if ask_job else greeting.strip()
+    intro = own_greeting or (words["intro_job"] if ask_job else words["intro"]).format(name=name)
     job = f"{words['job']}\n\n" if ask_job else ""
     return (
         f"{intro}\n\n{job}{words['check']}\n\n{choices}\n\n"
@@ -85,7 +86,10 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
     if not open_questions(agent):
         return
     text = opening_text(
-        str(agent.get("name") or "your agent"), ask_job=not _job(agent), language=_owner_language(agent)
+        str(agent.get("name") or "your agent"),
+        ask_job=not _job(agent),
+        language=_owner_language(agent),
+        greeting=str(agent.get("greeting") or ""),
     )
     try:
         chat_message_repo().append_message(

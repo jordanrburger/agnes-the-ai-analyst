@@ -243,3 +243,24 @@ def test_new_own_routines_stop_at_the_limit_when_writers_race(tmp_path, monkeypa
 
     assert outcomes == [201, 400, 400, 400, 400, 400]
     assert agent_schedules_repo().count_for_agent("ag-cap") == MAX_SCHEDULES_PER_AGENT
+
+
+def test_the_chief_of_staff_carries_the_craft_only_while_agent_chat_setup_is_on(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff", "agent_conversations", "agent_chat_setup")
+    client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
+    tokens = _make_owner_and_group()
+    from app import switches
+    from app.chat.agent_profile import build_profile
+    from src.chief_of_staff.making import SECTION_TITLE
+    from src.repositories import agents_repo
+
+    mine = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
+    assert mine.status_code == 200, mine.text
+    agent = agents_repo().get_by_id(mine.json()["id"])
+    on = build_profile(agent, surface="web")
+    assert on is not None and SECTION_TITLE in on.claude_md and "# How a good agent is made" in on.claude_md
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "agent_chat_setup" and real(name))
+    off = build_profile(agent, surface="web")
+    assert off is not None and SECTION_TITLE not in off.claude_md and "# How a good agent is made" not in off.claude_md
