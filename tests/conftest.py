@@ -54,8 +54,9 @@ _default_data_dir = os.path.join(_tf.gettempdir(), f".agnes-test-data-{_checkout
 _xdist_worker = os.environ.get("PYTEST_XDIST_WORKER", "")
 if "DATA_DIR" not in os.environ:
     os.environ["DATA_DIR"] = _default_data_dir
-if _xdist_worker and os.path.basename(os.path.normpath(os.environ["DATA_DIR"])) != _xdist_worker:
+if _xdist_worker and os.environ.get("AGNES_TEST_WORKER_DATA_DIR") != os.environ["DATA_DIR"]:
     os.environ["DATA_DIR"] = os.path.join(os.path.normpath(os.environ["DATA_DIR"]), _xdist_worker)
+    os.environ["AGNES_TEST_WORKER_DATA_DIR"] = os.environ["DATA_DIR"]
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "notifications"), exist_ok=True)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "state"), exist_ok=True)
 os.environ["UV_TOOL_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools")
