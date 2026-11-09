@@ -1822,13 +1822,6 @@ def _run_sync(
         effective_source_type = source_type_filter or source_type
         data_dir = _get_data_dir()
 
-        # Reclaim orphaned `kbc-export-*` staging dirs left behind when a
-        # previous sync worker was hard-killed mid-export (SIGKILL / OOM /
-        # auto-upgrade container recreate) so TemporaryDirectory.__exit__
-        # never ran. Runs here — under `_sync_lock`, before any new scratch
-        # is created — so it can never race a live in-flight export from this
-        # process (and the age-gate covers any other container). Best-effort:
-        # a sweep failure must never block the sync itself.
         try:
             from connectors.keboola.storage_api import sweep_orphaned_scratch
 
