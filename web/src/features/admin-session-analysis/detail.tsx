@@ -38,6 +38,15 @@ function shown(value: Value): ReactNode | null {
   return String(value)
 }
 
+function callsByLabel(calls: Record<string, number> | null | undefined): Record<string, number> {
+  const labelled: Record<string, number> = {}
+  for (const [tool, count] of Object.entries(calls ?? {})) {
+    const label = toolLabel(tool)
+    labelled[label] = (labelled[label] ?? 0) + count
+  }
+  return labelled
+}
+
 function facts(pairs: [string, Value][]): Fact[] {
   return pairs.flatMap(([label, value]) => {
     const rendered = shown(value)
@@ -223,15 +232,7 @@ export function ConversationPanel({
             title="Tools"
             pairs={[
               ['Used', row.tools_used?.map(toolLabel)],
-              [
-                'Calls by name',
-                Object.fromEntries(
-                  Object.entries(row.tool_count_by_name ?? {}).map(([tool, count]) => [
-                    toolLabel(tool),
-                    count,
-                  ]),
-                ),
-              ],
+              ['Calls by name', callsByLabel(row.tool_count_by_name)],
             ]}
           />
           <FactSection

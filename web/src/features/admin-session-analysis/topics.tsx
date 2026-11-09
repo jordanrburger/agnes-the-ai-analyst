@@ -86,8 +86,8 @@ export function runFacts(data: TopicsOverview) {
         : '—',
     },
     {
-      label: 'Waiting to be grouped',
-      value: `${fmtN(data.pending_embeddings)} analyzed, not yet grouped`,
+      label: 'Waiting for processing',
+      value: `${fmtN(data.pending_embeddings)} analyzed, not yet ready to group`,
     },
   ]
 }

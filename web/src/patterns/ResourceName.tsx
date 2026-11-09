@@ -72,9 +72,9 @@ export function ResourceName({
   const card = variant === 'card'
   const titleNode = href ? (
     <a
+      title={title}
       {...linkProps}
       href={href}
-      title={title}
       className="resource-name__title"
       data-card-title=""
       draggable={false}
