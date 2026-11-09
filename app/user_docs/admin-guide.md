@@ -1292,7 +1292,8 @@ Taxonomy on [Session analysis](/admin/session-analysis):
 - **Topic names** stay as they are while a Topic still fits. With **Recheck Conversation Topic names against their
   conversations** on in server settings (off by default), a Topic whose conversations no longer match its name is
   asked about after each refit, at most five per refit, and renamed if the name no longer fits. A name you set yourself
-  never changes, and each automatic rename is recorded in the Topic's history.
+  never changes, and each automatic rename is recorded in the Topic's history. The same setting lets routine refits add
+  new Topics that last, each of which costs one naming call.
 - **What changed** lists Topics that appeared, split, merged, went quiet or
   were retired, and every admin edit, since the date you pick (a week ago by
   default).

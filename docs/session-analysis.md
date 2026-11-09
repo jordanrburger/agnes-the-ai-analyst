@@ -1380,7 +1380,12 @@ A **warm refit** is the routine. It starts KMeans from the active run's
 centroids (the miscellaneous bucket excluded) and runs it once from there
 (`n_init = 1`). When the new `k` is larger, the extra centres are
 farthest-point seeds: each is the conversation farthest from every centre
-chosen so far. When it is smaller, the start is the previous topics with
+chosen so far. That conversation is usually an outlier, so the new cluster
+tends to stay too small and collapse into the miscellaneous bucket, and `k` can
+grow while the number of topics does not. With the
+`session_topic_name_fit_check` switch on, each extra centre is instead the
+conversation that most reduces total squared distance to the nearest centre,
+chosen from at most 200 evenly spaced candidates. When it is smaller, the start is the previous topics with
 the most members today (fit-time members plus incremental assignments). A topic that started from a previous centroid keeps that topic's
 `topic_id`; a new one is numbered past the previous run's highest id. The
 age and drift triggers start warm refits.
