@@ -231800,7 +231800,7 @@
     },
     "/api/v1/agent-handoff-chains": {
       "get": {
-        "description": "Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
+        "description": "Your chains of handed-off work, newest first (`limit`, default 20), narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
         "operationId": "list_chains_api_v1_agent_handoff_chains_get",
         "parameters": [
           {
@@ -231837,6 +231837,18 @@
                 }
               ],
               "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           },
           {

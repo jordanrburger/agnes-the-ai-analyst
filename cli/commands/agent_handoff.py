@@ -8,7 +8,10 @@ import typer
 from cli.client import api_get, api_post
 from cli.error_render import render_error
 
-handoff_app = typer.Typer(help="Follow, allow, refuse and stop work your agents hand to each other.")
+handoff_app = typer.Typer(
+    help="Follow, allow, refuse and stop work your agents hand to each other.\n\n"
+    "Single handoffs are listed by agnes agent exchange handoffs."
+)
 
 DECISION_TEXT = {
     True: "Allowed: the handoff starts now, and later ones between these two agents start without asking.",
@@ -52,35 +55,21 @@ def _echo_chain(chain: dict) -> None:
         )
 
 
-@handoff_app.command("list")
-def list_handoffs(
-    limit: int = typer.Option(20, "--limit", min=1, max=200),
-    as_json: bool = typer.Option(False, "--json"),
-):
-    """List single handoffs between your agents, newest first."""
-    resp = api_get("/api/v1/agent-handoffs", params={"limit": limit})
-    if resp.status_code != 200:
-        _fail(resp)
-    body = resp.json()
-    if as_json:
-        _echo_json(body)
-        return
-    rows = body.get("data") or []
-    if not rows:
-        typer.echo("None of your agents has handed work to another yet.")
-        return
-    for row in rows:
-        typer.echo(f"{row['id']}  {row['status']:<22} {row['from_agent']} -> {row['to_agent']}: {row['goal'][:80]}")
-
-
 @handoff_app.command("chains")
 def chains(
     agent: str = typer.Option("", "--agent", help="Only chains this agent (id) took part in"),
     session: str = typer.Option("", "--session", help="Only chains started in this conversation"),
+    limit: int = typer.Option(20, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List chains of work your agents passed on, step by step."""
-    params = {key: value.strip() for key, value in (("agent_id", agent), ("session_id", session)) if value.strip()}
+    """List chains of work your agents passed on, step by step.
+
+    Chains are server app-state, never pulled locally, so there is no --scope; output ends with
+    `source: server`."""
+    params: dict = {
+        key: value.strip() for key, value in (("agent_id", agent), ("session_id", session)) if value.strip()
+    }
+    params["limit"] = limit
     resp = api_get("/api/v1/agent-handoff-chains", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -91,9 +80,11 @@ def chains(
     rows = body.get("data") or []
     if not rows:
         typer.echo("No chains of handed-off work yet.")
-        return
     for chain in rows:
         _echo_chain(chain)
+    if len(rows) >= limit:
+        typer.echo(f"Showing the newest {limit}; pass --limit for more.")
+    typer.echo("source: server")
 
 
 @handoff_app.command("show")
@@ -101,7 +92,10 @@ def show(
     chain_id: str = typer.Argument(..., help="Chain id from `agnes agent handoff chains`"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show one chain: the agents in order, each step and where it stands."""
+    """Show one chain: the agents in order, each step and where it stands.
+
+    Chains are server app-state, never pulled locally, so there is no --scope; output ends with
+    `source: server`."""
     resp = api_get(f"/api/v1/agent-handoff-chains/{_segment(chain_id, 'chain id')}")
     if resp.status_code != 200:
         _fail(resp)
@@ -110,6 +104,7 @@ def show(
         _echo_json(body)
         return
     _echo_chain(body)
+    typer.echo("source: server")
 
 
 @handoff_app.command("stop")
