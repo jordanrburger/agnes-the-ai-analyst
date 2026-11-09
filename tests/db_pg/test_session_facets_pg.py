@@ -261,6 +261,20 @@ def test_summary_counts_the_technical_split_from_the_stored_column(pg_engine_at_
     assert out["technical_failures"] + out["behavioral_failures"] == out["total"] - out["succeeded"]
 
 
+def test_summary_headline_counts_leave_probes_out(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
+    repo.upsert(_row("ok", task_succeeded=True))
+    repo.upsert(_row("failed", task_succeeded=False, failure_type="capability_gap"))
+    repo.upsert(_row("probe_ok", task_succeeded=True, is_probe=True))
+    repo.upsert(_row("probe_broke", task_succeeded=False, is_technical_failure=True, is_probe=True))
+
+    out = repo.summary(since=None, source=None)
+    assert (out["total"], out["probes"]) == (2, 2)
+    assert out["succeeded"] == 1
+    assert out["technical_failures"] == 0
+    assert out["technical_failures"] + out["behavioral_failures"] == out["total"] - out["succeeded"]
+
+
 def test_a_slower_older_extraction_cannot_overwrite_a_newer_one(pg_engine_at_head, monkeypatch):
     """Two jobs can be in flight over one corpus — the queue dedupes a PENDING
     key, not a running one — and each reads and extracts independently, so
