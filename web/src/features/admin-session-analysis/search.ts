@@ -30,6 +30,7 @@ export interface SaSearch {
   source?: 'chat' | 'analyst'
   order?: Exclude<CategoryOrdering, 'total'>
   find?: string
+  catfind?: string
   q?: string
   theme?: string
   topic?: string
@@ -83,6 +84,7 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
       CATEGORY_ORDERINGS.map((choice) => choice.value).filter((value) => value !== 'total'),
     ) as SaSearch['order'],
     find: text(raw.find),
+    catfind: text(raw.catfind),
     q: text(raw.q)?.slice(0, Q_MAX_LENGTH),
     theme: text(raw.theme),
     topic: text(raw.topic),
