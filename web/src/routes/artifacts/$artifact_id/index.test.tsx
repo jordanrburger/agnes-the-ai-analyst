@@ -349,8 +349,9 @@ describe('artifact viewer', () => {
       'Comments',
       'Reader view',
       'Live data',
-      'Activity',
-      'Automations',
+      'Analytics',
+      'Webhooks',
+      'Ownership',
     ])
       expect(
         within(sections).getByRole('button', { name: new RegExp(`^${name}`) }),
