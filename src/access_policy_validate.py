@@ -740,14 +740,54 @@ def _reject_duplicate_output_columns(column_names: list[str]) -> None:
 _MODE_LABELS = {"service": "Service Identity", "passthrough": "Passthrough"}
 
 
-def bigquery_unreadable_mapping_tables(
+def unreadable_mapping_tables(row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    engine = _remote_policy_engine(row)
+    if engine == "bigquery":
+        return _bigquery_unreadable_mapping_tables(row, registry_rows)
+    if engine == "databricks":
+        return _databricks_unreadable_mapping_tables(registry_rows)
+    return {}
+
+
+def _remote_policy_engine(row: Mapping[str, Any]) -> str | None:
+    from src.source_access.modes import is_bigquery_row
+
+    if (row.get("query_mode") or "") != "remote":
+        return None
+    if is_bigquery_row(row):
+        return "bigquery"
+    if row.get("source_type") == "databricks":
+        return "databricks"
+    return None
+
+
+def _databricks_unreadable_mapping_tables(registry_rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    unreadable: dict[str, str] = {}
+    for mapping in registry_rows:
+        if not (mapping.get("policy_mapping") and mapping.get("name")):
+            continue
+        query_mode = mapping.get("query_mode") or "local"
+        if mapping.get("source_type") != "databricks":
+            reason = f"is a {mapping.get('source_type') or 'non-Databricks'} table"
+        elif query_mode != "remote":
+            reason = f"has query_mode={query_mode!r}"
+        else:
+            continue
+        name = str(mapping["name"])
+        unreadable[name.lower()] = (
+            f"mapping table {name!r} {reason}. A policy on a remote Databricks table runs on the SQL warehouse, "
+            "which reads only mapping tables registered as remote Databricks tables. Register the mapping table "
+            "that way, or make this table server_only."
+        )
+    return unreadable
+
+
+def _bigquery_unreadable_mapping_tables(
     row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]
 ) -> dict[str, str]:
-    from src.source_access.modes import current_snapshot, effective_modes_for, is_bigquery_row
+    from src.source_access.modes import current_snapshot, effective_modes_for
     from src.source_access.refusals import EnforcementUnresolvable
 
-    if not is_bigquery_row(row) or (row.get("query_mode") or "") != "remote":
-        return {}
     try:
         own_mode: str | None = current_snapshot().mode_as_if(row)
     except EnforcementUnresolvable:
@@ -801,12 +841,8 @@ def reject_unreadable_mapping_tables(
         )
 
 
-def bigquery_rewritten_mapping_names(
-    row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]
-) -> frozenset[str]:
-    from src.source_access.modes import is_bigquery_row
-
-    if not is_bigquery_row(row) or (row.get("query_mode") or "") != "remote":
+def rewritten_mapping_names(row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]) -> frozenset[str]:
+    if _remote_policy_engine(row) is None:
         return frozenset()
     return frozenset(str(r["name"]).lower() for r in registry_rows if r.get("policy_mapping") and r.get("name"))
 
@@ -825,7 +861,7 @@ def _reject_unreadable_mapping_tables(
         raise PolicyValidationError(
             "policy_cte_shadows_table",
             f"policy defines a CTE named {cte_name!r}, which is the name of a mapping table; on a remote "
-            "BigQuery table that name is read as the mapping table itself, so rename the CTE",
+            "BigQuery or Databricks table that name is read as the mapping table itself, so rename the CTE",
         )
     for table in statement.find_all(exp.Table):
         name = table.name.lower()
