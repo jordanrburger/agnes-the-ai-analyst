@@ -33,6 +33,7 @@ SAMPLE = "sample"
 COVERAGE = "coverage"
 SAMPLE_TIME_SHARE = 0.30
 SAMPLE_MIN_SHARE = 0.15
+TESTS_ARG_MAX_BYTES = 100_000
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
@@ -414,6 +415,12 @@ def queue_selected(value: str) -> bool:
     return value == "selected"
 
 
+def fit_argument_limit(tests: list[str], limit: int) -> list[str]:
+    if len(" ".join(tests).encode()) <= limit:
+        return tests
+    return list(dict.fromkeys(entry.split(ID_SEPARATOR, 1)[0] for entry in tests))
+
+
 def coverage_scope(
     repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None, sample_hot_scopes: bool = False
 ) -> tuple[str, list[str], str]:
@@ -439,6 +446,10 @@ def coverage_scope(
     tests = selection.pytest_args()
     if not tests:
         return IMPACTED, smoke_tests(repo_dir), f"coverage selector ({note}) selected nothing: the smoke set"
+    fitted = fit_argument_limit(tests, TESTS_ARG_MAX_BYTES)
+    if fitted is not tests:
+        note = f"{note}; test ids widened to their files to fit the argument limit"
+        tests = fitted
     ids = sum(1 for entry in tests if is_test_id(entry))
     sampled = (
         f"; {len(selection.hot)} hot scopes ran their close tests and a seeded sample of the rest"
