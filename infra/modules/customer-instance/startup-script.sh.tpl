@@ -2551,7 +2551,7 @@ fi
     || echo "WARN: kai-sandbox metadata hardening helper failed; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
 # --- kai-sandbox-metadata-hardening end ---
 %{ endif ~}
-CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$DATA_MNT/state")"
+CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$DATA_MNT/state")" || CHAT_SANDBOX_NETWORK=agnes-apps
 for sandbox_network in agnes-apps $([ "$CHAT_SANDBOX_NETWORK" = agnes-apps ] || printf '%s' "$CHAT_SANDBOX_NETWORK"); do
     "$APP_DIR/scripts/ops/agnes-metadata-harden.sh" "$sandbox_network" "chat sandbox" \
         || echo "WARN: chat-sandbox metadata hardening helper failed for $sandbox_network; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2

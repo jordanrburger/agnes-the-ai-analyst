@@ -946,7 +946,13 @@ if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/a
 fi
 
 SANDBOX_NETWORKS="agnes-apps"
-CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$STATE_DIR")"
+CHAT_SANDBOX_NETWORK=agnes-apps
+if declare -F agnes_chat_docker_network >/dev/null; then
+    CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$STATE_DIR")" || CHAT_SANDBOX_NETWORK=agnes-apps
+else
+    logger -t agnes-auto-upgrade "WARN: $RESOLVER predates agnes_chat_docker_network; hardening agnes-apps only" \
+      || echo "WARN: $RESOLVER predates agnes_chat_docker_network; hardening agnes-apps only" >&2
+fi
 [ "$CHAT_SANDBOX_NETWORK" = agnes-apps ] || SANDBOX_NETWORKS="$SANDBOX_NETWORKS $CHAT_SANDBOX_NETWORK"
 if [ -x "$METADATA_HARDEN" ]; then
     for sandbox_network in $SANDBOX_NETWORKS; do

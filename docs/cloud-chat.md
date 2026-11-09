@@ -1307,7 +1307,9 @@ deployment; the second does not depend on the first:
   addresses, IPv4 through `iptables` and IPv6 through `ip6tables`, for
   `agnes-apps` and for the configured `chat.docker_network` when it differs
   (read from `instance.yaml` by `agnes_chat_docker_network` in
-  `scripts/ops/agnes-compose-file.sh`). The `customer-instance` boot script
+  `scripts/ops/agnes-compose-file.sh`, which needs host `python3-yaml` and
+  warns and falls back to `agnes-apps` alone when it cannot read the setting).
+  The `customer-instance` boot script
   has long blocked `agnes-apps` this way when data apps are on; it now runs
   the helper for the chat sandbox network whatever `data_apps_enabled` is, and
   every `agnes-auto-upgrade` tick extracts the current helper from the image

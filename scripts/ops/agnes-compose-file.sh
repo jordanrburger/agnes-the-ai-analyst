@@ -161,8 +161,10 @@ PY
 agnes_chat_docker_network() {
     _acf_netdir=$1
     _acf_network=""
-    if [ -f "$_acf_netdir/instance.yaml" ] && python3 -c 'import yaml' 2>/dev/null; then
-        _acf_network=$(python3 - "$_acf_netdir/instance.yaml" <<'PY' 2>/dev/null
+    if [ -f "$_acf_netdir/instance.yaml" ] && ! python3 -c 'import yaml' 2>/dev/null; then
+        echo "WARN: python3-yaml missing; cannot read chat.docker_network from $_acf_netdir/instance.yaml, hardening agnes-apps only" >&2
+    elif [ -f "$_acf_netdir/instance.yaml" ]; then
+        _acf_network=$(python3 - "$_acf_netdir/instance.yaml" <<'PY'
 import re
 import sys
 
@@ -171,11 +173,15 @@ import yaml
 try:
     doc = yaml.safe_load(open(sys.argv[1])) or {}
 except Exception:
+    print("WARN: instance.yaml is unreadable; hardening agnes-apps only", file=sys.stderr)
     sys.exit(0)
 chat = doc.get("chat") if isinstance(doc, dict) else None
 network = (chat or {}).get("docker_network") if isinstance(chat, dict) else None
-if isinstance(network, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", network.strip()):
-    print(network.strip())
+name = str(network or "").strip() if not isinstance(network, (bool, dict, list)) else ""
+if name and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+    print(f"WARN: chat.docker_network {name!r} is not a Docker network name; hardening agnes-apps only", file=sys.stderr)
+    sys.exit(0)
+print(name)
 PY
 )
     fi
