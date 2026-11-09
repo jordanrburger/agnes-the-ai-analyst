@@ -121,6 +121,10 @@ class Baseline:
         return sorted(path for path in self.changed if is_shared_test_code(path))
 
 
+def _intermittent(known: dict[str, Any], node_id: str) -> bool:
+    return bool(getattr(known.get(node_id), "intermittent", False))
+
+
 def test_file(node_id: str) -> str:
     return TESTS_PREFIX + node_id.split("::", 1)[0]
 
@@ -197,7 +201,7 @@ def classify(
             and test_file(case.node_id) not in baseline.changed
             and not baseline.shared_changes
         )
-        if comparable and outcome == "passed":
+        if comparable and outcome == "passed" and not _intermittent(known, case.node_id):
             verdict.failures.append(Failure(case.node_id, label, CLASS_REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE))
             continue
         baseline_word = summ.baseline_label(outcome) if outcomes else "no baseline"
@@ -759,7 +763,7 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
         raw.append((cls, case, reason))
     known_failing: list[tuple[str, str]] = []
     for case, label in summary.known_failing:
-        if baseline_first.get(case.node_id) == "passed":
+        if baseline_first.get(case.node_id) == "passed" and not _intermittent(known, case.node_id):
             raw.append((REGRESSION, case, REASON_KNOWN_PASSES_ON_BASELINE))
         else:
             known_failing.append((case.node_id, label))

@@ -22,7 +22,7 @@ BASELINE_RAN = ("passed", "failed", "xfailed")
 BASELINE_ABSENT = "absent"
 REMOTE_TESTS_PREFIX = "tests/remote/"
 OUTSIDE_KNOWN_NOTE = " (fails outside its known issue; the baseline did not pass, it failed only the known way)"
-TRACKED_ENTRY_KEYS = ("issue", "note", "match")
+TRACKED_ENTRY_KEYS = ("issue", "note", "match", "intermittent")
 TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*)$")
 UI_PAGES_ID = re.compile(
     r"^(?P<base>(?:.*/)?ui/test_pages\.py::[^\[]+)\[(?P<browser>[a-z]+)-(?P<width>[0-9]+)-(?P<page>.+)\]$"
@@ -58,6 +58,7 @@ class KnownIssue:
     issue: str = ""
     note: str = ""
     finding: str = ""
+    intermittent: bool = False
 
     @property
     def label(self) -> str:
@@ -160,7 +161,12 @@ def load_known(path: Path | None) -> dict[str, KnownIssue]:
             raise InputError(f"{path}: entry {key!r} needs a string `issue` (`finding` in a list from before trackers)")
         if not finding:
             _check_tracked_entry(path, key, value)
-        known[key] = KnownIssue(issue=issue, note=str(value.get("note") or ""), finding=finding)
+        known[key] = KnownIssue(
+            issue=issue,
+            note=str(value.get("note") or ""),
+            finding=finding,
+            intermittent=value.get("intermittent") is True,
+        )
     return known
 
 
@@ -169,6 +175,8 @@ def _check_tracked_entry(path: Path, key: str, value: dict) -> None:
         raise InputError(f"{path}: entry {key!r} needs a tracker id in `issue` and a `note`")
     if set(value) - set(TRACKED_ENTRY_KEYS):
         raise InputError(f"{path}: entry {key!r} takes only {', '.join(TRACKED_ENTRY_KEYS)}")
+    if not isinstance(value.get("intermittent", False), bool):
+        raise InputError(f"{path}: entry {key!r} takes `intermittent` as true or false")
     pattern = value.get("match")
     if pattern is None:
         return
@@ -278,7 +286,7 @@ def summarize(cases: Sequence[Case], known: dict[str, KnownIssue]) -> Summary:
         entry = match_known(case.node_id, known)
         if case.outcome == "passed":
             summary.passed += 1
-            if entry is not None:
+            if entry is not None and not entry.intermittent:
                 summary.known_passing.append((case, entry))
         elif case.outcome == "skipped":
             summary.skipped[first_line(case.message) or "no reason given"] += 1
