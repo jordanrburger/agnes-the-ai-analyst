@@ -89,6 +89,7 @@ import {
 } from './ContentSystems'
 import { AppPreview } from './AppPreview'
 import { dataAppsApi } from '../data-apps-index/api'
+import { dataAppDetailApi } from '../data-app-detail/api'
 import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
 import {
   APP,
@@ -290,6 +291,7 @@ export interface ArtifactsFiltersPageProps {
   isAdmin: boolean
   instanceName: string
   instanceSettings?: ArtifactSettings
+  appTrash?: boolean
   newArtifactRequest?: number
   canChat?: boolean
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
@@ -317,6 +319,7 @@ export function ArtifactsFiltersPage({
   isAdmin,
   instanceName,
   instanceSettings,
+  appTrash = false,
   newArtifactRequest = 0,
   canChat = false,
   onSearch,
@@ -472,11 +475,18 @@ export function ArtifactsFiltersPage({
   const appsMerged = instanceSettings?.apps === true
   const appsPlace = appsMerged && ['all', 'mine', 'shared', 'instance'].includes(place)
   const appsClient = useMemo(() => dataAppsApi(client), [client])
+  const appDetailApi = useMemo(() => dataAppDetailApi(client), [client])
   const apps = useQuery({
     queryKey: ['data-apps'],
-    queryFn: appsClient.list,
+    queryFn: () => appsClient.list(),
     staleTime: 30_000,
     enabled: appsMerged,
+  })
+  const trashedApps = useQuery({
+    queryKey: ['data-apps', 'trashed'],
+    queryFn: () => appsClient.list(true),
+    staleTime: 30_000,
+    enabled: appsMerged && appTrash && place === 'trash',
   })
   const tags: TagCount[] = useMemo(
     () => mergeTagCounts(allPlace.data?.my_labels ?? [], apps.data?.apps ?? []),
@@ -492,8 +502,10 @@ export function ArtifactsFiltersPage({
         ? (apps.data?.apps ?? [])
             .filter((app) => appInPlace(place, app, me) && appMatches(app, search.q))
             .map(appToRow)
-        : [],
-    [apps.data, appsPlace, place, me, search.q],
+        : appsMerged && appTrash && place === 'trash'
+          ? (trashedApps.data?.apps ?? []).filter((app) => appMatches(app, search.q)).map(appToRow)
+          : [],
+    [apps.data, trashedApps.data, appsPlace, appsMerged, appTrash, place, me, search.q],
   )
   const placeTabs: Place[] = [
     'all',
@@ -952,9 +964,13 @@ export function ArtifactsFiltersPage({
     onError: fail,
   })
   const restore = useMutation({
-    mutationFn: (row: ArtifactRowData) => api.restore(row.id),
-    onSuccess: () => {
-      toast.success('Restored as a draft')
+    mutationFn: async (row: ArtifactRowData) => {
+      if (row.app) await appDetailApi.restore(row.app.slug)
+      else await api.restore(row.id)
+    },
+    onSuccess: (_d, row) => {
+      toast.success(row.app ? 'Restored from trash' : 'Restored as a draft')
+      if (row.app) void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
       return refresh()
     },
     onError: fail,

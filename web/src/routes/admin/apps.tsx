@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { DeleteAppDialog } from '../../features/admin-apps/DeleteAppDialog'
+import { DeleteAppChoiceDialog } from '../../features/data-app-detail/DeleteAppChoiceDialog'
 import { CleanupDialog } from '../../features/admin-apps/CleanupDialog'
 import { TransferDialog } from '../../features/admin-apps/TransferDialog'
 import {
@@ -49,7 +50,8 @@ export const Route = createFileRoute('/admin/apps')({
 })
 
 function AdminAppsRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
+  const trashEnabled = bootstrap.switches?.data_app_trash === true
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const client = useMemo(() => adminAppsApi(api), [api])
@@ -57,6 +59,7 @@ function AdminAppsRoute() {
   const apps = useQuery({ queryKey: APPS_KEY, queryFn: client.list })
   const [transferring, setTransferring] = useState<AdminAppRow | null>(null)
   const [deleting, setDeleting] = useState<AdminAppRow | null>(null)
+  const [removing, setRemoving] = useState<AdminAppRow | null>(null)
   const [cleaning, setCleaning] = useState(false)
   const [transferred, setTransferred] = useState<TransferResult | null>(null)
   const [cleaned, setCleaned] = useState<GcResult | null>(null)
@@ -82,6 +85,27 @@ function AdminAppsRoute() {
       return refresh()
     },
     onError: (error: ApiError) => toast.error('Delete failed: ' + readableError(error)),
+  })
+
+  const trash = useMutation({
+    mutationFn: (app: AdminAppRow) => client.trash(app.slug),
+    onSuccess: (_result, app) => {
+      toast.success(`Moved ${app.name} to trash`)
+      setRemoving(null)
+      return refresh()
+    },
+    onError: (error: ApiError) => {
+      setRemoving(null)
+      toast.error('Moving to trash failed: ' + readableError(error))
+    },
+  })
+  const restore = useMutation({
+    mutationFn: (app: AdminAppRow) => client.restore(app.slug),
+    onSuccess: (_result, app) => {
+      toast.success(`Restored ${app.name} from trash`)
+      return refresh()
+    },
+    onError: (error: ApiError) => toast.error('Restore failed: ' + readableError(error)),
   })
 
   const selection: FacetSelection = {
@@ -143,10 +167,20 @@ function AdminAppsRoute() {
               disabledReason: 'A linked app runs elsewhere, so its ownership cannot move here.',
               onSelect: () => setTransferring(row),
             },
+            ...(row.trashed_at
+              ? [{ label: 'Restore from trash', onSelect: () => restore.mutate(row) }]
+              : []),
             {
-              label: 'Delete…',
+              label: row.trashed_at
+                ? 'Delete permanently…'
+                : trashEnabled && row.kind === 'hosted'
+                  ? 'Move to trash…'
+                  : 'Delete…',
               danger: true,
-              onSelect: () => setDeleting(row),
+              onSelect: () =>
+                trashEnabled && row.kind === 'hosted' && !row.trashed_at
+                  ? setRemoving(row)
+                  : setDeleting(row),
             },
           ],
         },
@@ -234,6 +268,19 @@ function AdminAppsRoute() {
             </>
           )}
         </ResultDialog>
+      )}
+      {removing && (
+        <DeleteAppChoiceDialog
+          open
+          appName={removing.name}
+          busy={trash.isPending}
+          onTrash={() => trash.mutate(removing)}
+          onDelete={() => {
+            setDeleting(removing)
+            setRemoving(null)
+          }}
+          onCancel={() => setRemoving(null)}
+        />
       )}
       {deleting && (
         <DeleteAppDialog

@@ -11,6 +11,7 @@ import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { dataAppDetailApi } from './api'
 import { CollaboratorsEditor } from './collaborators'
+import { DeleteAppChoiceDialog } from './DeleteAppChoiceDialog'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
 import { canOpenApp } from '../artifacts-filters/appRows'
 import { useLookNext } from '../../patterns/look'
@@ -35,12 +36,14 @@ export function useDataAppHeaderActions(
   app: DataAppDetail | undefined,
   canManage: boolean,
   canDiscuss: boolean,
+  trashEnabled = false,
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [confirmingStop, setConfirmingStop] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [choosingRemoval, setChoosingRemoval] = useState(false)
   const [typedSlug, setTypedSlug] = useState('')
   const [deleteTables, setDeleteTables] = useState(false)
   const ownedTables = useQuery({
@@ -93,6 +96,27 @@ export function useDataAppHeaderActions(
     },
   })
 
+  const trash = useMutation({
+    mutationFn: () => client.trash(slug),
+    onSuccess: () => {
+      setChoosingRemoval(false)
+      toast('Moved to trash. Restore it from the Trash in Artifacts.', 'success')
+      void navigate({ to: '/artifacts', search: { status: 'trashed' } })
+    },
+    onError: (e: unknown) => {
+      setChoosingRemoval(false)
+      toast.error(errMessage(e))
+    },
+  })
+  const restore = useMutation({
+    mutationFn: () => client.restore(slug),
+    onSuccess: () => {
+      toast('Restored from trash', 'success')
+      return invalidate()
+    },
+    onError: (e: unknown) => toast.error(errMessage(e)),
+  })
+
   if (!app) return undefined
 
   const openButton = (variant: 'primary' | 'secondary') =>
@@ -119,6 +143,66 @@ export function useDataAppHeaderActions(
       : { secondaryAction, menu: [copyLinkItem], dialog: null }
 
   const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
+  const permanentDialog = (
+    <ConfirmAction
+      open={confirmingDelete}
+      title={`Delete "${app.name}" permanently?`}
+      body={
+        app.is_draft
+          ? "This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
+          : "This permanently removes the app, the code and git history Agnes hosts for it, its deployments, secrets, files and sharing. It cannot be undone. Type the app's slug to confirm."
+      }
+      confirmLabel="Delete permanently"
+      busyLabel="Deleting…"
+      busy={remove.isPending}
+      confirmDisabled={typedSlug !== app.slug}
+      tone="danger"
+      onCancel={() => {
+        setConfirmingDelete(false)
+        setTypedSlug('')
+        setDeleteTables(false)
+      }}
+      onConfirm={() => remove.mutate()}
+    >
+      <TextInput
+        aria-label="Type the app's slug to confirm"
+        value={typedSlug}
+        onValueChange={setTypedSlug}
+        placeholder={app.slug}
+      />
+      {tableCount > 0 && (
+        <Checkbox checked={deleteTables} onCheckedChange={(on) => setDeleteTables(on === true)}>
+          Also delete the {pluralize(tableCount, 'table')} this app collected. Left unchecked, they
+          stay in the catalog.
+        </Checkbox>
+      )}
+    </ConfirmAction>
+  )
+  if (app.trashed_at) {
+    return canOwn
+      ? {
+          primaryAction: (
+            <IconButton
+              variant="primary"
+              disabled={restore.isPending}
+              label="Restore the app from trash"
+              onClick={() => restore.mutate()}
+            >
+              {restore.isPending ? 'Restoring…' : 'Restore from trash'}
+            </IconButton>
+          ),
+          menu: [
+            {
+              label: 'Delete permanently…',
+              danger: true,
+              onSelect: () => setConfirmingDelete(true),
+            },
+          ],
+          dialog: permanentDialog,
+        }
+      : { dialog: null }
+  }
+  const trashFlow = trashEnabled && !app.is_draft
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }
   const shareDialog = sharing ? (
     <ShareDialog
@@ -172,39 +256,20 @@ export function useDataAppHeaderActions(
         onCancel={() => setConfirmingStop(false)}
         onConfirm={() => stop.mutate()}
       />
-      <ConfirmAction
-        open={confirmingDelete}
-        title={`Delete "${app.name}"?`}
-        body={
-          app.is_draft
-            ? "This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
-            : "This permanently removes the app, the code and git history Agnes hosts for it, its deployments, secrets, files and sharing. Type the app's slug to confirm."
-        }
-        confirmLabel="Delete"
-        busyLabel="Deleting…"
-        busy={remove.isPending}
-        confirmDisabled={typedSlug !== app.slug}
-        tone="danger"
-        onCancel={() => {
-          setConfirmingDelete(false)
-          setTypedSlug('')
-          setDeleteTables(false)
-        }}
-        onConfirm={() => remove.mutate()}
-      >
-        <TextInput
-          aria-label="Type the app's slug to confirm"
-          value={typedSlug}
-          onValueChange={setTypedSlug}
-          placeholder={app.slug}
+      {permanentDialog}
+      {trashFlow && (
+        <DeleteAppChoiceDialog
+          open={choosingRemoval}
+          appName={app.name}
+          busy={trash.isPending}
+          onTrash={() => trash.mutate()}
+          onDelete={() => {
+            setChoosingRemoval(false)
+            setConfirmingDelete(true)
+          }}
+          onCancel={() => setChoosingRemoval(false)}
         />
-        {tableCount > 0 && (
-          <Checkbox checked={deleteTables} onCheckedChange={(on) => setDeleteTables(on === true)}>
-            Also delete the {pluralize(tableCount, 'table')} this app collected. Left unchecked,
-            they stay in the catalog.
-          </Checkbox>
-        )}
-      </ConfirmAction>
+      )}
       {shareDialog}
     </>
   )
@@ -220,7 +285,13 @@ export function useDataAppHeaderActions(
         ? []
         : [{ label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) }]),
       ...(canOwn || app.is_draft
-        ? [{ label: 'Delete app', danger: true, onSelect: () => setConfirmingDelete(true) }]
+        ? [
+            {
+              label: trashFlow ? 'Move to trash…' : 'Delete app',
+              danger: true,
+              onSelect: () => (trashFlow ? setChoosingRemoval(true) : setConfirmingDelete(true)),
+            },
+          ]
         : []),
     ],
     dialog,

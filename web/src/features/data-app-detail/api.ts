@@ -162,6 +162,10 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug }, query: { delete_tables: deleteTables } },
         }),
       ),
+    trash: (slug: string) =>
+      unwrap(api.POST('/api/data-apps/{slug}/trash', { params: { path: { slug } } })),
+    restore: (slug: string) =>
+      unwrap(api.POST('/api/data-apps/{slug}/restore', { params: { path: { slug } } })),
     removeDraft: (parentSlug: string, draftSlug: string): Promise<void> =>
       unwrap(
         api.DELETE('/api/data-apps/{slug}/drafts/{draft_slug}', {

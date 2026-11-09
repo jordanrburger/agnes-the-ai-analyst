@@ -67,6 +67,7 @@ from app.instance_config import (
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
+    get_data_app_trash_enabled,
     get_inline_agent_output_enabled,
     get_simple_agents_list_enabled,
     get_instance_brand,
@@ -2119,6 +2120,7 @@ def build_bootstrap(
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
+    from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
     copilot = copilot_enabled(chat_config)
@@ -2129,6 +2131,7 @@ def build_bootstrap(
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "data_app_trash": get_data_app_trash_enabled() and use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),

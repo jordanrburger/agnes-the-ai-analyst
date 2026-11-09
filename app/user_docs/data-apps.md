@@ -200,14 +200,16 @@ owns, collaborates on or was given access to.
 
 ## Moving an app to trash
 
-Where your admin has turned it on, **Delete** on an app's page offers two choices.
+Where your admin has turned it on, **Move to trash…** in the ⋯ menu of an app's page
+offers two choices, with what each does written in the dialog before you click.
 **Move to trash** stops the app and keeps its source code and its slug, so nobody
 else can create an app with that slug. People the app was shared with cannot open
 it until you restore it, and its drafts are deleted. **Delete permanently** removes
 the app as described under Collecting data below.
 
-Only the owner and admins see an app in trash, in the Trash view of the Apps list.
-**Restore** brings it back stopped, with its code, settings, collaborators and
+Only the owner and admins see an app in trash, in the Trash view of Artifacts (admins also
+see it in Admin → Apps, marked "In trash"). **Restore from trash** on the app, or
+**Restore** in the list's ⋯ menu, brings it back stopped, with its code, settings, collaborators and
 sharing; deploy it to start it again. The tables the app collected stay in the
 catalog and stay readable while it is in trash, but it cannot add rows. An app
 left in trash is deleted permanently after 30 days unless your admin changed

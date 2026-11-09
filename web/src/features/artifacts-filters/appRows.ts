@@ -84,6 +84,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     opens_total: app.opens_total ?? null,
     opens_unique: app.opens_unique ?? null,
     cover_url: app.cover_url ?? null,
+    ...(app.trashed_at ? { status: 'trashed' as const } : {}),
     access_label: app.visibility ? ACCESS[app.visibility] : null,
     my_tags: app.my_labels ?? null,
     capabilities: { share: app.can_edit, edit: false, public_links: false, ask_agnes: false },

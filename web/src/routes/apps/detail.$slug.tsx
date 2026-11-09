@@ -77,7 +77,15 @@ function DataAppDetailRoute() {
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)
   const [editingCover, setEditingCover] = useState(false)
-  const actions = useDataAppHeaderActions(api, slug, query.data, canManage, canDiscuss)
+  const trashEnabled = bootstrap.switches?.data_app_trash === true
+  const actions = useDataAppHeaderActions(
+    api,
+    slug,
+    query.data,
+    canManage,
+    canDiscuss,
+    trashEnabled,
+  )
   const fromList = returnTo()
   const back = fromList
     ? { href: fromList, label: 'Artifacts' }
@@ -110,26 +118,40 @@ function DataAppDetailRoute() {
         secondaryAction: actions?.secondaryAction,
         menu: actions?.menu,
       })}
-      notes={(app) => (app.state_detail ? <Note tone="warn">{app.state_detail}</Note> : null)}
+      notes={(app) =>
+        app.trashed_at ? (
+          <Note tone="warn" heading="This app is in trash">
+            Nobody can open or change it, and it is not running. Its code, files, secrets and the
+            data it collected are kept. Restore it to bring it back as it was, or delete it
+            permanently.
+          </Note>
+        ) : app.state_detail ? (
+          <Note tone="warn">{app.state_detail}</Note>
+        ) : null
+      }
       sections={(app) =>
-        mainSections(app, {
-          api,
-          canManage,
-          isAdmin: bootstrap.user.is_admin,
-          form,
-          canChat: bootstrap.user.can_chat === true,
-          openShare: actions?.openShare,
-        })
+        app.trashed_at
+          ? []
+          : mainSections(app, {
+              api,
+              canManage,
+              isAdmin: bootstrap.user.is_admin,
+              form,
+              canChat: bootstrap.user.can_chat === true,
+              openShare: actions?.openShare,
+            })
       }
       aside={(app) =>
-        asideSections(app, {
-          api,
-          canManage,
-          isAdmin: bootstrap.user.is_admin,
-          isOwner: app.owner_user_id === bootstrap.user.id,
-          instanceName: bootstrap.instance.name,
-          openShare: actions?.openShare,
-        })
+        app.trashed_at
+          ? []
+          : asideSections(app, {
+              api,
+              canManage,
+              isAdmin: bootstrap.user.is_admin,
+              isOwner: app.owner_user_id === bootstrap.user.id,
+              instanceName: bootstrap.instance.name,
+              openShare: actions?.openShare,
+            })
       }
       stickyAside
       sectionsBar
