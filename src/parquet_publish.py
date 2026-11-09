@@ -99,8 +99,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -382,27 +380,3 @@ def retire_superseded_parquet(dest: Path | str, *, root: Path | str) -> bool:
         # between the two steps.
         logger.warning("Retired %s but could not reclaim %s: %s", dest, staged, e)
     return True
-
-
-_PUBLISH_TEMP_NAME = re.compile(r"\.parquet\.\d+(?:\.stale)?\.tmp$")
-
-
-def sweep_orphaned_publish_temps(extracts_dir: Path | str, max_age_seconds: float) -> int:
-    """Remove staged publish temps (``<name>.parquet.<pid>.tmp``) under
-    ``<extracts_dir>/<source>/data`` that no writer has touched for
-    ``max_age_seconds``, and return the count. A publish killed before its
-    ``os.replace`` leaves one behind; a live writer keeps its mtime fresh."""
-    now = time.time()
-    removed = 0
-    for path in Path(extracts_dir).glob("*/data/**/*.tmp"):
-        if not _PUBLISH_TEMP_NAME.search(path.name) or not path.is_file():
-            continue
-        try:
-            if now - path.stat().st_mtime < max_age_seconds:
-                continue
-            path.unlink()
-            removed += 1
-            logger.info("Swept orphaned publish temp %s", path)
-        except OSError as e:
-            logger.warning("Failed to sweep orphaned publish temp %s: %s", path, e)
-    return removed

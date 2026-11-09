@@ -173,12 +173,6 @@ SCRATCH_OWNER_LOCK = ".owner.lock"
 
 @contextlib.contextmanager
 def hold_scratch_owner_lock(scratch_dir: str):
-    """Hold an exclusive ``flock`` on the scratch dir's owner lock while the
-    dir is in use, so :func:`sweep_orphaned_scratch` can tell a live export
-    from one whose process was killed: the kernel drops the lock with the
-    process, SIGKILL and OOM included. The lock file is locked under a
-    staged name and renamed into place, so the sweep never sees it unlocked
-    while its owner is alive."""
     import fcntl
 
     lock_path = os.path.join(scratch_dir, SCRATCH_OWNER_LOCK)
@@ -193,9 +187,6 @@ def hold_scratch_owner_lock(scratch_dir: str):
 
 
 def _scratch_owner_gone(scratch_dir: str) -> bool | None:
-    """``True`` when the dir's owner lock exists and nobody holds it,
-    ``False`` when a live process holds it, ``None`` when the dir has no
-    owner lock to decide by."""
     import fcntl
 
     try:
@@ -211,10 +202,6 @@ def _scratch_owner_gone(scratch_dir: str) -> bool | None:
     finally:
         os.close(fd)
     return True
-
-
-def scratch_max_age_seconds() -> float:
-    return float(os.environ.get("AGNES_SCRATCH_MAX_AGE_SEC", "3600"))
 
 
 def sweep_orphaned_scratch(
@@ -239,13 +226,6 @@ def sweep_orphaned_scratch(
     fills and *every* subsequent sync fails on ENOSPC — a self-reinforcing
     failure that otherwise needs a manual ``rm`` to break.
 
-    A dir that carries an owner lock (:func:`hold_scratch_owner_lock`) is
-    removed as soon as no process holds that lock, whatever its age, and kept
-    while one does. A dir without one (DuckDB spill dirs) is age-gated: a dir
-    whose mtime is within ``max_age_seconds`` is left alone so a concurrent
-    in-flight export is never swept out from under itself. Threshold
-    defaults to ``AGNES_SCRATCH_MAX_AGE_SEC`` (1h).
-
     ``root`` defaults to :func:`get_temp_root`; ``None`` (AGNES_TEMP_DIR unset)
     is a no-op since the system ``/tmp`` is cleared on reboot anyway.
     """
@@ -254,7 +234,7 @@ def sweep_orphaned_scratch(
     if not root:
         return 0
     if max_age_seconds is None:
-        max_age_seconds = scratch_max_age_seconds()
+        max_age_seconds = float(os.environ.get("AGNES_SCRATCH_MAX_AGE_SEC", "3600"))
     try:
         entries = list(os.scandir(root))
     except OSError:

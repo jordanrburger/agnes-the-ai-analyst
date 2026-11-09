@@ -5,6 +5,4 @@
   before they build a new extract, so it is no longer replayed into the next
   run's database. A `kbc-export-*` or `kbc-slice-*` scratch directory is
   removed at the start of the next sync as soon as the process that owned it
-  is gone, instead of only once it is an hour old, and staged
-  `<table>.parquet.<pid>.tmp` files that no writer touched for an hour are
-  removed too.
+  is gone, instead of only once it is an hour old.
