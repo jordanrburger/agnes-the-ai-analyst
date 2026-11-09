@@ -75,6 +75,7 @@ def slack_payload(
     max_misses: int,
     max_flaky: int,
     gate_runs: int,
+    pr_selector: str,
     withhold_details: bool = False,
 ) -> dict:
     run = link(f"https://github.com/{repo}/actions/runs/{run_id}", f"run {run_id}")
@@ -94,9 +95,13 @@ def slack_payload(
         )
     current = report["overall"]
     section = report.get("coverage_selector")
-    missed = set(report["missed_run_ids"]) | set(section["missed_run_ids"] if section else ())
-    miss_runs = len(missed)
-    incomplete = bool(section) and not coverage_complete(section)
+    deciding = "coverage" if pr_selector == "coverage" else "impacted"
+    if deciding == "coverage":
+        miss_runs = len(section["missed_run_ids"]) if section else 0
+        incomplete = not section or not coverage_complete(section)
+    else:
+        miss_runs = len(report["missed_run_ids"])
+        incomplete = False
     if miss_runs:
         colour, verdict = red, "red"
     elif incomplete:
@@ -104,9 +109,9 @@ def slack_payload(
     else:
         colour, verdict = green, "green"
     sections = [
-        field(f"Current selector, last {report['window_days']} days", event_lines(current, report["by_event"])),
+        field(f"Impacted selector, last {report['window_days']} days", event_lines(current, report["by_event"])),
         field(
-            "Current selector misses",
+            "Impacted selector misses",
             miss_lines(report["misses"], current["runs_with_missed_tests"], repo, withhold_details, max_misses),
         ),
     ]
@@ -139,17 +144,18 @@ def slack_payload(
                 f"Gate for switching selectors: at least {gate_runs} red runs with a real defect and 0 misses over 2 to 4 weeks. "
                 f"This window: {gate_runs_seen} runs with a real defect on the runs both selectors could evaluate, "
                 f"{section['overall']['runs_with_missed_tests']} coverage misses, "
-                f"{section['current_selector_on_same_runs']['runs_with_missed_tests']} current-selector misses."
+                f"{section['current_selector_on_same_runs']['runs_with_missed_tests']} impacted-selector misses."
             )
         )
         sections.append(field("Gate", gate))
     sections.append(field("Top flakiness candidates", flaky_lines(flaky, max_flaky, withhold_details)))
     return message(
-        f"Selection recall weekly: {verdict}, {miss_runs} runs with misses ({sha[:10]})",
+        f"Selection recall weekly: {verdict}, {miss_runs} runs with misses by the {deciding} selector ({sha[:10]})",
         sections,
         colour=colour,
         fields=[
             field("Selection recall weekly", verdict),
+            field("Decided by", f"the {deciding} selector, the one pull requests use"),
             field("Real-defect runs", str(current["runs_with_real_failures"])),
             field("Data", f"{escape(report.get('source', 'keboola'))}, configured"),
             field("Commit", commit),
@@ -173,8 +179,13 @@ def main() -> int:
     parser.add_argument("--recall", type=Path, required=True, help="shadow_recall.py JSON report; may be absent")
     parser.add_argument("--flaky", type=Path, required=True, help="flakiness_score.py JSON report; may be absent")
     parser.add_argument("--slack-out", type=Path, required=True)
-    parser.add_argument("--green", required=True, help="attachment colour when no selector missed, #RRGGBB")
-    parser.add_argument("--red", required=True, help="attachment colour when a selector missed, #RRGGBB")
+    parser.add_argument("--green", required=True, help="attachment colour when the deciding selector missed nothing")
+    parser.add_argument("--red", required=True, help="attachment colour when the deciding selector missed, #RRGGBB")
+    parser.add_argument(
+        "--pr-selector",
+        required=True,
+        help="the PR_SELECTION repository variable: coverage, or anything else (also empty) for impacted",
+    )
     parser.add_argument("--max-misses", type=int, required=True, help="missed runs listed per selector")
     parser.add_argument("--max-flaky", type=int, required=True, help="flakiness candidates listed")
     parser.add_argument("--gate-runs", type=int, required=True, help="red runs with a real defect the gate asks for")
@@ -191,6 +202,7 @@ def main() -> int:
         max_misses=args.max_misses,
         max_flaky=args.max_flaky,
         gate_runs=args.gate_runs,
+        pr_selector=args.pr_selector,
         withhold_details=args.withhold_details,
     )
     args.slack_out.write_text(json.dumps(payload), encoding="utf-8")
