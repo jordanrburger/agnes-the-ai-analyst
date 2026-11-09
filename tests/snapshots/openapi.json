@@ -89087,14 +89087,6 @@
             "title": "Name",
             "type": "string"
           },
-          "succeeded": {
-            "title": "Succeeded",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          },
           "user_id": {
             "title": "User Id",
             "type": "string"
@@ -89102,9 +89094,7 @@
         },
         "required": [
           "user_id",
-          "name",
-          "total",
-          "succeeded"
+          "name"
         ],
         "title": "PersonRow",
         "type": "object"

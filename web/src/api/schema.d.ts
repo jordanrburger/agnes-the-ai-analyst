@@ -68722,10 +68722,6 @@ export interface components {
         PersonRow: {
             /** Name */
             name: string;
-            /** Succeeded */
-            succeeded: number;
-            /** Total */
-            total: number;
             /** User Id */
             user_id: string;
         };

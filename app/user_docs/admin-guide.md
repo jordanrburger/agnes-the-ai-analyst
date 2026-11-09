@@ -1211,8 +1211,10 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   **People**, and so does anything with no recorded run, including uploaded
   sessions. The **By corpus** area of the page gains a **Started by** table,
   and the filter menu on **Conversations** gains **Person** and **Agent**.
-  These filters change the tiles, trend, Themes, Categories and the list; the
-  Conversation Taxonomy table and Audit still count every conversation.
+  Private conversations stay out of all of it. These filters change the tiles,
+  trend, Themes, Categories, the failure, sentiment and corpus tables and the
+  list; the Conversation Taxonomy table, Topics, tools and Audit still count
+  every conversation, and say so while a filter is on.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If

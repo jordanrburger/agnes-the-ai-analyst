@@ -108,6 +108,12 @@ function audienceMeta(summary: Summary, search: SaSearch): string {
   return parts.length ? ` · ${parts.join(' · ')}` : ''
 }
 
+function countsEveryone(search: SaSearch): string {
+  return search.started || search.person || search.agent
+    ? ' Counts every conversation: the Started by, Person and Agent filters do not reach this section.'
+    : ''
+}
+
 const VIEW_LABELS: Record<View, string> = {
   overview: 'Overview',
   conversations: 'Conversations',
@@ -448,7 +454,7 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
     {
       id: 'taxonomy',
       title: 'Conversation Taxonomy',
-      meta: `Every Theme, Category and Topic with its health over the last ${ctx.resolved.days} days, across both corpora. Select a row for its detail.`,
+      meta: `Every Theme, Category and Topic with its health over the last ${ctx.resolved.days} days, across both corpora. Select a row for its detail.${countsEveryone(ctx.search)}`,
       actions: (
         <>
           {index && taxonomyFind(index, ctx.categoryTerm, ctx.setCategoryTerm)}
@@ -525,6 +531,7 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
     {
       id: 'tools',
       title: 'Most-used tools',
+      meta: countsEveryone(ctx.search).trim() || undefined,
       body: <ToolsTable client={client} days={resolved.days} corpus={resolved.corpus} />,
     },
     ...(hierarchy
@@ -533,7 +540,7 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
           {
             id: 'topics',
             title: 'Topics',
-            meta: 'Clusters over conversation embeddings — select a topic to read its conversations.',
+            meta: `Clusters over conversation embeddings — select a topic to read its conversations.${countsEveryone(ctx.search)}`,
             actions: <RefitButton client={client} topics={ctx.topics.data} />,
             body: (
               <TopicsBody query={ctx.topics} openTopic={ctx.openTopic} onOpen={ctx.onOpenTopic} />
@@ -578,7 +585,7 @@ function auditSections(ctx: PageContext): DetailSection[] {
       title: 'Extraction quality',
       frame: false,
       meta: audit.data
-        ? `${pluralize(audit.data.total, 'conversation', 'conversations')} in the last ${audit.data.days} days — can these numbers be trusted?`
+        ? `${pluralize(audit.data.total, 'conversation', 'conversations')} in the last ${audit.data.days} days — can these numbers be trusted?${countsEveryone(search)}`
         : undefined,
       body: audit.isPending ? (
         <StateView state="loading" message="Loading the audit…" />

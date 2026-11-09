@@ -698,8 +698,12 @@ leaving out its own filter so a choice can be changed without clearing it.
 `GET .../facets` takes `started_by` and `user_id`. Both stay behind Transcript
 access. With the switch off these parameters answer
 `404 session_analysis_started_by_disabled` and the breakdowns are empty.
-Filters reach the headline tiles, the trend, Themes, Categories and the list.
-The Conversation Taxonomy table and Audit do not read them yet.
+`by_person` lists names only, with no counts or rates, because it exists to fill
+a filter and not to rank people; a person's rates appear only once an admin
+chooses them. Private conversations are left out of all of it. Filters reach
+the headline tiles, the trend, Themes, Categories, the failure, sentiment and
+corpus tables and the list. The Conversation Taxonomy table, Topics, tools and
+Audit do not read them yet, and say so while a filter is active.
 
 ## Content policy: full transcripts reach the LLM
 

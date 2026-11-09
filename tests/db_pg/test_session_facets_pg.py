@@ -1194,3 +1194,25 @@ def test_summary_separates_automated_conversations_from_the_rates(pg_engine_at_h
     assert repo.daily_trend(since=datetime(2026, 1, 1, tzinfo=UTC), source=None, started_by="automated")[0]["total"] == 1
     audience = repo.audience(since=None, source=None, started_by="person")
     assert {r["started_by"]: r["total"] for r in audience["by_started_by"]} == {"person": 1, "automated": 1}
+
+
+def test_the_person_filter_lists_no_scores_and_honours_private_marks(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
+    with repo._engine.begin() as conn:
+        for user in ("open", "hidden"):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name) VALUES (:i, :e, :n)"),
+                {"i": user, "e": f"{user}@example.com", "n": user.title()},
+            )
+    repo.upsert(_row("visible", user_id="open"))
+    repo.upsert(_row("marked", user_id="hidden"))
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_sessions (id, user_email, surface, private_since) "
+                "VALUES ('marked', 'hidden@example.com', 'web', now())"
+            )
+        )
+
+    assert repo.audience(since=None, source=None)["by_person"] == [{"user_id": "open", "name": "Open"}]
+    assert repo.count_facets(source=None, category=None, succeeded=None, user_id="hidden") == 0

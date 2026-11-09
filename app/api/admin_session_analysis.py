@@ -164,8 +164,6 @@ class StartedByRow(BaseModel):
 class PersonRow(BaseModel):
     user_id: str
     name: str
-    total: int
-    succeeded: int
 
 
 class AgentRow(BaseModel):

@@ -165,7 +165,6 @@ export function useConversationFilters(
             single: true,
             values: (row: FacetRow) => present([row.user_id]),
             options: [...people.keys()],
-            counts: Object.fromEntries([...people].map(([id, row]) => [id, row.total])),
             display: (id: string) => people.get(id)?.name ?? id,
           },
           {

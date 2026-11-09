@@ -654,16 +654,12 @@ class SessionFacetsPgRepository:
             _audience_terms(None, user_id, agent_id),
         ).group_by(sa.literal_column("started_by"))
         users = User.__table__
-        by_person = (
-            _scoped(
-                sa.select(table.c.user_id, users.c.name, users.c.email, total, succeeded).select_from(
-                    table.join(users, users.c.id == table.c.user_id)
-                ),
-                _audience_terms(started_by, None, agent_id),
-            )
-            .group_by(table.c.user_id, users.c.name, users.c.email)
-            .order_by(sa.desc("total"), users.c.email)
-        )
+        by_person = _scoped(
+            sa.select(table.c.user_id, users.c.name, users.c.email)
+            .select_from(table.join(users, users.c.id == table.c.user_id))
+            .distinct(),
+            _audience_terms(started_by, None, agent_id),
+        ).order_by(users.c.name, users.c.email)
         agents = Agent.__table__
         by_agent = (
             _scoped(
@@ -681,15 +677,7 @@ class SessionFacetsPgRepository:
                     {"started_by": r.started_by, "total": int(r.total), "succeeded": int(r.succeeded or 0)}
                     for r in conn.execute(by_started_by)
                 ],
-                "by_person": [
-                    {
-                        "user_id": r.user_id,
-                        "name": r.name or r.email,
-                        "total": int(r.total),
-                        "succeeded": int(r.succeeded or 0),
-                    }
-                    for r in conn.execute(by_person)
-                ],
+                "by_person": [{"user_id": r.user_id, "name": r.name or r.email} for r in conn.execute(by_person)],
                 "by_agent": [
                     {
                         "agent_id": r.agent_id,
