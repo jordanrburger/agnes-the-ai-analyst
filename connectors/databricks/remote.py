@@ -498,34 +498,6 @@ class DatabricksPolicyRewriteError(Exception):
 def rewrite_table_references_to_native(
     sql: str, name_lookups: Sequence[Tuple[str, str, str, str]], default_catalog: str
 ) -> str:
-    """Same result as :func:`rewrite_to_native` for a table reference, but
-    confined to table *position*.
-
-    The textual rewriter replaces every occurrence of a registered name outside
-    backticks, which is right for an analyst statement (the policied name is
-    excluded there, so what is left really is a table reference) and wrong
-    here: a policy body must have its own table rewritten, and its own name is
-    also what qualifies its columns. ``WHERE orders_raw.country = 'CZ'`` came
-    out as ``WHERE `main`.`sales`.`orders_raw`.country = 'CZ'`` — a four-part
-    column reference. Spark happens to accept it, but it is the same hazard the
-    outer pass guards against by excluding the policied name, surviving only
-    because the exclusion cannot apply to the body (the body is precisely where
-    that table *must* be rewritten).
-
-    Working over the AST removes the ambiguity rather than trading one
-    exclusion for another: ``exp.Table`` nodes are rewritten, ``exp.Column``
-    qualifiers and string literals are not, and a CTE the policy defines itself
-    keeps its local name even when it collides with a registered table.
-
-    Rewriting only the table leaves ``orders_raw.country`` qualifying
-    ``main.sales.orders_raw``, which resolves — Spark matches a qualifier
-    against the relation's simple name — and is what a hand-written Databricks
-    query looks like.
-
-    Raises :class:`DatabricksPolicyRewriteError` if the body does not parse, so
-    an unrewritten body can never ship to the warehouse to resolve against
-    whatever the default context holds (§17: every failure denies).
-    """
     tree = _parse_for_rewrite(sql)
     tables = physical_table_references(tree)
     if tables is None:
@@ -539,7 +511,7 @@ def _parse_for_rewrite(sql: str) -> Any:
 
     try:
         tree = sqlglot.parse_one(sql, dialect="databricks")
-    except Exception as exc:  # noqa: BLE001 — any parse failure denies
+    except Exception as exc:
         raise DatabricksPolicyRewriteError("statement could not be parsed for path rewriting") from exc
     if tree is None:
         raise DatabricksPolicyRewriteError("statement parsed to nothing")

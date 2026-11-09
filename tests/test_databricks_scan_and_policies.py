@@ -1028,7 +1028,7 @@ class TestReviewFindings:
 
     def _setup_with_region_map(self, monkeypatch, policy_sql: str, *, mapping: bool) -> None:
         from src.db import get_system_db
-        from src.repositories.table_registry import TableRegistryRepository
+        from src.repositories import table_registry_repo
         from tests.conftest import grant_table_via_package
 
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
@@ -1050,7 +1050,7 @@ class TestReviewFindings:
         conn = get_system_db()
         try:
             if mapping:
-                TableRegistryRepository(conn).set_policy_mapping("dbx.sec.region_map", True)
+                table_registry_repo().set_policy_mapping("dbx.sec.region_map", True)
             grant_table_via_package(conn, "dbx.sales.orders_raw", "analyst1")
         finally:
             conn.close()

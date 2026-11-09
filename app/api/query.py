@@ -4992,11 +4992,6 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
     caller's own BARE table names — a prior name-to-native pass would leave the
     AST rewrite nothing to match, since it turns the caller's reference into a
     backtick path sqlglot no longer recognises as the same table.
-
-    Where this diverges from BigQuery is *which* text gets the native rewrite,
-    and it has to: the policy body is rewritten inside the resolver, before
-    splicing, and the spliced statement is then rewritten with the policied
-    table's own name excluded.
     """
     from connectors.databricks.remote import (
         DatabricksPolicyRewriteError,
