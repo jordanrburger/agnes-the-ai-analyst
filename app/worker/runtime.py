@@ -576,7 +576,6 @@ def _maybe_continue_facts_extraction(job: dict, result: dict | None) -> None:
 
 
 def _sweep_stale_scratch() -> None:
-    """Best-effort orphaned-scratch sweep, run before each HEAVY job."""
     try:
         from connectors.keboola.storage_api import sweep_orphaned_scratch
 
