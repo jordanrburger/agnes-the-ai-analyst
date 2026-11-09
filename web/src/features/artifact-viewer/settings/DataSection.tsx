@@ -237,10 +237,7 @@ export function DataSection({
                     : 'Pick the account the numbers are fetched with.'}{' '}
                   Its access is used, not yours or the reader’s.{' '}
                   {isAdmin && account && (
-                    <AppLink
-                      href={`/admin/users/${encodeURIComponent(account.id)}`}
-                      external
-                    >
+                    <AppLink href={`/admin/users/${encodeURIComponent(account.id)}`} external>
                       Open account ↗
                     </AppLink>
                   )}{' '}

@@ -64,7 +64,6 @@ function problem(error: unknown, fallback: string): string {
   return fallback
 }
 
-
 const SUMMARY_FIELDS = { summary: [], keywords: [] } as const
 
 export interface DetailsContext {

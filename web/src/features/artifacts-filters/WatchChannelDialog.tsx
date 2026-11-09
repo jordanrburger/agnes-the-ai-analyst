@@ -13,7 +13,7 @@ import {
   TooltipProvider,
 } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 import { StateView } from '../../patterns/StateView'
@@ -202,6 +202,7 @@ function WatchForm({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [advanced, setAdvanced] = useState(false)
+  const quickMade = useRef<{ agent?: string; channel?: string }>({})
   const draft = useChannelDraft({
     api,
     channels: known,
@@ -250,16 +251,21 @@ function WatchForm({
         channelId = plan.channelId
         kind = known.find((c) => c.id === channelId)?.target_kind === 'url' ? 'url' : 'agent'
       } else {
-        const agent = plan.agentId ?? (await api.createAgent(DEFAULT_INSTRUCTION)).id
-        const made = await api.createChannel({
-          name: suggestName('agent', known),
-          target_kind: 'agent',
-          agent,
-          instruction: DEFAULT_INSTRUCTION,
-          deliver_to: 'agnes',
-          digest_minutes: QUICK_DIGEST,
-          is_default: false,
-        })
+        const agent =
+          plan.agentId ?? quickMade.current.agent ?? (await api.createAgent(DEFAULT_INSTRUCTION)).id
+        quickMade.current.agent = agent
+        const made = quickMade.current.channel
+          ? { id: quickMade.current.channel }
+          : await api.createChannel({
+              name: suggestName('agent', known),
+              target_kind: 'agent',
+              agent,
+              instruction: DEFAULT_INSTRUCTION,
+              deliver_to: 'agnes',
+              digest_minutes: QUICK_DIGEST,
+              is_default: false,
+            })
+        quickMade.current.channel = made.id
         channelId = made.id
         void refreshChannels()
       }
@@ -326,57 +332,60 @@ function WatchForm({
           )}
           {showAdvanced && (
             <>
-            <FormGroup>
-              <Label htmlFor={ids.channel}>Where changes go</Label>
-              <Select.Root value={picked ?? ''} disabled={!ready} onValueChange={setChannel}>
-                <Select.Trigger
-                  id={ids.channel}
-                  placeholder="Loading your channels…"
-                  aria-describedby={target ? ids.target : undefined}
-                />
-                <Select.Content className="tw:max-w-[calc(100vw-1rem)]">
-                  {ready &&
-                    channelItems(known, channels.default_channel_id).map((item) => (
-                      <Select.Item
-                        key={item.value}
-                        value={item.value}
-                        title={item.label}
-                        disabled={taken.has(item.value)}
-                        hint={taken.has(item.value) ? TAKEN_HINT : undefined}
-                      >
-                        {item.label}
-                      </Select.Item>
-                    ))}
-                </Select.Content>
-              </Select.Root>
-              {target && (
-                <FormGroup.Help id={ids.target}>
-                  <span className="tw:wrap-anywhere">{target}</span>
-                </FormGroup.Help>
-              )}
-            </FormGroup>
+              <FormGroup>
+                <Label htmlFor={ids.channel}>Where changes go</Label>
+                <Select.Root value={picked ?? ''} disabled={!ready} onValueChange={setChannel}>
+                  <Select.Trigger
+                    id={ids.channel}
+                    placeholder="Loading your channels…"
+                    aria-describedby={target ? ids.target : undefined}
+                  />
+                  <Select.Content className="tw:max-w-[calc(100vw-1rem)]">
+                    {ready &&
+                      channelItems(known, channels.default_channel_id).map((item) => (
+                        <Select.Item
+                          key={item.value}
+                          value={item.value}
+                          title={item.label}
+                          disabled={taken.has(item.value)}
+                          hint={taken.has(item.value) ? TAKEN_HINT : undefined}
+                        >
+                          {item.label}
+                        </Select.Item>
+                      ))}
+                  </Select.Content>
+                </Select.Root>
+                {target && (
+                  <FormGroup.Help id={ids.target}>
+                    <span className="tw:wrap-anywhere">{target}</span>
+                  </FormGroup.Help>
+                )}
+              </FormGroup>
 
-            {isNew && <ChannelFields draft={draft} />}
+              {isNew && <ChannelFields draft={draft} />}
 
-            <div className="tw:flex tw:flex-col tw:gap-2" role="group" aria-labelledby={ids.events}>
-              <p id={ids.events} className={SECTION_TITLE}>
-                Tell me about
-              </p>
-              {offered.map((e) => (
-                <Checkbox
-                  key={e.value}
-                  variant="boxed"
-                  description={e.description}
-                  checked={events[e.value]}
-                  onCheckedChange={(checked: boolean) =>
-                    setEvents((prev) => ({ ...prev, [e.value]: checked }))
-                  }
-                >
-                  {e.title}
-                </Checkbox>
-              ))}
-            </div>
-
+              <div
+                className="tw:flex tw:flex-col tw:gap-2"
+                role="group"
+                aria-labelledby={ids.events}
+              >
+                <p id={ids.events} className={SECTION_TITLE}>
+                  Tell me about
+                </p>
+                {offered.map((e) => (
+                  <Checkbox
+                    key={e.value}
+                    variant="boxed"
+                    description={e.description}
+                    checked={events[e.value]}
+                    onCheckedChange={(checked: boolean) =>
+                      setEvents((prev) => ({ ...prev, [e.value]: checked }))
+                    }
+                  >
+                    {e.title}
+                  </Checkbox>
+                ))}
+              </div>
             </>
           )}
 

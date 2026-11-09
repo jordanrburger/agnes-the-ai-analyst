@@ -371,7 +371,11 @@ export function SettingsSheet({
                 state="failed"
                 message="Live data settings couldn’t be loaded."
                 action={
-                  <Button variant="secondary" size="small" onClick={() => void dataSettings.refetch()}>
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    onClick={() => void dataSettings.refetch()}
+                  >
                     Try again
                   </Button>
                 }

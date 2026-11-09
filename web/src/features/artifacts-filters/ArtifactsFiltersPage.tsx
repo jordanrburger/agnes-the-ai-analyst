@@ -878,7 +878,6 @@ export function ArtifactsFiltersPage({
     title: string
     canManage: boolean
   } | null>(null)
-  const [sharingApp, setSharingApp] = useState<ArtifactRowData | null>(null)
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
   const [shareTarget, setShareTarget] = useState<ArtifactRowData | null>(null)
   const [quickLookId, setQuickLookId] = useState<string | null>(null)
@@ -1500,7 +1499,10 @@ export function ArtifactsFiltersPage({
           const url =
             viewer && !row.app
               ? null
-              : readerUrl(row, searchMode !== null && instanceSettings?.space_reader_enabled === true)
+              : readerUrl(
+                  row,
+                  searchMode !== null && instanceSettings?.space_reader_enabled === true,
+                )
           if (url) window.open(url, '_blank', 'noopener,noreferrer')
           else {
             rememberScroll()
@@ -2512,8 +2514,7 @@ export function ArtifactsFiltersPage({
               resourceType: 'artifact',
               resourceId: shareTarget.id,
               title: shareTarget.title || 'Untitled artifact',
-              linkUrl: shareTarget.url || null,
-              publicLinks: shareTarget.capabilities?.public_links === true,
+              editPeople: true,
             }}
             onClose={() => setShareTarget(null)}
             onDeclinesSeen={() => undefined}

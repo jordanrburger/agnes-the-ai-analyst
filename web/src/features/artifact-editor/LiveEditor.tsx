@@ -1617,7 +1617,11 @@ export function LiveEditor({
           </div>
         }
         {panelOpen && tabs.length > 0 && narrow && (
-          <EditorSidePanel tabs={tabs} active={shownTab} onClose={() => setPanel(false, shownTab)} />
+          <EditorSidePanel
+            tabs={tabs}
+            active={shownTab}
+            onClose={() => setPanel(false, shownTab)}
+          />
         )}
         {panelOpen && tabs.length > 0 && !narrow && (
           <div
@@ -1630,7 +1634,11 @@ export function LiveEditor({
               background: 'var(--ds-surface)',
             }}
           >
-            <EditorSidePanel tabs={tabs} active={shownTab} onClose={() => setPanel(false, shownTab)} />
+            <EditorSidePanel
+              tabs={tabs}
+              active={shownTab}
+              onClose={() => setPanel(false, shownTab)}
+            />
           </div>
         )}
       </div>

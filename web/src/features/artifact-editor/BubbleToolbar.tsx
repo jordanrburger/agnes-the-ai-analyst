@@ -104,6 +104,9 @@ export function BubbleToolbar({
       code: current.isActive('code'),
       link: current.isActive('link'),
       block: currentBlock(current),
+      oneLine:
+        current.state.selection.$from.sameParent(current.state.selection.$to) &&
+        current.state.selection.$from.parent.isTextblock,
       numberingBlocked: blocksNumbering(
         current.state.doc,
         current.state.selection.from,
@@ -231,7 +234,7 @@ export function BubbleToolbar({
                 <Mark label="Link" active={on.link} onClick={onLink}>
                   <LinkIcon aria-hidden size={16} />
                 </Mark>
-                {onFormula && (
+                {onFormula && on.oneLine && (
                   <Mark
                     label="Formula"
                     active={false}

@@ -71,10 +71,7 @@ export function ReachSection({
             label="Live data"
             description={
               account ? (
-                <AppLink
-                  href={`/admin/users/${encodeURIComponent(account.account_id!)}`}
-                  external
-                >
+                <AppLink href={`/admin/users/${encodeURIComponent(account.account_id!)}`} external>
                   {r.data.text}
                 </AppLink>
               ) : (

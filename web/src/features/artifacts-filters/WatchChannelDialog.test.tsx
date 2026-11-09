@@ -326,7 +326,9 @@ describe('WatchChannelDialog', () => {
 
   it('asks one question in the short form and makes the channel the default', async () => {
     const user = userEvent.setup()
-    handlers.set('PATCH /api/me/artifact-watch-channels/ch-1', () => json({ ...EXISTING, is_default: true }))
+    handlers.set('PATCH /api/me/artifact-watch-channels/ch-1', () =>
+      json({ ...EXISTING, is_default: true }),
+    )
     const { onWatched } = mount(
       { 'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]) },
       false,
@@ -347,7 +349,11 @@ describe('WatchChannelDialog', () => {
 
   it('opens the full form under More options in the short form', async () => {
     const user = userEvent.setup()
-    mount({ 'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]) }, false, true)
+    mount(
+      { 'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]) },
+      false,
+      true,
+    )
     await user.click(await screen.findByRole('button', { name: 'More options' }))
     expect(await screen.findByRole('checkbox', { name: /New comment/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Watch this artifact' })).toBeTruthy()
