@@ -49,7 +49,7 @@ function SuccessFootnote({ summary }: { summary: Summary }) {
     <>
       {`${counts} · ${rateValue(summary.verdict_only, summary.total)} model opinion only `}
       <InfoTip label="What model opinion only means">
-        {`Of ${pluralize(summary.total, 'verdict', 'verdicts')}, ${fmtN(summary.verdict_only)} rest on the model's reading of the conversation alone, with no feedback, outcome or recorded error behind them. Treat the rate as an estimate.`}
+        {`${fmtN(summary.verdict_only)} of ${pluralize(summary.total, 'verdict', 'verdicts')}: the model's reading of the conversation alone, with no feedback, outcome or recorded error to back it up. Treat the rate as an estimate.`}
       </InfoTip>
     </>
   )
