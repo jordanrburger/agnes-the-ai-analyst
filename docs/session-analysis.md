@@ -1756,7 +1756,10 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   everything the Category would. A live Category finding that becomes such a
   repeat resolves on the next run, unless it is dismissed or a proposal
   references it, in which case it is held. A Category finding opens again once
-  another Topic adds to the count.
+  another Topic adds to the count, and resolves again without waiting a window
+  once that Topic's signal ages out, each time as a new finding. Dismissing the
+  Topic's finding does not bring the Category's back while the two counts match,
+  so nothing flags that Topic while the dismissal holds.
 - **A finding changes nothing by itself.** It is read, routed and
   dismissed; nothing is applied, proposed or filed from it here.
 
