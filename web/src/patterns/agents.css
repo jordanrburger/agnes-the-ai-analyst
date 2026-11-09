@@ -1405,7 +1405,8 @@
   padding-top: var(--space-3);
 }
 
-.agents-pane__aside--compact :is(.side-panel--docked__body, textarea) {
+:has(> .agent-panel-compact),
+.agent-panel-compact textarea {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--ds-text-muted) 45%, transparent) transparent;
 }
