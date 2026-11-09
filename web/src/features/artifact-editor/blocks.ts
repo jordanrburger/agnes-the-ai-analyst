@@ -26,12 +26,15 @@ export interface Block {
   turnInto: boolean
   nestedReason?: boolean
   tableReason?: boolean
+  headingReason?: boolean
   apply?: (chain: ChainedCommands) => ChainedCommands
 }
 
 export const NESTED = 'Not available inside a list, quote or table.'
 
 export const IN_TABLE = 'Not available inside a table.'
+
+export const IN_HEADING = 'Formulas can’t go in a heading.'
 
 export const NUMBERING_BLOCKED =
   'Not available here: a formula with a % comment over several lines cannot go in a numbered list.'
@@ -140,6 +143,7 @@ export function blocks(mode: EditorMode, { media = false }: { media?: boolean } 
       group: 'Insert',
       words: 'math equation latex tex katex inline',
       turnInto: false,
+      headingReason: true,
     },
     {
       id: 'formulaBlock',

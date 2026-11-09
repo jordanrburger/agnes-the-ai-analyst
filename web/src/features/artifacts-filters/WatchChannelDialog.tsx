@@ -238,9 +238,11 @@ function WatchForm({
       ? quickPlan(known, channels.default_channel_id, agents ?? [], agentsFailed, taken)
       : null
   const showAdvanced = !quick || advanced || plan?.kind === 'none'
+  const alreadyWatching =
+    'You already watch this artifact. Use More options to add another channel.'
 
   const quickSubmit = async () => {
-    if (!plan || plan.kind === 'none') return
+    if (!plan || plan.kind === 'none' || plan.kind === 'watching') return
     setError(null)
     setBusy(true)
     const chosen: WatchEvent[] = ['version', 'comment']
@@ -323,7 +325,14 @@ function WatchForm({
               )}
               {plan?.kind !== 'none' && (
                 <div>
-                  <ButtonInline aria-expanded={showAdvanced} onClick={() => setAdvanced((v) => !v)}>
+                  <ButtonInline
+                    aria-expanded={showAdvanced}
+                    onClick={() => {
+                      if (advanced)
+                        setEvents({ version: true, comment: true, read: false, expiry: false })
+                      setAdvanced((v) => !v)
+                    }}
+                  >
                     {showAdvanced ? 'Fewer options' : 'More options'}
                   </ButtonInline>
                 </div>
@@ -419,11 +428,13 @@ function WatchForm({
                 : 'Waiting for your channels to load.'
               : !showAdvanced && !plan
                 ? 'Waiting for your channels to load.'
-                : undefined
+                : !showAdvanced && plan?.kind === 'watching'
+                  ? alreadyWatching
+                  : undefined
           }
           onClick={() => void (showAdvanced ? submit() : quickSubmit())}
         >
-          {showAdvanced ? 'Watch this artifact' : 'Watch'}
+          {quick ? 'Watch' : 'Watch this artifact'}
         </Button>
       </Modal.Footer>
     </>

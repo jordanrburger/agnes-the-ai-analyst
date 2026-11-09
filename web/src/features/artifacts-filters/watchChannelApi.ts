@@ -267,6 +267,15 @@ export type QuickPlan =
   | { kind: 'channel'; channelId: string; summary: string }
   | { kind: 'new'; agentId: string | null; summary: string }
   | { kind: 'none'; summary: string }
+  | { kind: 'watching'; summary: string }
+
+function channelSentence(c: WatchChannel): string {
+  const name = `“${c.name ?? 'your channel'}”`
+  if (c.target_kind === 'url')
+    return `New versions and comments are sent to ${name}${c.url ? ` at ${c.url}` : ''}.`
+  const where = c.deliver_to === 'agnes' ? 'your Inbox' : surfaceLabel(c.deliver_to)
+  return `New versions and comments go to ${name}, which tells you in ${where}, ${digestLabel(c.digest_minutes)}.`
+}
 
 export function quickPlan(
   channels: WatchChannel[],
@@ -275,13 +284,18 @@ export function quickPlan(
   agentsFailed: boolean,
   taken: ReadonlySet<string> = new Set(),
 ): QuickPlan {
+  const watching = channels.find((c) => taken.has(c.id))
+  if (watching)
+    return {
+      kind: 'watching',
+      summary: `You already watch this through “${watching.name ?? 'your channel'}”. Use More options to add another channel.`,
+    }
   const existing = channels.find((c) => c.id === initialChannel(channels, defaultId, taken))
-  const names = Object.fromEntries(agents.map((a) => [a.id, a.name]))
   if (existing)
     return {
       kind: 'channel',
       channelId: existing.id,
-      summary: `New versions and comments go to “${existing.name ?? 'your channel'}”: ${describeChannel(existing, names)}.${existing.id === defaultId ? '' : ` ${BECOMES_DEFAULT}`}`,
+      summary: `${channelSentence(existing)}${existing.id === defaultId ? '' : ` ${BECOMES_DEFAULT}`}`,
     }
   if (agentsFailed)
     return {

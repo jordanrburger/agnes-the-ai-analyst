@@ -106,7 +106,8 @@ export function BubbleToolbar({
       block: currentBlock(current),
       oneLine:
         current.state.selection.$from.sameParent(current.state.selection.$to) &&
-        current.state.selection.$from.parent.isTextblock,
+        current.state.selection.$from.parent.isTextblock &&
+        !current.isActive('heading'),
       numberingBlocked: blocksNumbering(
         current.state.doc,
         current.state.selection.from,

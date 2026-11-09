@@ -335,7 +335,11 @@ describe('WatchChannelDialog', () => {
       true,
     )
     expect(await screen.findByText('Tell me when this changes?')).toBeTruthy()
-    expect(await screen.findByText(/New versions and comments go to “Ops hook”/)).toBeTruthy()
+    expect(
+      await screen.findByText(
+        /New versions and comments are sent to “Ops hook” at https:\/\/example.com\/h/,
+      ),
+    ).toBeTruthy()
     expect(screen.queryByRole('checkbox', { name: /New comment/ })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Watch' }))
     await waitFor(() =>
@@ -356,6 +360,6 @@ describe('WatchChannelDialog', () => {
     )
     await user.click(await screen.findByRole('button', { name: 'More options' }))
     expect(await screen.findByRole('checkbox', { name: /New comment/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Watch this artifact' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Watch' })).toBeTruthy()
   })
 })

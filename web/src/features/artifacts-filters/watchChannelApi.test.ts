@@ -28,8 +28,15 @@ describe('quickPlan', () => {
     expect(quickPlan([channel('c1')], null, [], false).summary).toMatch(/becomes your default/)
   })
 
-  it('skips a channel that already watches this artifact', () => {
+  it('says so when a channel already watches this artifact', () => {
     const plan = quickPlan([channel('c1'), channel('c2')], 'c1', [], false, new Set(['c1']))
-    expect(plan).toMatchObject({ kind: 'channel', channelId: 'c2' })
+    expect(plan.kind).toBe('watching')
+    expect(plan.summary).toMatch(/You already watch this/)
+  })
+
+  it('names where an agent channel tells you, in plain words', () => {
+    expect(quickPlan([channel('c1')], 'c1', [], false).summary).toBe(
+      'New versions and comments go to “Artifact watcher”, which tells you in your Inbox, a summary every 15 minutes.',
+    )
   })
 })

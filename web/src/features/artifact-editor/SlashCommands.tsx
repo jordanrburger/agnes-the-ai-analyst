@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CommandMenu, nextCommand, useNarrow, type CommandMenuItem } from '../../patterns'
 import { BLOCK_ICON, TABLE_ICON } from './blockIcons'
 import {
+  IN_HEADING,
   IN_TABLE,
   NESTED,
   NUMBERING_BLOCKED,
@@ -60,6 +61,7 @@ function menuFor(
 ) {
   const nested = match ? isNested(editor) : false
   const inTable = match ? editor.isActive('table') : false
+  const inHeading = match ? editor.isActive('heading') : false
   const numbering =
     match !== null &&
     blocksNumbering(editor.state.doc, editor.state.selection.from, editor.state.selection.to)
@@ -85,9 +87,11 @@ function menuFor(
           ? NESTED
           : block.tableReason && inTable
             ? IN_TABLE
-            : block.id === 'ordered' && numbering
-              ? NUMBERING_BLOCKED
-              : undefined),
+            : block.headingReason && inHeading
+              ? IN_HEADING
+              : block.id === 'ordered' && numbering
+                ? NUMBERING_BLOCKED
+                : undefined),
     })),
   ]
   const firstOpen = items.find((item) => !item.disabledReason)?.id ?? null
