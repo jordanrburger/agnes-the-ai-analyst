@@ -190,6 +190,21 @@ export function ConversationPanel({
               ['Technical failure', row.is_technical_failure],
             ]}
           />
+          {row.run_end && (
+            <FactSection
+              title="How the run ended"
+              pairs={[
+                ['Ended as', row.run_end.end_reason],
+                ['Run status', row.run_end.status],
+                ['Trigger', row.run_end.trigger_kind],
+                ['Compactions', row.run_end.compactions],
+                ['Model stopped on', row.run_end.stop_reason],
+                ['Cause', row.run_end.local_cause],
+                ['Error code', row.run_end.error_code],
+                ['Provider status', row.run_end.api_error_status],
+              ]}
+            />
+          )}
           <FactSection
             title="Task"
             pairs={[

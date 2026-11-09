@@ -38,16 +38,11 @@ export function auditTiles(audit: Audit): KpiTile[] {
       value: share(audit.unlabelled),
       footnote: `${fmtN(audit.unlabelled)} the extractor left unnamed`,
     },
-    {
-      label: 'Model opinion only',
-      value: share(audit.verdict_only),
-      footnote: `${fmtN(audit.verdict_only)} with no feedback or recorded error behind them`,
-    },
   ]
 }
 
 export function AuditTiles({ audit }: { audit: Audit }) {
-  return <KpiTiles label="Extraction quality" tiles={auditTiles(audit)} columns={3} />
+  return <KpiTiles label="Extraction quality" tiles={auditTiles(audit)} columns={4} />
 }
 
 const CHECK_COUNTS: Record<FacetFlag, keyof Audit> = {

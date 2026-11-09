@@ -472,6 +472,9 @@ class SessionFacetsPgRepository:
         not_probe = table.c.is_probe.is_(False)
         probes_sum = sa.func.sum(sa.case((table.c.is_probe.is_(True), 1), else_=0))
         succeeded_sum = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0))
+        verdict_only_sum = sa.func.sum(
+            sa.case((sa.and_(not_probe, table.c.success_signal_source == "llm_verdict"), 1), else_=0)
+        )
 
         # Count the technical/behavioral split from the STORED column, not
         # from a second copy of the failure-type vocabulary. Reconciliation
@@ -500,6 +503,7 @@ class SessionFacetsPgRepository:
                 technical_sum.label("technical"),
                 behavioral_sum.label("behavioral"),
                 probes_sum.label("probes"),
+                verdict_only_sum.label("verdict_only"),
             )
         )
 
@@ -562,6 +566,7 @@ class SessionFacetsPgRepository:
                 "technical_failures": int(totals.technical or 0),
                 "behavioral_failures": int(totals.behavioral or 0),
                 "probes": int(totals.probes or 0),
+                "verdict_only": int(totals.verdict_only or 0),
                 "by_theme": [_breakdown_row(r) for r in conn.execute(by_theme_stmt)],
                 "by_category": [_breakdown_row(r) for r in conn.execute(by_category_stmt)],
                 "by_failure_type": [

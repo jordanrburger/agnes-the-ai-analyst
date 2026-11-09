@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import {
   DisplayMenu,
   IndexBody,
+  InfoTip,
   KpiTiles,
   ListSearch,
   Note,
@@ -44,8 +45,20 @@ import {
   toolLabel,
 } from './format'
 
+function SuccessFootnote({ summary }: { summary: Summary }) {
+  const counts = rateCounts(summary.succeeded, summary.total)
+  if (!summary.total) return <>{counts}</>
+  return (
+    <>
+      {`${counts} · ${rateValue(summary.verdict_only, summary.total)} model opinion only `}
+      <InfoTip label="What model opinion only means">
+        {`${fmtN(summary.verdict_only)} of ${pluralize(summary.total, 'verdict', 'verdicts')}: the model's reading of the conversation alone, with no feedback, outcome or recorded error to back it up. Treat the rate as an estimate.`}
+      </InfoTip>
+    </>
+  )
+}
+
 export function headlineTiles(summary: Summary): KpiTile[] {
-  const failed = summary.total - summary.succeeded
   return [
     {
       label: 'Analyzed',
@@ -56,13 +69,8 @@ export function headlineTiles(summary: Summary): KpiTile[] {
     },
     {
       label: 'Success rate',
-      value: summary.total ? `${pct(summary.succeeded, summary.total)}%` : '—',
-      footnote: `${fmtN(summary.succeeded)} of ${fmtN(summary.total)}`,
-    },
-    {
-      label: 'Failures',
-      value: fmtN(failed),
-      footnote: summary.total ? `${pct(failed, summary.total)}% of analyzed` : '—',
+      value: rateValue(summary.succeeded, summary.total),
+      footnote: <SuccessFootnote summary={summary} />,
     },
     {
       label: 'Technical',
@@ -328,6 +336,7 @@ interface CountRow {
   name: string
   total: number
   hint?: string
+  value?: string | null
 }
 
 function countColumns(label: string, totalOfAll: number, share: boolean): Column<CountRow>[] {
@@ -348,11 +357,13 @@ function CountTable({
   rows,
   empty,
   share = true,
+  onOpen,
 }: {
   label: string
   rows: CountRow[]
   empty: string
   share?: boolean
+  onOpen?: (value: string) => void
 }) {
   const total = rows.reduce((sum, row) => sum + row.total, 0)
   return (
@@ -362,27 +373,50 @@ function CountTable({
       rowKey={(row) => row.hint ?? row.name}
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
+      onRowActivate={onOpen ? (row) => row.value && onOpen(row.value) : undefined}
       messages={{ loading: 'Loading…', empty }}
     />
   )
 }
 
-export function FailureTable({ rows }: { rows: FailureTypeRow[] }) {
+export function FailureTable({
+  rows,
+  onOpen,
+}: {
+  rows: FailureTypeRow[]
+  onOpen: (failure: string) => void
+}) {
   return (
     <CountTable
       label="Failure type"
       empty="No failures in this window."
-      rows={rows.map((row) => ({ name: failureLabel(row.failure_type), total: row.total }))}
+      onOpen={onOpen}
+      rows={rows.map((row) => ({
+        name: failureLabel(row.failure_type),
+        total: row.total,
+        value: row.failure_type,
+      }))}
     />
   )
 }
 
-export function SentimentTable({ rows }: { rows: SentimentRow[] }) {
+export function SentimentTable({
+  rows,
+  onOpen,
+}: {
+  rows: SentimentRow[]
+  onOpen: (sentiment: string) => void
+}) {
   return (
     <CountTable
       label="Sentiment"
       empty="No data yet."
-      rows={rows.map((row) => ({ name: sentimentLabel(row.user_sentiment), total: row.total }))}
+      onOpen={onOpen}
+      rows={rows.map((row) => ({
+        name: sentimentLabel(row.user_sentiment),
+        total: row.total,
+        value: row.user_sentiment,
+      }))}
     />
   )
 }

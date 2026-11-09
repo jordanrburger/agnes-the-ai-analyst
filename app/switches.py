@@ -1655,6 +1655,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_run_end",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "run_end", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A verdict rule that files a chat conversation as a technical failure when the platform "
+            "recorded its latest agent run as stopped, instead of taking the model's opinion. It can "
+            "turn a success into a failure. `unknown` is not evidence. No LLM call and no prompt change; "
+            "it applies to conversations extracted from now on. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis_hierarchy",
         purpose="rollout",
         issue=4330,
