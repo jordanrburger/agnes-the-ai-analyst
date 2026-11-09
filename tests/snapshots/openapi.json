@@ -95667,6 +95667,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "orphan_sweep_skipped": {
+            "title": "Orphan Sweep Skipped",
+            "type": "boolean"
+          },
           "orphans_deleted": {
             "title": "Orphans Deleted",
             "type": "integer"
@@ -95676,7 +95680,8 @@
           "kind",
           "anchors_removed",
           "collection_removed",
-          "orphans_deleted"
+          "orphans_deleted",
+          "orphan_sweep_skipped"
         ],
         "title": "RecordRemoveResult",
         "type": "object"
@@ -147620,7 +147625,7 @@
     },
     "/api/admin/graph/merges": {
       "get": {
-        "description": "List past merges and separations, newest first, with what each moved.",
+        "description": "List past merges and separations, newest first, with what each moved.\n\nNames every alias a merge moved, whatever collection it came from.",
         "operationId": "graph_merges_list_api_admin_graph_merges_get",
         "parameters": [
           {
@@ -147705,7 +147710,7 @@
     },
     "/api/admin/graph/merges/apply": {
       "post": {
-        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
+        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`, or the Node to merge away is a row of the\nEntity List. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
         "operationId": "graph_merges_apply_api_admin_graph_merges_apply_post",
         "parameters": [
           {

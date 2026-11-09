@@ -17,7 +17,7 @@ from typing import Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.auth.access import require_admin
+from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import is_agent_surface_credential, refuse_agent_surface_credential
 from src.audit_helpers import identity_for_audit, log_safe
 from src.db_pg import get_engine
@@ -224,6 +224,7 @@ class RecordRemoveResult(BaseModel):
     anchors_removed: int
     collection_removed: bool
     orphans_deleted: int
+    orphan_sweep_skipped: bool
 
 
 def _source_anchors_on_this_backend() -> None:
@@ -474,8 +475,8 @@ class SeparateResult(BaseModel):
     extraction_in_flight: Optional[ExtractionInFlight] = None
 
 
-@router.post("/merges/apply", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_graph_merge_tools)])
-def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_admin)) -> MergeApplyResult:
+@router.post("/merges/apply", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_admin_all_surface), Depends(require_graph_merge_tools)])
+def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_admin_all_surface)) -> MergeApplyResult:
     """Apply a reviewed list of Node merges, each in its own transaction.
 
     Safe to stop and re-run: a merge already applied is skipped. A merge is
@@ -483,7 +484,8 @@ def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_adm
     collections without `allow_disjoint`, they carry different corrections, or
     a relationship links them without `drop_internal_edges`, or the same quote
     gives them different values for an attribute without
-    `keep_canonical_attr_values`. `dry_run` runs the
+    `keep_canonical_attr_values`, or the Node to merge away is a row of the
+    Entity List. `dry_run` runs the
     same checks and returns the same per-merge counts, then writes nothing.
     A real run answers `409` while a facts-extraction pass or submitted batch
     is in flight, and checks again before each merge: extraction starting
@@ -513,18 +515,20 @@ def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_adm
     return MergeApplyResult(**result, extraction_in_flight=in_flight)
 
 
-@router.get("/merges", dependencies=[Depends(require_admin), Depends(require_graph_merge_tools)])
+@router.get("/merges", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_admin_all_surface), Depends(require_graph_merge_tools)])
 def graph_merges_list(
     limit: int = Query(default=50, ge=1, le=200),
     cursor: Optional[int] = Query(default=None, ge=1),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_admin_all_surface),
 ) -> MergeLogPage:
-    """List past merges and separations, newest first, with what each moved."""
+    """List past merges and separations, newest first, with what each moved.
+
+    Names every alias a merge moved, whatever collection it came from."""
     return MergeLogPage(**graph_merge_repo().list_entries(limit=limit, before_seq=cursor))
 
 
-@router.post("/merges/{merge_id}/undo", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_graph_merge_tools)])
-def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin)) -> MergeUndoResult:
+@router.post("/merges/{merge_id}/undo", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_admin_all_surface), Depends(require_graph_merge_tools)])
+def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin_all_surface)) -> MergeUndoResult:
     """Undo one merge or separation.
 
     A merged Node comes back under a new id, because Node ids are never reused.
@@ -551,8 +555,8 @@ def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin)) -> Mer
         ) from exc
 
 
-@router.post("/nodes/{node_id}/separate", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_graph_merge_tools)])
-def graph_node_separate(node_id: str, body: SeparateRequest, user: dict = Depends(require_admin)) -> SeparateResult:
+@router.post("/nodes/{node_id}/separate", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_admin_all_surface), Depends(require_graph_merge_tools)])
+def graph_node_separate(node_id: str, body: SeparateRequest, user: dict = Depends(require_admin_all_surface)) -> SeparateResult:
     """Move chosen claims and aliases off a Node onto a new one.
 
     Choose claims by `claim_ids` or by `file_glob`, matched against each
