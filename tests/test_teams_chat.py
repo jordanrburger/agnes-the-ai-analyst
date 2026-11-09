@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from app.chat.types import ChatSession, Surface
+from services.teams_bot import events, sender
+from services.teams_bot import sink as sink_mod
+
+SERVICE_URL = "https://smba.trafficmanager.net/emea/"
+
+
+def _activity(text: str = "hello", activity_id: str = "act-1") -> events.TeamsActivity:
+    return events.TeamsActivity(
+        type="message",
+        service_url=SERVICE_URL,
+        conversation_id="a:1",
+        tenant_id="t-1",
+        aad_object_id="aad-1",
+        member_id="29:1",
+        display_name="Dana",
+        bot_added=False,
+        text=text,
+        activity_id=activity_id,
+    )
+
+
+@pytest.fixture
+def outbox(monkeypatch):
+    sent: list[str] = []
+    typing: list[str] = []
+
+    async def send_text(service_url, conversation_id, text):
+        sent.append(text)
+        return True
+
+    async def send_typing(service_url, conversation_id):
+        typing.append(conversation_id)
+        return True
+
+    monkeypatch.setattr(sender, "send_text", send_text)
+    monkeypatch.setattr(sender, "send_typing", send_typing)
+    return SimpleNamespace(sent=sent, typing=typing)
+
+
+def test_sink_chunks_long_answers_and_strips_machinery(outbox):
+    paragraphs = "\n\n".join(f"paragraph {i} " + "x" * 900 for i in range(10))
+    fenced = "```python\n" + "\n".join(f"line_{i} = {i}" for i in range(600)) + "\n```"
+    content = f"# Title\n\n{paragraphs}\n\n{fenced}\n\n```next_actions\n[]\n```"
+
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "assistant_message", "content": content})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert len(outbox.sent) > 2
+    assert all(len(chunk) <= sink_mod.MESSAGE_CHUNK_LIMIT for chunk in outbox.sent)
+    assert all(chunk.count("```") % 2 == 0 for chunk in outbox.sent)
+    assert outbox.sent[0].startswith("**Title**")
+    assert not any("next_actions" in chunk for chunk in outbox.sent)
+
+
+def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch):
+    monkeypatch.setattr(sink_mod, "TYPING_INTERVAL_SECONDS", 0.001)
+    beat = asyncio.Event()
+    real_typing = sender.send_typing
+
+    async def counted_typing(service_url, conversation_id):
+        result = await real_typing(service_url, conversation_id)
+        if len(outbox.typing) >= 2:
+            beat.set()
+        return result
+
+    monkeypatch.setattr(sender, "send_typing", counted_typing)
+
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "token", "text": "he"})
+        await asyncio.wait_for(beat.wait(), timeout=5)
+        await bridge.send_json({"type": "assistant_message", "content": "done"})
+        beats = len(outbox.typing)
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert len(outbox.typing) == beats
+        gone = {"type": "error", "kind": "server_restarting", "turn_id": "t1"}
+        await bridge.send_json(gone)
+        await bridge.send_json(gone)
+        await bridge.send_json({"type": "error", "kind": "boom", "message": "it broke"})
+        await bridge.send_json({"type": "cancelled"})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert outbox.sent[0] == "done"
+    assert sum("restarted" in line for line in outbox.sent) == 1
+    assert "Warning: boom: it broke" in outbox.sent
+    assert outbox.sent[-1] == "(stopped)"
+
+
+def test_sink_nudges_to_the_web_only_when_unattended(outbox):
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(
+            service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1", web_base="https://agnes.example.com"
+        )
+        await bridge.send_json({"type": "approval_request", "request_id": "r1", "attended": True})
+        await bridge.send_json({"type": "approval_resolved", "request_id": "r1"})
+        await bridge.send_json({"type": "approval_request", "request_id": "r2", "attended": False})
+        await bridge.send_json({"type": "approval_resolved", "request_id": "r2"})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert len(outbox.sent) == 2
+    assert "https://agnes.example.com/chat?session=c1" in outbox.sent[0]
+    assert outbox.sent[1] == "(approval closed)"
+
+
+class FakeManager:
+    def __init__(self, live: bool = False):
+        self.created: list[tuple[str, Surface]] = []
+        self.attached: list[tuple[str, object]] = []
+        self.sent: list[tuple[str, str, dict]] = []
+        self.killed: list[str] = []
+        self.live_sessions: list[SimpleNamespace] = []
+        self.starts_live = live
+
+    def list_live(self):
+        return self.live_sessions
+
+    async def create_session(self, *, user_email, surface, **kw):
+        self.created.append((user_email, surface))
+        return ChatSession(
+            id="sess-1",
+            user_email=user_email,
+            surface=surface,
+            slack_channel_id=None,
+            slack_thread_ts=None,
+            title=None,
+            started_at=datetime.now(UTC),
+            last_message_at=None,
+            message_count=0,
+            archived=False,
+        )
+
+    async def attach(self, chat_id, sink):
+        self.attached.append((chat_id, sink))
+        self.live_sessions.append(SimpleNamespace(chat_id=chat_id, sinks=[SimpleNamespace(sink=sink)]))
+        await sink.receive_json()
+
+    async def wait_until_live(self, chat_id, *, timeout=30.0):
+        await asyncio.sleep(0)
+        return bool(self.live_sessions)
+
+    async def send_user_message(self, chat_id, text, **kw):
+        self.sent.append((chat_id, text, kw))
+
+    async def kill(self, chat_id, *, reason):
+        self.killed.append(chat_id)
+
+
+@pytest.fixture
+def linked(monkeypatch):
+    from app.auth import access
+    from src import audit_helpers, repositories
+
+    audited: list[str] = []
+    monkeypatch.setattr(events, "_tenant_allowed", lambda tenant_id: True)
+    monkeypatch.setattr(events.binding, "user_id_for", lambda tenant, aad: "u1")
+    monkeypatch.setattr(
+        repositories, "users_repo", lambda: SimpleNamespace(get_by_id=lambda uid: {"id": uid, "email": "dana@x.com"})
+    )
+    monkeypatch.setattr(access, "can_access", lambda *a, **k: True)
+    monkeypatch.setattr(audit_helpers, "log_safe", lambda **kw: audited.append(kw["action"]))
+
+    async def not_foreign(chat_id):
+        return False
+
+    monkeypatch.setattr(events, "_owned_by_other_gateway", not_foreign)
+    return SimpleNamespace(audited=audited)
+
+
+def _app(mgr, repo=None):
+    return SimpleNamespace(state=SimpleNamespace(chat_manager=mgr, chat_repo=repo))
+
+
+async def _dispatch(activity, app):
+    await events.dispatch_activity(activity, app)
+    await asyncio.sleep(0)
+
+
+def test_linked_message_opens_a_teams_dm_session_attaches_a_sink_and_sends(outbox, linked):
+    mgr = FakeManager()
+    asyncio.run(_dispatch(_activity(), _app(mgr)))
+    assert mgr.created == [("dana@x.com", Surface.TEAMS_DM)]
+    assert len(mgr.attached) == 1 and isinstance(mgr.attached[0][1], sink_mod.TeamsSinkBridge)
+    assert mgr.sent == [("sess-1", "hello", {"client_msg_id": "teams:a:1:act-1"})]
+    assert linked.audited == ["teams.message"]
+
+
+def test_linked_message_skips_a_second_sink_and_forwards_the_origin_across_gateways(outbox, linked, monkeypatch):
+    mgr = FakeManager()
+    asyncio.run(_dispatch(_activity(), _app(mgr)))
+    asyncio.run(_dispatch(_activity("again", "act-2"), _app(mgr)))
+    assert len(mgr.attached) == 1
+
+    async def foreign(chat_id):
+        return True
+
+    monkeypatch.setattr(events, "_owned_by_other_gateway", foreign)
+    forwarded = FakeManager()
+    asyncio.run(_dispatch(_activity(), _app(forwarded)))
+    assert forwarded.attached == []
+    assert forwarded.sent[0][2]["reply_origin"] == {
+        "kind": "teams",
+        "service_url": SERVICE_URL,
+        "conversation_id": "a:1",
+    }
+
+
+def test_linked_message_refusals_and_new_command(outbox, linked):
+    asyncio.run(_dispatch(_activity("   "), _app(FakeManager())))
+    assert outbox.sent[-1] == events.SENDER_LIMIT_MESSAGES["message_empty"]
+    asyncio.run(_dispatch(_activity(), _app(None)))
+    assert outbox.sent[-1] == events.chat_unavailable_message()
+
+    archived: list[str] = []
+    repo = SimpleNamespace(
+        get_teams_dm_session=lambda email: SimpleNamespace(id="old-1"),
+        archive_session=archived.append,
+    )
+    mgr = FakeManager()
+    asyncio.run(_dispatch(_activity(" /New "), _app(mgr, repo)))
+    assert archived == ["old-1"] and mgr.killed == ["old-1"]
+    assert outbox.sent[-1] == events.new_conversation_message()
+    assert mgr.created == [] and mgr.sent == []
+
+
+def test_registry_builds_a_teams_sink_and_refuses_unknown_origins(monkeypatch):
+    from app.chat.manager import ChatManager
+    from app.chat.reply_origins import build_sink
+
+    origin = {"kind": "teams", "service_url": SERVICE_URL, "conversation_id": "a:1"}
+    built = build_sink(origin, chat_id="c1", owner_email="dana@x.com")
+    assert isinstance(built, sink_mod.TeamsSinkBridge) and built.reply_origin == origin
+    assert build_sink({"kind": "carrier-pigeon"}, chat_id="c1", owner_email="d@x.com") is None
+    assert (
+        build_sink({**origin, "service_url": "https://evil.example.com/"}, chat_id="c1", owner_email="d@x.com") is None
+    )
+
+    replayed: list[object] = []
+
+    async def replay(live, sink, *, include_confirmation):
+        replayed.append(sink)
+
+    stub = SimpleNamespace(_replay_pending_approvals_to=replay)
+    live = SimpleNamespace(chat_id="c1", user_email="dana@x.com", sinks=[])
+    first = asyncio.run(ChatManager._ensure_reply_origin_sink(stub, live, origin))
+    again = asyncio.run(ChatManager._ensure_reply_origin_sink(stub, live, origin))
+    assert first is not None and again is None and len(live.sinks) == 1 and replayed == [first]
+    assert asyncio.run(ChatManager._ensure_reply_origin_sink(stub, live, {"kind": "nope"})) is None

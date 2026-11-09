@@ -431,12 +431,20 @@ class TestTeamsMessagesSmoke:
         code = sent[-1].split("#code=", 1)[1].split()[0]
         linked = c.post("/api/teams/bind", json={"code": code}, headers=_analyst_headers(seeded))
         assert linked.status_code == 201, linked.text
-        assert c.post(path, json=self._activity(), headers=signed).status_code == 202
+        installed = self._activity() | {
+            "type": "conversationUpdate",
+            "from": {"id": "29:1", "aadObjectId": "aad-7"},
+            "membersAdded": [{"id": "28:bot"}],
+        }
+        assert c.post(path, json=installed, headers=signed).status_code == 202
         asyncio.run(scheduled.pop())
         assert sent[-1] == events.linked_message("Agnes")
+        assert c.post(path, json=self._activity(), headers=signed).status_code == 202
+        asyncio.run(scheduled.pop())
+        assert sent[-1] in (events.no_access_message(), events.chat_unavailable_message())
         assert c.post(path, json=self._activity(tenant_id="other-tenant"), headers=signed).status_code == 202
         assert c.post(path, json=self._activity() | {"type": "typing"}, headers=signed).status_code == 202
-        assert scheduled == [] and len(sent) == 2
+        assert scheduled == [] and len(sent) == 3
 
 
 class TestPhoneNumbersSmoke:

@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from typing import Any
+
+from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
+from services.teams_bot import sender
+
+logger = logging.getLogger(__name__)
+
+MESSAGE_CHUNK_LIMIT = 4000
+TYPING_INTERVAL_SECONDS = 3.0
+TYPING_MAX_SECONDS = 600.0
+_ERROR_DETAIL_LIMIT = 300
+_RUNNER_GONE_KINDS = frozenset({"server_restarting", "subprocess_crashed"})
+_RUNNER_GONE_TEXT = "Agnes restarted while answering, so this reply stopped here. Send your message again."
+_RUNNER_RETRY_TEXT = (
+    "Agnes restarted while answering and is trying again. If no answer follows, send your message again."
+)
+_FENCE = re.compile(r"^\s{0,3}(```|~~~)")
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
+
+
+def visible_text(content: Any) -> str:
+    text = strip_run_report_block(strip_next_actions_block(strip_block(str(content or ""))))
+    return text.strip()
+
+
+def to_teams_markdown(text: str) -> str:
+    out: list[str] = []
+    in_fence = False
+    for line in text.split("\n"):
+        if _FENCE.match(line):
+            in_fence = not in_fence
+            out.append(line)
+            continue
+        heading = None if in_fence else _HEADING.match(line)
+        out.append(f"**{heading.group(1)}**" if heading and heading.group(1) else line)
+    return "\n".join(out)
+
+
+def _segments(text: str) -> list[str]:
+    segments: list[str] = []
+    current: list[str] = []
+    in_fence = False
+    for line in text.split("\n"):
+        if _FENCE.match(line):
+            in_fence = not in_fence
+        if not line.strip() and not in_fence:
+            if current:
+                segments.append("\n".join(current))
+                current = []
+            continue
+        current.append(line)
+    if current:
+        segments.append("\n".join(current))
+    return segments
+
+
+def _split_segment(segment: str, limit: int) -> list[str]:
+    pieces: list[str] = []
+    current: list[str] = []
+    size = 0
+    fence_open: str | None = None
+
+    def flush() -> None:
+        nonlocal current, size
+        if not current:
+            return
+        body = "\n".join(current)
+        pieces.append(body + "\n```" if fence_open else body)
+        current = [fence_open] if fence_open else []
+        size = len(fence_open) + 1 if fence_open else 0
+
+    for raw in segment.split("\n"):
+        room = limit - 8
+        lines = [raw[i : i + room] for i in range(0, len(raw), room)] or [""]
+        for line in lines:
+            if current and size + len(line) + 1 > room:
+                flush()
+            current.append(line)
+            size += len(line) + 1
+            marker = _FENCE.match(line)
+            if marker:
+                fence_open = None if fence_open else line.strip()
+    if any(line for line in current if line != fence_open):
+        pieces.append("\n".join(current))
+    return pieces
+
+
+def split_message(text: str, limit: int = MESSAGE_CHUNK_LIMIT) -> list[str]:
+    chunks: list[str] = []
+    current = ""
+    for segment in _segments(text):
+        parts = [segment] if len(segment) <= limit else _split_segment(segment, limit)
+        for part in parts:
+            if not current:
+                current = part
+            elif len(current) + 2 + len(part) <= limit:
+                current = f"{current}\n\n{part}"
+            else:
+                chunks.append(current)
+                current = part
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+class TeamsSinkBridge:
+    def __init__(
+        self,
+        *,
+        service_url: str,
+        conversation_id: str,
+        chat_id: str = "",
+        owner: str = "",
+        web_base: str = "",
+    ) -> None:
+        self._service_url = service_url
+        self._conversation_id = conversation_id
+        self._chat_id = chat_id
+        self._owner = owner
+        self._web_base = web_base.rstrip("/")
+        self.reply_origin: dict[str, Any] = {
+            "kind": "teams",
+            "service_url": service_url,
+            "conversation_id": conversation_id,
+        }
+        self._closed = asyncio.Event()
+        self._typing_task: asyncio.Task[None] | None = None
+        self._notified_turn_id: str | None = None
+        self._announced: set[str] = set()
+
+    @property
+    def conversation_id(self) -> str:
+        return self._conversation_id
+
+    async def _say(self, text: str) -> None:
+        await sender.send_text(self._service_url, self._conversation_id, text)
+
+    async def _typing_loop(self) -> None:
+        deadline = time.monotonic() + TYPING_MAX_SECONDS
+        try:
+            while not self._closed.is_set() and time.monotonic() < deadline:
+                await sender.send_typing(self._service_url, self._conversation_id)
+                await asyncio.sleep(TYPING_INTERVAL_SECONDS)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Teams typing indicator stopped for %s", self._chat_id, exc_info=True)
+
+    def _start_typing(self) -> None:
+        if self._closed.is_set():
+            return
+        if self._typing_task is None or self._typing_task.done():
+            self._typing_task = asyncio.get_running_loop().create_task(self._typing_loop())
+
+    async def _stop_typing(self) -> None:
+        task, self._typing_task = self._typing_task, None
+        if task is None or task.done():
+            return
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    def _web_link(self) -> str | None:
+        if not (self._web_base and self._chat_id):
+            return None
+        return f"{self._web_base}/chat?session={self._chat_id}"
+
+    async def _nudge(self, lead: str, no_web: str, tail: str) -> None:
+        link = self._web_link()
+        if link is None:
+            await self._say(f"{lead}\n\n{no_web}")
+            return
+        await self._say(f"{lead}\n\n[Continue on the web]({link}) {tail}")
+
+    async def send_json(self, data: dict) -> None:
+        kind = data.get("type")
+        if kind in ("token", "tool_call"):
+            self._notified_turn_id = None
+            self._start_typing()
+            return
+        if kind == "assistant_message":
+            self._notified_turn_id = None
+            await self._stop_typing()
+            content = visible_text(data.get("content"))
+            if not content:
+                return
+            for chunk in split_message(to_teams_markdown(content)):
+                await self._say(chunk)
+        elif kind == "error":
+            await self._stop_typing()
+            await self._on_error(data)
+        elif kind == "cancelled":
+            await self._stop_typing()
+            await self._say("(stopped)")
+        elif kind == "approval_request":
+            await self._on_request(
+                data,
+                "Agnes needs your approval before it can continue.",
+                "This deployment has no public web URL configured, so there is nowhere to answer it. "
+                "It will be denied when it times out.",
+                "to allow or deny it. It expires on its own if nobody answers.",
+            )
+        elif kind == "question_request":
+            await self._on_request(
+                data,
+                "Agnes is asking you a question.",
+                "This deployment has no public web URL configured, so there is nowhere to answer it. "
+                "Agnes will continue without an answer when it times out.",
+                "to answer it. It expires on its own if nobody answers.",
+            )
+        elif kind == "confirmation_required":
+            await self._on_confirmation(data)
+        elif kind == "approval_resolved":
+            await self._on_resolved(data, "(approval closed)")
+        elif kind == "question_resolved":
+            await self._on_resolved(data, "(question closed)")
+        elif kind == "done":
+            await self._stop_typing()
+
+    async def _on_error(self, data: dict) -> None:
+        err_kind = str(data.get("kind") or "")
+        if err_kind in _RUNNER_GONE_KINDS:
+            turn_id = data.get("turn_id")
+            if not turn_id or turn_id == self._notified_turn_id:
+                return
+            self._notified_turn_id = turn_id
+            await self._say(_RUNNER_RETRY_TEXT if data.get("auto_respawn") is True else _RUNNER_GONE_TEXT)
+            return
+        detail = ": ".join(p for p in (err_kind, str(data.get("message") or "")[:_ERROR_DETAIL_LIMIT]) if p)
+        await self._say(f"Warning: {detail}" if detail else "Warning: something went wrong.")
+
+    async def _on_request(self, data: dict, lead: str, no_web: str, tail: str) -> None:
+        if data.get("attended"):
+            return
+        self._announced.add(str(data.get("request_id", "")))
+        await self._nudge(lead, no_web, tail)
+
+    async def _on_confirmation(self, data: dict) -> None:
+        if data.get("attended"):
+            return
+        budget = data.get("budget")
+        suffix = f" ({budget})" if budget else ""
+        lead = (
+            f"This task needs more tool calls than the default per-turn budget{suffix}. Reply `continue` to keep going."
+        )
+        link = self._web_link()
+        await self._say(lead if link is None else f"{lead}\n\n[Or continue on the web]({link})")
+
+    async def _on_resolved(self, data: dict, text: str) -> None:
+        request_id = str(data.get("request_id", ""))
+        if request_id not in self._announced:
+            return
+        self._announced.discard(request_id)
+        await self._say(text)
+
+    async def receive_json(self) -> dict:
+        await self._closed.wait()
+        return {"type": "_closed"}
+
+    async def close(self) -> None:
+        self._closed.set()
+        await self._stop_typing()
+
+
+def sink_for_origin(origin: dict, *, chat_id: str, owner_email: str) -> TeamsSinkBridge | None:
+    from app.instance_config import get_public_url
+
+    service_url = origin.get("service_url")
+    conversation_id = origin.get("conversation_id")
+    if not (isinstance(service_url, str) and isinstance(conversation_id, str) and conversation_id):
+        return None
+    if not sender.allowed_service_url(service_url):
+        logger.warning("Teams reply origin with a service URL outside the Teams connector hosts was ignored")
+        return None
+    return TeamsSinkBridge(
+        service_url=service_url,
+        conversation_id=conversation_id,
+        chat_id=chat_id,
+        owner=owner_email,
+        web_base=get_public_url() or "",
+    )
