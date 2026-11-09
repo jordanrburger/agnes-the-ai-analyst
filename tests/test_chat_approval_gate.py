@@ -246,6 +246,30 @@ def test_timeout_denies(tmp_path):
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize(
+    ("reply", "ending"),
+    [
+        (runner.TIMEOUT_REPLY_CARD, "without writing anything"),
+        (runner.TIMEOUT_REPLY_SENTENCE, "one short plain sentence"),
+    ],
+)
+@pytest.mark.parametrize(
+    "request_payload", [_bash("askme"), {"tool_name": "ExitPlanMode", "tool_input": {"plan": "p"}}]
+)
+def test_timeout_retries_only_when_the_person_asks(tmp_path, reply, ending, request_payload):
+    async def _run():
+        gate = ApprovalGate([].append, _write_hook(tmp_path), timeout_seconds=0.05, timeout_reply=reply)
+        out = await gate.check(request_payload, None, {})
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert _decision_of(out) == "deny"
+        assert "on your own" in reason
+        assert "If the person later asks you to try it again" in reason
+        assert ending in reason
+        assert "you will continue when they are back" not in reason
+
+    asyncio.run(_run())
+
+
 def test_only_a_timeout_counts_toward_the_turn_stop(tmp_path):
     """A human saying no is a human being there: it clears the count. Only
     silence — nobody answering at all — counts toward ending the turn."""
