@@ -110,9 +110,7 @@ export const placeRuns = (
   items: readonly TranscriptItem[],
 ): Map<number | typeof END, RunEntry[]> => {
   const placed = new Map<number | typeof END, RunEntry[]>()
-  const sorted = [...entries].sort(
-    (a, b) => currentRank(a) - currentRank(b) || a.moment - b.moment,
-  )
+  const sorted = [...entries].sort((a, b) => currentRank(a) - currentRank(b) || a.moment - b.moment)
   const stamps: number[] = []
   let carried = -Infinity
   for (const item of items) {

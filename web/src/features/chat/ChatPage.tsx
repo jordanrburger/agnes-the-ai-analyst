@@ -146,7 +146,12 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { FILE_ACTION_MESSAGE, statusLine, waitingOnHandoff, withLiveWork } from '../agent-conversation/model'
+import {
+  FILE_ACTION_MESSAGE,
+  statusLine,
+  waitingOnHandoff,
+  withLiveWork,
+} from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -665,7 +670,9 @@ export const ChatPage = ({
       ? statusLine(headerAgent, parentPanel.schedules, new Date(), false)
       : null
   const pageLoud =
-    headerAgent && !isRecipient(headerAgent) && !waitingOnHandoff(headerAgent, parentPanel.schedules)
+    headerAgent &&
+    !isRecipient(headerAgent) &&
+    !waitingOnHandoff(headerAgent, parentPanel.schedules)
       ? rowStatus(headerAgent)
       : null
   const pageStatus = pageLine ? (

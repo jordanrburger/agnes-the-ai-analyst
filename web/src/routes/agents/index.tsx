@@ -242,7 +242,9 @@ function AgentsRoute() {
 
   const paintGate = usePaintGate()
   const simpleListPolling =
-    bootstrap.switches?.simple_agents_list || bootstrap.switches?.compact_agent_panel ? 30_000 : false
+    bootstrap.switches?.simple_agents_list || bootstrap.switches?.compact_agent_panel
+      ? 30_000
+      : false
   const index = useQuery({
     queryKey: QUERY_KEY,
     queryFn: client.index,
