@@ -9,6 +9,7 @@ on:
     paths:
       - "formal/**"
       - ".github/workflows/formal-models.yml"
+      - "scripts/ci/formal_scope.py"
       - "app/coordination/leases.py"
       - "app/coordination/memory.py"
       - "app/coordination/redis_backend.py"

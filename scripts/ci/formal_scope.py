@@ -9,7 +9,8 @@ from pathlib import PurePosixPath
 
 FORMAL_ROOT = "formal"
 WORKFLOW = ".github/workflows/formal-models.yml"
-CHECK_EVERYTHING = frozenset({WORKFLOW, f"{FORMAL_ROOT}/run_tlc.sh"})
+SELECTOR = "scripts/ci/formal_scope.py"
+CHECK_EVERYTHING = frozenset({WORKFLOW, SELECTOR, f"{FORMAL_ROOT}/run_tlc.sh"})
 LEAN_MARKERS = ("lean-toolchain", "lakefile.toml", "lake-manifest.json")
 
 
