@@ -1,6 +1,13 @@
 import type { FacetSelection } from '../../patterns'
 import { CATEGORY_ORDERINGS, type CategoryOrdering } from './overview'
-import { CORPORA, type Corpus, type FacetFlag, type FacetQuery, WINDOWS } from './api'
+import {
+  CORPORA,
+  type Corpus,
+  type FacetFlag,
+  type FacetQuery,
+  type StartedBy,
+  WINDOWS,
+} from './api'
 
 export const VIEWS = ['overview', 'conversations', 'audit'] as const
 export type View = (typeof VIEWS)[number]
@@ -14,6 +21,8 @@ export const FLAGS: readonly FacetFlag[] = [
 
 export const OUTCOMES = ['succeeded', 'failed'] as const
 export type Outcome = (typeof OUTCOMES)[number]
+
+export const STARTED_BY: readonly StartedBy[] = ['person', 'automated', 'api']
 export type Quality = 'any' | FacetFlag
 
 export interface SaSearch {
@@ -37,6 +46,9 @@ export interface SaSearch {
   node?: string
   since?: string
   until?: string
+  started?: StartedBy
+  person?: string
+  agent?: string
 }
 
 function text(raw: unknown): string | undefined {
@@ -90,6 +102,9 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
     node: text(raw.node),
     since: day(raw.since),
     until: day(raw.until),
+    started: oneOf(raw.started, STARTED_BY),
+    person: text(raw.person),
+    agent: text(raw.agent),
   }
   if (thread && !search.view) search.view = 'conversations'
   return Object.fromEntries(
@@ -136,6 +151,9 @@ export function conversationQuery(
     sentiment: search.sentiment,
     failure_type: search.failure,
     flag: search.quality,
+    started_by: search.started,
+    user_id: search.person,
+    agent_id: search.agent,
     limit,
     offset,
   }
@@ -155,6 +173,9 @@ export function filterKey(search: SaSearch): string {
     search.quality,
     search.thread,
     search.source,
+    search.started,
+    search.person,
+    search.agent,
   ])
 }
 
@@ -177,6 +198,8 @@ export const FILTER_KEYS = [
   'sentiment',
   'failure',
   'quality',
+  'person',
+  'agent',
 ] as const
 
 export type FilterKey = (typeof FILTER_KEYS)[number]

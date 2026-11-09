@@ -41109,6 +41109,17 @@ export interface components {
              */
             timeout_s: number;
         };
+        /** AgentRow */
+        AgentRow: {
+            /** Agent Id */
+            agent_id: string;
+            /** Name */
+            name: string;
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
+        };
         /**
          * AgentRunCancelOut
          * @description Body of `POST /api/v1/agent-runs/{run_id}/cancel`.
@@ -56164,6 +56175,8 @@ export interface components {
             prompt_version?: number | null;
             /** Source */
             source: string;
+            /** Started By */
+            started_by?: ("person" | "automated" | "api") | null;
             /** Success Signal Source */
             success_signal_source?: string | null;
             /**
@@ -68705,6 +68718,17 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** PersonRow */
+        PersonRow: {
+            /** Name */
+            name: string;
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
+            /** User Id */
+            user_id: string;
+        };
         /** PersonalAgentPageData */
         PersonalAgentPageData: {
             /** Agent Conversations */
@@ -75355,6 +75379,11 @@ export interface components {
             model: string;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
+            /**
+             * Started By
+             * @default false
+             */
+            started_by: boolean;
             /** Telemetry Sessions */
             telemetry_sessions: boolean;
             /** Waiting Count */
@@ -75364,16 +75393,31 @@ export interface components {
         SessionAnalysisSummary: {
             /** Behavioral Failures */
             behavioral_failures: number;
+            /**
+             * By Agent
+             * @default []
+             */
+            by_agent: components["schemas"]["AgentRow"][];
             /** By Category */
             by_category: components["schemas"]["CategoryRow"][];
             /** By Day */
             by_day: components["schemas"]["DailyTrendRow"][];
             /** By Failure Type */
             by_failure_type: components["schemas"]["FailureTypeRow"][];
+            /**
+             * By Person
+             * @default []
+             */
+            by_person: components["schemas"]["PersonRow"][];
             /** By Sentiment */
             by_sentiment: components["schemas"]["SentimentRow"][];
             /** By Source */
             by_source: components["schemas"]["SourceRow"][];
+            /**
+             * By Started By
+             * @default []
+             */
+            by_started_by: components["schemas"]["StartedByRow"][];
             /** By Theme */
             by_theme: components["schemas"]["ThemeRow"][];
             /** Days */
@@ -78592,6 +78636,18 @@ export interface components {
             undoable: boolean;
             /** Undone */
             undone: boolean;
+        };
+        /** StartedByRow */
+        StartedByRow: {
+            /**
+             * Started By
+             * @enum {string}
+             */
+            started_by: "person" | "automated" | "api";
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
         };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {
@@ -103977,6 +104033,10 @@ export interface operations {
                 thread_id?: string | null;
                 /** @description Only conversations driven by this agent profile (`agents.id`). */
                 agent_id?: string | null;
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                started_by?: ("person" | "automated" | "api") | null;
+                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                user_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
                 /** @description Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch. */
@@ -104269,6 +104329,12 @@ export interface operations {
             query?: {
                 days?: number;
                 source?: string | null;
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                started_by?: ("person" | "automated" | "api") | null;
+                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                user_id?: string | null;
+                /** @description Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch. */
+                agent_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

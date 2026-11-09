@@ -139,6 +139,25 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
     assert body["limit"] == 50 and body["offset"] == 0
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/admin/session-analysis/summary?started_by=automated",
+        "/api/admin/session-analysis/summary?user_id=u1",
+        "/api/admin/session-analysis/summary?agent_id=a1",
+        "/api/admin/session-analysis/facets?started_by=automated",
+        "/api/admin/session-analysis/facets?user_id=u1",
+    ],
+)
+def test_audience_filters_need_the_switch(seeded_app, monkeypatch, path):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    resp = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "session_analysis_started_by_disabled"
+
+
 def test_facets_defaults_leave_every_filter_unset(seeded_app, monkeypatch):
     """A bare call must not silently apply a window or the flagged filter.
 
@@ -268,7 +287,7 @@ class _FakeRepo:
     def taxonomy_live(self):
         return self._taxonomy_live
 
-    def summary(self, since, source):
+    def summary(self, since, source, **_audience):
         return {
             "total": 2,
             "succeeded": 1,
@@ -304,7 +323,7 @@ class _FakeRepo:
             "by_source": [{"source": "chat", "total": 2, "succeeded": 1}],
         }
 
-    def daily_trend(self, since, source):
+    def daily_trend(self, since, source, **_audience):
         return [
             {"day": "2026-09-14", "total": 1, "succeeded": 1},
             {"day": "2026-09-15", "total": 1, "succeeded": 0},
@@ -327,6 +346,7 @@ class _FakeRepo:
         q=None,
         theme=None,
         topic=None,
+        **_audience,
     ):
         self.last_list = {
             "source": source,
@@ -361,6 +381,7 @@ class _FakeRepo:
         q=None,
         theme=None,
         topic=None,
+        **_audience,
     ):
         return 7
 

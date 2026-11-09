@@ -1641,6 +1641,14 @@ FIELDS: dict[str, _Field] = {
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
     },
+    "session_analysis.started_by.enabled": {
+        "label": "Filter the page by who started a conversation",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Adds Started by, Person and Agent filters to Session analysis, so "
+        "success rates can be read without automated conversations. Off by default.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",

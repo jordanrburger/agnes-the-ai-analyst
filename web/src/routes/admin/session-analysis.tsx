@@ -64,8 +64,21 @@ function SessionAnalysisRoute() {
   const [changesTerm, setChangesTerm] = useState('')
 
   const summary = useQuery({
-    queryKey: ['admin-session-analysis', 'summary', resolved.days, resolved.corpus],
-    queryFn: () => client.summary(resolved.days, resolved.corpus),
+    queryKey: [
+      'admin-session-analysis',
+      'summary',
+      resolved.days,
+      resolved.corpus,
+      search.started,
+      search.person,
+      search.agent,
+    ],
+    queryFn: () =>
+      client.summary(resolved.days, resolved.corpus, {
+        started_by: search.started,
+        user_id: search.person,
+        agent_id: search.agent,
+      }),
     placeholderData: keepPreviousData,
     retry: (failures, error) => !needsPostgres(error) && failures < 1,
   })
@@ -105,6 +118,7 @@ function SessionAnalysisRoute() {
     summary.data,
     setSearch,
     hierarchy ? taxonomy.data : undefined,
+    status.data?.started_by ?? false,
   )
   const conversations = useConversations(client, search, hierarchy)
 
@@ -136,6 +150,7 @@ function SessionAnalysisRoute() {
     onRun: () => run.mutate(),
     onPrompt: () => setPrompt(true),
     filters,
+    startedBy: status.data?.started_by ?? false,
     conversations,
     audit,
     topics,

@@ -22,6 +22,9 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+from src.models.agents import Agent
+from src.models.rbac import User
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
@@ -84,6 +87,35 @@ _ORPHANED_ANALYST_THREADS = sa.text(
 
 def _not_private() -> Any:
     return sa.text(not_private_sql(SessionFacet.__tablename__))
+
+
+def started_by_sql(facet: str) -> str:
+    unattended = ", ".join(f"'{kind}'" for kind in sorted(UNATTENDED_TRIGGER_KINDS))
+    return (
+        f"CASE WHEN {facet}.source <> 'chat' THEN 'person' ELSE coalesce("
+        "(SELECT CASE WHEN bool_or(r.trigger_kind IN ('chat', 'manual')) THEN 'person' "
+        f"WHEN bool_or(r.trigger_kind IN ({unattended})) THEN 'automated' "
+        "WHEN bool_or(r.trigger_kind = 'api') THEN 'api' END "
+        f"FROM agent_runs r WHERE r.session_id = {facet}.thread_id), "
+        f"(SELECT 'automated' FROM chat_sessions s WHERE s.id = {facet}.thread_id "
+        "AND s.delegated_from IS NOT NULL), 'person') END"
+    )
+
+
+def _started_by() -> Any:
+    return sa.literal_column(started_by_sql(SessionFacet.__tablename__))
+
+
+def _audience_terms(started_by: str | None, user_id: str | None, agent_id: str | None) -> list[Any]:
+    table = SessionFacet.__table__
+    terms: list[Any] = []
+    if started_by:
+        terms.append(_started_by() == started_by)
+    if user_id:
+        terms.append(table.c.user_id == user_id)
+    if agent_id:
+        terms.append(table.c.agent_id == agent_id)
+    return terms
 
 
 def _escape_like(term: str) -> str:
@@ -457,17 +489,28 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar_one())
 
-    def summary(self, since: datetime | None, source: str | None) -> dict[str, Any]:
+    def summary(
+        self,
+        since: datetime | None,
+        source: str | None,
+        *,
+        started_by: str | None = None,
+        user_id: str | None = None,
+        agent_id: str | None = None,
+    ) -> dict[str, Any]:
         """Aggregates for the admin page, computed in SQL."""
         table = SessionFacet.__table__
 
-        def _filtered(stmt):
+        def _scoped(stmt):
             stmt = stmt.where(_not_private())
             if since is not None:
                 stmt = stmt.where(table.c.conversation_start >= since)
             if source:
                 stmt = stmt.where(table.c.source == source)
             return stmt
+
+        def _filtered(stmt):
+            return _scoped(stmt).where(*_audience_terms(started_by, user_id, agent_id))
 
         not_probe = table.c.is_probe.is_(False)
         probes_sum = sa.func.sum(sa.case((table.c.is_probe.is_(True), 1), else_=0))
@@ -580,7 +623,93 @@ class SessionFacetsPgRepository:
                 ],
             }
 
-    def daily_trend(self, since: datetime, source: str | None) -> list[dict[str, Any]]:
+    def audience(
+        self,
+        since: datetime | None,
+        source: str | None,
+        *,
+        started_by: str | None = None,
+        user_id: str | None = None,
+        agent_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Who and what started the conversations in scope, for the page's filters.
+
+        Each breakdown leaves out its own filter, so choosing one person still
+        lists the others and the choice can be changed without clearing it first.
+        """
+        table = SessionFacet.__table__
+        succeeded = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0)).label("succeeded")
+        total = sa.func.count().label("total")
+
+        def _scoped(stmt, terms: list[Any]):
+            stmt = stmt.where(_not_private(), table.c.is_probe.is_(False), *terms)
+            if since is not None:
+                stmt = stmt.where(table.c.conversation_start >= since)
+            if source:
+                stmt = stmt.where(table.c.source == source)
+            return stmt
+
+        by_started_by = _scoped(
+            sa.select(_started_by().label("started_by"), total, succeeded),
+            _audience_terms(None, user_id, agent_id),
+        ).group_by(sa.literal_column("started_by"))
+        users = User.__table__
+        by_person = (
+            _scoped(
+                sa.select(table.c.user_id, users.c.name, users.c.email, total, succeeded).select_from(
+                    table.join(users, users.c.id == table.c.user_id)
+                ),
+                _audience_terms(started_by, None, agent_id),
+            )
+            .group_by(table.c.user_id, users.c.name, users.c.email)
+            .order_by(sa.desc("total"), users.c.email)
+        )
+        agents = Agent.__table__
+        by_agent = (
+            _scoped(
+                sa.select(table.c.agent_id, agents.c.name, total, succeeded).select_from(
+                    table.join(agents, agents.c.id == table.c.agent_id)
+                ),
+                _audience_terms(started_by, user_id, None),
+            )
+            .group_by(table.c.agent_id, agents.c.name)
+            .order_by(sa.desc("total"), agents.c.name)
+        )
+        with self._engine.connect() as conn:
+            return {
+                "by_started_by": [
+                    {"started_by": r.started_by, "total": int(r.total), "succeeded": int(r.succeeded or 0)}
+                    for r in conn.execute(by_started_by)
+                ],
+                "by_person": [
+                    {
+                        "user_id": r.user_id,
+                        "name": r.name or r.email,
+                        "total": int(r.total),
+                        "succeeded": int(r.succeeded or 0),
+                    }
+                    for r in conn.execute(by_person)
+                ],
+                "by_agent": [
+                    {
+                        "agent_id": r.agent_id,
+                        "name": r.name,
+                        "total": int(r.total),
+                        "succeeded": int(r.succeeded or 0),
+                    }
+                    for r in conn.execute(by_agent)
+                ],
+            }
+
+    def daily_trend(
+        self,
+        since: datetime,
+        source: str | None,
+        *,
+        started_by: str | None = None,
+        user_id: str | None = None,
+        agent_id: str | None = None,
+    ) -> list[dict[str, Any]]:
         """One row per DAY: conversations analysed and how many succeeded.
 
         The aggregate panels answer "what is the mix"; this answers "is it
@@ -604,6 +733,7 @@ class SessionFacetsPgRepository:
             .where(table.c.conversation_start >= since)
             .where(table.c.is_probe.is_(False))
             .where(_not_private())
+            .where(*_audience_terms(started_by, user_id, agent_id))
         )
         if source:
             stmt = stmt.where(table.c.source == source)
@@ -839,6 +969,8 @@ class SessionFacetsPgRepository:
         q: str | None = None,
         theme: str | None = None,
         topic: str | None = None,
+        started_by: str | None = None,
+        user_id: str | None = None,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -849,8 +981,7 @@ class SessionFacetsPgRepository:
         terms: list[Any] = [_not_private()]
         if thread_id:
             terms.append(table.c.thread_id == thread_id)
-        if agent_id:
-            terms.append(table.c.agent_id == agent_id)
+        terms.extend(_audience_terms(started_by, user_id, agent_id))
         if source:
             terms.append(table.c.source == source)
         if category:
@@ -903,6 +1034,9 @@ class SessionFacetsPgRepository:
         q: str | None = None,
         theme: str | None = None,
         topic: str | None = None,
+        started_by: str | None = None,
+        user_id: str | None = None,
+        with_started_by: bool = False,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -919,6 +1053,7 @@ class SessionFacetsPgRepository:
             table,
             *(_PATHS.c[column] for column in PATH_COLUMNS),
             *(c.label(f"__flag_{name}") for name, c in cond.items()),
+            *([_started_by().label("started_by")] if with_started_by else []),
         ).select_from(_with_paths(table))
         for term in self._facet_filters(
             source=source,
@@ -933,6 +1068,8 @@ class SessionFacetsPgRepository:
             q=q,
             theme=theme,
             topic=topic,
+            started_by=started_by,
+            user_id=user_id,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -967,6 +1104,8 @@ class SessionFacetsPgRepository:
         q: str | None = None,
         theme: str | None = None,
         topic: str | None = None,
+        started_by: str | None = None,
+        user_id: str | None = None,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -983,6 +1122,8 @@ class SessionFacetsPgRepository:
             q=q,
             theme=theme,
             topic=topic,
+            started_by=started_by,
+            user_id=user_id,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:

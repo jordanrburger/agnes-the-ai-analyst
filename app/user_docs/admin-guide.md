@@ -1202,6 +1202,17 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   file is analysed from the file alone. This stops new analysis only and erases
   nothing: to remove a session's analysis, mark it private or purge it. Turned back
   on, sessions that waited are analysed.
+  Turn on **Filter the page by who started a conversation** under Session
+  analysis in [Instance settings](/admin/server-config) to read success rates
+  without automated runs. **Started by** splits conversations into **People**,
+  **Automated** (a schedule, webhook, delegation, workflow or task started it)
+  and **API** (a call with an access token, which can be a person or a
+  script). A scheduled conversation someone then replied to counts under
+  **People**, and so does anything with no recorded run, including uploaded
+  sessions. The **By corpus** area of the page gains a **Started by** table,
+  and the filter menu on **Conversations** gains **Person** and **Agent**.
+  These filters change the tiles, trend, Themes, Categories and the list; the
+  Conversation Taxonomy table and Audit still count every conversation.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If

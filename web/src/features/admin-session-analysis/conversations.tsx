@@ -100,8 +100,11 @@ export function useConversationFilters(
   summary: Summary | undefined,
   setSearch: (patch: SaSearch) => void,
   tree?: TaxonomyTree,
+  startedBy = false,
 ): ConversationFilters {
   const menu = useFacetMenu()
+  const people = new Map((summary?.by_person ?? []).map((row) => [row.user_id, row] as const))
+  const agents = new Map((summary?.by_agent ?? []).map((row) => [row.agent_id, row] as const))
   const categoryNames = new Map<string, string>([[UNPLACED, UNPLACED_LABEL]])
   for (const row of summary?.by_category ?? [])
     if (row.category_id && row.category_name) categoryNames.set(row.category_id, row.category_name)
@@ -154,6 +157,28 @@ export function useConversationFilters(
           : [],
       options: Object.values(QUALITY_LABELS),
     },
+    ...(startedBy
+      ? [
+          {
+            key: 'person',
+            label: 'Person',
+            single: true,
+            values: (row: FacetRow) => present([row.user_id]),
+            options: [...people.keys()],
+            counts: Object.fromEntries([...people].map(([id, row]) => [id, row.total])),
+            display: (id: string) => people.get(id)?.name ?? id,
+          },
+          {
+            key: 'agent',
+            label: 'Agent',
+            single: true,
+            values: (row: FacetRow) => present([row.agent_id]),
+            options: [...agents.keys()],
+            counts: Object.fromEntries([...agents].map(([id, row]) => [id, row.total])),
+            display: (id: string) => agents.get(id)?.name ?? id,
+          },
+        ]
+      : []),
   ]
   const labels: Record<FilterKey, (value: string) => string> = {
     theme: (value) => value,
@@ -163,6 +188,8 @@ export function useConversationFilters(
     sentiment: (value) => value,
     failure: (value) => value,
     quality: (value) => QUALITY_LABELS[value as Quality],
+    person: (value) => value,
+    agent: (value) => value,
   }
   const selection: Record<string, string[]> = {}
   for (const key of Object.keys(labels) as FilterKey[]) {
@@ -186,6 +213,8 @@ export function useConversationFilters(
       sentiment: pick('sentiment'),
       failure: pick('failure'),
       quality: quality ? reverse(QUALITY_LABELS, quality) : undefined,
+      person: pick('person'),
+      agent: pick('agent'),
       thread: undefined,
       source: undefined,
     })

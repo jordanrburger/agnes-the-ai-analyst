@@ -22,12 +22,21 @@ import {
   type SentimentRow,
   type SessionAnalysisApi,
   type SourceRow,
+  type StartedByRow,
   type Summary,
   type TaxonomyAvailability,
   type ThemeRow,
   type ToolUsageRow,
 } from './api'
-import { fmtMoney, fmtN, fmtTokens, humanize, pct } from './format'
+import {
+  fmtMoney,
+  fmtN,
+  fmtTokens,
+  humanize,
+  pct,
+  STARTED_BY_HINTS,
+  STARTED_BY_LABELS,
+} from './format'
 
 export function headlineTiles(summary: Summary): KpiTile[] {
   const failed = summary.total - summary.succeeded
@@ -365,6 +374,31 @@ export function SourceTable({ rows }: { rows: SourceRow[] }) {
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
       messages={{ loading: 'Loading corpora…', empty: 'No data yet.' }}
+    />
+  )
+}
+
+const STARTED_BY_COLUMNS: Column<StartedByRow>[] = [
+  {
+    id: 'started_by',
+    header: 'Started by',
+    cell: (row) => (
+      <span title={STARTED_BY_HINTS[row.started_by]}>{STARTED_BY_LABELS[row.started_by]}</span>
+    ),
+  },
+  { id: 'total', header: 'Total', cell: (row) => fmtN(row.total) },
+  { id: 'rate', header: 'Success', cell: (row) => `${pct(row.succeeded, row.total)}%` },
+]
+
+export function StartedByTable({ rows }: { rows: StartedByRow[] }) {
+  return (
+    <IndexBody<StartedByRow>
+      columns={STARTED_BY_COLUMNS}
+      rows={rows}
+      rowKey={(row) => row.started_by}
+      state={rows.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      messages={{ loading: 'Loading…', empty: 'No data yet.' }}
     />
   )
 }

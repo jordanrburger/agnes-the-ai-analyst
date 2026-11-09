@@ -22,6 +22,7 @@ import {
   type FacetFlag,
   type FacetRow,
   type SessionAnalysisApi,
+  type StartedBy,
   type Status,
   type Summary,
   type Topic,
@@ -36,7 +37,7 @@ import {
   type ConversationFilters,
   type useConversations,
 } from './conversations'
-import { fmtN } from './format'
+import { fmtN, STARTED_BY_HINTS, STARTED_BY_LABELS } from './format'
 import {
   CategoriesTable,
   CategoriesUnavailable,
@@ -46,12 +47,13 @@ import {
   headlineTiles,
   SentimentTable,
   SourceTable,
+  StartedByTable,
   toolErrorFooter,
   ToolsTable,
   TrendTiles,
   type CategoryOrdering,
 } from './overview'
-import { hrefFor, type Resolved, type SaSearch, type View } from './search'
+import { hrefFor, STARTED_BY, type Resolved, type SaSearch, type View } from './search'
 import {
   ChangesControls,
   ChangesList,
@@ -83,6 +85,29 @@ const CORPUS_OPTIONS: TimeRangeOption<Corpus>[] = CORPORA.map((corpus) => ({
   title: corpus === 'all' ? 'Both corpora' : `${CORPUS_LABELS[corpus]} conversations only`,
 }))
 
+const STARTED_BY_ALL = 'all'
+type StartedByChoice = StartedBy | typeof STARTED_BY_ALL
+
+const STARTED_BY_OPTIONS: TimeRangeOption<StartedByChoice>[] = [
+  { value: STARTED_BY_ALL, label: 'All', title: 'Every conversation, whoever started it' },
+  ...STARTED_BY.map((value) => ({
+    value,
+    label: STARTED_BY_LABELS[value],
+    title: STARTED_BY_HINTS[value],
+  })),
+]
+
+function audienceMeta(summary: Summary, search: SaSearch): string {
+  const person = summary.by_person?.find((row) => row.user_id === search.person)?.name
+  const agent = summary.by_agent?.find((row) => row.agent_id === search.agent)?.name
+  const parts = [
+    search.started ? `started by: ${STARTED_BY_LABELS[search.started].toLowerCase()}` : null,
+    search.person ? (person ?? 'one person') : null,
+    search.agent ? (agent ?? 'one agent') : null,
+  ].filter(Boolean)
+  return parts.length ? ` · ${parts.join(' · ')}` : ''
+}
+
 const VIEW_LABELS: Record<View, string> = {
   overview: 'Overview',
   conversations: 'Conversations',
@@ -99,6 +124,7 @@ export interface PageContext {
   onRun: () => void
   onPrompt: () => void
   filters: ConversationFilters
+  startedBy: boolean
   conversations: ReturnType<typeof useConversations>
   audit: ReturnType<typeof useAudit>
   topics: ReturnType<typeof useTopics>
@@ -242,7 +268,7 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
     id: 'window',
     title: 'This window',
     frame: false,
-    meta: `Last ${resolved.days} days · ${CORPUS_LABELS[resolved.corpus].toLowerCase()} conversations`,
+    meta: `Last ${resolved.days} days · ${CORPUS_LABELS[resolved.corpus].toLowerCase()} conversations${audienceMeta(summary, search)}`,
     actions: (
       <>
         <TimeRange
@@ -268,6 +294,20 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
             })
           }
         />
+        {ctx.startedBy && (
+          <TimeRange
+            label="Started by"
+            value={search.started ?? STARTED_BY_ALL}
+            options={STARTED_BY_OPTIONS}
+            onChange={(started) =>
+              setSearch({
+                started: started === STARTED_BY_ALL ? undefined : started,
+                thread: undefined,
+                source: undefined,
+              })
+            }
+          />
+        )}
       </>
     ),
     body: (
@@ -472,6 +512,16 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       body: <SentimentTable rows={summary.by_sentiment} />,
     },
     { id: 'corpus', title: 'By corpus', body: <SourceTable rows={summary.by_source} /> },
+    ...(ctx.startedBy
+      ? [
+          {
+            id: 'started-by',
+            title: 'Started by',
+            meta: 'Who or what set each conversation going. Automated runs rarely get a reply, so their rates read differently.',
+            body: <StartedByTable rows={summary.by_started_by ?? []} />,
+          },
+        ]
+      : []),
     {
       id: 'tools',
       title: 'Most-used tools',
