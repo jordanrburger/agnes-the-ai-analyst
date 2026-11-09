@@ -43,14 +43,22 @@ function ArtifactWatchesRoute() {
 
   const channels = useQuery({ queryKey: WATCH_CHANNEL_KEYS.channels, queryFn: channelApi.channels })
   const watches = useQuery({ queryKey: MY_WATCHES_KEY, queryFn: api.myWatches })
+  const agentProfiles = bootstrap.flags?.guards.agent_profiles !== false
   const agents = useQuery({
     queryKey: WATCH_CHANNEL_KEYS.agents,
     queryFn: channelApi.agents,
+    enabled: agentProfiles,
     retry: false,
   })
-  const agentNames = useQuery({ queryKey: AGENT_NAMES_KEY, queryFn: api.agentNames, retry: false })
+  const agentNames = useQuery({
+    queryKey: AGENT_NAMES_KEY,
+    queryFn: api.agentNames,
+    enabled: agentProfiles,
+    retry: false,
+  })
+  const agentsFailed = !agentProfiles || agents.isError
   const canEdit = bootstrap.switches?.watch_channel_edit === true
-  const refreshAgents = async () => (await agents.refetch()).data ?? []
+  const refreshAgents = async () => (agentProfiles ? ((await agents.refetch()).data ?? []) : [])
 
   useEffect(() => {
     document.title = `My watches — ${bootstrap.instance.brand || bootstrap.instance.name}`
@@ -99,7 +107,7 @@ function ArtifactWatchesRoute() {
                       channels: data.data,
                       surfaces: data.surface_status,
                       agents: agents.data,
-                      agentsFailed: agents.isError,
+                      agentsFailed,
                       refreshAgents,
                     }
                   : undefined
@@ -134,7 +142,7 @@ function ArtifactWatchesRoute() {
               channels={data.data}
               surfaces={data.surface_status}
               agents={agents.data}
-              agentsFailed={agents.isError}
+              agentsFailed={agentsFailed}
               refreshAgents={refreshAgents}
               onCreated={refresh}
             />

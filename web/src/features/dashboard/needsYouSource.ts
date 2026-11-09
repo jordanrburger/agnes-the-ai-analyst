@@ -64,8 +64,8 @@ export function useNeedsYou(
     [notifications.data],
   )
   const summary: HomeSummary = {
-    agents: agents.isError ? null : agents.data,
-    schedules: schedules.isError ? null : schedules.data,
+    agents: !withAgents ? [] : agents.isError ? null : agents.data,
+    schedules: !withAgents ? [] : schedules.isError ? null : schedules.data,
     connections: undefined,
     inbox: notifications.isError ? [] : items,
     signals: isAdmin && !signals.isError ? signals.data : [],
