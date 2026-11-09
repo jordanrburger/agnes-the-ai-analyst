@@ -160,9 +160,16 @@ class FakeDocker:
         self.pinged = False
         self.containers = self
         self.networks = self
+        self.metadata_probe_calls = []
+        self.metadata_probe_output = b"[]\n"
 
     # containers API
     def run(self, image, **kw):
+        if "name" not in kw:
+            self.metadata_probe_calls.append((image, kw))
+            if isinstance(self.metadata_probe_output, Exception):
+                raise self.metadata_probe_output
+            return self.metadata_probe_output
         self.run_calls.append((image, kw))
         c = FakeSandboxContainer(kw["name"])
         c.id = format(len(self.run_calls), "064x")
@@ -172,6 +179,8 @@ class FakeDocker:
         return c
 
     def get(self, name):
+        if any(created == name for created, _ in self.networks_created):
+            return SimpleNamespace(id=f"network-{name}")
         container = self.by_id.get(name) or self.by_name.get(name)
         if container is None or container.removed:
             import docker.errors
@@ -215,10 +224,11 @@ class FakeDocker:
 def client(monkeypatch, tmp_path):
     monkeypatch.setenv("APPS_RUNNER_TOKEN", "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr")
     monkeypatch.setenv("CHAT_SANDBOX_IMAGE_PREFIX", "agnes-chat-sandbox")
-    from services.apps_runner import api
+    from services.apps_runner import api, sandbox_api
 
     fake = FakeDocker()
     monkeypatch.setattr(api, "_docker", lambda: fake)
+    monkeypatch.setattr(sandbox_api, "_metadata_blocked_until", {})
     return TestClient(api.app), fake, tmp_path
 
 
@@ -354,6 +364,43 @@ def test_up_runs_hardened_container(client):
     # owns respawn (crash_count / restore-context).
     assert "restart_policy" not in kw or kw["restart_policy"] is None
     assert kw["volumes"] == [f"{tmp / 'sessions' / 'chat1'}:/work:rw"]
+
+
+def test_up_refuses_a_network_that_reaches_the_metadata_server(client):
+    c, fake, tmp = client
+    fake.metadata_probe_output = b'["169.254.169.254"]\n'
+    r = _up(c, tmp)
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"] == "sandbox_metadata_reachable"
+    assert fake.run_calls == []
+    image, kw = fake.metadata_probe_calls[-1]
+    assert image == "agnes-chat-sandbox:dev"
+    assert kw["network"] == "agnes-apps"
+    assert kw["cap_drop"] == ["ALL"] and kw["remove"] is True
+    assert json.loads(kw["command"][3]) == ["169.254.169.254", "fd00:ec2::254", "fd20:ce::254"]
+    assert _up(c, tmp).status_code == 503
+    assert len(fake.metadata_probe_calls) == 2
+
+
+def test_up_probes_a_blocked_network_once_per_ttl(client):
+    c, fake, tmp = client
+    assert _up(c, tmp).status_code == 200
+    assert _up(c, tmp).status_code == 200
+    assert len(fake.metadata_probe_calls) == 1
+    assert len(fake.run_calls) == 2
+
+
+def test_up_refuses_when_the_metadata_probe_cannot_run(client):
+    c, fake, tmp = client
+    import docker.errors
+
+    fake.metadata_probe_output = docker.errors.ContainerError(
+        "probe", 127, ["python3"], "agnes-chat-sandbox:dev", b"python3: not found"
+    )
+    r = _up(c, tmp)
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"] == "sandbox_metadata_probe_failed"
+    assert fake.run_calls == []
 
 
 @pytest.mark.parametrize(

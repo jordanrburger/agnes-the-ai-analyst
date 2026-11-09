@@ -2550,6 +2550,8 @@ fi
     || echo "WARN: kai-sandbox metadata hardening helper failed; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
 # --- kai-sandbox-metadata-hardening end ---
 %{ endif ~}
+"$APP_DIR/scripts/ops/agnes-metadata-harden.sh" agnes-apps "chat sandbox" \
+    || echo "WARN: chat-sandbox metadata hardening helper failed; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
 %{ if kai_agent_enabled ~}
 # Now the engine, tolerantly: the base stack (incl. Caddy/TLS) is up, and the
 # sections below (auto-upgrade cron, watchdog) must install regardless of the

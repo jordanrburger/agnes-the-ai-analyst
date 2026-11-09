@@ -29,6 +29,7 @@ set -uo pipefail
 NETWORK="${1:?usage: agnes-metadata-harden.sh <docker-network> <what>}"
 WHAT="${2:-$NETWORK}"
 METADATA_IP="169.254.169.254"
+METADATA_IPV6="fd00:ec2::254 fd20:ce::254"
 
 if ! command -v iptables >/dev/null 2>&1; then
     echo "WARN: iptables not found; $WHAT containers can reach $METADATA_IP (cloud metadata) — block it manually, see docs/architecture.md" >&2
@@ -38,20 +39,39 @@ if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
     echo "WARN: docker network $NETWORK does not exist yet; $WHAT metadata egress NOT blocked on this run (compose creates the network on up; the next run picks it up)" >&2
     exit 0
 fi
-SUBNETS="$(docker network inspect "$NETWORK" 2>/dev/null \
-    | grep -oE '"Subnet":[[:space:]]*"[0-9./]+"' \
-    | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+' || true)"
-if [ -z "$SUBNETS" ]; then
+ALL_SUBNETS="$(docker network inspect "$NETWORK" 2>/dev/null \
+    | grep -oE '"Subnet":[[:space:]]*"[0-9A-Fa-f:./]+"' \
+    | sed -E 's/^"Subnet":[[:space:]]*"//; s/"$//' || true)"
+SUBNETS="$(printf '%s\n' "$ALL_SUBNETS" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$' || true)"
+SUBNETS6="$(printf '%s\n' "$ALL_SUBNETS" | grep -E '^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*/[0-9]+$' || true)"
+if [ -z "$SUBNETS" ] && [ -z "$SUBNETS6" ]; then
     echo "WARN: could not resolve $NETWORK subnet; $WHAT metadata egress NOT blocked on this run" >&2
     exit 0
 fi
-for subnet in $SUBNETS; do
-    if iptables -C DOCKER-USER -s "$subnet" -d "$METADATA_IP/32" -j DROP 2>/dev/null; then
-        :  # already present — idempotent
-    elif iptables -I DOCKER-USER -s "$subnet" -d "$METADATA_IP/32" -j DROP 2>/dev/null; then
-        echo "INFO: blocked $subnet -> $METADATA_IP ($WHAT metadata egress)" >&2
+
+drop_metadata() {
+    local binary="$1" subnet="$2" target="$3"
+    if "$binary" -C DOCKER-USER -s "$subnet" -d "$target" -j DROP 2>/dev/null; then
+        :
+    elif "$binary" -I DOCKER-USER -s "$subnet" -d "$target" -j DROP 2>/dev/null; then
+        echo "INFO: blocked $subnet -> $target ($WHAT metadata egress)" >&2
     else
-        echo "WARN: failed to install DOCKER-USER metadata DROP for $subnet ($WHAT)" >&2
+        echo "WARN: failed to install DOCKER-USER metadata DROP for $subnet -> $target ($WHAT)" >&2
     fi
+}
+
+for subnet in $SUBNETS; do
+    drop_metadata iptables "$subnet" "$METADATA_IP/32"
 done
+if [ -n "$SUBNETS6" ]; then
+    if ! command -v ip6tables >/dev/null 2>&1; then
+        echo "WARN: ip6tables not found; $WHAT containers can reach the IPv6 cloud metadata addresses over $SUBNETS6 — block them manually" >&2
+    else
+        for subnet in $SUBNETS6; do
+            for target in $METADATA_IPV6; do
+                drop_metadata ip6tables "$subnet" "$target/128"
+            done
+        done
+    fi
+fi
 exit 0

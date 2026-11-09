@@ -924,6 +924,16 @@ if [ -n "$KAI_SANDBOX_IMAGE" ] && [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ]; 
       || logger -t agnes-auto-upgrade "WARN: could not pre-pull kai sandbox image $KAI_SANDBOX_IMAGE"
 fi
 
+METADATA_HARDEN=/opt/agnes/scripts/ops/agnes-metadata-harden.sh
+if [ -n "$EXTRACT_CID" ]; then
+    mkdir -p "$(dirname "$METADATA_HARDEN")"
+    if extract_host_artifact scripts/ops/agnes-metadata-harden.sh "$METADATA_HARDEN"; then
+        chmod 0755 "$METADATA_HARDEN"
+    else
+        logger -t agnes-auto-upgrade "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE — keeping existing $METADATA_HARDEN"
+    fi
+fi
+
 # Keep the kai sandbox bridge cut off from the cloud metadata server. The
 # startup script installs the DOCKER-USER rule at boot; the rule is bound to
 # the network's subnet, so a network recreated since (prune + compose up)
@@ -932,6 +942,11 @@ fi
 if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/agnes-metadata-harden.sh ]; then
     /opt/agnes/scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox" >/dev/null 2>&1 \
       || logger -t agnes-auto-upgrade "WARN: kai-sandbox metadata hardening helper failed"
+fi
+
+if [ -x "$METADATA_HARDEN" ]; then
+    "$METADATA_HARDEN" agnes-apps "chat sandbox" >/dev/null 2>&1 \
+      || logger -t agnes-auto-upgrade "WARN: chat-sandbox metadata hardening helper failed"
 fi
 
 # Retry the optional kai-agent engine on EVERY tick it is found down, not

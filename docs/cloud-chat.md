@@ -780,8 +780,11 @@ engine's own remote execution sandbox, governed by the engine's policy.
 provider that is `chat.docker_egress_mode`: `none` joins the sandbox to
 an internal Docker network with no route off the host, and `allowlist`
 adds the egress-proxy sidecar so only `chat.docker_egress_allow_hosts`
-are reachable (see [Egress](#egress) below). On kai-agent, egress policy
-belongs to the engine's own sandbox. The bundled PreToolUse hook in the
+are reachable (see [Egress](#egress) below). In every mode, `open`
+included, a docker sandbox cannot reach the cloud metadata server: the host
+firewall drops it and apps-runner refuses to create a sandbox whose network
+still reaches it. On kai-agent, egress policy belongs to the engine's own
+sandbox. The bundled PreToolUse hook in the
 workspace template (`.claude/hooks/pre_tool_use.py`) additionally refuses
 workspace-destructive bash, and marks high-blast-radius commands as
 needing user confirmation (`ask`) — those surface as a real approve/deny
@@ -1292,6 +1295,40 @@ had exited stayed exited and unnoticed (#1250). So:
   `chat.docker_egress_allow_hosts`; a proxy that starts with an empty list is
   reachable but denies every request (`allowlist: <empty — deny all>` in its
   startup log), which is `none` with extra steps.
+
+**No mode reaches the cloud metadata server.** Under `open` the sandbox sits
+on a plain bridge, so without a firewall rule it could reach the metadata
+server (`169.254.169.254`, and `fd00:ec2::254` / `fd20:ce::254` over IPv6) and
+read the VM's service-account token. Two layers close that on every
+deployment:
+
+- **The host blocks it.** `scripts/ops/agnes-metadata-harden.sh` installs a
+  `DOCKER-USER` DROP from the `agnes-apps` subnet (the default
+  `chat.docker_network`) to the metadata addresses, IPv4 through `iptables`
+  and IPv6 through `ip6tables`. The `customer-instance` boot script runs it
+  after `compose up`, and every `agnes-auto-upgrade` tick extracts the current
+  helper from the image and runs it again, so a recreated network is covered
+  within one tick on any host that runs the tick. The rule is source-scoped:
+  the Agnes app keeps its own metadata access (BigQuery GCE-metadata auth)
+  because its gateway network is pinned to `default`. On a host without the
+  tick, or with a custom `chat.docker_network`, run it yourself after
+  `compose up`:
+
+  ```bash
+  sudo scripts/ops/agnes-metadata-harden.sh <chat.docker_network> "chat sandbox"
+  ```
+
+- **apps-runner refuses a sandbox that could reach it.** Before it creates a
+  sandbox, the runner starts a throwaway container from the sandbox image on
+  the sandbox's network and tries a TCP connection to each metadata address.
+  If one connects, the create fails with `503 sandbox_metadata_reachable` and
+  the chat turn reports that the network must be hardened first. A probe that
+  cannot run (no `python3` in the image) fails closed too
+  (`sandbox_metadata_probe_failed`). A blocked result is reused for five
+  minutes per Docker network ID, so a recreated network is probed again at
+  once. This holds whatever the egress mode and whatever the deployment's own
+  infrastructure does. A host with no metadata server at all (on-prem) passes,
+  because nothing answers the connection.
 
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).
