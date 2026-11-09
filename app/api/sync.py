@@ -1830,9 +1830,11 @@ def _run_sync(
         # process (and the age-gate covers any other container). Best-effort:
         # a sweep failure must never block the sync itself.
         try:
-            from connectors.keboola.storage_api import sweep_orphaned_scratch
+            from connectors.keboola.storage_api import scratch_max_age_seconds, sweep_orphaned_scratch
+            from src.parquet_publish import sweep_orphaned_publish_temps
 
             sweep_orphaned_scratch()
+            sweep_orphaned_publish_temps(Path(data_dir) / "extracts", scratch_max_age_seconds())
         except Exception as _sweep_exc:  # pragma: no cover - defensive
             print(
                 f"[SYNC] orphaned-scratch sweep skipped: {_sweep_exc}",

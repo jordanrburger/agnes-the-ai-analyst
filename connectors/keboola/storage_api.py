@@ -31,6 +31,7 @@ Storage API reference:
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import gzip
 import io
@@ -167,6 +168,53 @@ SPILL_DIR_PREFIX = "kbc-spill-"
 # ``kbc-slice-`` (the per-call sliced-CSV download dir in ``_download_sliced``
 # below) and ``kbc-spill-`` (the DuckDB spill dirs described above).
 _SCRATCH_PREFIXES = ("kbc-export-", "kbc-slice-", SPILL_DIR_PREFIX)
+SCRATCH_OWNER_LOCK = ".owner.lock"
+
+
+@contextlib.contextmanager
+def hold_scratch_owner_lock(scratch_dir: str):
+    """Hold an exclusive ``flock`` on the scratch dir's owner lock while the
+    dir is in use, so :func:`sweep_orphaned_scratch` can tell a live export
+    from one whose process was killed: the kernel drops the lock with the
+    process, SIGKILL and OOM included. The lock file is locked under a
+    staged name and renamed into place, so the sweep never sees it unlocked
+    while its owner is alive."""
+    import fcntl
+
+    lock_path = os.path.join(scratch_dir, SCRATCH_OWNER_LOCK)
+    staged = f"{lock_path}.{os.getpid()}.tmp"
+    fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.rename(staged, lock_path)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _scratch_owner_gone(scratch_dir: str) -> bool | None:
+    """``True`` when the dir's owner lock exists and nobody holds it,
+    ``False`` when a live process holds it, ``None`` when the dir has no
+    owner lock to decide by."""
+    import fcntl
+
+    try:
+        fd = os.open(os.path.join(scratch_dir, SCRATCH_OWNER_LOCK), os.O_RDWR)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return True
+
+
+def scratch_max_age_seconds() -> float:
+    return float(os.environ.get("AGNES_SCRATCH_MAX_AGE_SEC", "3600"))
 
 
 def sweep_orphaned_scratch(
@@ -191,10 +239,12 @@ def sweep_orphaned_scratch(
     fills and *every* subsequent sync fails on ENOSPC — a self-reinforcing
     failure that otherwise needs a manual ``rm`` to break.
 
-    Age-gated: a dir whose mtime is within ``max_age_seconds`` is left alone
-    so a concurrent in-flight export (e.g. another container) is never swept
-    out from under itself. Threshold defaults to ``AGNES_SCRATCH_MAX_AGE_SEC``
-    (1h) — comfortably longer than any single table export.
+    A dir that carries an owner lock (:func:`hold_scratch_owner_lock`) is
+    removed as soon as no process holds that lock, whatever its age, and kept
+    while one does. A dir without one (DuckDB spill dirs) is age-gated: a dir
+    whose mtime is within ``max_age_seconds`` is left alone so a concurrent
+    in-flight export is never swept out from under itself. Threshold
+    defaults to ``AGNES_SCRATCH_MAX_AGE_SEC`` (1h).
 
     ``root`` defaults to :func:`get_temp_root`; ``None`` (AGNES_TEMP_DIR unset)
     is a no-op since the system ``/tmp`` is cleared on reboot anyway.
@@ -204,7 +254,7 @@ def sweep_orphaned_scratch(
     if not root:
         return 0
     if max_age_seconds is None:
-        max_age_seconds = float(os.environ.get("AGNES_SCRATCH_MAX_AGE_SEC", "3600"))
+        max_age_seconds = scratch_max_age_seconds()
     try:
         entries = list(os.scandir(root))
     except OSError:
@@ -220,16 +270,19 @@ def sweep_orphaned_scratch(
             age = now - entry.stat().st_mtime
         except OSError:
             continue
-        if age < max_age_seconds:
+        owner_gone = _scratch_owner_gone(entry.path)
+        if owner_gone is False:
+            continue
+        if owner_gone is None and age < max_age_seconds:
             continue
         try:
             shutil.rmtree(entry.path)
             removed += 1
             logger.info(
-                "Swept orphaned scratch dir %s (age %.0fs >= %.0fs threshold)",
+                "Swept orphaned scratch dir %s (age %.0fs, %s)",
                 entry.name,
                 age,
-                max_age_seconds,
+                "owner process gone" if owner_gone else f">= {max_age_seconds:.0f}s threshold",
             )
         except OSError as e:
             logger.warning("Failed to sweep orphaned scratch %s: %s", entry.path, e)
@@ -1591,11 +1644,14 @@ class KeboolaStorageClient:
 
         header_columns = self._resolve_sliced_header_columns(table_id=table_id, export_filter=export_filter)
 
-        with tempfile.TemporaryDirectory(
-            prefix="kbc-slice-",
-            dir=get_temp_root(),
-            ignore_cleanup_errors=True,
-        ) as tmpdir:
+        with (
+            tempfile.TemporaryDirectory(
+                prefix="kbc-slice-",
+                dir=get_temp_root(),
+                ignore_cleanup_errors=True,
+            ) as tmpdir,
+            hold_scratch_owner_lock(tmpdir),
+        ):
             slice_paths: List[Path] = []
             for i, entry in enumerate(entries):
                 surl = entry.get("url")

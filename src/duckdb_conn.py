@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 
 import duckdb
 
@@ -89,3 +90,9 @@ def _open_duckdb(path, **kwargs):
             raise RuntimeError(msg)
         logger.warning(msg)
     return conn
+
+
+def remove_duckdb_file(path) -> None:
+    """Delete a DuckDB database file together with its write-ahead log."""
+    Path(path).unlink(missing_ok=True)
+    Path(f"{path}.wal").unlink(missing_ok=True)
