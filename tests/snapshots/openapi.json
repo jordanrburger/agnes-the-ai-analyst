@@ -164936,6 +164936,42 @@
             }
           },
           {
+            "description": "Only conversations that raised this kind of memory signal.",
+            "in": "query",
+            "name": "signal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "knowledge_missing",
+                    "source_gap",
+                    "user_corrected",
+                    "user_taught"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations that raised this kind of memory signal.",
+              "title": "Signal"
+            }
+          },
+          {
+            "description": "Only conversations a memory item reached.",
+            "in": "query",
+            "name": "memory_reached",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only conversations a memory item reached.",
+              "title": "Memory Reached",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,

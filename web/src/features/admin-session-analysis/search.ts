@@ -1,6 +1,14 @@
 import type { FacetSelection } from '../../patterns'
 import { CATEGORY_ORDERINGS, type CategoryOrdering } from './overview'
-import { CORPORA, type Corpus, type FacetFlag, type FacetQuery, WINDOWS } from './api'
+import {
+  CORPORA,
+  MEMORY_SIGNALS,
+  type Corpus,
+  type FacetFlag,
+  type FacetQuery,
+  type MemorySignalKind,
+  WINDOWS,
+} from './api'
 
 export const VIEWS = ['overview', 'conversations', 'audit'] as const
 export type View = (typeof VIEWS)[number]
@@ -24,6 +32,8 @@ export interface SaSearch {
   outcome?: Outcome
   sentiment?: string
   failure?: string
+  signal?: MemorySignalKind
+  memory?: 'reached'
   quality?: Quality
   check?: FacetFlag
   thread?: string
@@ -75,6 +85,8 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
     outcome: oneOf(raw.outcome, OUTCOMES),
     sentiment: text(raw.sentiment),
     failure: text(raw.failure),
+    signal: oneOf(raw.signal, MEMORY_SIGNALS),
+    memory: raw.memory === 'reached' ? 'reached' : undefined,
     quality,
     check: oneOf(raw.check, FLAGS),
     thread,
@@ -137,6 +149,8 @@ export function conversationQuery(
     succeeded: search.outcome ? search.outcome === 'succeeded' : undefined,
     sentiment: search.sentiment,
     failure_type: search.failure,
+    signal: search.signal,
+    memory_reached: search.memory === 'reached' || undefined,
     flag: search.quality,
     limit,
     offset,
@@ -154,6 +168,8 @@ export function filterKey(search: SaSearch): string {
     search.outcome,
     search.sentiment,
     search.failure,
+    search.signal,
+    search.memory,
     search.quality,
     search.thread,
     search.source,
@@ -178,6 +194,8 @@ export const FILTER_KEYS = [
   'outcome',
   'sentiment',
   'failure',
+  'signal',
+  'memory',
   'quality',
 ] as const
 

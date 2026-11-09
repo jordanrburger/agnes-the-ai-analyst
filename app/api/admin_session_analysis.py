@@ -716,6 +716,10 @@ def facets(
         max_length=64,
         description="Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
     ),
+    signal: Literal["knowledge_missing", "source_gap", "user_corrected", "user_taught"] | None = Query(
+        default=None, description="Only conversations that raised this kind of memory signal."
+    ),
+    memory_reached: bool = Query(default=False, description="Only conversations a memory item reached."),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     _user: dict = Depends(require_transcript_access),
@@ -743,6 +747,8 @@ def facets(
         "q": q or None,
         "theme": theme,
         "topic": topic,
+        "signal": signal,
+        "memory_reached": memory_reached,
     }
     rows = _with_run_ends(repo.list_facets(limit=limit, offset=offset, **filters))
     return {
