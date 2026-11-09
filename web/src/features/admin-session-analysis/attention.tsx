@@ -1,18 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import {
-  AppLink,
-  ListRow,
-  StateView,
-  relativeAgo,
-  type DetailSection,
-} from '../../patterns'
+import { AppLink, ListRow, StateView, relativeAgo, type DetailSection } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
-import {
-  FINDING_KIND_LABELS,
-  findingSummary,
-  subjectName,
-} from '../improvement/finding-columns'
+import { FINDING_KIND_LABELS, findingSummary, subjectName } from '../improvement/finding-columns'
 import {
   FINDINGS_PATH,
   IMPROVEMENT_PATH,
@@ -31,7 +21,8 @@ const MIN_CONVERSATIONS = 20
 const GAP_POINTS = 15
 const MIN_COUNT = 10
 const MIN_SHARE = 20
-const FINDINGS_WINDOW_DAYS = 30
+const PAGE_WINDOWS = [7, 30, 90] as const
+const DAY_MS = 86_400_000
 
 const KIND_ORDER: TopicFinding['kind'][] = [
   'low_success',
@@ -72,6 +63,14 @@ function conversations(search: SaSearch, filter: SaSearch): string {
   return hrefFor({ view: 'conversations', days: search.days, corpus: search.corpus, ...filter })
 }
 
+function windowDays(finding: TopicFinding): number {
+  return Math.ceil((Date.parse(finding.window_end) - Date.parse(finding.window_start)) / DAY_MS)
+}
+
+function pageWindow(days: number): (typeof PAGE_WINDOWS)[number] {
+  return PAGE_WINDOWS.find((option) => option >= days) ?? 90
+}
+
 function byUrgency(a: TopicFinding, b: TopicFinding): number {
   return (
     KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) ||
@@ -82,16 +81,22 @@ function byUrgency(a: TopicFinding, b: TopicFinding): number {
 function findingLinks(finding: TopicFinding, ctx: AttentionContext): ReactNode {
   const links: ReactNode[] = []
   const node = finding.node_id
-  if (node && (finding.level === 'category' || ctx.hierarchy))
+  if (node && (finding.level === 'category' || ctx.hierarchy)) {
+    const days = pageWindow(windowDays(finding))
     links.push(
       <AppLink
         key="conversations"
-        href={hrefFor({ view: 'conversations', [finding.level]: node })}
-        title={`The last ${FINDINGS_WINDOW_DAYS} days, the window the finding was judged on`}
+        href={hrefFor({
+          view: 'conversations',
+          days: days === 30 ? undefined : days,
+          [finding.level]: node,
+        })}
+        title={`The last ${days} days, which covers the ${windowDays(finding)} days the finding was judged on`}
       >
         Read conversations
       </AppLink>,
     )
+  }
   if (finding.proposal_id)
     links.push(
       <AppLink key="proposal" href={proposalPath(finding.proposal_id)}>
@@ -125,12 +130,14 @@ function findingRow(finding: TopicFinding, ctx: AttentionContext): Row {
   }
 }
 
-function lowestCategory(ctx: AttentionContext): Row | null {
+function lowestCategory(ctx: AttentionContext, shown: TopicFinding[]): Row | null {
   const { summary } = ctx
-  if (!summary.taxonomy.available || !summary.total) return null
-  const overall = pct(summary.succeeded, summary.total)
+  const total = summary.by_category.reduce((sum, row) => sum + row.total, 0)
+  if (!summary.taxonomy.available || !total) return null
+  const succeeded = summary.by_category.reduce((sum, row) => sum + row.succeeded, 0)
+  const overall = pct(succeeded, total)
   const covered = new Set(
-    (ctx.findings ?? []).filter((f) => f.kind === 'low_success').map((f) => f.node_id),
+    narrowed(ctx) ? [] : shown.filter((f) => f.kind === 'low_success').map((f) => f.node_id),
   )
   const worst = summary.by_category
     .filter(
@@ -152,7 +159,7 @@ function lowestCategory(ctx: AttentionContext): Row | null {
 }
 
 function topFailure(ctx: AttentionContext): Row | null {
-  const failures = ctx.summary.total - ctx.summary.succeeded
+  const failures = ctx.summary.by_failure_type.reduce((sum, row) => sum + row.total, 0)
   const top = ctx.summary.by_failure_type
     .filter((row) => row.failure_type)
     .sort((a, b) => b.total - a.total)[0]
@@ -169,7 +176,9 @@ function topFailure(ctx: AttentionContext): Row | null {
 function unhappy(ctx: AttentionContext): Row | null {
   const rows = ctx.summary.by_sentiment
   const total = rows.reduce((sum, row) => sum + row.total, 0)
-  const bad = rows.filter((row) => row.user_sentiment === 'frustrated' || row.user_sentiment === 'negative')
+  const bad = rows.filter(
+    (row) => row.user_sentiment === 'frustrated' || row.user_sentiment === 'negative',
+  )
   const count = bad.reduce((sum, row) => sum + row.total, 0)
   if (count < MIN_COUNT || pct(count, total) < MIN_SHARE) return null
   const largest = bad.sort((a, b) => b.total - a.total)[0]!
@@ -208,18 +217,29 @@ function backlog(ctx: AttentionContext): Row | null {
 
 export function attentionRows(ctx: AttentionContext): { rows: Row[]; moreFindings: number } {
   const live = (ctx.findings ?? []).slice().sort(byUrgency)
-  const shown = live.slice(0, FINDING_ROWS).map((finding) => findingRow(finding, ctx))
-  const computed = [lowestCategory(ctx), topFailure(ctx), unhappy(ctx), backlog(ctx)].filter(
-    (row): row is Row => row !== null,
-  )
+  const picked = live.slice(0, FINDING_ROWS)
+  const shown = picked.map((finding) => findingRow(finding, ctx))
+  const computed = [
+    lowestCategory(ctx, picked),
+    topFailure(ctx),
+    unhappy(ctx),
+    backlog(ctx),
+  ].filter((row): row is Row => row !== null)
   return {
     rows: [...shown, ...computed].slice(0, ATTENTION_ROWS),
     moreFindings: Math.max(0, live.length - shown.length),
   }
 }
 
+function findingsDays(ctx: AttentionContext): number {
+  return Math.max(0, ...(ctx.findings ?? []).map(windowDays))
+}
+
 function narrowed(ctx: AttentionContext): boolean {
-  return ctx.resolved.days !== FINDINGS_WINDOW_DAYS || ctx.resolved.corpus !== 'all'
+  return (
+    ctx.resolved.corpus !== 'all' ||
+    (ctx.findings ?? []).some((finding) => windowDays(finding) !== ctx.resolved.days)
+  )
 }
 
 export function attentionSection(ctx: AttentionContext): DetailSection {
@@ -236,7 +256,7 @@ export function attentionSection(ctx: AttentionContext): DetailSection {
       ) : undefined,
     footer:
       ctx.findings?.length && narrowed(ctx)
-        ? `Findings come from the daily check over the last ${FINDINGS_WINDOW_DAYS} days across chat and analyst, so they don't follow the window or source chosen above. The other rows do.`
+        ? `Findings come from a daily check over the last ${findingsDays(ctx)} days across chat and analyst, so they don't follow the window or source chosen above. The other rows do.`
         : undefined,
     body:
       rows.length === 0 ? (
