@@ -53,10 +53,16 @@ export const personMentions = (
     .map((u) => ({ kind: 'person', id: u.email, label: u.name || u.email }))
 
 export const agentMentions = (
-  rows: readonly { id: string; name?: string | null; slug?: string | null; is_default?: boolean | null }[],
+  rows: readonly {
+    id: string
+    name?: string | null
+    slug?: string | null
+    is_default?: boolean | null
+  }[],
+  self: string | null = null,
 ): MentionItem[] =>
   rows
-    .filter((a) => a.id && !a.is_default)
+    .filter((a) => a.id && !a.is_default && a.id !== self)
     .map((a) => ({ kind: 'agent', id: a.slug || a.id, label: a.name || a.slug || a.id }))
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()

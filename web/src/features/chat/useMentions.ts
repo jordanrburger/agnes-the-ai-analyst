@@ -21,6 +21,7 @@ export const useMentions = (
   agents: boolean,
   value: string,
   textareaRef: RefObject<HTMLTextAreaElement | null>,
+  self: string | null = null,
 ) => {
   const [wanted, setWanted] = useState(false)
   const typed =
@@ -60,8 +61,11 @@ export const useMentions = (
   })
   const handTo = useQuery({
     ...QUERY,
-    queryKey: ['chat', 'mentions', 'agents'],
-    queryFn: () => chatApi(api).agents().then(agentMentions),
+    queryKey: ['chat', 'mentions', 'agents', self],
+    queryFn: () =>
+      chatApi(api)
+        .agents()
+        .then((rows) => agentMentions(rows, self)),
     enabled: wanted && agents,
   })
   const items = useMemo<MentionItem[]>(

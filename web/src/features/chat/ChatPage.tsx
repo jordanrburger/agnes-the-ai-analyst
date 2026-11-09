@@ -1283,6 +1283,7 @@ export const ChatPage = ({
       api={api}
       canMentionPeople={admin}
       canMentionAgents={handoffChains}
+      selfAgentId={agentId ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}

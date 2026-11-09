@@ -56,7 +56,8 @@ and do not do the work yourself. After `status: handed_off`, answer exactly "Han
 back here." (Name as written in the mention), with nothing more; any other status, follow the tool's answer. When the
 handoff is refused with `handoff_loop` or `handoff_to_self`, start your reply with "Warning:" and say in one sentence
 that the work cannot be handed to that agent because it would loop back to an agent already working on it (or to
-yourself); do not retry.
+yourself); do not retry. A mention of yourself is the same: do not call the tool, start with "Warning:", say in one
+sentence that you are that agent so nothing was handed on, and ask whether you should do it yourself.
 """
 
 

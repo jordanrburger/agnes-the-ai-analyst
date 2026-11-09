@@ -52,6 +52,7 @@ export interface ComposerProps {
   canArtifacts: boolean
   canMentionPeople: boolean
   canMentionAgents?: boolean
+  selfAgentId?: string | null
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
@@ -105,6 +106,7 @@ export const Composer = ({
   canArtifacts,
   canMentionPeople,
   canMentionAgents = false,
+  selfAgentId = null,
   dragActive,
   idlePlaceholder,
   call,
@@ -115,7 +117,14 @@ export const Composer = ({
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
-  const mentions = useMentions(api, canMentionPeople, canMentionAgents, value, textareaRef)
+  const mentions = useMentions(
+    api,
+    canMentionPeople,
+    canMentionAgents,
+    value,
+    textareaRef,
+    selfAgentId,
+  )
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
   const hasContext = context.selection !== null || context.run !== null
   const hint = memory.inPlay ? memoryHint(memory.off, memoryNotes) : ''
