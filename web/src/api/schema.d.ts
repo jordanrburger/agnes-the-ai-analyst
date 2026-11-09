@@ -30107,7 +30107,7 @@ export interface paths {
         };
         /**
          * List Chains
-         * @description Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.
+         * @description Your chains of handed-off work, newest first (`limit`, default 20), narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.
          */
         get: operations["list_chains_api_v1_agent_handoff_chains_get"];
         put?: never;
@@ -148718,6 +148718,7 @@ export interface operations {
             query?: {
                 session_id?: string | null;
                 agent_id?: string | null;
+                limit?: number;
             };
             header?: {
                 authorization?: string | null;
