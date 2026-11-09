@@ -991,11 +991,14 @@ neither, and the mention is counted in the kind's `ambiguous` and listed by
 table, and shows only the names and mentioning sources they may read. Prose matches only a whole name: every word as
 the row capitalises it, no capitalised word joined before or after, and a one-word name only with a capitalised
 or dotted legal form after it ("Quillfeather, Inc.", "Quillfeather a.s.") or an inner capital ("TessaLoop"). A name whose core is under four
-characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 88 cores
-shared by two or more rows, covering 180 rows) against 26 memory items and 50 marketplace skills, judged by hand:
+characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 115 cores
+shared by two or more rows, covering 235 rows), judged by hand. Against 26 memory items and 50 marketplace skills,
 matching every core gave 96 links, about two-thirds of them ordinary words that are also account names; this rule
-gave 8, all right, and no ambiguous mention. It misses a one-word name written plainly, such as a customer's
-bare brand name. Organisations from other evidence (Claim Extraction) are never merged by the sweep, because
+gave 8, all right, and no ambiguous mention. Against a larger sample, 30 memory items and 91 skills, it gave 33 links to
+13 accounts: 32 named the right company and 1 was a namesake, reached through a memory item's `entities`, with 4
+ambiguous mentions. Of the 32, 28 named a tool, vendor or competitor the list also holds as an account, and 4 a
+customer, so a list that keeps vendors produces mostly vendor links. It misses a one-word name written plainly, such as
+a customer's bare brand name. Organisations from other evidence (Claim Extraction) are never merged by the sweep, because
 correcting the row couldn't undo it: the review lists one matching exactly one row as an entry for
 `POST /api/admin/graph/merges/apply`, one matching several under `ambiguous`, and one matching none as a name
 seen but not on the list.
