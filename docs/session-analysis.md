@@ -1571,6 +1571,18 @@ places them under Conversation Categories and Conversation Themes. Design:
   the cosine between their centroid and the centroid they were named at
   (`named_centroid`) fell below `session_analysis.taxonomy.rename_check_below`
   (default 0.92).
+- **Name-fit check**, behind the `session_topic_name_fit_check` rollout switch.
+  A centroid barely moves when a Topic's members change, so after each refit the
+  job also compares each unpinned Topic's name with its members' `task_label`
+  and `task_summary`. When under `session_analysis.taxonomy.name_fit_below`
+  (default 0.75) of the members share a word with the name, and the Topic was
+  not named or checked in the last `name_fit_recheck_days` (default 14), it is
+  queued for the keep-or-rename call, worst first, at most
+  `max_name_fit_checks_per_run` (default 5) per run, with no regenerate call: a
+  colliding proposal keeps the current name and description. The word match costs nothing and
+  only picks candidates; the call decides. Its sample is spread across all
+  members rather than the nearest 15. Keeping a name stamps `named_at`; a rename
+  writes a `renamed` event with `reason: members_changed` and the share.
 - **One call per Topic.** The call sees up to 15 member conversations,
   nearest the centroid first, each as its `task_label`, `task_summary` and
   source, fenced as untrusted data, with every rule in the `system` channel.
@@ -1578,8 +1590,13 @@ places them under Conversation Categories and Conversation Themes. Design:
   five Topic names under each. It returns a 3–6 word name, a description, and
   an existing Category id or a new Category (with an existing or new Theme).
   A drifted Topic is asked whether its name still fits, and keeps its
-  Category.
+  Category. A call for a Topic that already has a Category sees neither the
+  Categories nor a request to choose one.
 - **Validation**, after the call:
+  - a description loses any JSON field that leaked in after its last sentence
+    and is cut at a sentence end, at most 400 characters; braces in ordinary
+    prose stay; a proposal with no usable name or description counts as
+    `invalid_output` and goes to the follow-up;
   - an id the call was not shown goes to the largest Category, flagged
     `unshown_id`;
   - a new Category or Theme whose normalized name matches an existing one,
@@ -1591,7 +1608,7 @@ places them under Conversation Categories and Conversation Themes. Design:
     is kept. It never falls back to the medoid's `task_label`, which is one
     person's conversation (`GENERIC_WORDS` and `disambiguate` in
     `src/session_analysis/naming.py`).
-    A drifted Topic whose new name collides keeps its current name;
+    A drifted Topic whose new name collides keeps its current name and description;
   - at most `max_new_categories_per_run` (default 3) new Categories and
     `max_new_themes_per_run` (default 1) new Themes per run. A proposal over
     the cap goes to the closest existing node, and its `moved` event records
@@ -1605,13 +1622,18 @@ places them under Conversation Categories and Conversation Themes. Design:
   `induction_max_topics` (default 400) Topics are ordered by centroid
   similarity and grouped in batches, and a final call reconciles the
   batches' Categories. The caps do not apply to this first grouping.
+- **Repairs stored descriptions.** Each run cleans the same debris from the
+  stored descriptions of live, unpinned nodes with no LLM call, writing a
+  `description_changed` event with `reason: description_repaired`. It does not
+  touch `named_at`. A Topic whose description is empty, or empty once cleaned,
+  is queued for the keep-or-rename call.
 - **Waits for embeddings.** While more than `naming_backfill_threshold`
   (default 10%) of analysed conversations lack a current embedding, the job
   returns `held` and names nothing; the previous names stay.
 - **Bounded.** At most `max_naming_calls_per_run` (default 200) calls per
   run, regenerations included. `0` turns naming off.
 - **Finishes later.** When a run is held, hits the call cap, has a failed
-  call, leaves a Topic Unplaced, or its first grouping produces no Category,
+  call or an `invalid_output` reply, leaves a Topic Unplaced, or its first grouping produces no Category,
   the job schedules a
   follow-up for the same run an hour later (keyed
   `session-taxonomy-name:<run id>:<attempt>`, at most 24), so the work does
@@ -1620,7 +1642,8 @@ places them under Conversation Categories and Conversation Themes. Design:
 - **Never writes into a newer run.** Each write locks the run's row and
   checks that it is still active, and updates only Topics the run last
   matched. A fit that becomes active mid-job stops the job.
-- **Recorded.** A name change writes a `renamed` event, a placement a
+- **Recorded.** A name change writes a `renamed` event, a description change
+  with the same name a `description_changed` event, a placement a
   `moved` event, and a new Category or Theme a `created` event, all on
   `session_taxonomy_events`.
 

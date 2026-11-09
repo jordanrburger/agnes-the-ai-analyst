@@ -241,6 +241,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_topic_name_fit_check",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("features", "session_topic_name_fit_check"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "After each refit, Conversation Topics whose name no longer matches their conversations are asked "
+            "whether the name still fits, and renamed when it does not. At most "
+            "session_analysis.taxonomy.max_name_fit_checks_per_run LLM calls per refit; pinned names never change. "
+            "Off: only Topics whose centroid moved are rechecked."
+        ),
+    ),
+    Switch(
         name="inline_agent_output",
         purpose="rollout",
         issue=6766,

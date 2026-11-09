@@ -7643,6 +7643,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "was named, the next naming run asks whether the name still fits. Clamped 0.5-1.0."
                     ),
                 },
+                "max_name_fit_checks_per_run": {
+                    "kind": "int",
+                    "default": 5,
+                    "hint": (
+                        "Most Conversation Topics one naming run checks because their name no longer matches their "
+                        "conversations, worst first. One LLM call each, with no retry. 0 checks none. Clamped 0-100."
+                    ),
+                },
+                "name_fit_below": {
+                    "kind": "float",
+                    "default": 0.75,
+                    "hint": (
+                        "A Conversation Topic is checked when fewer than this share of its conversations' labels "
+                        "and summaries share a word with its name. Clamped 0.0-1.0."
+                    ),
+                },
+                "name_fit_recheck_days": {
+                    "kind": "int",
+                    "default": 14,
+                    "hint": "Days before a Conversation Topic named or checked is checked again. Clamped 1-365.",
+                },
                 "max_naming_calls_per_run": {
                     "kind": "int",
                     "default": 200,
@@ -10418,6 +10439,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
                 "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
+        "session_topic_name_fit_check": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_topic_name_fit_check", False),
+            "hint": (
+                "After each refit, Conversation Topics whose name no longer matches their conversations are "
+                "asked whether the name still fits, and renamed when it does not. Pinned names never change. "
+                "OFF by default."
             ),
         },
         "personal_memory_capture": {
