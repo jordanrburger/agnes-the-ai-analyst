@@ -6,7 +6,6 @@ import type { components } from '../../../api/schema'
 import {
   AppLink,
   ConfirmAction,
-  KpiTiles,
   ListRow,
   OverflowMenu,
   SidePanelSection,
@@ -20,11 +19,8 @@ import { WebhookGuideDialog } from '../../artifacts-filters/WatchChannelDialog'
 import { agentLabel, digestLabel, surfaceLabel } from '../../artifacts-filters/watchChannelApi'
 import { artifactDetailApi } from '../../artifact-detail/api'
 import { WebhookForm } from '../../artifact-detail/WebhookForm'
-import { SwitchRow, useArtifactSave } from './autosave'
 import { humanError } from '../../../api/errorMessages'
-import { pluralize } from '../../../patterns/pluralize'
 
-type Reads = components['schemas']['ArtifactReadsResponse']
 type Webhook = components['schemas']['ArtifactWebhook']
 type Watch = components['schemas']['ArtifactWatch']
 
@@ -43,105 +39,6 @@ async function call<T>(
   const { data, error, response } = await run
   if (error || !response.ok) throw new Error(detailText(error, fallback))
   return data as T
-}
-
-export function AnalyticsSection({
-  api,
-  id,
-  enabled,
-}: {
-  api: ApiClient
-  id: string
-  enabled: boolean
-}) {
-  const save = useArtifactSave(api, id)
-  const reads = useQuery({
-    queryKey: ['artifact-viewer', id, 'reads'],
-    queryFn: () =>
-      call<Reads>(
-        api.GET('/api/artifacts/{artifact_id}/reads', {
-          params: { path: { artifact_id: id } },
-        } as never),
-        'Could not load who opened it',
-      ),
-  })
-  const s = reads.data?.summary
-  const readers = reads.data?.readers ?? []
-  return (
-    <SidePanelSection title="Activity">
-      <SettingGroup>
-        <SwitchRow
-          label="Record who opens it"
-          description="Who opened it and which version, at most once per reader every 15 minutes. Visitors of a public link are counted without a name."
-          checked={enabled}
-          save={(readership_enabled) => save({ readership_enabled })}
-        />
-      </SettingGroup>
-      {!enabled && (s?.total ?? 0) === 0 ? null : reads.isPending ? (
-        <StateView state="loading" message="Loading who opened it…" />
-      ) : reads.isError ? (
-        <StateView
-          state="failed"
-          message="Could not load who opened it."
-          action={
-            <Button variant="secondary" size="small" onClick={() => void reads.refetch()}>
-              Try again
-            </Button>
-          }
-        />
-      ) : (
-        <>
-          <KpiTiles
-            label="Opens"
-            columns={2}
-            tiles={[
-              { label: 'Total opens', value: s?.total ?? 0 },
-              { label: 'Unique readers', value: s?.unique_readers ?? 0 },
-              { label: 'Anonymous opens', value: s?.anonymous ?? 0 },
-              {
-                label: 'Last opened',
-                value: s?.last_read_at ? relativeAgo(String(s.last_read_at)) : 'Never',
-              },
-            ]}
-          />
-          {readers.length === 0 ? (
-            <StateView
-              state="empty"
-              message={
-                enabled
-                  ? 'Nobody has opened this artifact since recording was turned on.'
-                  : 'Recording is off. Turn it on to see who opens this artifact.'
-              }
-            />
-          ) : (
-            <>
-              {!enabled && (
-                <StateView
-                  state="empty"
-                  message="Recording is off. These numbers stop growing until you turn it back on."
-                />
-              )}
-              {readers.map((r, i) => (
-                <ListRow
-                  key={r.user_id ?? `anon-${i}`}
-                  interactive={false}
-                  title={r.anonymous ? 'Public link, no sign-in' : r.name || r.email || 'Someone'}
-                  sub={[
-                    !r.anonymous && r.name && r.email ? r.email : null,
-                    r.version_number ? `v${r.version_number}` : null,
-                    pluralize(r.opens, 'open'),
-                    r.last_read_at ? relativeAgo(r.last_read_at) : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                />
-              ))}
-            </>
-          )}
-        </>
-      )}
-    </SidePanelSection>
-  )
 }
 
 const EVENT_WORD: Record<string, string> = {

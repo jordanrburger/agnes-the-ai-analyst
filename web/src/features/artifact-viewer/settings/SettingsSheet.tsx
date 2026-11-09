@@ -6,7 +6,10 @@ import { SideNav, SidePanel, StateView } from '../../../patterns'
 import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
 import { PagesSection } from '../../artifact-detail/PagesSection'
 import { SpaceSettings } from './SpaceSettings'
-import { AnalyticsSection, NotificationsSection, TransferSection } from './OtherSections'
+import { AnalyticsSection } from '../../artifact-detail/AnalyticsSection'
+import { WebhooksSection } from '../../artifact-detail/WebhooksSection'
+import { useRouteContext } from '@tanstack/react-router'
+import { NotificationsSection, TransferSection } from './OtherSections'
 import { DataSection } from './DataSection'
 import { About, Related, Summary, Tags, type DetailsContext } from '../DetailsPanel'
 import { VersionsBody, type VersionsContext } from '../VersionsPanel'
@@ -146,6 +149,8 @@ export function SettingsSheet({
   onShare: () => void
 }) {
   const path = { artifact_id: id }
+  const agentProfiles =
+    useRouteContext({ from: '__root__' }).bootstrap.flags?.guards.agent_profiles !== false
   const artifact = useQuery({
     queryKey: ['artifact-viewer', id, 'settings'],
     queryFn: async () => {
@@ -404,7 +409,13 @@ export function SettingsSheet({
         hint: a.readership_enabled ? 'Recording opens' : undefined,
         body: (
           <div id="sheet-pd-analytics">
-            <AnalyticsSection api={api} id={id} enabled={a.readership_enabled === true} />
+            <AnalyticsSection
+              client={artifactDetailApi(api)}
+              artifactId={id}
+              recording={a.readership_enabled === true}
+              visibility={a.visibility}
+              publicUrl={a.url}
+            />
           </div>
         ),
       })
@@ -415,13 +426,24 @@ export function SettingsSheet({
         hint: undefined,
         body: (
           <div id="sheet-pd-notifications">
-            <NotificationsSection
-              api={api}
-              id={id}
-              title={a.title || 'Untitled artifact'}
-              manager={manage && (a.owner_user_id === me || !isAdmin)}
-              trashed={trashed}
-            />
+            {manage && (a.owner_user_id === me || !isAdmin) ? (
+              <WebhooksSection
+                client={artifactDetailApi(api)}
+                apiClient={api}
+                finalEventsEnabled={pageContext.data?.settings_redesign_enabled === true}
+                artifact={{ id, title: a.title ?? '' }}
+                agentProfiles={agentProfiles}
+                trashed={trashed}
+              />
+            ) : (
+              <NotificationsSection
+                api={api}
+                id={id}
+                title={a.title || 'Untitled artifact'}
+                manager={false}
+                trashed={trashed}
+              />
+            )}
           </div>
         ),
       })
