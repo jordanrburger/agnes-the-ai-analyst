@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests._page_refusal import refused_with
+
 
 @pytest.fixture
 def setup_db(tmp_path, monkeypatch):
@@ -225,5 +227,6 @@ def test_catalog_route_allows_owner(app_table_web):
 
 def test_catalog_route_denies_stranger(app_table_web):
     c = app_table_web["client"]
-    resp = c.get(f"/catalog/t/{app_table_web['table_id']}", headers=_auth(app_table_web["viewer_token"]))
-    assert resp.status_code == 403
+    assert (
+        refused_with(c, f"/catalog/t/{app_table_web['table_id']}", headers=_auth(app_table_web["viewer_token"])) == 403
+    )

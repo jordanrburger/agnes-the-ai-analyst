@@ -43,9 +43,9 @@ def _bounded_engine(url: str):
     enough for the heaviest tables in the current schema but short
     enough to surface a runaway as a clear error.
     """
-    import sqlalchemy as sa
+    from src.db_pg import create_pg_engine
 
-    return sa.create_engine(
+    return create_pg_engine(
         url,
         connect_args={
             "connect_timeout": 10,

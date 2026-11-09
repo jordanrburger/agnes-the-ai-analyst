@@ -68,8 +68,12 @@ A table, metric, artifact, skill, plugin, agent, memory item or entity-list row 
 _Avoid_: Anchor, source document, record (unqualified)
 
 **Record Route**:
-How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table or a metric.
+How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table, a metric or an Organisation from the Entity List.
 _Avoid_: Record sync, graph import
+
+**Entity List**:
+A table an admin names whose rows are the Organisations the Knowledge Graph knows: one Organisation per row, kept apart by the row's id, so two with the same name stay two. Only each row's id and name are read, and the id is never shown. A mention links to a row only when its name matches exactly one row once legal forms are dropped; a name matching several rows links to none and waits for review. Everyone who may read the table sees all its Organisations, and nobody does while it carries an access policy.
+_Avoid_: Customer list, master list, entity table
 
 **Quote**:
 The verbatim text of a Document that a Claim cites as its support.
@@ -128,6 +132,10 @@ _Avoid_: Edge type, relation type, predicate
 **Ontology Curation** _(not built yet)_:
 Deciding changes to the Ontology based on what the Knowledge Graph holds, and consolidating Attribute Conflicts.
 _Avoid_: Ontology sync, ontology update
+
+**Organisation**:
+The Entity Type for a company or other body the organization deals with, such as a customer, a vendor or a partner. It is a core type, so it needs no Ontology work. Being a customer or a vendor is a Relationship, not a type, so one Organisation can be both. Written with an s, as the type is named, which keeps it apart from the organization that runs Agnes.
+_Avoid_: Company, account, client (as a type), customer (as a type)
 
 **Entity Resolution**:
 Deciding that two mentions, or two Nodes, denote the same real-world Entity.
@@ -1399,7 +1407,7 @@ How a chat answer with one headline number is shown: the answer in one sentence,
 _Avoid_: KPI card, answer tile, business mode
 
 **Approval Level**:
-How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all.
+How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all. The compact agent panel labels the per-agent override *Asks before*.
 _Avoid_: YOLO mode, trust this chat, auto-approve setting
 
 **Chat Sandbox**:
@@ -1655,6 +1663,14 @@ _Avoid_: Hook, automation, subscription
 The conditions a trigger checks against a delivery's JSON payload before starting a run. Every condition must hold; a delivery that fails one is recorded as ignored, starts no run and does not count toward the trigger's rate limit. Works alongside the event filter, which checks only the event type.
 _Avoid_: Rule, payload match, where clause
 
+## Agent Credentials
+
+What an agent authenticates with in its own right, instead of its owner's credentials.
+
+**GitHub App** (as an agent's git credential):
+An application registered on GitHub and installed on the organization that owns the repositories, used as an agent's own git identity instead of a person's token. Not an App, which is a web app hosted in Agnes.
+_Avoid_: Bot user, machine user, GitHub integration, app (alone)
+
 ## Workflows
 
 Processes written in a declarative language, stored as Artifacts, checked before they can run and run by Agnes with the rights of one named person.
@@ -1829,7 +1845,7 @@ The HTTPS destination an operator configures for product events, such as a Keboo
 _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
 
 **Ops Export**:
-The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on.
+The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on. It is also the transport for Product Events, as a separate opt-in (`ops_export.include_product_events`, off by default): while that is on and Product Events have no receiver endpoint, each run delivers the queued events to the table `agnes_event`. Those rows are not Ops Tables and the opt-in does not change what the Ops Tables hold.
 _Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events), maintainer push
 
 **Storage Project ID**:

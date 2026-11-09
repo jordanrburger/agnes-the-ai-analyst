@@ -4,8 +4,13 @@ TLA+ models of Agnes's concurrent state machines. TLC explores every
 interleaving of a small instance and prints the shortest trace that breaks a
 property. Each `.tla` header maps its actions to `file:function` in the code;
 change one of those files and the model is re-read in the same PR. CI:
-`.github/workflows/formal-models.yml` (advisory, runs when `formal/` or a
-mapped file changes; `*__slow` configs run weekly).
+`.github/workflows/formal-models.yml` (advisory). TLC reads only the files
+under `formal/`, so a PR model-checks only the model directories it changes;
+a change to `run_tlc.sh` or the workflow checks every model, and a change to a
+Lean project builds the Lean proofs. A PR that changes only a mapped file runs
+no model check: the job summary and a notice name the models that map the
+file, as the reminder to re-read them. `scripts/ci/formal_scope.py` makes the
+choice. The weekly run checks every model, `*__slow` configs included.
 
 ## Running
 

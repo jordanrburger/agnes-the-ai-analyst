@@ -146,7 +146,7 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { FILE_ACTION_MESSAGE, statusLine } from '../agent-conversation/model'
+import { FILE_ACTION_MESSAGE, statusLine, withLiveWork } from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -337,9 +337,9 @@ export const ChatPage = ({
     : undefined
   const row = sessions.data?.find((s) => s.id === chatId)
   const rowThread = row?.agent_thread
-  const lookupThread = row
-    ? rowThread === 'main' || rowThread === 'topic'
-    : chatId !== null && !sessions.isPending
+  const lookupThread =
+    agentConversations &&
+    (row ? rowThread === 'main' || rowThread === 'topic' : chatId !== null && !sessions.isPending)
   const rail = useQuery({
     queryKey: ['chat', 'rail'],
     queryFn: () => client.rail(),
@@ -360,7 +360,8 @@ export const ChatPage = ({
   const isTopic = threadKind === 'topic'
   const threadKnown =
     row !== undefined ||
-    (!sessions.isPending && !rail.isPending && (railRow !== undefined || !topic.isPending))
+    (!sessions.isPending &&
+      (!lookupThread || (!rail.isPending && (railRow !== undefined || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
   const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
@@ -527,7 +528,8 @@ export const ChatPage = ({
     seed: row?.agent_id ?? railRow?.agent_id ?? embeddedIdentity?.id ?? brand,
     label: isDefault
       ? brand
-      : (row?.agent_name ??
+      : (pageAgent?.name ??
+        row?.agent_name ??
         row?.agent_label ??
         railRow?.agent_name ??
         embeddedIdentity?.name ??
@@ -575,7 +577,7 @@ export const ChatPage = ({
     artifactBound: isArtifactBound(row),
   })
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
-  const runsAgent = backgroundRuns && chatId ? agentRef : conversationAgent
+  const runsAgent = !agentProfiles ? null : backgroundRuns && chatId ? agentRef : conversationAgent
   const [detailRunId, setDetailRunId] = useState<string | null>(null)
   const runDetail = useQuery({
     queryKey: ['chat', 'run-card', runsAgent, detailRunId],
@@ -604,17 +606,8 @@ export const ChatPage = ({
   const panelInParent = embeddedAgent !== null && window.parent !== window
   const paneAgent = agentPanel ? panelAgent : null
   const openerAgent = panelInParent ? panelAgent : paneAgent
-  const pageLine =
-    pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
-  const pageLoud = pageAgent && !isRecipient(pageAgent) ? rowStatus(pageAgent) : null
-  const pageStatus = pageLine ? (
-    <>
-      {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
-      {pageLoud ? ' ' : null}
-      {pageLine}
-    </>
-  ) : null
-  const conversation = useAgentConversation(client, conversationAgent, chatId, true)
+  const panelToggleAgent = panelInParent ? (embeddedIdentity?.id ?? null) : paneAgent
+  const conversation = useAgentConversation(client, conversationAgent, chatId, agentProfiles)
   useEffect(() => {
     if (chatId !== startedHere.current) startedHere.current = null
   }, [chatId])
@@ -665,6 +658,21 @@ export const ChatPage = ({
   })
   useShowRunRequests(showRunHere)
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
+  const agentWorking =
+    session.state.turnInFlight || runCards.views.some((view) => view.entry.type === 'live')
+  const headerAgent = pageAgent ? withLiveWork(pageAgent, agentWorking) : null
+  const pageLine =
+    headerAgent && !isTopic
+      ? statusLine(headerAgent, parentPanel.schedules, new Date(), false)
+      : null
+  const pageLoud = headerAgent && !isRecipient(headerAgent) ? rowStatus(headerAgent) : null
+  const pageStatus = pageLine ? (
+    <>
+      {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
+      {pageLoud ? ' ' : null}
+      {pageLine}
+    </>
+  ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
 
   const lastAssistant = useRef<string | null>(null)
@@ -1494,7 +1502,7 @@ export const ChatPage = ({
                 ) : undefined
               }
               panelToggle={
-                (chatId && lookNext && !panelInParent) || openerAgent ? (
+                (chatId && lookNext && !panelInParent) || panelToggleAgent ? (
                   <>
                     {chatId && lookNext && !panelInParent && (
                       <FilesPanelButton
@@ -1503,7 +1511,7 @@ export const ChatPage = ({
                         onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
                       />
                     )}
-                    {openerAgent && (
+                    {panelToggleAgent && (
                       <AgentPanelButton
                         open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
                         onClick={

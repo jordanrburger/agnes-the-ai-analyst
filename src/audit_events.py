@@ -445,6 +445,11 @@ CATALOG: dict[str, AuditEvent] = {
         "graph.merge.apply", "mutation", "A reviewed list of node merges was applied or dry-run."
     ),
     "graph.merge.list": AuditEvent("graph.merge.list", "read", "An admin listed past node merges and separations."),
+    "graph.organisations.review": AuditEvent(
+        "graph.organisations.review",
+        "read",
+        "An admin read the Entity List review: names matching several rows, names not on the list, proposed merges.",
+    ),
     "graph.node.separate": AuditEvent(
         "graph.node.separate", "mutation", "Claims and aliases were moved off a graph node onto a new one."
     ),
@@ -1242,6 +1247,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "slack.message": AuditEvent(
         "slack.message", "read", "The Slack bot accepted an inbound DM or channel mention from a bound user."
+    ),
+    "teams.message": AuditEvent(
+        "teams.message", "read", "The Teams bot accepted an inbound personal chat message from a linked user."
     ),
     "slack.command": AuditEvent("slack.command", "mutation", "A Slack slash command was dispatched."),
     "chat_upload.pdf_conversion": AuditEvent(

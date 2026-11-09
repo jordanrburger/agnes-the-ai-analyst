@@ -1480,6 +1480,7 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 
 READ_POSTURE: dict[str, str] = {
     "GET /api/admin/graph/merges": "graph.merge.list",
+    "GET /api/admin/graph/organisations/review": "graph.organisations.review",
     "GET /api/agnes-features": "exempt:static",
     "GET /api/agnes-features/news": "exempt:static",
     "GET /api/agnes-features/{slug}": "exempt:static",
@@ -1759,25 +1760,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/access/{access_id}/usage": "wallet.access.usage.read",
     "GET /api/v1/wallet/finance/access": "wallet.access.finance.read",
     "GET /api/v1/wallet/finance/access/usage": "wallet.access.finance.read",
-    "GET /wallet": "exempt:ui_support",
-    "GET /wallet/purchases": "exempt:ui_support",
-    "GET /wallet/purchases/{purchase_id}": "exempt:ui_support",
-    "GET /wallet/reconciliation": "exempt:ui_support",
-    "GET /workflows": "exempt:ui_support",
-    "GET /workflows/{artifact_id}": "exempt:ui_support",
-    "GET /workflow-tasks/{task_id}": "exempt:ui_support",
-    "GET /workflows/{artifact_id}/form": "exempt:ui_support",
-    "GET /workflow-approvals/{approval_id}": "exempt:ui_support",
-    "GET /workflow-runs/{run_id}/settle": "exempt:ui_support",
-    "GET /wallet/mandates": "exempt:ui_support",
-    "GET /wallet/mandates/{mandate_id}": "exempt:ui_support",
-    "GET /wallet/merchants": "exempt:ui_support",
-    "GET /wallet/merchants/{merchant_id}": "exempt:ui_support",
-    "GET /wallet/allowances": "exempt:ui_support",
-    "GET /wallet/allowances/{user_id}": "exempt:ui_support",
-    "GET /wallet/access": "exempt:ui_support",
-    "GET /wallet/notices": "exempt:ui_support",
-    "GET /wallet/settings": "exempt:ui_support",
     # -- app.api.admin_jira_secrets --
     "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --
@@ -2066,8 +2048,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /cli/install.sh": "exempt:static",
     "GET /cli/latest": "exempt:static",
     "GET /cli/wheel/{wheel_name}": "exempt:static",
-    # -- app.api.cli_auth --
-    "GET /cli/auth/start": "exempt:ui_support",
     # -- app.api.collections --
     "GET /api/collections": "exempt:ui_support",
     "GET /api/collections/search": "collection.search",
@@ -2475,8 +2455,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/whats-new": "exempt:static",
     # -- app.auth.mcp_oauth --
     "GET /api/mcp/oauth/consent": "exempt:ui_support",
-    # -- app.auth.providers.email --
-    "GET /auth/email/verify": "exempt:ui_support",
     # -- app.auth.providers.google --
     "GET /auth/google/callback": "exempt:ui_support",
     "GET /auth/google/login": "exempt:ui_support",
@@ -2486,10 +2464,6 @@ READ_POSTURE: dict[str, str] = {
     # -- app.auth.providers.microsoft --
     "GET /auth/microsoft/callback": "exempt:ui_support",
     "GET /auth/microsoft/login": "exempt:ui_support",
-    # -- app.auth.providers.password --
-    "GET /auth/password/change": "exempt:ui_support",
-    "GET /auth/password/reset": "exempt:ui_support",
-    "GET /auth/password/setup": "exempt:ui_support",
     # -- app.auth.providers.sso --
     "GET /auth/sso/callback": "exempt:ui_support",
     "GET /auth/sso/login": "exempt:ui_support",
@@ -2507,7 +2481,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /metrics": "exempt:health",
     # -- app.web.router --
     "GET /": "exempt:ui_support",
-    "GET /_debug/error-surfaces": "exempt:noise",
     "GET /_debug/throw/exc": "exempt:noise",
     "GET /_debug/throw/http/{code:int}": "exempt:noise",
     # A plain alias to GET /me/activity (design doc 2026-09-23, named browse
@@ -2515,246 +2488,50 @@ READ_POSTURE: dict[str, str] = {
     # redirect to it.
     "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
-    "GET /admin": "exempt:ui_support",
-    "GET /admin/access": "exempt:ui_support",
-    "GET /admin/access/resources": "exempt:ui_support",
-    "GET /admin/access/people": "exempt:ui_support",
-    "GET /admin/activity": "exempt:ui_support",
-    "GET /admin/adoption": "exempt:ui_support",
-    "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
-    # Lists other people's agents (owner, reach, grants, live tokens) — new
-    # admin reach, so a real read action rather than the HTML-shell exemption.
-    "GET /admin/agents": "admin.agents_browse",
-    "GET /admin/agents/requests": "exempt:ui_support",
-    "GET /admin/improvement": "exempt:ui_support",
-    "GET /admin/improvement/conflicts": "exempt:ui_support",
-    "GET /admin/improvement/findings": "exempt:ui_support",
-    "GET /admin/improvement/health": "exempt:ui_support",
-    "GET /admin/improvement/impact": "exempt:ui_support",
-    "GET /admin/improvement/items": "exempt:ui_support",
-    "GET /admin/improvement/items/{item_id}": "exempt:ui_support",
-    "GET /admin/improvement/proposals/{proposal_id}": "exempt:ui_support",
-    "GET /admin/improvement/questions": "exempt:ui_support",
-    "GET /admin/improvement/source-gaps": "exempt:ui_support",
-    "GET /admin/improvement/data-requests": "exempt:ui_support",
     "GET /admin/agent-prompt": "exempt:ui_support",
-    "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",
-    "GET /admin/data-packages": "exempt:ui_support",
-    "GET /admin/data-packages/new": "exempt:ui_support",
-    "GET /admin/data-packages/{package_id}": "exempt:ui_support",
-    "GET /admin/data-sources": "exempt:ui_support",
-    "GET /admin/database": "exempt:ui_support",
-    "GET /admin/datasource-credentials": "exempt:ui_support",
-    # The SharePoint extraction fleet dashboard shell (2026-09-02) — the
-    # table itself is fetched client-side from the already-exempt
-    # `GET /api/admin/sharepoint/extraction/runs` above.
-    "GET /admin/extraction": "exempt:ui_support",
     "GET /admin/grants": "exempt:ui_support",
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",
     "GET /admin/initial-workspace": "exempt:ui_support",
-    # Renders a static shell; list/detail/reply/resolve all run client-side
-    # against the ALREADY-declared /api/issues* and /api/admin/issues* routes
-    # above, which carry their own posture.
-    "GET /admin/issues": "exempt:ui_support",
-    "GET /admin/issues/triage": "exempt:ui_support",
-    "GET /admin/knowledge-digests": "exempt:ui_support",
-    "GET /admin/linked-apps": "exempt:ui_support",
-    "GET /admin/app-usage": "exempt:ui_support",
-    "GET /admin/apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
-    "GET /admin/marketplaces": "exempt:ui_support",
-    "GET /admin/mcp-sources": "exempt:ui_support",
-    "GET /admin/mcp-sources/new": "exempt:ui_support",
-    "GET /admin/mcp-sources/{source_id}/edit": "exempt:ui_support",
-    "GET /admin/data-packages/{package_id}/edit": "exempt:ui_support",
-    "GET /admin/mcp-sources/{source_id}": "exempt:ui_support",
-    "GET /admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
-    "GET /admin/news": "exempt:ui_support",
-    "GET /admin/ontology": "exempt:ui_support",
-    "GET /admin/prompts": "exempt:ui_support",
-    "GET /admin/recipes/{recipe_id}": "exempt:ui_support",
     "GET /admin/scheduler-runs": "exempt:ui_support",
-    "GET /admin/semantic-layer": "exempt:ui_support",
-    "GET /admin/semantic-sources": "exempt:ui_support",
-    "GET /admin/server-config": "exempt:ui_support",
-    "GET /admin/server-config/history": "exempt:ui_support",
-    "GET /admin/server-config/{area}": "exempt:ui_support",
-    "GET /admin/session-analysis": "exempt:ui_support",
-    "GET /admin/sessions": "exempt:ui_support",
-    "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
-    "GET /admin/store": "exempt:ui_support",
-    "GET /admin/store/lint": "exempt:ui_support",
-    "GET /admin/store/submissions": "exempt:ui_support",
-    "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
-    "GET /admin/studio": "exempt:ui_support",
-    "GET /admin/studio/suggestions": "exempt:ui_support",
-    "GET /admin/studio/{domain}": "exempt:ui_support",
-    "GET /admin/sync": "exempt:ui_support",
-    "GET /admin/tables": "exempt:ui_support",
-    "GET /admin/telemetry": "exempt:ui_support",
-    "GET /admin/telemetry/health": "exempt:ui_support",
-    "GET /admin/sso/test-result": "exempt:ui_support",
-    "GET /admin/tokens": "exempt:ui_support",
     "GET /admin/usage": "exempt:ui_support",
-    "GET /admin/users": "exempt:ui_support",
-    "GET /admin/users/{user_id}": "exempt:ui_support",
     "GET /admin/workspace-prompt": "exempt:ui_support",
-    "GET /agents": "exempt:ui_support",
     # The second tab on /agents — an HTML page reading the caller's own
     # schedules and their outcomes. Same posture as the builder beside it.
     "GET /agents/schedules": "exempt:ui_support",
-    "GET /agents/schedule-proposals/{proposal_id}": "exempt:ui_support",
-    "GET /channels/new": "exempt:ui_support",
-    "GET /channels/{channel_id}/settings": "exempt:ui_support",
-    "GET /apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
     "GET /artefacts": "exempt:ui_support",
     "GET /ask": "exempt:ui_support",
-    "GET /auth/logout": "exempt:ui_support",
     "GET /catalog": "exempt:ui_support",
-    "GET /catalog/p/{slug}": "exempt:ui_support",
-    "GET /catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
-    "GET /catalog/t/{table_id}": "exempt:ui_support",
-    "GET /chat": "exempt:ui_support",
-    "GET /chats": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",
-    "GET /connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
-    # Data packages — its own named destination when `named_browse_
-    # destinations` is on, folded into the Library (302) when it is off.
-    # Same posture as `GET /library` either way: the same rows, narrowed.
-    "GET /data-packages": "exempt:ui_support",
-    "GET /dashboard": "exempt:ui_support",
-    "GET /documentation/api": "exempt:ui_support",
-    "GET /documentation": "exempt:static",
-    "GET /features": "exempt:static",
-    "GET /features/whats-new": "exempt:static",
-    "GET /features/{slug}": "exempt:static",
-    "GET /documentation/{slug}": "exempt:static",
-    "GET /first-time-setup": "exempt:ui_support",
-    "GET /home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
-    "GET /whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
-    "GET /library": "exempt:ui_support",
-    "GET /knowledge": "exempt:ui_support",
-    "GET /knowledge/all": "exempt:ui_support",
-    "GET /knowledge/decisions": "exempt:ui_support",
-    "GET /knowledge/definitions": "exempt:ui_support",
-    "GET /knowledge/definitions/{_splat:path}": "exempt:ui_support",
-    "GET /knowledge/map": "exempt:ui_support",
-    "GET /knowledge/memory": "exempt:ui_support",
-    "GET /knowledge/review": "exempt:ui_support",
-    "GET /knowledge/subjects/{subject}": "exempt:ui_support",
-    "GET /knowledge/topics": "exempt:ui_support",
-    "GET /knowledge/topics/{topic}": "exempt:ui_support",
-    "GET /plugins": "exempt:ui_support",
     # The "search facets" typeahead JSON endpoint (round 3 of the 2026-09-03
     # incident) — reads the same entity-facet vocabulary the index's own
     # Filter menu renders (`_entity_facet_spec`), scoped to collections the
     # caller can already see. No content beyond facet label/count, same
     # posture as the index it extends.
     "GET /library/facets/{facet}": "exempt:ui_support",
-    "GET /library/{slug}": "exempt:ui_support",
-    "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
-    # The file page's graph card (TEAG-237), split out like the collection
-    # Facts section below and gated on the same file access as the page.
-    # The Facts section of `GET /library/{slug}`, split into its own HTML
-    # fragment so the page no longer waits on the fact-graph read. Same
-    # collection-access gate and same read as the section it replaced, so it
-    # inherits that route's posture rather than earning a new one.
-    # An HTML FRAGMENT of the collection page's own file rows, fetched by the
-    # Library's live search (#2141). Same posture as the two pages above and
-    # for the same reason — it renders rows the caller can already read on
-    # `GET /library/{slug}`, and it is gated on that same collection access.
-    # An HTML FRAGMENT of a folder's own peek rows, fetched by the Library
-    # when a folder row is expanded (round 2 of the 2026-09-03 incident fix
-    # — a folder's files are no longer read at all at index-render time).
-    # Same posture and the same reason as the row above.
-    "GET /login": "exempt:ui_support",
-    "GET /login/email": "exempt:ui_support",
-    "GET /login/password": "exempt:ui_support",
-    "GET /marketplace": "exempt:ui_support",
-    "GET /marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:ui_support",
-    "GET /marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}": "exempt:ui_support",
-    "GET /marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}": "exempt:ui_support",
-    "GET /marketplace/flea/{entity_id}": "exempt:ui_support",
-    "GET /marketplace/flea/{entity_id}/agent/{agent_name}": "exempt:ui_support",
-    "GET /marketplace/flea/{entity_id}/edit": "exempt:ui_support",
-    "GET /marketplace/flea/{entity_id}/skill/{skill_name}": "exempt:ui_support",
-    "GET /marketplace/format-guide": "exempt:ui_support",
-    "GET /marketplace/guide/curated": "exempt:ui_support",
-    "GET /marketplace/guide/flea": "exempt:ui_support",
-    "GET /mcp-connect": "exempt:ui_support",
-    "GET /me/activity": "exempt:ui_support",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
-    # Renders a static shell; list/detail/comment all run client-side against
-    # the ALREADY-declared /api/issues* routes above, which carry their own
-    # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
-    "GET /me/issues": "exempt:ui_support",
-    "GET /metric-catalog": "exempt:ui_support",
-    "GET /metric-catalog/requests": "exempt:ui_support",
-    "GET /metric-catalog/requests/new": "exempt:ui_support",
-    "GET /metric-catalog/{_splat:path}": "exempt:ui_support",
-    "GET /certified-queries": "exempt:ui_support",
-    "GET /certified-queries/{_splat:path}": "exempt:ui_support",
-    "GET /decisions": "exempt:ui_support",
-    "GET /decisions/new": "exempt:ui_support",
-    "GET /decisions/{_splat:path}": "exempt:ui_support",
-    "GET /decisions/requests": "exempt:ui_support",
-    "GET /decisions/requests/new": "exempt:ui_support",
-    "GET /decisions/requests/{request_id}": "exempt:ui_support",
-    "GET /decisions/requests/{request_id}/decide": "exempt:ui_support",
-    "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
-    "GET /me/personal-agent": "exempt:ui_support",
-    "GET /inbox": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /settings": "exempt:ui_support",
-    "GET /settings/profile": "exempt:ui_support",
-    "GET /settings/notifications": "exempt:ui_support",
-    "GET /settings/connections": "exempt:ui_support",
-    "GET /settings/memory": "exempt:ui_support",
-    "GET /settings/access": "exempt:ui_support",
-    "GET /settings/api": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
-    # Memory — its own named destination when `named_browse_destinations` is
-    # on, folded into the Library (302) when it is off; unconditionally
-    # replaces /corporate-memory's own redirect target when on. Same posture
-    # as /library either way.
-    "GET /memory": "exempt:ui_support",
-    "GET /memory/d/{slug}": "exempt:ui_support",
-    "GET /memory/items": "exempt:ui_support",
-    "GET /news": "exempt:ui_support",
     "GET /api/news": "exempt:ui_support",
-    "GET /privacy": "exempt:ui_support",
     "GET /profile/sessions": "exempt:ui_support",
     "GET /profile/sessions/{filename}": "session_download",
-    "GET /semantic-layer": "exempt:ui_support",
-    # The builder page renders a blank draft and reads nothing about the
-    # caller; the WRITE it leads to is POST /api/semantic-models/apply,
-    # which carries its own audit action.
-    "GET /semantic-layer/new": "exempt:ui_support",
-    "GET /semantic-layer/{slug}": "exempt:ui_support",
-    "GET /semantic-layer/{slug}/{_splat:path}": "exempt:ui_support",
-    "GET /setup": "exempt:ui_support",
-    "GET /setup-advanced": "exempt:ui_support",
-    "GET /skills": "exempt:ui_support",
-    "GET /slack/bind": "exempt:ui_support",
-    "GET /teams/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
-    "GET /store/examples": "exempt:ui_support",
-    "GET /store/new": "exempt:ui_support",
     # -- app.api.issues (issue reporting, step 1) -------------------------
     "GET /api/admin/issues": "issue.queue_read",
     "GET /api/admin/issue-triage/rubric": "exempt:ui_support",
@@ -2965,17 +2742,10 @@ READ_POSTURE: dict[str, str] = {
     # REST API reads -- no content beyond what a caller's own `GET /api/
     # artifacts*` call would already return, so `ui_support` (same
     # reasoning as every other page-backing list/lookup read above).
-    "GET /artifacts": "exempt:ui_support",
     "GET /artifacts-preview": "exempt:ui_support",
     "GET /artifacts-filters": "exempt:ui_support",
-    "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/content-systems": "exempt:ui_support",
-    "GET /artifacts/{artifact_id}/actions/{action_id}": "exempt:ui_support",
-    "GET /artifacts/edit/{working_copy_id}": "exempt:ui_support",
-    "GET /artifacts/content-systems/{_splat:path}": "exempt:ui_support",
-    "GET /artifacts/{artifact_id}": "exempt:ui_support",
-    "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     "GET /api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": "issue.file_link_download",

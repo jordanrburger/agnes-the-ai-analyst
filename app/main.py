@@ -1075,7 +1075,7 @@ from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.server_routes import router as web_router
-from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
+from app.web.spa import install_shell_catch_all
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
     socket_mode_preflight,
@@ -4393,18 +4393,8 @@ def create_app() -> FastAPI:
     # absorbed every builder-shape operation (Task C1.1), so a second
     # registry over the same `agents` table no longer earns its keep.
 
-    app.include_router(spa_router)  # React shell pages — must precede web_router so a spa:true path wins
-
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)
-
-    # A parameterized SPA route (e.g. `/admin/data-packages/{package_id}`) was
-    # just mounted ahead of every literal web_router route, including a
-    # sibling like `/admin/data-packages/new` — see anchor_param_routes'
-    # docstring in app/web/spa.py for why this reorders rather than reordering
-    # the include_router calls above.
-    anchor_param_routes(app)
-    anchor_literal_routes(app)
     install_shell_catch_all(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never

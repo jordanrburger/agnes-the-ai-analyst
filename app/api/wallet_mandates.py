@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.wallet_finance import control_audit_failed
@@ -16,11 +17,11 @@ from app.auth.access import (
     require_wallet_spending_enabled,
 )
 from app.auth.dependencies import require_human_credential
-from app.instance_config import get_value
+from app.instance_config import get_compact_agent_panel_enabled, get_value
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
-from src.repositories.wallet_finance_pg import InvalidFinanceQuery, MandateFilter
+from src.repositories.wallet_finance_pg import MAX_PAGE, InvalidFinanceQuery, MandateFilter
 from src.repositories.wallet_pg import AllowanceChanged, FreezeReasonRequired
 from src.wallet.control_audit import ControlAudit, ControlAuditFailed, control_state
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
@@ -127,6 +128,9 @@ class MandateUpdateBody(BaseModel):
     )
 
 
+USAGE_FIELDS = frozenset({"settled_usd", "pending_usd", "remaining_usd"})
+
+
 class MandateView(BaseModel):
     id: str
     funding_user_id: str
@@ -143,6 +147,14 @@ class MandateView(BaseModel):
     revision: int
     spenders: list[SpenderView] | None = Field(
         None, description="Allowed spenders; present only for the funding person and the Agent Wallet manager."
+    )
+    settled_usd: str | None = Field(
+        None,
+        description="Paid from this mandate in its usage window (the current UTC month for a monthly one); with `usage=true`.",
+    )
+    pending_usd: str | None = Field(None, description="On its way to being paid from this mandate; with `usage=true`.")
+    remaining_usd: str | None = Field(
+        None, description="The mandate's own headroom while it is active, `null` otherwise; with `usage=true`."
     )
     authorization_ceiling_seconds: int | None = Field(
         None,
@@ -585,9 +597,13 @@ def list_mandates(
     status: str | None = None,
     mandate_id: str | None = Query(None, description="Only this mandate"),
     limit: int = Query(50, ge=1, le=500),
+    usage: bool = Query(
+        False,
+        description="Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+    ),
     user: dict = Depends(require_human_credential),
 ):
-    """The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate."""
+    """The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate. `usage=true` adds what each of your own mandates has paid in its usage window, what is pending, and its remaining headroom."""
     repo = wallet_repo()
     filters: dict[str, str] = {}
     if all:
@@ -601,7 +617,42 @@ def list_mandates(
         filters["status"] = status
     if mandate_id:
         filters["id"] = mandate_id
-    return with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
+    views = with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
+    if usage and get_compact_agent_panel_enabled():
+        return _with_usage(views, user["id"])
+    return JSONResponse([MandateView(**v).model_dump(mode="json", exclude=USAGE_FIELDS) for v in views])
+
+
+def _usage_rows(user_id: str, wanted: set[str]) -> dict[str, dict]:
+    finance = wallet_finance_repo()
+    now = datetime.now(UTC)
+    ids = sorted(wanted)
+    found: dict[str, dict] = {}
+    for start in range(0, len(ids), MAX_PAGE):
+        chunk = tuple(ids[start : start + MAX_PAGE])
+        page = finance.mandate_page(
+            MandateFilter(user_id=user_id, mandate_ids=chunk), now=now, after=None, limit=len(chunk)
+        )
+        found.update({r["id"]: r for r in page.rows})
+    return found
+
+
+def _with_usage(views: list[dict], user_id: str) -> list[dict]:
+    wanted = {v["id"] for v in views if v["funding_user_id"] == user_id}
+    if not wanted:
+        return views
+    usage = _usage_rows(user_id, wanted)
+    return [
+        {
+            **v,
+            "settled_usd": atomic_to_usd(usage[v["id"]]["settled_atomic"]),
+            "pending_usd": atomic_to_usd(usage[v["id"]]["pending_atomic"]),
+            "remaining_usd": _usd(usage[v["id"]].get("remaining_atomic")),
+        }
+        if v["id"] in usage and v["funding_user_id"] == user_id
+        else v
+        for v in views
+    ]
 
 
 @router.delete("/mandates/{mandate_id}", status_code=204)

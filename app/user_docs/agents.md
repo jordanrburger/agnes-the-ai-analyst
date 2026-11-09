@@ -147,7 +147,7 @@ The configuration panel's sections:
 | **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Someone you share the agent with gets a connection's tool only if their own groups may use it too (see [Sharing an agent](#sharing-an-agent)). Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
 | **Schedules** | Unattended runs on a cadence (see below). Available once the agent is saved |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
-| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
+| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. Where your admin has turned on GitHub App identities, the git credential can instead be a GitHub App the agent pushes as: install the App on the organization first, then store its private key with `agnes agent credential set <agent> --git-host github.com --allow-repo <owner/repo> --github-app-id <id> --github-app-installation-id <id> --private-key-file <key.pem>`; the builder shows it and replaces its key from a new `.pem` file. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
 | **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
 
 The builder's **Name** field takes up to 40 characters. Through the API or
@@ -589,6 +589,36 @@ unread** (**Mark as read** while it is unread) and, on your own agents,
 and opens its chat; with no name it gets one. The magnifier next to **+**
 opens a search box. The list shows no hint about **Admin → Agents** to
 admins.
+
+## The compact agent panel
+
+Where your administrator has switched on the compact agent panel, the panel
+beside an agent's chat on [Agents](/agents) is narrower and made of small
+cards. A card shows only once it has something in it:
+
+- **About**: open from the start. The agent's name, **What I do** (one
+  line on what it is for), its instructions and **Asks before**: which of
+  its actions wait for your approval. Asks before applies to you only, also
+  on an agent shared with you. Change a field and leave it (for the name,
+  Enter works too) or pick another Asks before: it saves at once, and
+  **Undo** in the message that follows puts the earlier value back. When you
+  change the agent from its chat, the card shows the new values right away.
+  **Edit agent** opens all its settings, including its monthly token cap.
+- **Works with**: the data and connections the agent uses. Its header says
+  how many connections need you to sign in again, for example *2 to
+  reconnect*.
+- **Activity**: the agent's recent runs. Click one to read its details in the
+  panel; **Runs** takes you back.
+- **In progress**: work handed between this agent and your other agents that
+  is still running or waiting for you.
+- **Outputs**: files from this conversation and from the agent's runs.
+- **Schedule**: when the agent runs on its own, with **Manage schedules**.
+- **Spending**: for the person who funds it, the agent's Spending Mandate and
+  how much of it the agent has spent this period.
+
+Click a card's title to fold it; it stays folded the next time. **Hide panel**
+(×) hides the whole panel until you open it again with the panel button in
+the chat header, and Agnes remembers that too.
 
 ## One lasting conversation
 

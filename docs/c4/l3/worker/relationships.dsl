@@ -85,7 +85,7 @@ wkProductEventsJobs -> appState "Claims, sends and prunes the outbox" "SQL"
 wkProductEventsJobs -> apiConfig "The switch, the settings and the receiver's vault secrets" "in-process"
 
 wkOpsExport -> keboola "Table description, row deletes and gzipped CSV uploads of the operating aggregates" "Storage API and import service, HTTPS"
-wkOpsExport -> appState "Reads the ops_* views; run state and per-table watermarks" "SQL"
+wkOpsExport -> appState "Reads the ops_* views; run state and per-table watermarks; claims and marks the product-events outbox" "SQL"
 wkOpsExport -> apiConfig "The switch, the settings and the Storage token in the vault" "in-process"
 wkOpsExport -> apiEgressSafety "Pinned public address and no redirects on every Storage request" "in-process"
 

@@ -56,7 +56,7 @@ def resolve_owner(session: Any) -> SandboxOwner:
     from src.source_access.session_origin import effective_origin
 
     if not repository_reads_private_notes(str(session.id)):
-        excluded = effective_origin(session) == "slack_dm"
+        excluded = effective_origin(session) in ("slack_dm", "teams_dm")
         raise SandboxRefusal(403, PRIVATE_NOTES_EXCLUDED if excluded else "session_not_private")
     if service.own(user_id) is None or not storage.exists(user_id):
         raise SandboxRefusal(404, lease.REPOSITORY_NOT_FOUND)

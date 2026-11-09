@@ -1150,6 +1150,15 @@ FIELDS: dict[str, _Field] = {
         "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
         "audit errors, signals, proposals, memory items and checks.",
     },
+    "ops_export.include_product_events": {
+        "label": "Include product events",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "Off by default. Turn on to send the queued product events to the table agnes_event while "
+        "product events are on and have no receiver endpoint. A person appears only as a hashed id, and "
+        "product_events.include_person removes even that.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",
@@ -2146,6 +2155,42 @@ FIELDS: dict[str, _Field] = {
         "limit on a large graph. Turning it off does not undo that until `agnes admin graph records remove` has run "
         "for skill and for memory.",
         "control": "toggle",
+    },
+    "graph.record_organisations": {
+        "label": "Add organisations from an entity list",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The hourly sweep also records one organisation per row of the entity list named below, keyed by the "
+        "row's id, so two organisations with the same name stay apart. A skill or organisational memory item that "
+        "names exactly one row is linked to it; a name that matches two rows links to neither and goes on the review "
+        "list. Only the id and name columns are read, with no LLM call. People see these organisations only if they "
+        "may read the list table. Needs the sweep above turned on too. Off, the sweep skips the list and what it "
+        "already wrote is hidden from everyone.",
+        "control": "toggle",
+    },
+    "graph.organisation_list_table": {
+        "label": "Entity list table",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The registered table whose rows are the organisations the graph knows, such as a CRM accounts "
+        "table. It can't be an internal table or one with an access policy, because everyone who may read the table "
+        "sees every organisation on it. Attaching a policy later hides them at once.",
+    },
+    "graph.organisation_list_id_column": {
+        "label": "Entity list id column",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The column that identifies a row. Two rows with the same name stay two organisations by it.",
+    },
+    "graph.organisation_list_name_column": {
+        "label": "Entity list name column",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The column holding the organisation's name. It's the only text from the table that enters the graph.",
     },
     "graph.library_read_timeout_s": {
         "label": "Library graph query time limit",
@@ -3171,14 +3216,6 @@ FIELDS: dict[str, _Field] = {
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
         "essential": 43,
     },
-    "instance.client_navigation": {
-        "label": "Menu drawn by the app",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
-    },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
         "area": "knowledge",
@@ -3999,6 +4036,16 @@ FIELDS: dict[str, _Field] = {
         "help": "While an agent works, chat shows one progress line that replaces itself, and finished steps "
         "collapse into one summary line. The Agents page side panel opens closed and has no Runs tab; run history "
         "stays on the agent's schedules and in admin. Off by default.",
+        "control": "toggle",
+    },
+    "features.compact_agent_panel": {
+        "label": "Compact agent panel",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Beside an agent's chat on the Agents page, a narrow panel of small cards you can collapse or hide: "
+        "about the agent, what it works with, activity, work in progress, outputs, schedule and spending. About "
+        "fields save as you leave them, with Undo. Off by default.",
         "control": "toggle",
     },
     "features.simple_agents_list": {
@@ -5292,7 +5339,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Microsoft Teams",
         "tier": "advanced",
         "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
-        "endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+        "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
     },
     "teams.app_id": {
         "label": "Teams app ID",
@@ -5828,6 +5875,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "features.agent_git_github_app": {
+        "label": "GitHub App as an agent's git identity",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent can push to GitHub as a GitHub App instead of with a stored token: its owner saves the "
+        "App's private key, and Agnes asks GitHub for a short-lived token for each push. Off by default.",
+        "control": "toggle",
     },
     "features.scout_runtime": {
         "label": "Scout Runs in the sandbox",

@@ -3072,6 +3072,8 @@ export interface paths {
         /**
          * Graph Merges List
          * @description List past merges and separations, newest first, with what each moved.
+         *
+         *     Names every alias a merge moved, whatever collection it came from.
          */
         get: operations["graph_merges_list_api_admin_graph_merges_get"];
         put?: never;
@@ -3100,7 +3102,8 @@ export interface paths {
          *     collections without `allow_disjoint`, they carry different corrections, or
          *     a relationship links them without `drop_internal_edges`, or the same quote
          *     gives them different values for an attribute without
-         *     `keep_canonical_attr_values`. `dry_run` runs the
+         *     `keep_canonical_attr_values`, or the Node to merge away is a row of the
+         *     Entity List. `dry_run` runs the
          *     same checks and returns the same per-merge counts, then writes nothing.
          *     A real run answers `409` while a facts-extraction pass or submitted batch
          *     is in flight, and checks again before each merge: extraction starting
@@ -3160,6 +3163,29 @@ export interface paths {
          *     `edge_claims_left`. Undo it through the same merge log.
          */
         post: operations["graph_node_separate_api_admin_graph_nodes__node_id__separate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/graph/organisations/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Graph Organisations Review
+         * @description What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations
+         *     from other evidence whose name matches no row, and those that match exactly one row, as merge entries for
+         *     `POST /api/admin/graph/merges/apply`. Answers for the caller: it needs the list table, and shows only the names
+         *     and mentioning sources they may read. Nothing is written.
+         */
+        get: operations["graph_organisations_review_api_admin_graph_organisations_review_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -35374,7 +35400,7 @@ export interface paths {
         };
         /**
          * List Mandates
-         * @description The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.
+         * @description The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate. `usage=true` adds what each of your own mandates has paid in its usage window, what is pending, and its remaining headroom.
          */
         get: operations["list_mandates_api_v1_wallet_mandates_get"];
         put?: never;
@@ -42187,6 +42213,25 @@ export interface components {
             /** Used Today Usd */
             used_today_usd: string;
             user: components["schemas"]["PersonRef"];
+        };
+        /** AmbiguousOrganisation */
+        AmbiguousOrganisation: {
+            /**
+             * Mentioned By
+             * @default []
+             */
+            mentioned_by: string[];
+            /** Name */
+            name?: string | null;
+            /**
+             * Names
+             * @default []
+             */
+            names: string[];
+            /** Node Id */
+            node_id?: string | null;
+            /** Row Ids */
+            row_ids: string[];
         };
         /**
          * AnalystInitialWorkspaceResponse
@@ -63568,16 +63613,31 @@ export interface components {
             funding_user_id: string;
             /** Id */
             id: string;
+            /**
+             * Pending Usd
+             * @description On its way to being paid from this mandate; with `usage=true`.
+             */
+            pending_usd?: string | null;
             /** Per Purchase Cap Usd */
             per_purchase_cap_usd: string | null;
             /** Period */
             period: string;
+            /**
+             * Remaining Usd
+             * @description The mandate's own headroom while it is active, `null` otherwise; with `usage=true`.
+             */
+            remaining_usd?: string | null;
             /** Revision */
             revision: number;
             /** Revoked By */
             revoked_by: string | null;
             /** Session Id */
             session_id: string | null;
+            /**
+             * Settled Usd
+             * @description Paid from this mandate in its usage window (the current UTC month for a monthly one); with `usage=true`.
+             */
+            settled_usd?: string | null;
             /**
              * Spenders
              * @description Allowed spenders; present only for the funding person and the Agent Wallet manager.
@@ -67753,6 +67813,11 @@ export interface components {
             /** Interval Hours */
             interval_hours?: number | null;
             /**
+             * Product Events
+             * @default false
+             */
+            product_events: boolean;
+            /**
              * Project Id
              * @default
              */
@@ -67766,6 +67831,11 @@ export interface components {
             enabled_by_provision: boolean;
             /** Job Id */
             job_id: string | null;
+            /**
+             * Product Events Enabled By Provision
+             * @default false
+             */
+            product_events_enabled_by_provision: boolean;
             status: components["schemas"]["OpsExportStatus"];
         };
         /** OpsExportStatus */
@@ -67836,6 +67906,34 @@ export interface components {
         OpsExportTokenPresence: {
             /** Has Value */
             has_value: boolean;
+        };
+        /** OrganisationNameSeen */
+        OrganisationNameSeen: {
+            /** Names */
+            names: string[];
+            /** Node Id */
+            node_id: string;
+        };
+        /** OrganisationReviewResult */
+        OrganisationReviewResult: {
+            /** Ambiguous */
+            ambiguous: components["schemas"]["AmbiguousOrganisation"][];
+            /** Enabled */
+            enabled: boolean;
+            /** Names Seen */
+            names_seen: components["schemas"]["OrganisationNameSeen"][];
+            /** Names Too Short */
+            names_too_short: number;
+            /** Proposed Merges */
+            proposed_merges: components["schemas"]["ProposedOrganisationMerge"][];
+            /** Refusal */
+            refusal: string | null;
+            /** Rows */
+            rows: number;
+            /** Table */
+            table: string | null;
+            /** Truncated */
+            truncated: boolean;
         };
         /** OriginSourceOut */
         OriginSourceOut: {
@@ -70276,6 +70374,13 @@ export interface components {
             /** Timezone */
             timezone?: string | null;
         };
+        /** ProposedOrganisationMerge */
+        ProposedOrganisationMerge: {
+            /** Canonical Id */
+            canonical_id: string;
+            /** Merged Id */
+            merged_id: string;
+        };
         /**
          * ProviderKeyStatus
          * @description Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.
@@ -71217,6 +71322,8 @@ export interface components {
         };
         /** RecordKindReport */
         RecordKindReport: {
+            /** Ambiguous */
+            ambiguous?: number | null;
             /** Anchors */
             anchors?: number | null;
             /** Below Floor */
@@ -71263,7 +71370,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "skill" | "memory";
+            kind: "skill" | "memory" | "organisation";
         };
         /** RecordRemoveResult */
         RecordRemoveResult: {
@@ -71273,6 +71380,8 @@ export interface components {
             collection_removed: boolean;
             /** Kind */
             kind: string;
+            /** Orphan Sweep Skipped */
+            orphan_sweep_skipped: boolean;
             /** Orphans Deleted */
             orphans_deleted: number;
         };
@@ -92161,6 +92270,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeparateResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_organisations_review_api_admin_graph_organisations_review_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationReviewResult"];
                 };
             };
             /** @description Not authenticated */
@@ -163031,6 +163187,8 @@ export interface operations {
                 /** @description Only this mandate */
                 mandate_id?: string | null;
                 limit?: number;
+                /** @description Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on */
+                usage?: boolean;
             };
             header?: {
                 authorization?: string | null;

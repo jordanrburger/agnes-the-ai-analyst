@@ -8086,8 +8086,11 @@ recomputes the whole graph, an operator decision no analyst query needs.
 returns its report: `{"status": "ran", "kinds": [{"kind", "status", "created", "updated",
 "unchanged", "deleted", "errors", "below_floor"}], "orphans_deleted": n}`. A kind's `status`
 is `ok`, `partial`, `skipped`, `error` (the source could not be read, nothing deleted) or
-`stopped_large_delete` (with `would_delete` and `anchors`, nothing changed). Body, optional:
-`{"kind": "table"|"metric"|"artifact"|"skill"|"memory", "allow_large_delete": false}`; `allow_large_delete`
+`stopped_large_delete` (with `would_delete` and `anchors`, nothing changed), or `list_refused` for
+`organisation` while the Entity List table is internal or carries an access policy (every organisation
+is removed, past the usual share). `skill` and `memory` also report `ambiguous`, the names that matched
+two or more list rows and were linked to neither. Body, optional:
+`{"kind": "table"|"metric"|"artifact"|"organisation"|"skill"|"memory", "allow_large_delete": false}`; `allow_large_delete`
 needs `kind`. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
 record_route_off`, `409 record_reconcile_in_progress`, `501` on DuckDB. CLI: `agnes admin
 graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not MCP-exposed.
@@ -8096,14 +8099,36 @@ graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not M
 
 `POST /api/admin/graph/records/remove` (admin) removes every Source Record of one kind and its
 hidden collection, so an admin's graph reads return to the fast path after
-`graph.record_skills_memory` is turned off. Body: `{"kind": "skill"|"memory"}`. Returns `{"kind",
-"anchors_removed": n, "collection_removed": bool, "orphans_deleted": n}`. A second run changes
-nothing. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
+`graph.record_skills_memory` or `graph.record_organisations` is turned off. Body:
+`{"kind": "skill"|"memory"|"organisation"}`. Returns `{"kind",
+"anchors_removed": n, "collection_removed": bool, "orphans_deleted": n, "orphan_sweep_skipped": bool}`.
+`orphan_sweep_skipped` is true when another sweep held the lock, so no empty graph entries were cleared
+and `orphans_deleted` says nothing about them; a later sweep clears them. A second run changes
+nothing and doesn't sweep. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
 record_switch_on` while the switch is on, `409 record_reconcile_in_progress`, `422` for any other
 kind, `501` on DuckDB. CLI: `agnes admin graph records remove --kind skill`; deliberately not
 MCP-exposed.
 
 - /api/admin/graph/records/remove
+
+`GET /api/admin/graph/organisations/review` (admin) shows what the Entity List could not settle, and
+writes nothing. Returns `{"enabled", "table", "refusal", "rows", "names_too_short", "ambiguous": [...],
+"names_seen": [...], "proposed_merges": [{"canonical_id", "merged_id"}], "truncated": bool}`. It answers for
+the caller: `403 organisation_list_not_readable` without read access to the list table, and only the names and
+mentioning skills and memory items the caller may read are shown. `truncated` says a list was cut at `limit`.
+`refusal` is `not_configured`,
+`not_registered`, `internal_table` or `access_policy_attached`, and nothing is linked while it is set.
+`ambiguous` lists names matching two or more rows (`name`, `row_ids`, and the skills and memory items that
+mention it as `mentioned_by`), and organisations from other evidence matching several rows (`node_id`,
+`names`, `row_ids`). `names_seen` lists organisations from other evidence that match no row. Each entry of
+`proposed_merges` matches exactly one row and is ready for `POST /api/admin/graph/merges/apply`. Query:
+`limit` (1–1000, default 200). `409 organisation_list_unreadable` when the list table can't be read, `501`
+on DuckDB. CLI: `agnes admin graph organisations review [--limit N] [--plan-out FILE] [--json]`, where
+`--plan-out` writes `proposed_merges` as a plan for `agnes admin graph merge --plan`, each entry marked
+`"disjoint": true` with `"allow_disjoint": false` for the admin to set after review; deliberately not
+MCP-exposed.
+
+- /api/admin/graph/organisations/review
 
 `POST /api/admin/graph/alias-provenance/rebuild` (admin) records which
 document each existing alias came from (`node_alias_file_sources`), for
@@ -8124,8 +8149,9 @@ alias-provenance rebuild [--corpus-id ...] [--dry-run]`; not MCP-exposed.
 - /api/admin/graph/alias-provenance/rebuild
 
 **Merging duplicate Nodes.** These routes need the `graph_merge_tools` switch
-(404 while it is off) and admin rights, and are CLI-reachable but not
-MCP-exposed: a person reviews the plan first, and a wrong merge can join evidence
+(404 while it is off) and a full-surface admin credential: `403` for a `surface=stack` PAT, the
+`agnes login` default, with the fix in the message, and `403 sandbox_credential_not_allowed` for a
+chat or MCP connector token. They are CLI-reachable but not MCP-exposed: a person reviews the plan first, and a wrong merge can join evidence
 from different permission groups.
 
 `POST /api/admin/graph/merges/apply` applies up to 100 merges, each in its own
@@ -8146,7 +8172,8 @@ If the two give different values for an Attribute the merge is refused
 value then leaves the graph, is counted in `claim_attr_values_dropped` and comes
 back on undo. Other refusals: `disjoint_evidence`,
 `corrections_differ`, `edge_corrections_differ`, `claim_attrs_conflict`, `type_mismatch`,
-`node_not_found`, `same_node`, `would_lose_all_evidence`. `409` while a
+`node_not_found`, `same_node`, `would_lose_all_evidence`, and `listed_organisation` when `merged_id`
+is a row of the Entity List, because each row stays its own Organisation. `409` while a
 facts-extraction pass or submitted batch is in flight; a dry run reports that
 in `extraction_in_flight` and still returns its counts. A real run checks again
 before each merge: extraction starting mid-run stops it at the next merge, the
@@ -8161,8 +8188,8 @@ graph merge --plan <file> [--dry-run]`. Build the plan with
 - /api/admin/graph/merges/apply
 
 `GET /api/admin/graph/merges?limit=&cursor=` lists past merges and separations,
-newest first: `{"data": [...], "has_more", "next_cursor"}`. Audit:
-`graph.merge.list`. CLI: `agnes admin graph merges`.
+newest first: `{"data": [...], "has_more", "next_cursor"}`. Each entry names the aliases it moved,
+whatever collection they came from. Audit: `graph.merge.list`. CLI: `agnes admin graph merges`.
 
 - /api/admin/graph/merges
 

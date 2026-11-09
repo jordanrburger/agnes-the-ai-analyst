@@ -14,6 +14,7 @@ import threading
 import pytest
 import sqlalchemy as sa
 
+from tests._page_refusal import refused_with
 from tests.artifacts.fakes import FakeObjectStore
 
 pytestmark = pytest.mark.pg_only
@@ -784,9 +785,9 @@ def test_the_spa_shell_hides_an_artifact_the_caller_cannot_read(env):
     c, tok = env["c"], env["tok"]
     pid = env["pub"]["id"]
     bob = {**_auth(create_access_token("bob1", "bob@test.com")), "Accept": "text/html"}
-    assert c.get(f"/artifacts/{pid}", headers=bob).status_code == 404
+    assert refused_with(c, f"/artifacts/{pid}", headers=bob) == 404
     owner = c.get(f"/artifacts/{pid}", headers=tok)
     assert owner.status_code == 200 and 'id="agnes-spa"' in owner.text
     r = c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok)
     assert r.status_code == 200, r.text
-    assert c.get(f"/artifacts/{pid}", headers=bob).status_code == 200
+    assert refused_with(c, f"/artifacts/{pid}", headers=bob) is None

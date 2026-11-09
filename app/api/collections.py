@@ -756,7 +756,10 @@ def _purge_derived_tabular_rows(corpus_id: str) -> None:
     + parquet) are already gone.
     """
 
-    deleted_ids = table_registry_repo().delete_for_corpus(corpus_id)
+    from src.orchestrator import rebuild_mutex
+
+    with rebuild_mutex():
+        deleted_ids = table_registry_repo().delete_for_corpus(corpus_id)
     if not deleted_ids:
         return
     _remove_derived_tables(f"collection_{corpus_id}", deleted_ids)

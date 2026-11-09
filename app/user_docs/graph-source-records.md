@@ -1,5 +1,5 @@
 ---
-title: "Admin guide: artifacts, tables, metrics, skills and memory as graph evidence"
+title: "Admin guide: artifacts, tables, metrics, skills, memory and organisations as graph evidence"
 summary: What the settings for Source Records do to the knowledge graph, who can see a claim that cites one, and when they stay off.
 section: For admins
 order: 16
@@ -8,10 +8,10 @@ audience: admin
 ---
 
 A claim in the knowledge graph normally cites a document. A Source Record is
-something else a claim can cite: so far, an artifact, a table, a metric, a skill or an
-organisational memory item.
+something else a claim can cite: so far, an artifact, a table, a metric, a skill, an
+organisational memory item or a row of an entity list.
 
-Three settings under **Knowledge Graph** in [Server configuration](/admin/server-config)
+Four settings under **Knowledge Graph** in [Server configuration](/admin/server-config)
 control this:
 
 - **Use artifacts and tables as graph evidence** turns on the permission rule these
@@ -20,6 +20,8 @@ control this:
   writes them. It needs the first setting on too.
 - **Add skills and organisational memory to the graph** adds those two to the sweep. It
   needs the other two on too.
+- **Add organisations from an entity list** adds organisations from a table you name. It needs
+  the first two on too. See [Organisations from an entity list](#organisations-from-an-entity-list).
 
 ## What the sweep records
 
@@ -55,11 +57,56 @@ to load. Check the source. If the removal is real, rerun it with
 `--kind <kind> --allow-large-delete`. This command only works from your own CLI or
 browser session, not from a chat or an MCP connector.
 
+## Organisations from an entity list
+
+An organisation, such as a customer, a vendor or a partner, is one entity across every source. {{ brand }}
+learns which organisations exist only from a list you name, so it never guesses that two companies with
+similar names are one.
+
+Pick a registered table that holds one row per organisation, such as your CRM's accounts table, and set
+**Entity list table**, **Entity list id column** and **Entity list name column**. The table can't be one of
+{{ brand }}'s internal tables or carry an access policy, and saving refuses one that does.
+
+- **Each row is one organisation**, kept apart by its id. Two rows with the same name are two
+  organisations.
+- **Only the id and the name are read.** No other column enters the graph, and the id is never shown to
+  anyone.
+- **A skill or an organisational memory item is linked** to an organisation when it names exactly one row.
+  The name has to be written whole and capitalised as on the list. A one-word name counts only with its legal
+  form, as in "Quillfeather, Inc.", or written with an inner capital, as in "TessaLoop", so a skill that says "heron
+  sightings" is not linked to an account called Heron. A memory item's listed entities count however they're
+  written.
+- **A name that matches two or more rows links to neither.** "Acme Ltd" and "Acme Inc" have the same name
+  once their legal forms are dropped, so a mention of either is left unlinked. Leaving it unlinked gives an
+  incomplete answer. A wrong link would give one that's wrong.
+- **To fix a link, correct the row.** The next sweep links mentions again from the corrected list.
+
+Run `agnes admin graph organisations review` to see what the list couldn't settle. It writes nothing. It answers
+for you, so you need read access to the list table, and it shows only the names, skills and memory items you
+may read:
+
+- names that match several rows, with the skills and memory items that mention them
+- organisations from documents whose name isn't on the list
+- organisations from documents that match exactly one row, as proposed merges. `--plan-out plan.json`
+  writes them as a plan to review and apply with `agnes admin graph merge --plan plan.json`. Each entry is
+  marked `"disjoint": true`, because a list row's evidence always sits apart from a document's, and carries
+  `"allow_disjoint": false`. As for any merge across collections, set `allow_disjoint` to `true` on each
+  merge only after you've checked that the document really is about that organisation; until then the merge
+  is refused. The sweep never merges these itself.
+
+A merge can take a document's organisation into a list row, but never merges a list row away, because each
+row stays its own Organisation. If two rows are the same organisation, correct the list.
+
+**Who sees them.** Someone sees the list's organisations only if they may read the list table, and then
+they see all of them. Someone who may read a memory item that mentions an organisation, but not the list,
+sees that it mentions one, without its name. While the table carries an access policy, nobody sees any of
+them, admins included. Attaching a policy later hides them at once, and the next sweep removes them.
+
 ## How a citation opens
 
 A claim that cites a Source Record links to that object's own page: the artifact, the
 table in the catalog, the metric, the skill in the marketplace or the list of memory items you
-receive. The page applies its own access rule when opened. A
+receive. An organisation's claim opens the entity list table in the catalog, never one row. The page applies its own access rule when opened. A
 metric has a page only where the metric catalog is on; elsewhere the citation names it
 without a link.
 

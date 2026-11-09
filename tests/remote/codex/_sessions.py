@@ -221,7 +221,7 @@ def until_json(run: Callable[[], object], seconds: float, interval: float) -> tu
     while True:
         last = run()
         report = last_json(last)
-        if report is not None or time.monotonic() >= deadline:
+        if report is not None or getattr(last, "returncode", 0) != 0 or time.monotonic() >= deadline:
             return report, last
         time.sleep(interval)
 

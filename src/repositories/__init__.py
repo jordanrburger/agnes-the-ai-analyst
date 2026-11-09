@@ -230,6 +230,7 @@ __all__ = [
     "chat_uploads_repo",
     "chat_upload_conversions_repo",
     "chat_turns_repo",
+    "chat_turn_outputs_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
@@ -963,6 +964,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "chat_turns": {
         PG: ("src.repositories.chat_turns_pg", "ChatTurnsPgRepository"),
+    },
+    "chat_turn_outputs": {
+        PG: ("src.repositories.chat_turn_outputs_pg", "ChatTurnOutputsPgRepository"),
     },
     # Per-assistant-turn token usage — POSTGRES-ONLY, same reasoning. Note
     # the neighbour: "usage" above is the frozen session-grain pair; this is
@@ -2082,6 +2086,10 @@ def chat_turns_repo() -> Any:
 
 def chat_upload_conversions_repo() -> Any:
     return _build("chat_upload_conversions")
+
+
+def chat_turn_outputs_repo() -> Any:
+    return _build("chat_turn_outputs")
 
 
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.

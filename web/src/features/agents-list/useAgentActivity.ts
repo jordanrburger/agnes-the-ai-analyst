@@ -5,10 +5,12 @@ import { AGENT_CONVERSATIONS_UPDATED } from '../chat/railBridge'
 import {
   activityByAgent,
   conversationsByAgent,
+  mainSessionByAgent,
   readMarker,
   type ActivityByAgent,
   type ConversationActivity,
   type ConversationsByAgent,
+  type MainSessionByAgent,
 } from './activity'
 
 const ACTIVITY_KEY = ['agents-activity'] as const
@@ -18,6 +20,7 @@ const CONVERSATIONS_OFF: ReadonlySet<number> = new Set([409, 501])
 
 export interface AgentActivity {
   activity: ActivityByAgent
+  mainSessions: MainSessionByAgent
   byAgent: ConversationsByAgent
   conversations: boolean | undefined
   markRead: (agentId: string) => Promise<void>
@@ -65,6 +68,7 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
   }, [enabled, queryClient])
   const rows = query.data?.rows ?? NONE
   const activity = useMemo(() => activityByAgent(rows), [rows])
+  const mainSessions = useMemo(() => mainSessionByAgent(rows), [rows])
   const byAgent = useMemo(() => conversationsByAgent(rows), [rows])
   const conversations = query.data?.ok ?? (query.isError ? true : undefined)
   const settle = useCallback(
@@ -104,5 +108,5 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
     },
     [api, settle],
   )
-  return { activity, byAgent, conversations, markRead, markUnread }
+  return { activity, mainSessions, byAgent, conversations, markRead, markUnread }
 }
