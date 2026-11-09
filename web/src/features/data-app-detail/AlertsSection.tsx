@@ -1,9 +1,9 @@
-import { Button, Checkbox, Label, TextInput } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, TextInput } from '@keboola/design'
 import { Trash2 } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { humanError } from '../../api/errorMessages'
+import { humanError, placeErrors } from '../../api/errorMessages'
 import { unwrap } from '../../api/errors'
 import {
   CodeBlock,
@@ -95,6 +95,8 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) }),
     ])
   const fail = (error: unknown) => toast.error(humanError(error))
+  const CHANNEL_FIELDS = { channel: ['invalid_slack_channel'] }
+  const HOOK_FIELDS = { url: ['webhook_url_not_allowed'] }
 
   const update = useMutation({
     mutationFn: (body: { events?: AlertEvent[]; bell?: boolean; telegram?: boolean }) =>
@@ -116,7 +118,9 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
       setChannel('')
       return refresh()
     },
-    onError: fail,
+    onError: (error) => {
+      if (placeErrors(error, CHANNEL_FIELDS).rest) fail(error)
+    },
   })
   const removeChannel = useMutation({
     mutationFn: (row: SlackChannel) =>
@@ -143,7 +147,9 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
       setSecret(created.secret)
       return refresh()
     },
-    onError: fail,
+    onError: (error) => {
+      if (placeErrors(error, HOOK_FIELDS).rest) fail(error)
+    },
   })
   const removeHook = useMutation({
     mutationFn: (row: Webhook) =>
@@ -166,6 +172,9 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
     },
     onError: fail,
   })
+
+  const channelServer = placeErrors(addChannel.error, CHANNEL_FIELDS)
+  const hookServer = placeErrors(addHook.error, HOOK_FIELDS)
 
   if (alerts.isPending) return <StateView state="loading" message="Loading alerts…" />
   if (alerts.isError)
@@ -327,13 +336,21 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
         >
           <LeaveGuard dirty={channel.trim() !== ''} />
           <div className="tw:flex tw:min-w-64 tw:flex-1 tw:flex-col tw:gap-1">
-            <Label htmlFor="dda-alert-channel">Slack channel ID or link</Label>
-            <TextInput
-              id="dda-alert-channel"
-              value={channel}
-              onValueChange={setChannel}
-              placeholder="C0123456789 or a link to the channel"
-            />
+            <FormGroup state={channelServer.at('channel') ? 'error' : 'default'}>
+              <Label htmlFor="dda-alert-channel">Slack channel ID or link</Label>
+              <TextInput
+                id="dda-alert-channel"
+                value={channel}
+                onValueChange={(value) => {
+                  setChannel(value)
+                  if (addChannel.isError) addChannel.reset()
+                }}
+                placeholder="C0123456789 or a link to the channel"
+              />
+              {channelServer.at('channel') && (
+                <FormGroup.Error role="alert">{channelServer.at('channel')}</FormGroup.Error>
+              )}
+            </FormGroup>
           </div>
           <Button
             type="submit"
@@ -372,13 +389,21 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
         >
           <LeaveGuard dirty={url.trim() !== ''} />
           <div className="tw:flex tw:min-w-64 tw:flex-1 tw:flex-col tw:gap-1">
-            <Label htmlFor="dda-alert-webhook-url">Webhook URL</Label>
-            <TextInput
-              id="dda-alert-webhook-url"
-              value={url}
-              onValueChange={setUrl}
-              placeholder="https://example.com/hooks/agnes"
-            />
+            <FormGroup state={hookServer.at('url') ? 'error' : 'default'}>
+              <Label htmlFor="dda-alert-webhook-url">Webhook URL</Label>
+              <TextInput
+                id="dda-alert-webhook-url"
+                value={url}
+                onValueChange={(value) => {
+                  setUrl(value)
+                  if (addHook.isError) addHook.reset()
+                }}
+                placeholder="https://example.com/hooks/agnes"
+              />
+              {hookServer.at('url') && (
+                <FormGroup.Error role="alert">{hookServer.at('url')}</FormGroup.Error>
+              )}
+            </FormGroup>
           </div>
           <Button
             type="submit"
