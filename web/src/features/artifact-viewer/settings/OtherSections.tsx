@@ -230,7 +230,7 @@ export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
           description={owner ? `${owner.label} becomes the owner.` : 'Pick the new owner first.'}
           control={() => (
             <Button
-              variant="danger"
+              variant="secondary"
               size="small"
               disabledReason={owner ? undefined : 'Pick the new owner first.'}
               onClick={() => setConfirming(true)}

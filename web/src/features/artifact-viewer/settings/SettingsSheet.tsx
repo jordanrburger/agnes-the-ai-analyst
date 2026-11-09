@@ -427,6 +427,7 @@ export function SettingsSheet({
               id={id}
               recording={a.readership_enabled === true}
               publicUrl={a.visibility === 'public' ? (a.url ?? null) : null}
+              onShare={onShare}
             />
           </div>
         ),
@@ -466,6 +467,7 @@ export function SettingsSheet({
               isPublic={a.visibility === 'public'}
               trashed={trashed}
               owner={owner}
+              hasLink={Boolean(a.url)}
               transfer={isAdmin ? <TransferSection api={api} id={id} /> : undefined}
             />
           </div>

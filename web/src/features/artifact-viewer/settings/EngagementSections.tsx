@@ -24,6 +24,8 @@ import {
 import { UtmLinkDialog } from '../../artifact-detail/UtmLinkDialog'
 import { activeTimeText, scrollText, visitLabel } from '../../artifact-detail/visits'
 import { WebhookForm } from '../../artifact-detail/WebhookForm'
+import { failureText } from '../../artifact-detail/webhooks'
+import { deliveryLine, testResultLine, type Line } from '../../artifact-watches/text'
 import { WatchChannelDialog, WebhookGuideDialog } from '../../artifacts-filters/WatchChannelDialog'
 import { eventWords, watchTarget } from './OtherSections'
 import { SwitchRow, useArtifactSave } from './autosave'
@@ -51,20 +53,29 @@ export function AnalyticsRows({
   id,
   recording,
   publicUrl,
+  onShare,
 }: {
   api: ApiClient
   id: string
   recording: boolean
   publicUrl: string | null
+  onShare?: () => void
 }) {
   const client = artifactDetailApi(api)
-  const save = useArtifactSave(api, id)
+  const queryClient = useQueryClient()
+  const saveSetting = useArtifactSave(api, id)
+  const save = async (body: Record<string, unknown>) => {
+    await saveSetting(body)
+    void queryClient.invalidateQueries({ queryKey: KEYS.reads(id) })
+  }
   const [utmOpen, setUtmOpen] = useState(false)
+  const [allVisits, setAllVisits] = useState(false)
   const reads = useQuery({ queryKey: KEYS.reads(id), queryFn: () => client.reads(id) })
   const visits = useQuery({ queryKey: KEYS.visits(id), queryFn: () => client.visits(id) })
   const summary = reads.data?.summary
   const readers = reads.data?.readers ?? []
-  const shownVisits = (visits.data?.visits ?? []).slice(0, VISITS_SHOWN)
+  const fetchedVisits = visits.data?.visits ?? []
+  const shownVisits = allVisits ? fetchedVisits : fetchedVisits.slice(0, VISITS_SHOWN)
   const visitsTotal = visits.data?.total ?? 0
   return (
     <SidePanelSection
@@ -153,7 +164,18 @@ export function AnalyticsRows({
               />
             ))}
           </SettingGroup>
+        ) : recording && visits.data ? (
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            No visits measured yet. A visit appears after someone opens it and reads the page.
+          </p>
         ) : null)}
+      {fetchedVisits.length > shownVisits.length && (
+        <div>
+          <Button variant="invisible" size="small" onClick={() => setAllVisits(true)}>
+            Show all {fetchedVisits.length}
+          </Button>
+        </div>
+      )}
       {publicUrl ? (
         <div>
           <Button variant="secondary" size="small" onClick={() => setUtmOpen(true)}>
@@ -162,24 +184,40 @@ export function AnalyticsRows({
           <UtmLinkDialog open={utmOpen} publicUrl={publicUrl} onClose={() => setUtmOpen(false)} />
         </div>
       ) : (
-        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          UTM links need a public link. Turn one on in Share.
+        <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm tw:text-muted-foreground">
+          UTM links need a public link.
+          {onShare && (
+            <Button variant="invisible" size="small" onClick={onShare}>
+              Open Share
+            </Button>
+          )}
         </p>
       )}
     </SidePanelSection>
   )
 }
 
-function testText(r: DeliveryTestResult): { text: string; ok: boolean } {
-  if (r.ok === false)
-    return { text: `Test failed: ${r.error ?? `HTTP ${r.status_code ?? '?'}`}`, ok: false }
+type Removing = { kind: 'webhook'; row: Webhook } | { kind: 'watch'; row: ArtifactWatch }
+
+function removeCopy(removing: Removing): { title: string; body: string } {
+  if (removing.kind === 'webhook')
+    return { title: 'Remove this webhook?', body: 'It stops receiving change notifications.' }
+  if (removing.row.target_kind === 'url')
+    return {
+      title: 'Stop sending to this URL?',
+      body: 'The channel stays in My watches; only this artifact stops using it.',
+    }
   return {
-    text: `Test delivered${r.status_code ? `, HTTP ${r.status_code}` : ''}${r.duration_ms ? ` in ${r.duration_ms} ms` : ''}`,
-    ok: true,
+    title: 'Stop sending to your agent?',
+    body: 'Your agent setup stays; only this artifact stops using it.',
   }
 }
 
-type Removing = { kind: 'webhook'; row: Webhook } | { kind: 'watch'; row: ArtifactWatch }
+function channelSub(w: ArtifactWatch, title: string): string | null {
+  if (w.target_kind !== 'agent') return 'URL'
+  const target = watchTarget(w)
+  return target && target.startsWith(`${title} → `) ? target.slice(title.length + 3) : target
+}
 
 export function WebhookRows({
   api,
@@ -208,18 +246,20 @@ export function WebhookRows({
   const [channelOpen, setChannelOpen] = useState(false)
   const [guide, setGuide] = useState<{ secret: string; title: string } | null>(null)
   const [removing, setRemoving] = useState<Removing | null>(null)
-  const test = useMutation({
-    mutationFn: (target: { webhookId?: string; channelId?: string }) =>
-      target.webhookId
-        ? client.testWebhook(id, target.webhookId)
-        : client.testChannel(target.channelId ?? ''),
-    onSuccess: (r) => {
-      const line = testText(r)
-      if (line.ok) toast.success(line.text)
-      else toast.error(line.text)
-    },
-    onError: (e) => toast.error(humanError(e)),
-  })
+  const [results, setResults] = useState<Record<string, Line | 'sending'>>({})
+  const runTest = async (key: string, send: () => Promise<DeliveryTestResult>) => {
+    setResults((r) => ({ ...r, [key]: 'sending' }))
+    try {
+      const line = testResultLine(await send())
+      setResults((r) => ({ ...r, [key]: line }))
+      if (!line.failed) toast.success(line.text)
+    } catch (error) {
+      setResults((r) => ({
+        ...r,
+        [key]: { text: `Test failed: ${humanError(error)}`, failed: true },
+      }))
+    }
+  }
   const create = useMutation({
     mutationFn: (change: { body: Parameters<typeof client.createWebhook>[1]; reset: () => void }) =>
       client.createWebhook(id, change.body),
@@ -245,6 +285,20 @@ export function WebhookRows({
   const hooks = webhooks.data ?? []
   const mine = watches.data ?? []
   const failed = webhooks.isError || watches.isError
+  const testItem = (key: string, send: () => Promise<DeliveryTestResult>) =>
+    results[key] === 'sending'
+      ? {
+          label: 'Sending a test…',
+          onSelect: () => undefined,
+          disabled: true,
+          disabledReason: 'A test is on its way.',
+        }
+      : { label: 'Send test', onSelect: () => void runTest(key, send) }
+  const failedNote = (key: string, fallback?: string) => {
+    const r = results[key]
+    if (r && r !== 'sending' && r.failed) return r.text
+    return fallback
+  }
   return (
     <SidePanelSection
       title="Webhooks"
@@ -268,89 +322,97 @@ export function WebhookRows({
           message="Nothing yet. Add a webhook, or send changes to a channel you already saved."
         />
       ) : (
-        <div className="tw:flex tw:flex-col tw:gap-1">
-          {hooks.map((w) => (
-            <ListRow
-              key={`w-${w.id}`}
-              interactive={false}
-              title={w.url ?? 'URL'}
-              sub={[
-                'URL',
-                eventWords(w.events),
-                w.auth_header_name ? `Auth header: ${w.auth_header_name}` : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-              note={
-                w.active === false
-                  ? 'Disabled'
-                  : w.failures
-                    ? `${w.failures} failed deliveries in a row`
-                    : undefined
-              }
-              noteTone={w.active === false ? 'warning' : 'danger'}
-              action={
-                <OverflowMenu
-                  label={`Actions for ${w.url ?? 'this webhook'}`}
-                  variant="invisible"
-                  items={[
-                    { label: 'Send test', onSelect: () => test.mutate({ webhookId: w.id }) },
-                    {
-                      label: 'How to verify',
-                      onSelect: () => setGuide({ secret: '', title: 'How to verify a delivery' }),
-                    },
-                    {
-                      label: 'Remove',
-                      danger: true,
-                      separator: true,
-                      onSelect: () => setRemoving({ kind: 'webhook', row: w }),
-                    },
-                  ]}
-                />
-              }
-            />
-          ))}
-          {mine.map((w) => (
-            <ListRow
-              key={`a-${w.id}`}
-              interactive={false}
-              title={w.channel_name || (w.target_kind === 'agent' ? 'My agent' : 'My channel')}
-              note={w.channel_active === false ? 'Paused' : undefined}
-              noteTone="warning"
-              sub={[
-                watchTarget(w),
-                eventWords(w.events),
-                w.channel_last_delivery_at
-                  ? `Last: ${relativeAgo(w.channel_last_delivery_at)}`
-                  : 'Nothing delivered yet',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-              action={
-                <OverflowMenu
-                  label={`Actions for ${w.channel_name ?? 'this channel'}`}
-                  variant="invisible"
-                  items={[
-                    ...(w.channel_id
-                      ? [
-                          {
-                            label: 'Send test',
-                            onSelect: () => test.mutate({ channelId: w.channel_id! }),
-                          },
-                        ]
-                      : []),
-                    {
-                      label: 'Remove',
-                      danger: true,
-                      separator: true,
-                      onSelect: () => setRemoving({ kind: 'watch', row: w }),
-                    },
-                  ]}
-                />
-              }
-            />
-          ))}
-        </div>
+        <SettingGroup>
+          {hooks.map((w) => {
+            const key = `w-${w.id}`
+            const note = failedNote(
+              key,
+              w.active === false ? 'Disabled' : (failureText(w) ?? undefined),
+            )
+            return (
+              <ListRow
+                key={key}
+                interactive={false}
+                title={w.url ?? 'URL'}
+                sub={[
+                  'URL',
+                  eventWords(w.events),
+                  w.auth_header_name ? `Auth header: ${w.auth_header_name}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                note={note}
+                noteTone={w.active === false && note === 'Disabled' ? 'warning' : 'danger'}
+                action={
+                  <OverflowMenu
+                    label={`Actions for ${w.url ?? 'this webhook'}`}
+                    variant="invisible"
+                    items={[
+                      testItem(key, () => client.testWebhook(id, w.id)),
+                      {
+                        label: 'How to verify',
+                        onSelect: () => setGuide({ secret: '', title: 'How to verify a delivery' }),
+                      },
+                      {
+                        label: 'Remove',
+                        danger: true,
+                        separator: true,
+                        onSelect: () => setRemoving({ kind: 'webhook', row: w }),
+                      },
+                    ]}
+                  />
+                }
+              />
+            )
+          })}
+          {mine.map((w) => {
+            const key = `a-${w.id}`
+            const name = w.channel_name || (w.target_kind === 'agent' ? 'My agent' : 'My channel')
+            const delivery = deliveryLine({
+              last_status: w.channel_last_status ?? w.last_status,
+              last_error: w.channel_last_error ?? w.last_error,
+              last_delivery_at: w.channel_last_delivery_at,
+              last_event_at: w.last_event_at,
+            })
+            const note = failedNote(
+              key,
+              delivery.failed ? delivery.text : w.channel_active === false ? 'Paused' : undefined,
+            )
+            return (
+              <ListRow
+                key={key}
+                interactive={false}
+                title={name}
+                note={note}
+                noteTone={note === 'Paused' ? 'warning' : 'danger'}
+                sub={[
+                  channelSub(w, name),
+                  eventWords(w.events),
+                  delivery.failed ? null : delivery.text,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                action={
+                  <OverflowMenu
+                    label={`Actions for ${name}`}
+                    variant="invisible"
+                    items={[
+                      ...(w.channel_id
+                        ? [testItem(key, () => client.testChannel(w.channel_id!))]
+                        : []),
+                      {
+                        label: 'Remove',
+                        danger: true,
+                        separator: true,
+                        onSelect: () => setRemoving({ kind: 'watch', row: w }),
+                      },
+                    ]}
+                  />
+                }
+              />
+            )
+          })}
+        </SettingGroup>
       )}
       {!trashed && !adding && (
         <div className="tw:flex tw:flex-wrap tw:gap-2">
@@ -388,8 +450,12 @@ export function WebhookRows({
         artifact={{ id, title }}
         agentProfiles={agentProfiles}
         canManage
-        onWatched={() => {
-          toast.success('Changes now go to that channel')
+        onWatched={(_channelId, _isDefault, _events, kind) => {
+          toast.success(
+            kind === 'url'
+              ? 'Changes to this artifact now go to your URL'
+              : 'Your agent now hears about this artifact',
+          )
           refresh()
         }}
       />
@@ -402,14 +468,7 @@ export function WebhookRows({
         <ConfirmAction
           open
           tone="danger"
-          title={
-            removing.kind === 'webhook' ? 'Remove this webhook?' : 'Stop sending to this channel?'
-          }
-          body={
-            removing.kind === 'webhook'
-              ? 'It stops receiving change notifications.'
-              : 'The channel stays in My watches; only this artifact stops using it.'
-          }
+          {...removeCopy(removing)}
           confirmLabel="Remove"
           busy={remove.isPending}
           error={remove.error ? humanError(remove.error) : undefined}
@@ -437,8 +496,10 @@ export function OwnershipRows({
   isPublic,
   trashed,
   owner,
+  hasLink,
   transfer,
 }: {
+  hasLink: boolean
   actions: OwnershipActions
   hasPassword: boolean
   isPublic: boolean
@@ -462,14 +523,14 @@ export function OwnershipRows({
             description="The title readers see in the list and at the top of the page."
             control={button('Rename…', actions.rename)}
           />
-          {owner && (
+          {owner && hasLink && (
             <SettingRow
               label="Link"
               description="A new link stops the old one from working. People who still have access open it from Agnes."
-              control={button('Get a new link…', actions.rotate)}
+              control={button('Rotate link…', actions.rotate)}
             />
           )}
-          {owner && (hasPassword || isPublic) && (
+          {owner && hasLink && (hasPassword || isPublic) && (
             <SettingRow
               label="Password"
               description={
@@ -486,7 +547,7 @@ export function OwnershipRows({
                   )}
                   {hasPassword && (
                     <Button variant="invisible" size="small" onClick={actions.clearPassword}>
-                      Clear
+                      Clear password
                     </Button>
                   )}
                 </span>
@@ -508,7 +569,7 @@ export function OwnershipRows({
                 </Button>
                 {owner && (
                   <Button variant="invisible" size="small" onClick={actions.purge}>
-                    Delete forever…
+                    Purge permanently…
                   </Button>
                 )}
               </span>
