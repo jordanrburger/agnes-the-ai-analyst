@@ -982,11 +982,12 @@ dictionary keys) and three bugbear rules (`B006` mutable default arguments,
 `B008` (calls in default arguments) is left out: FastAPI dependencies and typer
 options are declared that way, so it only flags correct code. The rule set does
 not follow ruff's defaults, so a ruff upgrade does not change what blocks. An
-exception is a `per-file-ignores` entry in `pyproject.toml`, never a comment.
-Style (import order, modern annotations,
-`ruff format`) is not gated: the post-edit hook applies it to every file an
-agent edits, and reformatting the whole tree would conflict with every open
-PR. `make lint` runs the same check. mypy stays advisory in the `lint` job;
+exception that covers a whole file is a `per-file-ignores` entry in
+`pyproject.toml`; one line takes `# noqa: <code>` with the code named
+([`REVIEW.md`](REVIEW.md) §1). Style (import order and modern annotations,
+ruff's `I` and `UP` rules, and `ruff format`) is not gated: the post-edit hook
+fixes it in every file an agent edits without blocking the edit, and
+reformatting the whole tree would conflict with every open PR. `make lint` runs the same check. mypy stays advisory in the `lint` job;
 type checking that blocks covers the typed core (`scripts/typecheck-core.sh`).
 
 ### Frontend toolchain (web/)

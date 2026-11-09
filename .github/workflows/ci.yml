@@ -1101,11 +1101,14 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the ruff version uv.lock pins
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Install the ruff version and hashes uv.lock pins
         run: |
-          version=$(grep -A1 '^name = "ruff"$' uv.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
-          test -n "$version" || { echo "::error::uv.lock pins no ruff version"; exit 1; }
-          pip install "ruff==$version"
+          uv export --frozen --extra dev --no-emit-project --no-header --no-annotate \
+            | awk '/^ruff==/{p=1} p && !/^ruff==/ && !/^ +--hash/{p=0} p' > "$RUNNER_TEMP/ruff-requirements.txt"
+          grep -q '^ruff==' "$RUNNER_TEMP/ruff-requirements.txt" || { echo "::error::uv.lock pins no ruff version"; exit 1; }
+          pip install --require-hashes --no-deps -r "$RUNNER_TEMP/ruff-requirements.txt"
 
       - name: ruff check
         run: ruff check . --output-format=github
