@@ -303,6 +303,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_exchanges_list",
         "agent_handoff_chain_get",
         "agent_handoff_chains_list",
+        "approval_level_get",
         "agent_handoffs_list",
         "agent_job_file_download",
         "agent_job_files",
