@@ -30,7 +30,6 @@ belongs in the edit loop instead:
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * a new Alembic revision without a rewritten ``migrations/HEAD``
-* a static-stylesheet class or ``--ds-*`` token nothing uses, outside ``tests/snapshots/css_unused.txt``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 
 Usage::

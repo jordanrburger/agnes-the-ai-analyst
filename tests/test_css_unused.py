@@ -26,3 +26,20 @@ def test_compare_reports_new_and_stale_entries() -> None:
     added, gone = css_unused.compare(["class a", "class b"], ["class b", "class c"])
     assert added == ["class a"]
     assert gone == ["class c"]
+
+
+def test_comment_only_mentions_are_stripped() -> None:
+    tsx = 'const a = "keep-me"; // gone-line\n/* gone-block */\nconst url = "https://x.io/live";\n'
+    assert css_unused.strip_comments(tsx, ".tsx").split() == [
+        "const",
+        "a",
+        "=",
+        '"keep-me";',
+        "const",
+        "url",
+        "=",
+        '"https://x.io/live";',
+    ]
+    assert "gone-html" not in css_unused.strip_comments('<div class="kept"><!-- gone-html --></div>', ".html")
+    py = '    # gone-py\nCSS = "#fff kept-py"\n'
+    assert css_unused.strip_comments(py, ".py") == '\nCSS = "#fff kept-py"\n'

@@ -1,32 +1,5 @@
 #!/usr/bin/env python3
-"""List classes and ``--ds-*`` tokens the static stylesheets define but nothing uses.
-
-Project: Agnes — self-hosted AI harness.
-Module: scripts/css_unused.py
-Deps:   stdlib only
-Tested: run by scripts/verify_syncmap.py
-
-Key responsibilities:
-- Read every sheet under ``app/web/static`` that the SPA document, a page
-  record or an island loads, collect the class names its selectors name and
-  the ``--ds-*`` custom properties it defines.
-- Scan every consumer that can put a class on the page or read a token
-  (React sources, server-rendered HTML in Python and templates, static JS,
-  page records, the user docs) and print each class or token no consumer
-  names, as ``class <name>`` / ``token <name>`` lines.
-- ``--check`` compares the result with ``tests/snapshots/css_unused.txt``:
-  a new entry is a blocking finding (delete the rule, or the class lost its
-  last consumer) and a snapshot entry that is no longer unused must be
-  removed with ``--write``, so the list only shrinks.
-
-Design constraints:
-- A consumer names a class when the class appears as a whole token, or when
-  a token ending in ``-`` or ``_`` (a runtime-built name such as
-  ``f"badge-{kind}"`` or ``` `cc-btn--${kind}` ```) is a prefix of it, so a
-  class built at runtime is never reported.
-- Tests, stories and gates are not consumers: a selector in a test does not
-  put the class on a page.
-"""
+"""List classes and ``--ds-*`` tokens the static stylesheets define but nothing uses."""
 
 from __future__ import annotations
 
@@ -66,6 +39,10 @@ _CLASS_IN_SELECTOR = re.compile(r"\.(-?[A-Za-z_][\w-]*)")
 _FUNCTIONAL_PSEUDO = re.compile(r":(?:not|is|where|has|matches)\(")
 _WORD = re.compile(r"-?-?[A-Za-z_][\w-]*")
 _TOKEN_DEF = re.compile(r"(?<![\w-])(--ds-[\w-]+)\s*:")
+_SCRIPT_LINE_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))//[^\n]*")
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_PY_LINE_COMMENT = re.compile(r"(?m)^\s*#[^\n]*")
+_SCRIPT_SUFFIXES = {".ts", ".tsx", ".js", ".mjs"}
 
 
 def stylesheets() -> list[Path]:
@@ -153,10 +130,20 @@ def _files(roots: tuple[tuple[str, tuple[str, ...]], ...], exclude: set[Path]) -
             yield path
 
 
+def strip_comments(text: str, suffix: str) -> str:
+    if suffix in _SCRIPT_SUFFIXES:
+        return _SCRIPT_LINE_COMMENT.sub("", _COMMENT.sub("", text))
+    if suffix == ".html":
+        return _HTML_COMMENT.sub("", text)
+    if suffix == ".py":
+        return _PY_LINE_COMMENT.sub("", text)
+    return text
+
+
 def _words(paths: Iterable[Path], *, strip_token_defs: bool = False) -> set[str]:
     words: set[str] = set()
     for path in paths:
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = strip_comments(path.read_text(encoding="utf-8", errors="ignore"), path.suffix)
         if path.suffix == ".css":
             text = _COMMENT.sub("", text)
             if strip_token_defs:
