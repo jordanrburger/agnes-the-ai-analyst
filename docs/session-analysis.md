@@ -546,14 +546,15 @@ to the rule that produced it rather than being a black box:
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-4. **`abrupt_termination`** — the conversation ended on a tool result with
-   no assistant reply after it. This fires for the analyst corpus, where a
-   session can genuinely end mid-tool-call. It does not fire for the chat
-   corpus — `role="tool"` never occurs there, because a tool result rides
-   inside a user-role content block rather than its own role — so the
-   equivalent "died mid-flight" case on chat is caught by Rule 3 instead
-   (an incomplete streamed run surfaces as a recorded `error_types` entry;
-   see `app/worker/kinds_session_facets.py::record_from_conversation`).
+4. **`abrupt_termination`** — the conversation ended after a tool call with no
+   assistant reply after it. On the analyst corpus that is a last message of
+   role `tool`, because a session can genuinely end mid-tool-call. The chat
+   corpus has no `role="tool"` (a tool result rides inside a user-role content
+   block), so there it is a last assistant message with no text after tools
+   ran, unless the last tool was a question waiting for a person
+   (`AskUserQuestion`). A run that died mid-flight with an incomplete stream
+   is caught by Rule 3 first, as a recorded `error_types` entry (see
+   `app/worker/kinds_session_facets.py::record_from_conversation`).
 5. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
    sentiment not `"frustrated"`, and the model didn't explicitly say "no".
    People do not stay engaged for 15 turns in a conversation that is going
