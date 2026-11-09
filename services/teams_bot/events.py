@@ -110,7 +110,7 @@ def starting_message(brand: str) -> str:
 
 
 def reset_failed_message() -> str:
-    return "I couldn't close your current conversation, so it keeps going. Send new again in a minute."
+    return "I couldn't start a new conversation, so your current one stays open. Send new again in a minute."
 
 
 def new_conversation_message() -> str:
@@ -311,7 +311,14 @@ async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, e
                 await _release(receipt, holder)
             await _reply(activity, reset_failed_message())
             return
-        await asyncio.to_thread(repo.archive_session, existing.id)
+        try:
+            await asyncio.to_thread(repo.archive_session, existing.id)
+        except Exception:
+            logger.exception("archive failed for %s during a Teams new conversation", existing.id)
+            if activity.activity_id:
+                await _release(receipt, holder)
+            await _reply(activity, reset_failed_message())
+            return
     await _reply(activity, new_conversation_message())
 
 

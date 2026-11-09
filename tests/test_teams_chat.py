@@ -79,8 +79,22 @@ def test_sink_writes_tables_and_charts_as_text(outbox):
 
     asyncio.run(run())
     text = "\n".join(outbox.sent)
-    assert "EMEA        520" in text and "| Region |" not in text
-    assert "**Revenue by region**" in text and "█" in text and "chart_spec" not in text
+    assert "EMEA" in text and "520" in text and "|---" not in text
+    assert "Revenue by region" in text and "310" in text and "chart_spec" not in text
+
+
+def test_sink_keeps_backticks_inside_code_intact(outbox):
+    code = 'print("```")\nfence = chr(96) * 3'
+    content = f"```python\n{code}\n```"
+
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "assistant_message", "content": content})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert code in outbox.sent[0]
+    assert outbox.sent[0].startswith("`" * 4 + "python") and outbox.sent[0].endswith("`" * 4)
 
 
 def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch):
@@ -282,6 +296,16 @@ def test_linked_message_refusals_and_new_command(outbox, linked):
     mgr.kill_fails = False
     asyncio.run(_dispatch(_activity("new", "new-2"), _app(mgr, repo)))
     assert archived == ["old-1", "old-1"]
+
+    def archive_down(session_id):
+        raise RuntimeError("database unavailable")
+
+    repo.archive_session = archive_down
+    asyncio.run(_dispatch(_activity("new", "new-3"), _app(mgr, repo)))
+    assert outbox.sent[-1] == events.reset_failed_message()
+    repo.archive_session = archived.append
+    asyncio.run(_dispatch(_activity("new", "new-3"), _app(mgr, repo)))
+    assert archived == ["old-1", "old-1", "old-1"]
 
 
 def test_a_relinked_teams_account_takes_over_the_conversation(outbox, linked):

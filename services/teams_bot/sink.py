@@ -17,13 +17,26 @@ TYPING_INTERVAL_SECONDS = 3.0
 TYPING_MAX_SECONDS = 600.0
 _ERROR_DETAIL_LIMIT = 300
 _RUNNER_GONE_KINDS = frozenset({"server_restarting", "subprocess_crashed"})
-_FENCE = re.compile(r"^\s{0,3}(```|~~~)")
+_FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
+_BACKTICK_RUN = re.compile(r"`+")
 
 
 def _code_block(body: str, language: str = "") -> str:
-    fence = "`" * 3
-    safe = body.replace(fence, "'" * 3)
-    return f"{fence}{language}\n{safe}\n{fence}"
+    longest = max((len(run) for run in _BACKTICK_RUN.findall(body)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}{language}\n{body}\n{fence}"
+
+
+def _fence_step(line: str, opener: str | None) -> str | None:
+    match = _FENCE.match(line)
+    if match is None:
+        return opener
+    marker, rest = match.group(1), match.group(2)
+    if opener is None:
+        return marker
+    if marker[0] == opener[0] and len(marker) >= len(opener) and not rest.strip():
+        return None
+    return opener
 
 
 def _chart_markdown(chart: Chart) -> str:
@@ -56,11 +69,10 @@ def render_answer(content: Any) -> str:
 def _segments(text: str) -> list[str]:
     segments: list[str] = []
     current: list[str] = []
-    in_fence = False
+    opener: str | None = None
     for line in text.split("\n"):
-        if _FENCE.match(line):
-            in_fence = not in_fence
-        if not line.strip() and not in_fence:
+        opener = _fence_step(line, opener)
+        if not line.strip() and opener is None:
             if current:
                 segments.append("\n".join(current))
                 current = []
@@ -75,16 +87,17 @@ def _split_segment(segment: str, limit: int) -> list[str]:
     pieces: list[str] = []
     current: list[str] = []
     size = 0
-    fence_open: str | None = None
+    opener: str | None = None
+    opener_line = ""
 
     def flush() -> None:
         nonlocal current, size
         if not current:
             return
         body = "\n".join(current)
-        pieces.append(body + "\n```" if fence_open else body)
-        current = [fence_open] if fence_open else []
-        size = len(fence_open) + 1 if fence_open else 0
+        pieces.append(f"{body}\n{opener}" if opener else body)
+        current = [opener_line] if opener else []
+        size = len(opener_line) + 1 if opener else 0
 
     for raw in segment.split("\n"):
         room = limit - 8
@@ -94,10 +107,11 @@ def _split_segment(segment: str, limit: int) -> list[str]:
                 flush()
             current.append(line)
             size += len(line) + 1
-            marker = _FENCE.match(line)
-            if marker:
-                fence_open = None if fence_open else line.strip()
-    if any(line for line in current if line != fence_open):
+            stepped = _fence_step(line, opener)
+            if opener is None and stepped is not None:
+                opener_line = line.strip()
+            opener = stepped
+    if current and not (opener and current == [opener_line]):
         pieces.append("\n".join(current))
     return pieces
 
