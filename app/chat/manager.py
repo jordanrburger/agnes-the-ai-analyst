@@ -14045,10 +14045,18 @@ class ChatManager:
             except Exception:
                 logger.debug("orphan sandbox sweep: row lookup failed for %s", chat_id, exc_info=True)
                 continue
-            if session is not None and session.sandbox_id == name and row.get("metadata_guarded") is not False:
+            referenced = session is not None and session.sandbox_id == name
+            if referenced and row.get("metadata_guarded") is not False:
+                continue
+            retire_unguarded = getattr(self._provider, "retire_unguarded", None)
+            container_id = str(row.get("container_id") or "")
+            if referenced and not (inspect.iscoroutinefunction(retire_unguarded) and container_id):
                 continue
             try:
-                await self._provider.destroy(sandbox_id=name)
+                if referenced and retire_unguarded is not None:
+                    await retire_unguarded(sandbox_id=name, container_id=container_id)
+                else:
+                    await self._provider.destroy(sandbox_id=name)
             except Exception:
                 logger.debug("orphan sandbox sweep: destroy failed for %s", name, exc_info=True)
                 continue

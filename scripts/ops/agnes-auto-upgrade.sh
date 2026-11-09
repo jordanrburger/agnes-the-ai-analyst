@@ -946,7 +946,8 @@ fi
 
 if [ -x "$METADATA_HARDEN" ]; then
     { "$METADATA_HARDEN" agnes-apps "chat sandbox" 2>&1 >/dev/null \
-        || echo "WARN: chat-sandbox metadata hardening helper failed"; } | logger -t agnes-auto-upgrade
+        || echo "WARN: chat-sandbox metadata hardening helper failed"; } | logger -t agnes-auto-upgrade \
+        || echo "WARN: could not log the chat-sandbox metadata hardening output" >&2
 fi
 
 # Retry the optional kai-agent engine on EVERY tick it is found down, not

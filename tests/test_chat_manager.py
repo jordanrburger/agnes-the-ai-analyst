@@ -6083,11 +6083,19 @@ def test_orphan_sweep_retires_a_referenced_sandbox_without_the_metadata_guard(ma
                     "chat_id": s.id,
                     "age_seconds": 3600.0,
                     "metadata_guarded": False,
+                    "container_id": "c" * 64,
                 }
             ],
         )
+        retired: list[tuple[str, str]] = []
+
+        async def _retire(*, sandbox_id, container_id):
+            retired.append((sandbox_id, container_id))
+
+        manager._provider.retire_unguarded = _retire
         assert await manager.reap_orphan_sandboxes() == 1
-        assert destroyed == ["agnes-chatsbx-legacy-1"]
+        assert retired == [("agnes-chatsbx-legacy-1", "c" * 64)]
+        assert destroyed == []
 
     asyncio.run(_run())
 

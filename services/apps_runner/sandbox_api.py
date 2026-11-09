@@ -584,6 +584,7 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
                 "instance_id": labels.get(INSTANCE_LABEL, ""),
                 "age_seconds": _age_seconds(c),
                 "metadata_guarded": _metadata_guarded(c),
+                "container_id": str(c.id),
                 "networks": sorted(((c.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}),
             }
         )
