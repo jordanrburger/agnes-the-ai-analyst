@@ -392,16 +392,22 @@ def _skill_readable(source_id: str, plugins: frozenset[tuple[str, str]], store: 
     return (marketplace_id, plugin) in plugins
 
 
-def _skill_reader(principal: Any) -> frozenset[str] | None:
+def _skill_rule(principal: Any) -> Callable[[str], bool]:
     from app.store_audience import readable_store_entity_ids
     from src.marketplace_filter import readable_plugin_keys
+
+    plugins = readable_plugin_keys(principal)
+    store = readable_store_entity_ids(principal, "skill")
+    return lambda source_id: _skill_readable(source_id, plugins, store)
+
+
+def _skill_reader(principal: Any) -> frozenset[str] | None:
     from src.repositories import source_anchors_repo
 
     if not skills_and_memory_enabled():
         return frozenset()
-    plugins = readable_plugin_keys(principal)
-    store = readable_store_entity_ids(principal, "skill")
-    return frozenset(s for s in source_anchors_repo().anchor_hashes("skill") if _skill_readable(s, plugins, store))
+    readable = _skill_rule(principal)
+    return frozenset(s for s in source_anchors_repo().anchor_hashes("skill") if readable(s))
 
 
 def _memory_reader(principal: Any) -> frozenset[str] | None:
@@ -428,6 +434,27 @@ _READERS: dict[str, Callable[[Any], frozenset[str] | None]] = {
     "skill": _skill_reader,
     "table": _table_reader,
 }
+
+
+def _no_source(_source_id: str) -> bool:
+    return False
+
+
+def mention_source_rule(principal: Any) -> Callable[[str], bool]:
+    try:
+        skill = _skill_rule(principal)
+    except Exception:
+        logger.exception("source anchor reader failed for kind skill; hiding its mentions")
+        skill = _no_source
+    memory = read_kind("memory", principal)
+
+    def readable(source: str) -> bool:
+        kind, _, source_id = source.partition(":")
+        if kind == "skill":
+            return skill(source_id)
+        return kind == "memory" and (memory is None or source_id in memory)
+
+    return readable
 
 
 def read_kind(kind: str, principal: Any) -> frozenset[str] | None:

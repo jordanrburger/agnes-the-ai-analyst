@@ -521,7 +521,9 @@ def _document_organisations(repo, *names: str) -> tuple[str, dict[str, str]]:
     nodes = {}
     for name in names:
         nodes[name] = repo.create_node(type="organisation", natural_key=f"organisation:{name}", corpus_id=corpus_id)
-        repo.add_claim(fact_id=nodes[name], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote=name)
+        repo.add_claim(
+            fact_id=nodes[name], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote=name
+        )
     return corpus_id, nodes
 
 
@@ -568,4 +570,31 @@ def test_a_full_page_of_merges_does_not_hide_a_name_seen(repo):
     review = organisation_review(_user(ADMIN, is_admin=True), limit=2)
     assert len(review["proposed_merges"]) == 2
     assert [e["names"] for e in review["names_seen"]] == [["organisation:globex"]]
+    assert review["truncated"] is True
+
+
+def test_the_review_lists_a_readable_skill_not_swept_yet_and_only_for_its_readers(repo, stranger):
+    from src.record_route import organisation_review
+    from tests.db_pg.test_record_skills_memory_pg import _grant_plugin, _plugin
+
+    _seed(repo)
+    source = _plugin(body="Acme Ltd asked for new terms.")
+    _grant_plugin(READER)
+    _grant_table(LIST, OTHER)
+
+    def mentioned(user_id: str) -> list[str]:
+        return [s for e in organisation_review(_user(user_id))["ambiguous"] for s in e["mentioned_by"]]
+
+    assert f"skill:{source}" in mentioned(READER)
+    assert f"skill:{source}" not in mentioned(OTHER)
+
+
+def test_a_cut_list_of_mentions_is_reported(repo):
+    from src.record_route import organisation_review
+
+    _seed(repo)
+    _item("mem_second", statement="Acme Ltd also asked for terms.", title="Terms")
+
+    review = organisation_review(_user(READER), limit=1)
+    assert [len(e["mentioned_by"]) for e in review["ambiguous"]] == [1]
     assert review["truncated"] is True

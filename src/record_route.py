@@ -28,14 +28,13 @@ from src.organisation_list import (
 from src.record_mentions import MentionIndex
 from src.source_anchors import (
     CORE_NODE_TYPES,
-    SKILLS_AND_MEMORY,
     RecordEdge,
     anchors_enabled,
     is_organisational_scope,
     memory_record_name,
+    mention_source_rule,
     plugin_skill_prefix,
     plugin_skill_source_id,
-    read_kind,
     skills_and_memory_enabled,
     store_skill_source_id,
 )
@@ -451,14 +450,6 @@ def _named_rows(index: OrganisationIndex, core: tuple[str, ...]) -> dict[str, An
     return {"name": index.names[core], "row_ids": sorted(index.rows[core])}
 
 
-def _readable_mention(source: str, readable: dict[str, frozenset[str] | None]) -> bool:
-    kind, _, source_id = source.partition(":")
-    if kind not in readable:
-        return False
-    answer = readable[kind]
-    return answer is None or source_id in answer
-
-
 def organisation_review(principal: Any, *, limit: int = REVIEW_LIMIT) -> dict[str, Any]:
     from src.corporate_memory.delivery import delivery_enabled
     from src.repositories import source_anchors_repo, table_registry_repo
@@ -491,10 +482,12 @@ def organisation_review(principal: Any, *, limit: int = REVIEW_LIMIT) -> dict[st
         _collect_store_skills(Collected(), mentions)
         if delivery_enabled():
             _collect_memory_into(Collected(), mentions)
-    readable = {kind: read_kind(kind, principal) for kind in SKILLS_AND_MEMORY}
+    readable = mention_source_rule(principal)
     ambiguous: list[dict[str, Any]] = []
+    sources_cut = False
     for core, sources in sorted(mentions.ambiguous.items()):
-        shown = sorted(source for source in sources if _readable_mention(source, readable))
+        shown = sorted(source for source in sources if readable(source))
+        sources_cut = sources_cut or len(shown) > limit
         if shown:
             ambiguous.append({**_named_rows(index, core), "mentioned_by": shown[:limit]})
     nodes = anchors.organisation_nodes_off_list(scope=read_scope_for_user(principal), limit=REVIEW_SCAN_LIMIT)
@@ -525,7 +518,9 @@ def organisation_review(principal: Any, *, limit: int = REVIEW_LIMIT) -> dict[st
         names_seen[:limit],
         proposed[:limit],
     )
-    report["truncated"] = len(nodes) >= REVIEW_SCAN_LIMIT or max(len(ambiguous), len(names_seen), len(proposed)) > limit
+    report["truncated"] = (
+        sources_cut or len(nodes) >= REVIEW_SCAN_LIMIT or max(len(ambiguous), len(names_seen), len(proposed)) > limit
+    )
     return report
 
 
