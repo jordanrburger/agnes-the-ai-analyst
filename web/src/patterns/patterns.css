@@ -838,8 +838,8 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
 
 :is(.pattern-section__body, .pattern-section__body > .editable-rows) > .data-table-wrap:last-child {
   margin-bottom: -20px;
-  border-bottom-left-radius: var(--ds-radius-card);
-  border-bottom-right-radius: var(--ds-radius-card);
+  border-bottom-left-radius: calc(var(--radius-card, var(--radius-lg, 0.5rem)) - 1px);
+  border-bottom-right-radius: calc(var(--radius-card, var(--radius-lg, 0.5rem)) - 1px);
 }
 
 :is(.pattern-section__body, .pattern-section__body > .editable-rows)
@@ -6748,7 +6748,10 @@ button.resource-chip:active {
 }
 
 .activity-list[data-layout='compact'] .activity-row {
+  max-height: none;
   padding-block: 7px;
+  text-align: start;
+  white-space: normal;
 }
 
 .activity-list[data-layout='compact'] .activity-row__main {
@@ -6758,8 +6761,12 @@ button.resource-chip:active {
 }
 
 .activity-list[data-layout='compact'] .activity-row__title {
-  flex: none;
+  overflow: visible;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
   font-size: var(--fs-13, 13px);
+  white-space: normal;
 }
 
 .activity-list[data-layout='compact'] .activity-row__detail::before {

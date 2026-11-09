@@ -8140,17 +8140,18 @@ def register_foundation_tools(
         Without ``node_id`` returns ``{"run", "placement", "nodes"}``: every
         active or dormant node with ``id``, ``level`` (theme, category,
         topic), ``parent_id``, ``name``, ``description``, ``status``,
-        ``name_pinned``, ``conversations`` and ``health`` over the trailing
-        ``days`` (1-365, default 30), summarised as conversations, users,
+        ``name_pinned``, ``conversations`` (all time) and ``health`` over the
+        trailing ``days`` (1-365, default 30), summarised as conversations, users,
         success rate, behavioural failure share, knowledge-missing signals and
         attributed share; the tree leaves out descriptions. ``level`` (theme,
         category, topic) narrows the tree. A node read carries the description
         and the full health row, with the failure-type mix and memory signals
         per conversation. ``impact`` (null while corporate memory is off)
-        counts the node's conversations that used a corporate-memory item
-        and those in the same Topics that used none, with each group's
-        success rate. ``placement`` counts placed, unplaced (no Conversation Category) and
-        probe conversations in the active run.
+        counts the node's conversations a corporate-memory item reached and
+        those in the same Topics that none reached, with each group's
+        success rate; it is not a measure of effect, because who an item
+        reaches is not random. ``placement`` counts placed, unplaced (no Conversation Category) and
+        probe conversations in the active run, all time.
 
         With ``node_id`` returns that node with its ``path``, live
         ``children`` and ``conversations_total``. It never returns member

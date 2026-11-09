@@ -8373,7 +8373,8 @@ export interface paths {
          * Get Tree
          * @description The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.
          *
-         *     `placement` counts the analysed conversations that have a Conversation
+         *     `conversations` is all time; `health` covers the `days` window, the same
+         *     one `/summary` uses. `placement` is all time and counts the analysed conversations that have a Conversation
          *     Category (`placed`), have none (`unplaced`: outside every Topic, not yet
          *     grouped, or in a Topic with no Category yet), or were set aside as probe
          *     and test traffic (`probe`).
@@ -25799,7 +25800,7 @@ export interface paths {
         };
         /**
          * Memory Impact
-         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
+         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
          */
         get: operations["memory_impact_api_memory_impact_get"];
         put?: never;
@@ -41168,6 +41169,17 @@ export interface components {
              */
             timeout_s: number;
         };
+        /** AgentRow */
+        AgentRow: {
+            /** Agent Id */
+            agent_id: string;
+            /** Name */
+            name: string;
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
+        };
         /**
          * AgentRunCancelOut
          * @description Body of `POST /api/v1/agent-runs/{run_id}/cancel`.
@@ -45830,6 +45842,11 @@ export interface components {
             estimated_usd: number | null;
             /** Model */
             model: string;
+            /**
+             * Model Priced
+             * @description The model has a known price. Off, the figures use the costliest tier and can be far too high.
+             */
+            model_priced: boolean;
             /** Per Conversation Usd */
             per_conversation_usd: number;
         };
@@ -56264,8 +56281,11 @@ export interface components {
             placement?: string | null;
             /** Prompt Version */
             prompt_version?: number | null;
+            run_end?: components["schemas"]["RunEnd"] | null;
             /** Source */
             source: string;
+            /** Started By */
+            started_by?: ("person" | "automated" | "api") | null;
             /** Success Signal Source */
             success_signal_source?: string | null;
             /**
@@ -66756,7 +66776,7 @@ export interface components {
             parent_id: string | null;
             /**
              * Unattributed
-             * @description Conversations under this node that used no item, in Conversation Topics where some conversation did.
+             * @description Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation.
              */
             unattributed: number;
             /** Unattributed Succeeded */
@@ -68821,6 +68841,13 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** PersonRow */
+        PersonRow: {
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id: string;
+        };
         /** PersonalAgentPageData */
         PersonalAgentPageData: {
             /** Agent Conversations */
@@ -70117,6 +70144,8 @@ export interface components {
             system_prompt: string;
             /** Task Categories */
             task_categories: string[];
+            /** Transcript Abridgement */
+            transcript_abridgement: string;
         };
         /** PromptGetResponse */
         PromptGetResponse: {
@@ -71481,6 +71510,15 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** RejectedReason */
+        RejectedReason: {
+            /** Reason */
+            reason: string;
+            /** Reason Text */
+            reason_text: string;
+            /** Requests */
+            requests: number;
+        };
         /** RejectedToken */
         RejectedToken: {
             /**
@@ -71499,10 +71537,16 @@ export interface components {
             reason_text: string;
             /** Requests */
             requests: number;
+            /** Scheme */
+            scheme: string | null;
             /** Token Id */
             token_id: string | null;
             /** Token Name */
             token_name: string | null;
+            /** User Agent */
+            user_agent: string | null;
+            /** User Agents */
+            user_agents: number;
             /** User Email */
             user_email: string | null;
             /** User Id */
@@ -71512,6 +71556,8 @@ export interface components {
         RejectedTokens: {
             /** Anonymous Requests */
             anonymous_requests: number;
+            /** By Reason */
+            by_reason: components["schemas"]["RejectedReason"][];
             /** Identified Requests */
             identified_requests: number;
             /** Tokens */
@@ -72918,6 +72964,27 @@ export interface components {
             steps: {
                 [key: string]: unknown;
             }[];
+        };
+        /** RunEnd */
+        RunEnd: {
+            /** Api Error Status */
+            api_error_status?: number | null;
+            /** Compactions */
+            compactions?: number | null;
+            /** End Reason */
+            end_reason?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Local Cause */
+            local_cause?: string | null;
+            /** Status */
+            status: string;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
         };
         /**
          * RunFixOut
@@ -75469,8 +75536,19 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
+            /**
+             * Needs Attention
+             * @description The `session_analysis_needs_attention` switch: the page shows Needs attention.
+             * @default false
+             */
+            needs_attention: boolean;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
+            /**
+             * Started By
+             * @default false
+             */
+            started_by: boolean;
             /** Telemetry Sessions */
             telemetry_sessions: boolean;
             /** Waiting Count */
@@ -75480,16 +75558,31 @@ export interface components {
         SessionAnalysisSummary: {
             /** Behavioral Failures */
             behavioral_failures: number;
+            /**
+             * By Agent
+             * @default []
+             */
+            by_agent: components["schemas"]["AgentRow"][];
             /** By Category */
             by_category: components["schemas"]["CategoryRow"][];
             /** By Day */
             by_day: components["schemas"]["DailyTrendRow"][];
             /** By Failure Type */
             by_failure_type: components["schemas"]["FailureTypeRow"][];
+            /**
+             * By Person
+             * @default []
+             */
+            by_person: components["schemas"]["PersonRow"][];
             /** By Sentiment */
             by_sentiment: components["schemas"]["SentimentRow"][];
             /** By Source */
             by_source: components["schemas"]["SourceRow"][];
+            /**
+             * By Started By
+             * @default []
+             */
+            by_started_by: components["schemas"]["StartedByRow"][];
             /** By Theme */
             by_theme: components["schemas"]["ThemeRow"][];
             /** Days */
@@ -75505,6 +75598,12 @@ export interface components {
             technical_failures: number;
             /** Total */
             total: number;
+            /**
+             * Verdict Only
+             * @description Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.
+             * @default 0
+             */
+            verdict_only: number;
         };
         /** SessionAnnotation */
         SessionAnnotation: {
@@ -78681,6 +78780,11 @@ export interface components {
         StaleExtraction: {
             /** Current Prompt Version */
             current_prompt_version: number;
+            /**
+             * Rendered Differently
+             * @default false
+             */
+            rendered_differently: boolean;
             row: components["schemas"]["FacetRow"];
             /**
              * State
@@ -78708,6 +78812,18 @@ export interface components {
             undoable: boolean;
             /** Undone */
             undone: boolean;
+        };
+        /** StartedByRow */
+        StartedByRow: {
+            /**
+             * Started By
+             * @enum {string}
+             */
+            started_by: "person" | "automated" | "api";
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
         };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {
@@ -80046,7 +80162,7 @@ export interface components {
             absent_cold_refits: number;
             /**
              * Conversations
-             * @description Placed conversations in the active run under this node.
+             * @description Placed conversations in the active run under this node, all time. For the window, read `health.conversations`.
              * @default 0
              */
             conversations: number;
@@ -80063,7 +80179,7 @@ export interface components {
             health?: components["schemas"]["TaxonomyNodeHealth"] | null;
             /** Id */
             id: string;
-            /** @description Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off. */
+            /** @description Success with and without a corporate memory item under this node over the same window: conversations an item reached (delivered to them, returned by a search or cited) beside those in the same Conversation Topics that none reached. Not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. Null while corporate memory is off. */
             impact?: components["schemas"]["TaxonomyNodeImpact"] | null;
             /** Last Run Id */
             last_run_id: string | null;
@@ -104093,6 +104209,10 @@ export interface operations {
                 thread_id?: string | null;
                 /** @description Only conversations driven by this agent profile (`agents.id`). */
                 agent_id?: string | null;
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                started_by?: ("person" | "automated" | "api") | null;
+                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                user_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
                 /** @description Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch. */
@@ -104101,6 +104221,10 @@ export interface operations {
                 theme?: string | null;
                 /** @description Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch. */
                 topic?: string | null;
+                /** @description Only conversations that raised this kind of memory signal. */
+                signal?: ("knowledge_missing" | "source_gap" | "user_corrected" | "user_taught") | null;
+                /** @description Only conversations a memory item reached. */
+                memory_reached?: boolean;
                 limit?: number;
                 offset?: number;
             };
@@ -104385,6 +104509,12 @@ export interface operations {
             query?: {
                 days?: number;
                 source?: string | null;
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                started_by?: ("person" | "automated" | "api") | null;
+                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                user_id?: string | null;
+                /** @description Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch. */
+                agent_id?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -104486,7 +104616,7 @@ export interface operations {
                 /** @description Only events before this day (UTC). */
                 until?: string | null;
                 /** @description Only events of these kinds. */
-                kind?: ("created" | "renamed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
+                kind?: ("created" | "renamed" | "description_changed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
                 /** @description Only events naming this node. */
                 node_id?: string | null;
                 limit?: number;

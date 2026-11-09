@@ -134,7 +134,7 @@ def test_legacy_theme_dark_fill_labels_read_on_their_fill(mod, theme):
 
 def test_navy_is_the_bare_root_cascade(mod):
     brand = mod.build_legacy_brand("navy", mod.TOKENS_CSS_PATH.read_text(encoding="utf-8"))
-    assert brand["theme"]["colors"]["primary"] == mod.hex_to_rgb_triplet("#2ea877")
+    assert brand["theme"]["colors"]["primary"] == mod.hex_to_rgb_triplet("#15724c")
     assert brand["theme"]["colorsDark"]["primary"] == mod.hex_to_rgb_triplet("#4ec096")
 
 
@@ -142,7 +142,7 @@ def test_blue_follows_the_legacy_primary_through_var_and_its_dark_variant(mod):
     """Blue's `--ds-primary` is `var(--primary)` from style-custom.css, and its
     dark mode takes the `[data-theme-variant="blue"]` block over plain dark."""
     brand = mod.build_legacy_brand("blue", mod.TOKENS_CSS_PATH.read_text(encoding="utf-8"))
-    assert brand["theme"]["colors"]["primary"] != mod.hex_to_rgb_triplet("#2ea877")
+    assert brand["theme"]["colors"]["primary"] != mod.hex_to_rgb_triplet("#15724c")
     assert brand["theme"]["colorsDark"]["primary"] == mod.hex_to_rgb_triplet("#4f9deb")
 
 

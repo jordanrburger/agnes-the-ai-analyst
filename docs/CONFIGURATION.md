@@ -338,7 +338,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
 | Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the Help menu's "Restart getting started" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
 | Show the Home page at `/dashboard` and its rail item: what needs you, your agents' reports, recent chats and artifacts, and pinned live-data numbers. The sidebar then also leads with one "Ask or search" field in place of New chat and Search, groups its rows, and moves Wallet into the account menu. Off: `/dashboard` redirects to Chat (or the Library without a chat grant) and `/api/me/home/*` answers 404. Pins and layouts need a Postgres-backed instance. See [`feature-flags.md`](feature-flags.md) | — | `features.home_dashboard_enabled` | `false` | `get_home_dashboard_enabled()` |
-| Give named agents a glass-bot look: a colour and shape that tell them apart, chosen by Agnes and changeable by the owner. Off: the avatar routes answer 404 and agent payloads carry no `avatar`. Owner choices are stored on Postgres only. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_glass_avatars_enabled` | `false` | `app.agent_looks.avatars_enabled()` |
+| Give named agents a glass-bot look: a colour and shape that tell them apart, chosen by Agnes and changeable by the owner. Off: the avatar routes answer 404 and agent payloads carry no `avatar`. Needs agent profiles on: while they are off, avatars keep the classic style. Owner choices are stored on Postgres only. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_glass_avatars_enabled` | `false` | `app.agent_looks.avatars_enabled()` |
 | Show the "What Agnes knows" map of the Knowledge Graph at the top of the Library's All view. Needs `graph` on; hides itself while the graph is empty. UI only. See [`feature-flags.md`](feature-flags.md) | — | `features.library_knowledge_map` | `false` | `get_library_knowledge_map_enabled()` |
 | Fold Apps into Artifacts: `/apps` opens Artifacts filtered to apps, the Apps sidebar row hides, and Artifacts gets Kind and Hosting filters. Needs Artifacts and data apps on. Off: `/apps` keeps its own page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifacts_apps_merged_enabled` | `false` | `get_artifacts_apps_merged_enabled()` |
 | Show the Plugins page for skills, plugins and connections, with the Library keeping data and knowledge; old Library and `/marketplace` links open Plugins. Ignored while `named_browse_destinations` is on. Off: `/plugins` opens the Library. See [`feature-flags.md`](feature-flags.md) | — | `features.plugins_destination_enabled` | `false` | `get_plugins_destination_enabled()` |
@@ -828,6 +828,9 @@ rest of the section on every run: `model` (blank
 uses `session_analysis.model`, then the `ai:` block's model);
 `rename_check_below` (default `0.92`, clamped `0.5`-`1.0`), the cosine below
 which a named Conversation Topic is asked whether its name still fits;
+`max_name_fit_checks_per_run` (default `5`, clamped `0`-`100`), `name_fit_below` (default `0.75`, clamped
+`0.0`-`1.0`) and `name_fit_recheck_days` (default `14`, clamped `1`-`365`), which bound the check of names against
+member labels and summaries when the `session_topic_name_fit_check` switch is on;
 `max_naming_calls_per_run` (default `200`, clamped `0`-`10000`);
 `max_new_categories_per_run` (default `3`, clamped `0`-`100`) and
 `max_new_themes_per_run` (default `1`, clamped `0`-`50`), which do not limit
@@ -1154,7 +1157,10 @@ request, an address matching `allowed_domain` gets an account created on
 the spot (mirroring what Google/Microsoft OAuth already do) and a real
 link sent; an address outside the domain — or on an instance that leaves
 `allowed_domain` unset — gets the same generic "check your email" response
-but no account and no mail, exactly as before. Google OAuth is optional —
+but no account and no mail, exactly as before. While a group prefix gates
+sign-in (`AGNES_GOOGLE_GROUP_PREFIX`, or `AGNES_MICROSOFT_GROUP_PREFIX` with
+Entra group sync on), the magic link creates no new accounts either: the
+link cannot check group membership. Google OAuth is optional —
 if not configured, only password sign-in is available by default; the
 email magic link is opt-in only (`auth.providers: [..., email]`). Opening the
 emailed link shows a page and the person confirms with **Sign In**, so a mail
