@@ -2,7 +2,7 @@ import { DropdownMenu, PromptInput } from '@keboola/design'
 import { useState } from 'react'
 import { useStoreHomeLabel } from './useStoreHome'
 
-export type UploadAction = 'data' | 'store' | 'media' | 'artifact' | 'existing'
+export type UploadAction = 'data' | 'store' | 'media' | 'artifact' | 'existing' | 'connection'
 
 interface Entry {
   action: UploadAction
@@ -15,6 +15,7 @@ const entries = (
   artifacts: boolean,
   mediaHint: string | undefined,
   homeLabel: string,
+  connection: boolean,
 ): Entry[] => [
   { action: 'data', label: 'Data file', hint: 'CSV, Parquet, Excel — land in your chat workspace' },
   {
@@ -43,17 +44,28 @@ const entries = (
     label: 'Previous upload',
     hint: 'Reuse a file from one of your other conversations',
   },
+  ...(connection
+    ? [
+        {
+          action: 'connection' as const,
+          label: 'Connection',
+          hint: 'Let this agent work with a service such as Slack or Gmail',
+        },
+      ]
+    : []),
 ]
 
 export const PlusMenu = ({
   brand,
   artifacts,
+  connection = false,
   disabled,
   mediaHint,
   onChoose,
 }: {
   brand: string
   artifacts: boolean
+  connection?: boolean
   disabled: boolean
   mediaHint: string | undefined
   onChoose: (action: UploadAction) => void
@@ -66,7 +78,7 @@ export const PlusMenu = ({
         <PromptInput.MenuTrigger open={open} disabled={disabled} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="start" side="top">
-        {entries(brand, artifacts, mediaHint, homeLabel).map((entry) => (
+        {entries(brand, artifacts, mediaHint, homeLabel, connection).map((entry) => (
           <DropdownMenu.Item
             key={entry.action}
             asModalTrigger

@@ -1,0 +1,109 @@
+import { Button, SearchInput } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { DialogShell, KindTile, ListRow, StateView } from '../../patterns'
+import type { ChatConnectionsClient, ConnectionCard, ConnectionOffer } from './api'
+import { offerState } from './copy'
+import { offerTarget, offersMatching, serviceTarget, unlistedService, type PickTarget } from './pick'
+
+const SEARCH_ID = 'chat-connection-search'
+
+export const ConnectionPickerDialog = ({
+  client,
+  agentName,
+  session,
+  onPicked,
+  onClose,
+}: {
+  client: ChatConnectionsClient
+  agentName: string
+  session: () => Promise<string>
+  onPicked: (card: ConnectionCard) => void
+  onClose: () => void
+}) => {
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const offers = useQuery({
+    queryKey: ['chat-connections', 'picker'],
+    queryFn: async () => client.list(await session()),
+    gcTime: 0,
+    retry: false,
+    meta: { errorShownInline: true },
+  })
+  const all: readonly ConnectionOffer[] = offers.data ?? []
+  const rows = offersMatching(all, query)
+  const unlisted = offers.isSuccess ? unlistedService(all, query) : null
+
+  const pick = (target: PickTarget) => {
+    setBusy(true)
+    setError('')
+    session()
+      .then((sessionId) => client.card(target, sessionId))
+      .then(
+        (card) => {
+          setBusy(false)
+          onPicked(card)
+          onClose()
+        },
+        () => {
+          setBusy(false)
+          setError('That didn’t work. Try again.')
+        },
+      )
+  }
+
+  return (
+    <DialogShell
+      open
+      title="Add a connection"
+      body={`Pick a service for ${agentName} to work with. The next step shows in the chat.`}
+      onDismiss={onClose}
+      initialFocusId={SEARCH_ID}
+      error={error || (offers.isError ? 'The services could not be loaded. Try again.' : '')}
+      actions={
+        <Button type="button" variant="secondary" onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      <SearchInput
+        id={SEARCH_ID}
+        aria-label="Find a service, or type one that isn’t listed"
+        placeholder="Find a service, or type one that isn’t listed"
+        value={query}
+        disableDebounce
+        onValueChange={setQuery}
+      />
+      {offers.isPending && <StateView state="loading" message="Loading services…" />}
+      {offers.isSuccess && all.length === 0 && !query.trim() && (
+        <p className="tw:text-sm tw:text-muted-foreground">
+          No services are set up yet. Type the one you need.
+        </p>
+      )}
+      <div className="tw:flex tw:flex-col">
+        {rows.map((offer) => (
+          <ListRow
+            key={offer.source_id}
+            size="large"
+            mark={<KindTile kind="connection" size={32} />}
+            title={offer.name}
+            sub={offerState(offer, agentName)}
+            disabled={busy}
+            onClick={() => pick(offerTarget(offer))}
+          />
+        ))}
+        {unlisted && (
+          <ListRow
+            size="large"
+            mark={<KindTile kind="connection" size={32} />}
+            title={unlisted}
+            sub="Not set up in Agnes yet"
+            disabled={busy}
+            onClick={() => pick(serviceTarget(unlisted))}
+          />
+        )}
+      </div>
+    </DialogShell>
+  )
+}

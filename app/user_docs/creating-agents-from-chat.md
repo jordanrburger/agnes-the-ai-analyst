@@ -61,6 +61,11 @@ limited the service to other groups, "Ask an admin for access" sends your reques
 the admins' Inbox; you get a notice when they decide, and can connect it then. A
 service nobody has added to Agnes yet can only be added by an admin, in MCP sources.
 
+You don't have to wait for the agent to offer it. On an agent you own, choose
+**+ → Connection** in the chat box, or **Add** on the **Works with** card in the
+agent's panel, and pick the service. Type a name to find one, or to ask for one
+that isn't listed. The same card then shows in the chat.
+
 ## From Claude and the command line
 
 You can also create and change agents from Claude through your Agnes connector:

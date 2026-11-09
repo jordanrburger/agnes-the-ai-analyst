@@ -5,12 +5,12 @@ import { AppLink, KindTile, Note } from '../../patterns'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
 import { cardDetail, cardTitle } from './copy'
+import { tellConnectionsChanged } from './parentBridge'
+import { returnParams } from './returnParams'
 
 const FAILED = 'That didn’t work. Try again.'
 
 const SIGN_IN_FAILED = 'Sign-in didn’t finish. Try again.'
-
-const returnParams = () => new URLSearchParams((sameOriginParent() ?? window).location.search)
 
 const justConnected = (sourceId: string | null | undefined): boolean =>
   Boolean(sourceId) &&
@@ -82,12 +82,16 @@ export const ConnectionOfferCard = ({
   const attach = () =>
     run(
       () => client.attach(sourceId, card.session_id),
-      () => setUndoable(true),
+      () => {
+        setUndoable(true)
+        tellConnectionsChanged(card.agent_id)
+      },
     )
   const undo = () =>
     run(async () => {
       await client.detach(sourceId, card.session_id)
       setUndoable(false)
+      tellConnectionsChanged(card.agent_id)
       return null
     })
   const ask = () =>

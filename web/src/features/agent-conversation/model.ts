@@ -29,6 +29,8 @@ export const AGENT_CREATED_MESSAGE = 'agnes:agent-created'
 export const HEADER_SHOWN_MESSAGE = 'agnes:agent-header-shown'
 export const ARTIFACTS_MESSAGE = 'agnes:agent-conversation-artifacts'
 export const FILE_ACTION_MESSAGE = 'agnes:agent-conversation-file-action'
+export const CONNECTION_PICK_MESSAGE = 'agnes:agent-connection-pick'
+export const CONNECTIONS_CHANGED_MESSAGE = 'agnes:agent-connections-changed'
 
 export type PanelFileAction =
   | { action: 'preview' | 'save' | 'publish'; file: SessionFile }

@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ClientFrame, JsonValue, ServerFrame } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { isSelectionRefusal, selectionRefusalCopy } from './artifactTarget'
@@ -133,6 +133,7 @@ export interface ChatSession {
   send: (text: string, taken?: TakenAttachments, context?: ComposerContext, reuse?: string) => void
   localExchange: (text: string, reply: string) => string
   localReply: (text: string) => void
+  localTool: (tool: string, result: JsonValue) => void
   ensureChat: () => Promise<string>
   reconcile: (chatId: string) => Promise<boolean>
   currentChatId: () => string | null
@@ -1561,6 +1562,10 @@ export const useChatSession = ({
     dispatch({ type: 'localReply', id: newClientMsgId(), text, at: new Date().toISOString() })
   }, [])
 
+  const localTool = useCallback((tool: string, result: JsonValue) => {
+    dispatch({ type: 'localTool', id: newClientMsgId(), tool, result, at: new Date().toISOString() })
+  }, [])
+
   return {
     state,
     phase,
@@ -1571,6 +1576,7 @@ export const useChatSession = ({
     hasOlder: cursor !== null,
     localExchange,
     localReply,
+    localTool,
     toolsNote: chatId ? (toolsNotes[chatId] ?? null) : null,
     loadOlder,
     send,
