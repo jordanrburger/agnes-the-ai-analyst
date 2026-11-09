@@ -275,6 +275,13 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin listed Topic Findings with their evidence (sample conversation keys from several people).",
     ),
+    "session_analysis.correct_refusal.run": AuditEvent(
+        "session_analysis.correct_refusal.run",
+        "system",
+        "An admin read failed conversations for Correct Refusals from /admin/session-analysis or the CLI, "
+        "as a dry run or storing the marks. Cataloged because it spends money: one small LLM call per "
+        "conversation read.",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",

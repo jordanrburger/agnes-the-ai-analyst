@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0510_otlp_refusal_sender"
+    "0510_otlp_refusal_sender",
+    "0511_facets_correct_refusal"
   ],
-  "stamp": "0511_data_app_owner_alerts"
+  "stamp": "0512_data_app_owner_alerts"
 }
