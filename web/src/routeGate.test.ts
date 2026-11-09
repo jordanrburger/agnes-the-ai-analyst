@@ -101,27 +101,6 @@ describe('clientGate', () => {
     expect(await gate(boot({ routes, flags: allowed }), '/admin/users/u1')).toEqual(OPEN)
   })
 
-  it('asks the server why a signed-in user may not open a route the list does not carry', async () => {
-    const error = {
-      code: 403,
-      title: 'You don’t have access to this',
-      explain: 'Paused.',
-      tone: 'locked',
-      reason: { kind: 'admin_elevation_paused' },
-      request_id: null,
-      debug: null,
-    }
-    const fetch = answer(200, { error })
-    expect(await gate(boot(), '/admin/users')).toEqual({ state: 'forbidden', error })
-    expect(new URL(fetch.mock.calls[0]![0].url).searchParams.get('path')).toBe('/admin/users')
-    answer(200, {})
-    expect(await gate(boot(), '/admin/users')).toEqual(OPEN)
-    const asked = answer(200, { error })
-    const signedOut = boot({ user: { id: null, email: null, name: null, is_admin: false } })
-    expect(await gate(signedOut, '/admin/users')).toEqual(OPEN)
-    expect(asked).not.toHaveBeenCalled()
-  })
-
   it('refuses a non-admin an admin route before its feature switch', async () => {
     answer(200, {})
     const routes = [

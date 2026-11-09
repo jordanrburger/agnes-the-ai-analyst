@@ -451,22 +451,6 @@ export async function explainRefusal(
   }
 }
 
-export async function refusalFor(
-  api: ApiClient,
-  pathname: string,
-  searchStr: string,
-): Promise<Gate | null> {
-  try {
-    const { data } = await api.GET('/api/page-data/refusal', {
-      params: { query: { path: pathname + searchStr } },
-    })
-    const error = PageErrorSchema.safeParse(data?.error)
-    return error.success ? { state: 'forbidden', error: error.data } : null
-  } catch {
-    return null
-  }
-}
-
 export function gateKey(entry: RouteEntry, pathname: string, search: URLSearchParams): string {
   const keys = (entry.entity && ENTITY_CHECKS[entry.entity]?.searchKeys) || []
   return [pathname, ...keys.map((key) => `${key}=${search.get(key) ?? ''}`)].join('&')
@@ -496,11 +480,7 @@ export async function clientGate(
     return OPEN
   }
   const entry = routeEntryFor(bootstrap, pathname)
-  if (!entry) {
-    const refusal = bootstrap.user.id ? await refusalFor(api, pathname, searchStr) : null
-    return refusal ?? OPEN
-  }
-  if (!entry.spa) return OPEN
+  if (!entry?.spa) return OPEN
   const search = new URLSearchParams(searchStr)
   const redirect = clientRedirect(bootstrap, entry, search, pathname)
   if (redirect) return { state: 'leave', href: redirect }
