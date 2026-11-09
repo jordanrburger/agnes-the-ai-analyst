@@ -2563,6 +2563,10 @@ def _conversation_summary(body: dict) -> str:
     return f"{line}\nsource: server"
 
 
+def _conversation_run_state(run: dict) -> str:
+    return "waiting" if run.get("end_reason") == "task_waiting" else str(run.get("status", ""))
+
+
 @chat_app.command("conversation-runs")
 def chat_conversation_runs(
     agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
@@ -2579,7 +2583,7 @@ def chat_conversation_runs(
 
     def summary(body: dict) -> str:
         lines = [
-            f"{r.get('run_id', ''):22s} {r.get('report_kind') or '-':9s} {r.get('status', ''):16s} "
+            f"{r.get('run_id', ''):22s} {r.get('report_kind') or '-':9s} {_conversation_run_state(r):16s} "
             f"{r.get('headline') or ''}"
             for r in body.get("items") or []
         ]

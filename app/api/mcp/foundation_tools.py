@@ -10881,7 +10881,7 @@ def register_foundation_tools(
                 that conversation will start with.
 
         Returns ``{"items": [{run_id, schedule_id, schedule_name, status,
-        report_kind, headline, summary, started_at, finished_at, error,
+        report_kind, end_reason, headline, summary, started_at, finished_at, error,
         superseded_by_run_id, files, session_id}], "live": bool}``, oldest
         first. Only the agent's owner sees items. Mirrors
         ``GET /api/chat/agents/{agent_ref}/runs`` and
