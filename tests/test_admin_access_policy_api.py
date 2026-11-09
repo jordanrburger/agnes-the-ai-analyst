@@ -2968,15 +2968,11 @@ def remote_bq_with_mappings(seeded_app, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("mapping", "status", "refused"),
-    [
-        ("map_remote", 200, False),
-        ("map_local", 422, True),
-        ("map_passthrough", 422, True),
-    ],
+    ("mapping", "status"),
+    [("map_remote", 200), ("map_local", 422), ("map_passthrough", 422)],
 )
 def test_a_remote_bigquery_policy_refuses_a_mapping_table_bigquery_cannot_read(
-    remote_bq_with_mappings, mapping, status, refused
+    remote_bq_with_mappings, mapping, status
 ):
     resp = remote_bq_with_mappings["client"].put(
         "/api/admin/registry/orders_bq",
@@ -2988,7 +2984,7 @@ def test_a_remote_bigquery_policy_refuses_a_mapping_table_bigquery_cannot_read(
     )
 
     assert resp.status_code == status, resp.text
-    if refused:
+    if status == 422:
         assert resp.json()["detail"].startswith(f"policy_mapping_unreadable: mapping table '{mapping}'")
 
 

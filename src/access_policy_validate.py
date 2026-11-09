@@ -738,17 +738,21 @@ _MODE_LABELS = {"service": "Service Identity", "passthrough": "Passthrough"}
 def bigquery_unreadable_mapping_tables(
     row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]
 ) -> dict[str, str]:
-    from src.source_access.modes import is_bigquery_row
+    from src.source_access.modes import current_snapshot, effective_modes_for, is_bigquery_row
+    from src.source_access.refusals import EnforcementUnresolvable
 
     if not is_bigquery_row(row) or (row.get("query_mode") or "") != "remote":
         return {}
-    own_mode = _enforcement_mode(row, as_if=True)
+    try:
+        own_mode: str | None = current_snapshot().mode_as_if(row)
+    except EnforcementUnresolvable:
+        own_mode = None
+    mappings = [m for m in registry_rows if m.get("policy_mapping") and m.get("name")]
+    mapping_modes, _ = effective_modes_for(mappings)
     unreadable: dict[str, str] = {}
-    for mapping in registry_rows:
-        name = str(mapping.get("name") or "")
-        if not (mapping.get("policy_mapping") and name):
-            continue
-        reason = _bigquery_mapping_unreadable_reason(mapping, own_mode)
+    for mapping in mappings:
+        name = str(mapping["name"])
+        reason = _bigquery_mapping_unreadable_reason(mapping, own_mode, mapping_modes.get(str(mapping.get("id"))))
         if reason:
             unreadable[name.lower()] = (
                 f"mapping table {name!r} {reason}. A policy on a remote BigQuery table runs as one BigQuery job, "
@@ -758,32 +762,20 @@ def bigquery_unreadable_mapping_tables(
     return unreadable
 
 
-def _bigquery_mapping_unreadable_reason(mapping: Mapping[str, Any], own_mode: str | None) -> str | None:
-    from src.source_access.modes import is_bigquery_row
-
-    if not is_bigquery_row(mapping):
+def _bigquery_mapping_unreadable_reason(
+    mapping: Mapping[str, Any], own_mode: str | None, mapping_mode: str | None
+) -> str | None:
+    if mapping.get("source_type") != "bigquery":
         return f"is a {mapping.get('source_type') or 'non-BigQuery'} table"
     query_mode = mapping.get("query_mode") or "local"
     if query_mode != "remote":
         return f"has query_mode={query_mode!r}, so BigQuery cannot read its rows"
-    mapping_mode = _enforcement_mode(mapping, as_if=False)
     if own_mode and mapping_mode and mapping_mode != own_mode:
         return (
             f"uses the {_MODE_LABELS.get(mapping_mode, mapping_mode)} Enforcement Mode while this table uses "
             f"{_MODE_LABELS.get(own_mode, own_mode)}"
         )
     return None
-
-
-def _enforcement_mode(row: Mapping[str, Any], *, as_if: bool) -> str | None:
-    from src.source_access.modes import current_snapshot
-    from src.source_access.refusals import EnforcementUnresolvable
-
-    try:
-        snapshot = current_snapshot()
-        return snapshot.mode_as_if(row) if as_if else snapshot.mode(row)
-    except EnforcementUnresolvable:
-        return None
 
 
 def reject_unreadable_mapping_tables(

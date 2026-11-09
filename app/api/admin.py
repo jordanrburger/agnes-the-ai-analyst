@@ -18134,10 +18134,11 @@ def update_table(
                     row={**merged, "enforcement_mode": _final_enforcement_mode},
                 )
             elif merged.get("access_policy_sql") and updates.keys() & _POLICY_ENGINE_FIELDS:
-                _refuse_unreadable_policy_mappings(
+                _validate_policy_for_row(
                     merged["access_policy_sql"],
                     table_id=table_id,
                     row={**merged, "enforcement_mode": _final_enforcement_mode},
+                    mappings_only=True,
                 )
 
             # §4 (Task 14) — access_policy_note is MANDATORY whenever a non-null
@@ -18892,44 +18893,34 @@ def _policy_preview_matrix_derived(
 _POLICY_ENGINE_FIELDS = frozenset({"source_type", "query_mode", "connection_id", "enforcement_mode"})
 
 
-def _refuse_unreadable_policy_mappings(policy_sql: str, *, table_id: str, row: dict) -> None:
+def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappings_only: bool = False) -> None:
     from src.access_policy_validate import (
         PolicyValidationError,
         bigquery_unreadable_mapping_tables,
         reject_unreadable_mapping_tables,
-    )
-
-    row = {**row, "id": table_id}
-    try:
-        reject_unreadable_mapping_tables(
-            policy_sql,
-            table_name=row.get("name") or table_id,
-            view_name=view_name_for_registry_row(row),
-            unreadable_mapping_tables=bigquery_unreadable_mapping_tables(row, table_registry_repo().list_all()),
-        )
-    except PolicyValidationError as e:
-        raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
-
-
-def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict) -> None:
-    from src.access_policy_validate import (
-        PolicyValidationError,
-        bigquery_unreadable_mapping_tables,
         validate_policy_sql,
     )
 
     row = {**row, "id": table_id}
     registry_rows = table_registry_repo().list_all()
+    table_name = row.get("name") or table_id
+    view_name = view_name_for_registry_row(row)
+    unreadable = bigquery_unreadable_mapping_tables(row, registry_rows)
     try:
-        validate_policy_sql(
-            policy_sql,
-            table_id=table_id,
-            table_name=row.get("name") or table_id,
-            mapping_table_names={r["name"] for r in registry_rows if r.get("policy_mapping") and r.get("name")},
-            for_remote=(row.get("query_mode") == "remote"),
-            view_name=view_name_for_registry_row(row),
-            unreadable_mapping_tables=bigquery_unreadable_mapping_tables(row, registry_rows),
-        )
+        if mappings_only:
+            reject_unreadable_mapping_tables(
+                policy_sql, table_name=table_name, view_name=view_name, unreadable_mapping_tables=unreadable
+            )
+        else:
+            validate_policy_sql(
+                policy_sql,
+                table_id=table_id,
+                table_name=table_name,
+                mapping_table_names={r["name"] for r in registry_rows if r.get("policy_mapping") and r.get("name")},
+                for_remote=(row.get("query_mode") == "remote"),
+                view_name=view_name,
+                unreadable_mapping_tables=unreadable,
+            )
     except PolicyValidationError as e:
         raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
 

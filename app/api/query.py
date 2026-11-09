@@ -5690,15 +5690,15 @@ def _bq_policy_body_to_native(body_sql: str, table_id: str, data_project: str) -
     lookups = []
     for name in sorted(named):
         matches = rows.get(name, [])
-        dataset, table, project = _bq_row_target(matches[0]) if len(matches) == 1 else ("", "", None)
-        if not _bq_addressable(dataset, table, project):
+        target = _bq_row_target(matches[0]) if len(matches) == 1 else None
+        if target is None or not _bq_addressable(*target):
             logger.warning(
                 "bigquery policy of %s names %r, which is not this table or exactly one remote BigQuery mapping table",
                 table_id,
                 name,
             )
             raise PolicyError(table_id)
-        lookups.append((str(matches[0]["name"]), dataset, table, project))
+        lookups.append((name, *target))
     return _rewrite_bq_table_refs_to_native(body_sql, lookups, data_project)
 
 
