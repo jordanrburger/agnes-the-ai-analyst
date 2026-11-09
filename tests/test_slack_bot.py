@@ -1996,11 +1996,12 @@ def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
     import asyncio
 
     import services.slack_bot.events as ev
+    from app.chat import claim_retry
     from app.chat.manager import claim_user_message, release_user_message_claim
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
-    monkeypatch.setattr(ev, "_CLAIM_BUSY_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(claim_retry, "CLAIM_BUSY_DELAY_SECONDS", 0.01)
     conn = _mention_env(monkeypatch, "dedup-busy")
 
     class _ClaimingMgr(_FakeMgr):
@@ -2042,12 +2043,13 @@ def test_claim_busy_that_never_clears_surfaces_instead_of_dropping(monkeypatch):
     import pytest
 
     import services.slack_bot.events as ev
+    from app.chat import claim_retry
     from app.chat.manager import UserMessageClaimBusy, claim_user_message
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
-    monkeypatch.setattr(ev, "_CLAIM_BUSY_DELAY_SECONDS", 0.01)
-    monkeypatch.setattr(ev, "_CLAIM_BUSY_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(claim_retry, "CLAIM_BUSY_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(claim_retry, "CLAIM_BUSY_WAIT_SECONDS", 0.05)
     conn = _mention_env(monkeypatch, "dedup-stuck")
     attempts = []
 

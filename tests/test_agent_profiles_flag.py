@@ -23,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
+from tests._page_refusal import closed_guard
 
 
 def _auth(token: str) -> dict:
@@ -125,13 +126,10 @@ class TestWebRedirect:
         monkeypatch.setitem(spa.GUARDS, "agent_profiles", lambda: False)
         c = flag_env["client"]
         for path in ("/agents", "/agents/build"):
-            resp = c.get(path, headers=_auth(flag_env["owner_token"]), follow_redirects=False)
-            assert resp.status_code in (302, 307), path
-            assert resp.headers.get("location", "") == "/", path
+            assert closed_guard(c, path, headers=_auth(flag_env["owner_token"])) == "agent_profiles", path
 
     def test_agents_page_renders_when_enabled(self, flag_env):
         c = flag_env["client"]
         resp = c.get("/agents", headers=_auth(flag_env["owner_token"]))
         assert resp.status_code == 200
         assert 'id="agnes-spa"' in resp.text
-

@@ -22,6 +22,7 @@ from src.sharepoint_access.predicate import (
 from src.source_anchors import (
     CORE_EDGE_TYPES,
     NO_ANCHORS,
+    SOURCE_NODE_KEY_PATTERN,
     AnchorReads,
     SourceAnchorGate,
     is_anchor_collection,
@@ -890,7 +891,10 @@ class ReadScope:
     def single_alias_fallback_filter(self, alias: str) -> str:
         if not self._anchor_reads.exist:
             return ""
-        return f" AND NOT bool_or({self._alias_anchor_only(alias)})"
+        return (
+            f" AND NOT bool_or({self._alias_anchor_only(alias)})"
+            f" AND NOT bool_or({alias}.natural_key ~ '{SOURCE_NODE_KEY_PATTERN}')"
+        )
 
     def _alias_revealed(self, alias: str, revealed_expr: str) -> str:
         if not self._anchor_reads.exist:

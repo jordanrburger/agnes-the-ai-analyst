@@ -179,6 +179,23 @@ settings:
   socket_mode_enabled: true
 ```
 
+## Teams chat
+
+With the `teams_bot` switch on and the bot set up (`/documentation/admin-teams`),
+a linked Teams user writes to the bot in their personal chat and `/api/teams/messages`
+runs it like a Slack DM: the same chat access check, message limits and audit
+(`teams.message`). A person has one active `teams_dm` session; sending `new` kills
+and archives it so the next message starts a new one. `TeamsSinkBridge`
+(`services/teams_bot/sink.py`) posts the answer in markdown chunks of at most
+4000 characters, keeps the typing indicator alive during a turn, and sends one
+nudge with a link to the chat on the web when a tool approval, a question or the
+tool-call budget needs an answer (the sink takes no part in approvals). When the
+webhook lands on a gateway that does not own the session, the message is
+forwarded with a `reply_origin` (`{"kind": "teams", "service_url", "conversation_id"}`);
+the owner builds the sink through `app/chat/reply_origins.py`, which maps a
+registered origin kind to a sink factory. An api-role replica has no chat manager and
+answers that chat is unavailable.
+
 ## Cost & limits
 
 Per-user defaults (the three per-sender limits are editable under

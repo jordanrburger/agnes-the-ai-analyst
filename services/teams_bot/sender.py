@@ -106,29 +106,51 @@ async def _access_token() -> str | None:
         return value
 
 
-async def send_activity(service_url: str, conversation_id: str, activity: dict[str, Any]) -> bool:
+async def _connector_request(
+    method: str, service_url: str, path: str, payload: dict[str, Any] | None = None
+) -> httpx.Response | None:
     if not allowed_service_url(service_url):
-        logger.warning("Teams reply not sent: the service URL is not a Teams connector host")
-        return False
-    if not conversation_id:
-        return False
+        logger.warning("Teams connector call skipped: the service URL is not a Teams connector host")
+        return None
     token = await _access_token()
     if token is None:
-        logger.warning("Teams reply not sent: the bot has no usable app ID, tenant ID or app password")
-        return False
-    url = f"{service_url.rstrip('/')}/v3/conversations/{quote(conversation_id, safe='')}/activities"
+        logger.warning("Teams connector call skipped: the bot has no usable app ID, tenant ID or app password")
+        return None
+    url = f"{service_url.rstrip('/')}{path}"
     try:
         async with _http_client() as client:
-            resp = await client.post(url, json=activity, headers={"Authorization": f"Bearer {token}"})
+            resp = await client.request(method, url, json=payload, headers={"Authorization": f"Bearer {token}"})
     except httpx.HTTPError as exc:
-        logger.warning("Teams reply failed: %s", type(exc).__name__)
-        return False
+        logger.warning("Teams connector call failed: %s", type(exc).__name__)
+        return None
     if resp.status_code in (401, 403):
         forget_token()
     if not resp.is_success:
-        logger.warning("Teams reply was refused with HTTP %s", resp.status_code)
+        logger.warning("Teams connector refused the call with HTTP %s", resp.status_code)
+        return None
+    return resp
+
+
+async def send_activity(service_url: str, conversation_id: str, activity: dict[str, Any]) -> bool:
+    if not conversation_id:
         return False
-    return True
+    path = f"/v3/conversations/{quote(conversation_id, safe='')}/activities"
+    return await _connector_request("POST", service_url, path, activity) is not None
+
+
+async def member_name(service_url: str, conversation_id: str, member_id: str) -> str | None:
+    if not (conversation_id and member_id):
+        return None
+    path = f"/v3/conversations/{quote(conversation_id, safe='')}/members/{quote(member_id, safe='')}"
+    resp = await _connector_request("GET", service_url, path)
+    if resp is None:
+        return None
+    try:
+        name = resp.json().get("name")
+    except (ValueError, AttributeError):
+        logger.warning("Teams member lookup returned a response that could not be read")
+        return None
+    return name.strip() if isinstance(name, str) else ""
 
 
 async def send_text(service_url: str, conversation_id: str, text: str) -> bool:

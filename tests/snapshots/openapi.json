@@ -10252,6 +10252,60 @@
         "title": "AllowanceView",
         "type": "object"
       },
+      "AmbiguousOrganisation": {
+        "properties": {
+          "mentioned_by": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Mentioned By",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "row_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Row Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "row_ids"
+        ],
+        "title": "AmbiguousOrganisation",
+        "type": "object"
+      },
       "AnalystInitialWorkspaceResponse": {
         "description": "PAT-authed analyst view; what ``agnes init`` consumes.",
         "properties": {
@@ -72800,6 +72854,18 @@
             "title": "Id",
             "type": "string"
           },
+          "pending_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On its way to being paid from this mandate; with `usage=true`.",
+            "title": "Pending Usd"
+          },
           "per_purchase_cap_usd": {
             "anyOf": [
               {
@@ -72814,6 +72880,18 @@
           "period": {
             "title": "Period",
             "type": "string"
+          },
+          "remaining_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mandate's own headroom while it is active, `null` otherwise; with `usage=true`.",
+            "title": "Remaining Usd"
           },
           "revision": {
             "title": "Revision",
@@ -72840,6 +72918,18 @@
               }
             ],
             "title": "Session Id"
+          },
+          "settled_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Paid from this mandate in its usage window (the current UTC month for a monthly one); with `usage=true`.",
+            "title": "Settled Usd"
           },
           "spenders": {
             "anyOf": [
@@ -85268,6 +85358,11 @@
             ],
             "title": "Interval Hours"
           },
+          "product_events": {
+            "default": false,
+            "title": "Product Events",
+            "type": "boolean"
+          },
           "project_id": {
             "default": "",
             "maxLength": 64,
@@ -85306,6 +85401,11 @@
               }
             ],
             "title": "Job Id"
+          },
+          "product_events_enabled_by_provision": {
+            "default": false,
+            "title": "Product Events Enabled By Provision",
+            "type": "boolean"
           },
           "status": {
             "$ref": "#/components/schemas/OpsExportStatus"
@@ -85593,6 +85693,103 @@
           "has_value"
         ],
         "title": "OpsExportTokenPresence",
+        "type": "object"
+      },
+      "OrganisationNameSeen": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "names"
+        ],
+        "title": "OrganisationNameSeen",
+        "type": "object"
+      },
+      "OrganisationReviewResult": {
+        "properties": {
+          "ambiguous": {
+            "items": {
+              "$ref": "#/components/schemas/AmbiguousOrganisation"
+            },
+            "title": "Ambiguous",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "names_seen": {
+            "items": {
+              "$ref": "#/components/schemas/OrganisationNameSeen"
+            },
+            "title": "Names Seen",
+            "type": "array"
+          },
+          "names_too_short": {
+            "title": "Names Too Short",
+            "type": "integer"
+          },
+          "proposed_merges": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedOrganisationMerge"
+            },
+            "title": "Proposed Merges",
+            "type": "array"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "table",
+          "refusal",
+          "rows",
+          "names_too_short",
+          "ambiguous",
+          "names_seen",
+          "proposed_merges",
+          "truncated"
+        ],
+        "title": "OrganisationReviewResult",
         "type": "object"
       },
       "OriginSourceOut": {
@@ -92658,6 +92855,24 @@
         "title": "ProposeScheduleRequest",
         "type": "object"
       },
+      "ProposedOrganisationMerge": {
+        "properties": {
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "merged_id": {
+            "title": "Merged Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "canonical_id",
+          "merged_id"
+        ],
+        "title": "ProposedOrganisationMerge",
+        "type": "object"
+      },
       "ProviderKeyStatus": {
         "description": "Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
         "properties": {
@@ -95447,6 +95662,17 @@
       },
       "RecordKindReport": {
         "properties": {
+          "ambiguous": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ambiguous"
+          },
           "anchors": {
             "anyOf": [
               {
@@ -95570,7 +95796,8 @@
           "kind": {
             "enum": [
               "skill",
-              "memory"
+              "memory",
+              "organisation"
             ],
             "title": "Kind",
             "type": "string"
@@ -95596,6 +95823,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "orphan_sweep_skipped": {
+            "title": "Orphan Sweep Skipped",
+            "type": "boolean"
+          },
           "orphans_deleted": {
             "title": "Orphans Deleted",
             "type": "integer"
@@ -95605,7 +95836,8 @@
           "kind",
           "anchors_removed",
           "collection_removed",
-          "orphans_deleted"
+          "orphans_deleted",
+          "orphan_sweep_skipped"
         ],
         "title": "RecordRemoveResult",
         "type": "object"
@@ -147785,7 +148017,7 @@
     },
     "/api/admin/graph/merges": {
       "get": {
-        "description": "List past merges and separations, newest first, with what each moved.",
+        "description": "List past merges and separations, newest first, with what each moved.\n\nNames every alias a merge moved, whatever collection it came from.",
         "operationId": "graph_merges_list_api_admin_graph_merges_get",
         "parameters": [
           {
@@ -147870,7 +148102,7 @@
     },
     "/api/admin/graph/merges/apply": {
       "post": {
-        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
+        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`, or the Node to merge away is a row of the\nEntity List. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
         "operationId": "graph_merges_apply_api_admin_graph_merges_apply_post",
         "parameters": [
           {
@@ -148069,6 +148301,74 @@
           }
         },
         "summary": "Graph Node Separate",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/organisations/review": {
+      "get": {
+        "description": "What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations\nfrom other evidence whose name matches no row, and those that match exactly one row, as merge entries for\n`POST /api/admin/graph/merges/apply`. Answers for the caller: it needs the list table, and shows only the names\nand mentioning sources they may read. Nothing is written.",
+        "operationId": "graph_organisations_review_api_admin_graph_organisations_review_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationReviewResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Organisations Review",
         "tags": [
           "admin"
         ]
@@ -252493,7 +252793,7 @@
     },
     "/api/v1/wallet/mandates": {
       "get": {
-        "description": "The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.",
+        "description": "The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate. `usage=true` adds what each of your own mandates has paid in its usage window, what is pending, and its remaining headroom.",
         "operationId": "list_mandates_api_v1_wallet_mandates_get",
         "parameters": [
           {
@@ -252568,6 +252868,18 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+            "in": "query",
+            "name": "usage",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+              "title": "Usage",
+              "type": "boolean"
             }
           },
           {

@@ -93,7 +93,7 @@
     font-family: inherit;
   }
   .modal-card textarea { min-height: 60px; resize: vertical; font-family: var(--font-mono, ui-monospace, monospace); }
-  .modal-card input:focus, .modal-card textarea:focus, .modal-card select:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
+  .modal-card input:focus, .modal-card textarea:focus, .modal-card select:focus { outline: var(--ds-focus-outline); outline-offset: -1px; }
   .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 
   .transport-fields { display: none; }

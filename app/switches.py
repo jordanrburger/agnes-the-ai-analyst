@@ -279,6 +279,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="compact_agent_panel",
+        purpose="rollout",
+        issue=6793,
+        introduced="2026-11-07",
+        config_keys=("features", "compact_agent_panel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The agent's side panel on the Agents page becomes a narrow column of small cards you can collapse, "
+            "each shown only once it has something in it: about the agent, what it works with, its activity, work "
+            "in progress, outputs, schedule and spending. About fields save as you leave them, with Undo. "
+            "Off: the wider tabbed panel. Read on every page load."
+        ),
+    ),
+    Switch(
         name="simple_agents_list",
         purpose="rollout",
         issue=6791,
@@ -1464,7 +1483,7 @@ SWITCHES: tuple[Switch, ...] = (
             "The /chat route stamps the value on the page, so a flip reaches "
             "every chat opened after the save without a restart; a tab that is "
             "already open keeps the painter it loaded with until it reloads. "
-            "The gate is web/gates/chat-stream.spec.ts."
+            "Its test is web/src/features/chat/AnswerMarkdown.test.tsx."
         ),
     ),
     Switch(
@@ -2695,9 +2714,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Microsoft Teams bot (being built): the Teams card in the integrations settings, where an admin "
+            "Microsoft Teams bot: the Teams card in the integrations settings, where an admin "
             "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
-            "and app type settings, and the messaging endpoint, which sends a person who has not linked their Teams account a one-time link. The bot does not chat yet. Off: the Teams endpoints answer 404 "
+            "and app type settings, and the messaging endpoint. A person who has not linked their Teams account gets a "
+            "one-time link; a linked person chats with Agnes in a 1:1 Teams chat. Off: the Teams endpoints answer 404 "
             "and the Teams card is hidden. Read on every request."
         ),
     ),
@@ -3856,7 +3876,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Product events: Agnes records what people and agents do (which action, when, from which "
             "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
             "or file name) in a table on the instance and sends it in batches to the receiver set under "
-            "`product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` "
+            "`product_events.endpoint`, or, while none is set and `ops_export_product_events` is on, to the "
+            "ops export's table `agnes_event`. People appear only as hashed ids, and `product_events.include_person` "
             "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
             "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
             "app-state backend the switch has no effect."
@@ -3900,6 +3921,27 @@ SWITCHES: tuple[Switch, ...] = (
             "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
             "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
             "of `maintainer_ops`."
+        ),
+    ),
+    Switch(
+        name="ops_export_product_events",
+        purpose="rollout",
+        issue=6948,
+        introduced="2026-11-09",
+        config_keys=("ops_export", "include_product_events"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events through the ops export: while this and `product_events` are on and "
+            "`product_events.endpoint` is empty, each ops export run uploads the queued product events to the "
+            "Storage table `agnes_event` and marks them sent only after the upload succeeded. A person appears "
+            "only as a hashed id and the e-mail domain, and `product_events.include_person` removes even those. "
+            "Off by default; the operator's provisioning call may turn it on once, and an explicit off is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect."
         ),
     ),
     Switch(
@@ -4899,26 +4941,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="spa_client_navigation",
-        purpose="rollout",
-        issue=3132,
-        introduced="2026-10-22",
-        default_on_since="2026-11-04",
-        config_keys=("instance", "client_navigation"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Client-side navigation for the React pages: the app rail and the admin navigation "
-            "are drawn by the React app instead of the server, from the page bootstrap. On by default after "
-            "soaking on internal instances with the per-archetype client-navigation smoke green. Off: every "
-            "page renders the server rail exactly as before. Read on every request."
-        ),
-    ),
-    Switch(
         name="graph_merge_tools",
         purpose="rollout",
         issue=6288,
@@ -4935,6 +4957,27 @@ SWITCHES: tuple[Switch, ...] = (
             "list past merges, undo one, and separate evidence that extraction fused onto one Node. A merge keeps "
             "every relationship and its evidence, and a reader still sees only what their collections allow. Off: "
             "the routes answer 404; past merges stay recorded. Postgres only."
+        ),
+    ),
+    Switch(
+        name="agent_git_github_app",
+        purpose="rollout",
+        issue=2762,
+        introduced="2026-11-03",
+        config_keys=("features", "agent_git_github_app"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent's git credential can be a GitHub App instead of a token: the owner stores the App's "
+            "private key with its App ID and installation ID, and the git broker mints a one-hour installation "
+            "token per request, limited to the one repository and to `contents: write`. Commits the agent pushes "
+            "are attributed to the App, and no long-lived token is stored. Off: storing such a credential answers "
+            "409, the broker refuses a stored one with `git_github_app_disabled`, and token credentials work as "
+            "before. Postgres only."
         ),
     ),
     Switch(
@@ -5123,6 +5166,29 @@ SWITCHES: tuple[Switch, ...] = (
             "graph can pass the time limit), and corrections and ingest reports narrow to what the admin can read. "
             "Turning it off does not undo that "
             "until `agnes admin graph records remove` has run for both kinds."
+        ),
+    ),
+    Switch(
+        name="graph_record_organisations",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-07",
+        config_keys=("graph", "record_organisations"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add Organisations to the Record Route from the Entity List an admin names in "
+            "`graph.organisation_list_table`: each row becomes one Organisation keyed by its id, so two rows with the "
+            "same name stay apart, and a skill or organisational memory item that names exactly one row is linked to "
+            "it. A name that matches two rows links to neither and goes on the review list. Only the id and name "
+            "columns are read, with no LLM call. A caller sees these Organisations only if they may read the list "
+            "table; while the table carries an access policy or is internal, nobody does and the next sweep removes "
+            "them. Needs `graph_record_route` and `graph_source_anchors` on too. Off: the sweep skips the list and "
+            "what it wrote is hidden from everyone."
         ),
     ),
     Switch(

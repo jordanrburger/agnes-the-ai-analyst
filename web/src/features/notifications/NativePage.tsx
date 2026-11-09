@@ -162,8 +162,7 @@ export function NativePage({
     <div
       className="tw:contents"
       onClick={(event) => {
-        if (bootstrap.client_navigation)
-          routeLinkClick(event.nativeEvent, bootstrap, pane.history, true)
+        routeLinkClick(event.nativeEvent, bootstrap, pane.history, true)
       }}
     >
       <RouterProvider key={href} router={pane} />

@@ -1,0 +1,33 @@
+import { useState, type ReactNode } from 'react'
+import { SectionCard } from '../../patterns/SectionCard'
+import { cardOpen, rememberCard, type CardKey } from './model'
+
+export function PanelCard({
+  card,
+  title,
+  meta,
+  children,
+}: {
+  card: CardKey
+  title: string
+  meta?: ReactNode
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(() => cardOpen(card))
+  return (
+    <SectionCard
+      id={`agent-panel-${card}`}
+      title={title}
+      meta={meta}
+      density="compact"
+      collapsible={open ? 'open' : 'closed'}
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        rememberCard(card, next)
+      }}
+    >
+      {children}
+    </SectionCard>
+  )
+}

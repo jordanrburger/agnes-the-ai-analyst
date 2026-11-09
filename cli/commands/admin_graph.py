@@ -69,7 +69,9 @@ admin_graph_app.add_typer(records_app, name="records")
 
 @records_app.command("reconcile")
 def records_reconcile(
-    kind: str = typer.Option("", "--kind", help="Only this source kind: table, metric, artifact, skill or memory."),
+    kind: str = typer.Option(
+        "", "--kind", help="Only this source kind: table, metric, artifact, organisation, skill or memory."
+    ),
     allow_large_delete: bool = typer.Option(
         False,
         "--allow-large-delete",
@@ -111,7 +113,7 @@ def records_reconcile(
 
 @records_app.command("remove")
 def records_remove(
-    kind: str = typer.Option(..., "--kind", help="The source kind to remove: skill or memory."),
+    kind: str = typer.Option(..., "--kind", help="The source kind to remove: skill, memory or organisation."),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """Remove every Source Record of one kind, after its switch is turned off.
@@ -129,11 +131,79 @@ def records_remove(
     if as_json:
         typer.echo(json_lib.dumps(data, indent=2))
         return
+    cleared = (
+        "empty graph entries not cleared, because another sweep held the lock; a later sweep clears them"
+        if data.get("orphan_sweep_skipped")
+        else f"{data['orphans_deleted']} empty graph entries cleared"
+    )
     typer.echo(
         f"{data['kind']}: {data['anchors_removed']} records removed, "
-        f"collection {'removed' if data['collection_removed'] else 'already gone'}, "
-        f"{data['orphans_deleted']} empty graph entries cleared"
+        f"collection {'removed' if data['collection_removed'] else 'already gone'}, {cleared}"
     )
+
+
+organisations_app = typer.Typer(help="Review the Organisations the Entity List could not settle.")
+admin_graph_app.add_typer(organisations_app, name="organisations")
+
+
+@organisations_app.command("review")
+def organisations_review(
+    limit: int = typer.Option(200, "--limit", help="Show at most this many entries per list."),
+    plan_out: Optional[Path] = typer.Option(
+        None, "--plan-out", dir_okay=False, help="Write the proposed merges as a plan for `agnes admin graph merge`."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Show what the Entity List could not settle, and write nothing.
+
+    A name that matches two or more rows links to neither: correct the rows, and the next sweep re-derives the
+    links. An Organisation from other evidence whose name matches no row is a name seen but not on the list. One
+    that matches exactly one row is proposed as a merge; `--plan-out` writes those as a plan to review and pass to
+    `agnes admin graph merge --plan`.
+
+    This reads the server only: the graph and its review are server app-state, never pulled locally. It answers for
+    you, so it needs read access to the list table and shows only the names and sources you may read.
+    """
+    resp = api_get("/api/admin/graph/organisations/review", params={"limit": limit}, timeout=600.0)
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if plan_out is not None:
+        plan = {
+            "merges": [
+                {
+                    "canonical_id": entry["canonical_id"],
+                    "merged": [{"id": entry["merged_id"], "disjoint": True, "allow_disjoint": False}],
+                }
+                for entry in data["proposed_merges"]
+            ]
+        }
+        plan_out.write_text(json_lib.dumps(plan, indent=2) + "\n", encoding="utf-8")
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    if data["refusal"]:
+        typer.echo(f"Entity List: {data['table'] or 'none'} is refused ({data['refusal']}); nothing is linked.")
+        typer.echo("source: server")
+        return
+    state = "on" if data["enabled"] else "off (graph.record_organisations)"
+    typer.echo(f"Entity List {data['table']}: {data['rows']} rows, sweep {state}.")
+    if data["names_too_short"]:
+        typer.echo(f"  {data['names_too_short']} names are too short to match and are never linked.")
+    typer.echo(f"Matching several rows ({len(data['ambiguous'])}):")
+    for entry in data["ambiguous"]:
+        where = ", ".join(entry["mentioned_by"]) or ", ".join(entry["names"])
+        typer.echo(f"  {entry['name'] or entry['node_id']}: rows {', '.join(entry['row_ids'])} — {where}")
+    typer.echo(f"Names seen but not on the list ({len(data['names_seen'])}):")
+    for entry in data["names_seen"]:
+        typer.echo(f"  {entry['node_id']}: {', '.join(entry['names'])}")
+    typer.echo(f"Proposed merges ({len(data['proposed_merges'])}):")
+    for entry in data["proposed_merges"]:
+        typer.echo(f"  {entry['merged_id']} -> {entry['canonical_id']}")
+    if data["truncated"]:
+        typer.echo(f"Some lists are cut at {limit} entries; rerun with a larger --limit to see the rest.")
+    typer.echo("source: server")
 
 
 alias_provenance_app = typer.Typer(help="Record which document each Knowledge Graph alias came from.")
@@ -207,7 +277,8 @@ def graph_merge(
     merge runs on its own, so it is safe to stop and run again: merges already
     applied are skipped. It stops at the next merge if a facts-extraction pass
     starts. Stop extraction workers before a real run. Needs the
-    graph_merge_tools switch on.
+    graph_merge_tools switch on and a full-surface admin credential: run
+    `agnes init --as-admin`.
     """
     try:
         entries = _flatten_plan(json_lib.loads(plan.read_text(encoding="utf-8")))
@@ -289,7 +360,8 @@ def graph_merges(
     """List past Knowledge Graph merges and separations.
 
     Merges live on the server and are never pulled locally, so there is
-    nothing to scope. Text output ends with `source: server`.
+    nothing to scope. Text output ends with `source: server`. Needs a
+    full-surface admin credential: run `agnes init --as-admin`.
     """
     resp = api_get("/api/admin/graph/merges", params={"limit": limit})
     if resp.status_code != 200:
@@ -317,6 +389,7 @@ def graph_undo(
 
     A merged node comes back under a new id. Undo the newest change to a node
     first. Evidence whose document has since gone is reported, not restored.
+    Needs a full-surface admin credential: run `agnes init --as-admin`.
     """
     resp = api_post(f"/api/admin/graph/merges/{merge_id}/undo", timeout=300.0)
     if resp.status_code != 200:
@@ -350,6 +423,7 @@ def graph_separate(
 
     Choose claims with --claim-id or --file-glob. Claims on the node's edges
     cannot be divided automatically: they stay on the original and are reported.
+    Needs a full-surface admin credential: run `agnes init --as-admin`.
     """
     body: dict = {"aliases": list(alias), "dry_run": dry_run}
     if claim_id:
