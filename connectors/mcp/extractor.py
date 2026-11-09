@@ -30,7 +30,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 import duckdb
 import pandas as pd
 
-from src.duckdb_conn import _open_duckdb, remove_duckdb_file
+from src.duckdb_conn import _open_duckdb
 from src.identifier_validation import is_safe_identifier, validate_quoted_identifier
 from src.parquet_publish import atomic_publish
 from src.repositories.mcp_sources import MCPSourceRepository
@@ -757,7 +757,8 @@ async def extract_source_async(
 
     db_path = output_root / "extract.duckdb"
     tmp_db_path = output_root / "extract.duckdb.tmp"
-    remove_duckdb_file(tmp_db_path)
+    if tmp_db_path.exists():
+        tmp_db_path.unlink()
 
     summary_tables: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []
@@ -872,7 +873,8 @@ def extract_source(
 
     db_path = output_root / "extract.duckdb"
     tmp_db_path = output_root / "extract.duckdb.tmp"
-    remove_duckdb_file(tmp_db_path)
+    if tmp_db_path.exists():
+        tmp_db_path.unlink()
 
     summary_tables: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []

@@ -13,7 +13,7 @@ import duckdb
 
 from connectors.keboola.remote_attach import GLOBAL_ALIAS as _KBC_GLOBAL_ALIAS
 from connectors.keboola.remote_attach import alias_for_connection as _kbc_alias_for_connection
-from src.duckdb_conn import _open_duckdb, remove_duckdb_file
+from src.duckdb_conn import _open_duckdb
 from src.identifier_validation import (
     is_safe_quoted_identifier,
     validate_identifier,
@@ -1394,7 +1394,8 @@ def _run_locked(
     # which may hold a read lock on the existing extract.duckdb
     db_path = output_path / "extract.duckdb"
     tmp_db_path = output_path / "extract.duckdb.tmp"
-    remove_duckdb_file(tmp_db_path)
+    tmp_db_path.unlink(missing_ok=True)
+    Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
     if merge and db_path.exists():
         # Seed the temp build with the extract as it stands (a previous
         # credential group's output in the same sync pass) so the swap

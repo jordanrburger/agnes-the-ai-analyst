@@ -22,7 +22,7 @@ from connectors.snowflake.attach import (
     build_remote_attach_url,
     install_snowflake_adbc_driver,
 )
-from src.duckdb_conn import _open_duckdb, remove_duckdb_file
+from src.duckdb_conn import _open_duckdb
 from src.identifier_validation import validate_identifier
 from src.orchestrator_security import is_attach_host_allowed
 from src.parquet_publish import atomic_publish_finalize, atomic_publish_temp_path
@@ -47,6 +47,9 @@ def _get_table_lock(table_id: str) -> threading.Lock:
         if table_id not in _TABLE_LOCKS:
             _TABLE_LOCKS[table_id] = threading.Lock()
         return _TABLE_LOCKS[table_id]
+
+
+
 
 
 def _quote_ident(name: str) -> str:
@@ -259,7 +262,8 @@ def materialize_query(
             except Exception:
                 pass
         try:
-            remove_duckdb_file(tmp_db)
+            if tmp_db.exists():
+                tmp_db.unlink()
         except Exception:
             pass
         lock.release()

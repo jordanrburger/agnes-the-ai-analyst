@@ -18,7 +18,6 @@ from typing import Any, Dict, List, Optional
 import duckdb
 
 from connectors.bigquery.auth import BQMetadataAuthError, get_metadata_token
-from src.duckdb_conn import remove_duckdb_file
 from src.parquet_publish import atomic_publish_finalize, atomic_publish_temp_path
 from src.sql_ident import quote_ident
 
@@ -679,7 +678,8 @@ def _init_extract_locked(
 
     db_path = output_path / "extract.duckdb"
     tmp_db_path = output_path / "extract.duckdb.tmp"
-    remove_duckdb_file(tmp_db_path)
+    if tmp_db_path.exists():
+        tmp_db_path.unlink()
 
     stats: Dict[str, Any] = {"tables_registered": 0, "errors": []}
     now = datetime.now(timezone.utc)
