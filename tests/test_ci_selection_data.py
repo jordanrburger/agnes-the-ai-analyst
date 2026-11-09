@@ -315,3 +315,21 @@ def test_a_coverage_replay_that_errors_on_a_defect_run_makes_the_comparison_unus
         "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, pr_selector="", **colours
     )
     assert payload["attachments"][0]["color"] == colours["red"]
+    partly_scored = shadow_recall.side_by_side(
+        [row("1", {"t/test_x.py::a"}, good), row("2", {"t/test_x.py::a"}, None)], 5
+    )
+    assert shadow_recall.coverage_complete(partly_scored)
+    report["coverage_selector"] = {**report["coverage_selector"], **partly_scored}
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, pr_selector="coverage", **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["red"]
+    sampled_out = {**good, "pr_lane": {**good, "selected_set": set()}}
+    pr_lane_miss = shadow_recall.side_by_side([row("1", {"t/test_x.py::a"}, sampled_out)], 5)
+    assert pr_lane_miss["missed_run_ids"] == []
+    assert pr_lane_miss["pr_lane"]["missed_run_ids"] == ["1"]
+    report["coverage_selector"] = {**report["coverage_selector"], **pr_lane_miss}
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, pr_selector="coverage", **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["red"]

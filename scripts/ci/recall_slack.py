@@ -96,9 +96,12 @@ def slack_payload(
     current = report["overall"]
     section = report.get("coverage_selector")
     deciding = "coverage" if pr_selector == "coverage" else "impacted"
+    gate_unusable = not section or not coverage_complete(section)
+    pr_lane = section.get("pr_lane") if section else None
     if deciding == "coverage":
-        miss_runs = len(section["missed_run_ids"]) if section else 0
-        incomplete = not section or not coverage_complete(section)
+        miss_runs = len(pr_lane["missed_run_ids"]) if pr_lane else 0
+        all_scored = section is not None and section["defect_runs_evaluated"] == section["defect_runs"]
+        incomplete = gate_unusable or not pr_lane or not all_scored
     else:
         miss_runs = len(report["missed_run_ids"])
         incomplete = False
@@ -132,6 +135,21 @@ def slack_payload(
                 ),
             ),
         ]
+        if pr_lane:
+            sections.append(
+                field(
+                    "Coverage selector, pull-request lane (hot scopes sampled as pull requests run them)",
+                    event_lines(pr_lane["overall"], {})
+                    + "\n"
+                    + miss_lines(
+                        pr_lane["misses"],
+                        pr_lane["overall"]["runs_with_missed_tests"],
+                        repo,
+                        withhold_details,
+                        max_misses,
+                    ),
+                )
+            )
         gate_runs_seen = section["current_selector_on_same_runs"]["runs_with_real_failures"]
         gate = (
             (
@@ -139,7 +157,7 @@ def slack_payload(
                 f"{section['defect_runs_evaluated']} of {section['defect_runs']} runs with a real defect, "
                 f"{section['defect_runs_with_errors']} runs with a real defect could not be evaluated."
             )
-            if incomplete
+            if gate_unusable
             else (
                 f"Gate for switching selectors: at least {gate_runs} red runs with a real defect and 0 misses over 2 to 4 weeks. "
                 f"This window: {gate_runs_seen} runs with a real defect on the runs both selectors could evaluate, "
