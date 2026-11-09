@@ -2811,7 +2811,6 @@ studio:
 # mcp_edge_identity:
 #   header: Cf-Access-Jwt-Assertion
 #   request_id_header: Cf-Ray
-#   client_ip_header: Cf-Connecting-Ip
 #   jwks_url: https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
 #   issuer: https://<team>.cloudflareaccess.com
 #   audience: <application AUD tag>
