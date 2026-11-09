@@ -1088,7 +1088,7 @@ _Avoid_: Satisfaction, mood, tone
 
 **Automated Conversation**:
 A conversation that a schedule, webhook, delegation, workflow or task set going, with no person asking at the time. One a person later replied to is theirs. Session analysis shows these apart so success rates can be read without them.
-_Avoid_: bot conversation, system conversation, scheduled conversation (a schedule is only one way it starts)
+_Avoid_: bot conversation, system conversation, scheduled conversation (a schedule is only one way it starts), Session Origin (the credential behind a session, which decides Passthrough, not who asked)
 
 **Conversation Topic**:
 A recurring kind of request on one instance, found by grouping similar conversations, with a short name and description. It keeps its identity and name from one regrouping to the next unless the conversations behind it really change. Each conversation keeps its own short label beneath its Topic.
