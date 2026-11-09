@@ -838,8 +838,8 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
 
 :is(.pattern-section__body, .pattern-section__body > .editable-rows) > .data-table-wrap:last-child {
   margin-bottom: -20px;
-  border-bottom-left-radius: var(--ds-radius-card);
-  border-bottom-right-radius: var(--ds-radius-card);
+  border-bottom-left-radius: calc(var(--radius-card, var(--radius-lg, 0.5rem)) - 1px);
+  border-bottom-right-radius: calc(var(--radius-card, var(--radius-lg, 0.5rem)) - 1px);
 }
 
 :is(.pattern-section__body, .pattern-section__body > .editable-rows)

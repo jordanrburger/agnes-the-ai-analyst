@@ -6,3 +6,5 @@
 - **The Prompt & vocabularies dialog no longer clips its text** at the right edge.
 - **A long title in a compact activity list wraps instead of running over its date.** This was
   most visible in a Topic's History on Session analysis.
+- **A table at the bottom of a card no longer hides the card's rounded corners** on an instance
+  whose brand makes cards rounder than the default. The table now follows the card's own corner.
