@@ -504,6 +504,7 @@ class Selector:
             names.module |= found.module
             names.members |= found.members
             names.whole |= found.whole
+        self.add_tests_naming(path, names.module)
         closure = self.add_name_users(path, names)
         if closure is None:
             self.add_whole_file(path, f"{rule}: every covering test")
@@ -526,6 +527,13 @@ class Selector:
             if scope in entry:
                 self.add_scope(path, scope)
         return closure
+
+    def add_tests_naming(self, path: str, names: set[str]) -> None:
+        for name in sorted(names):
+            hits = self.tests_naming(name)
+            if hits:
+                self.sel.files.update(hits)
+                self.sel.note(path, f"tests naming the changed {name}")
 
     def add_importer_users(self, path: str, exported: set[str]) -> None:
         module = path[: -len(".py")].replace("/", ".").removesuffix(".__init__")

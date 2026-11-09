@@ -35,7 +35,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: 'src/main.tsx',
-        'agent-panel': 'src/islands/agent-panel/main.tsx',
         'space-map': 'src/reader/space-map/main.tsx',
       },
     },

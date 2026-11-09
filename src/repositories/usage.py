@@ -2193,10 +2193,10 @@ class UsageRepository:
             ):
                 deleted = self.conn.execute(f"DELETE FROM {table} RETURNING 1").fetchall()
                 out[key] = len(deleted)
-            self.conn.execute("COMMIT")
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
         return out
 
     # ------------------------------------------------------------------

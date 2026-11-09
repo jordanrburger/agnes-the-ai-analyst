@@ -5313,7 +5313,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Microsoft Teams",
         "tier": "advanced",
         "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
-        "endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+        "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
     },
     "teams.app_id": {
         "label": "Teams app ID",

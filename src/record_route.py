@@ -574,8 +574,8 @@ def remove_records(kind: str) -> dict[str, Any]:
         if _kind_switch_on(kind):
             raise RecordSwitchOn(kind)
         removed = source_anchors_repo().remove_kind(kind=kind)
-        orphans = graph_repo().sweep_orphans() if removed["anchors_removed"] else {"deleted": 0}
-    return {"kind": kind, **removed, "orphans_deleted": orphans["deleted"]}
+        orphans = graph_repo().sweep_orphans() if removed["anchors_removed"] else {"deleted": 0, "skipped": False}
+    return {"kind": kind, **removed, "orphans_deleted": orphans["deleted"], "orphan_sweep_skipped": orphans["skipped"]}
 
 
 def sweep_skills_after_sync() -> None:
