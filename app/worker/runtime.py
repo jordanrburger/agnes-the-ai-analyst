@@ -231,6 +231,7 @@ _IMPLICIT_LANES: dict[str, str] = {EXTRACTION_LANE: INTERACTIVE_LANE}
 def spawned_lanes(lanes: tuple[str, ...]) -> tuple[str, ...]:
     return lanes + tuple(_IMPLICIT_LANES[lane] for lane in lanes if lane in _IMPLICIT_LANES)
 
+
 #: Floor on the heartbeat cadence so a misconfigured/very short
 #: ``lease_seconds`` (e.g. in a test) can't spin the heartbeat loop.
 _MIN_HEARTBEAT_INTERVAL_S = 0.5
@@ -575,18 +576,7 @@ def _maybe_continue_facts_extraction(job: dict, result: dict | None) -> None:
 
 
 def _sweep_stale_scratch() -> None:
-    """Best-effort orphaned-scratch sweep, run before each HEAVY job.
-
-    Heavy jobs (``data-refresh``, ``jira-refresh`` — registered in a later
-    task) are exactly the Keboola-export workload that leaves
-    ``kbc-export-*`` / ``kbc-slice-*`` staging dirs behind when a process
-    is hard-killed mid-export (SIGKILL/OOM/container recreate) — see
-    ``connectors/keboola/storage_api.py:sweep_orphaned_scratch``'s
-    docstring for the full failure mode this prevents (unswept scratch
-    fills the data disk until every sync fails with ENOSPC). Reused as-is,
-    not reimplemented: same age-gate (``AGNES_SCRATCH_MAX_AGE_SEC``,
-    default 1h) and prefix set.
-    """
+    """Best-effort orphaned-scratch sweep, run before each HEAVY job."""
     try:
         from connectors.keboola.storage_api import sweep_orphaned_scratch
 
@@ -1147,9 +1137,7 @@ async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
         job_row = await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
         if job_row is not None:
             _notify_agent_response_webhooks(job_row, status)
-            _close_agent_run_for_job(
-                job_row, status, result=(job_row.get("payload_json") or {}).get("result")
-            )
+            _close_agent_run_for_job(job_row, status, result=(job_row.get("payload_json") or {}).get("result"))
     except Exception:
         logger.warning(
             "worker: agent_response webhook notify (shutdown drain) failed for job %s", job_id, exc_info=True
