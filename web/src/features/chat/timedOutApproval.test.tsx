@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { HistoryMessage } from './model'
+import type { HistoryMessage, ToolPart } from './model'
+import { runFooter, runLabel } from './steps'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { historyToMessage } from './transcriptReducer'
 import { timedOutFromHistory } from './timedOutApproval'
@@ -67,5 +68,13 @@ describe('timed-out approval card', () => {
     expect(onSend).toHaveBeenCalledWith(
       'Please try that again and ask me for the OK: create the agent “Access Auditor”.',
     )
+  })
+
+  it('shows the step as not done, not as a failed command', () => {
+    const [part] = reloaded().parts
+    if (part?.type !== 'tool') throw new Error('no tool part')
+    const steps: ToolPart[] = [part]
+    expect(runLabel(steps, false, 0, false)).toBe('Waited for your OK; not done')
+    expect(runFooter(steps, false, false)).toBeNull()
   })
 })

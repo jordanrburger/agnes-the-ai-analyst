@@ -47,6 +47,12 @@ export const STEP_APPROVAL: Readonly<Record<ApprovalDecision | 'waiting', string
   cancelled: 'not answered',
 }
 
+export const REFUSED_STEP: Readonly<Partial<Record<ApprovalDecision | 'waiting', string>>> = {
+  timeout: 'Waited for your OK; not done',
+  deny: 'You said no; not done',
+  unattended: 'Needed an OK nobody could give here; not done',
+}
+
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 

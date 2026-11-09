@@ -249,7 +249,7 @@ def test_timeout_denies(tmp_path):
 @pytest.mark.parametrize(
     ("reply", "ending"),
     [
-        (runner.TIMEOUT_REPLY_CARD, "without writing anything"),
+        (runner.TIMEOUT_REPLY_CARD, "try it again"),
         (runner.TIMEOUT_REPLY_SENTENCE, "one short plain sentence"),
     ],
 )
@@ -266,6 +266,11 @@ def test_timeout_retries_only_when_the_person_asks(tmp_path, reply, ending, requ
         assert "If the person later asks you to try it again" in reason
         assert ending in reason
         assert "you will continue when they are back" not in reason
+        if reply == runner.TIMEOUT_REPLY_CARD:
+            assert out["continue_"] is False
+            assert out["stopReason"] == reason
+        else:
+            assert "continue_" not in out
 
     asyncio.run(_run())
 
