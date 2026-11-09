@@ -151,11 +151,24 @@ class SessionAnalysisSummary(BaseModel):
 FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
 
 
+class RunEnd(BaseModel):
+    trigger_kind: str
+    status: str
+    end_reason: str | None = None
+    error_code: str | None = None
+    compactions: int | None = None
+    finished_at: datetime | None = None
+    stop_reason: str | None = None
+    local_cause: str | None = None
+    api_error_status: int | None = None
+
+
 class FacetRow(BaseModel):
     source: str
     thread_id: str
     user_id: str | None = None
     agent_id: str | None = None
+    run_end: RunEnd | None = None
     conversation_start: datetime | None = None
     conversation_end: datetime | None = None
     extracted_at: datetime | None = None
@@ -299,37 +312,22 @@ class PromptDisclosure(BaseModel):
     sentiments: list[str]
 
 
-class RunEnd(BaseModel):
-    trigger_kind: str
-    status: str
-    end_reason: str | None = None
-    error_code: str | None = None
-    compactions: int | None = None
-    finished_at: datetime | None = None
-    stop_reason: str | None = None
-    local_cause: str | None = None
-    api_error_status: int | None = None
-
-
 class FaithfulExtraction(BaseModel):
     state: Literal["faithful"]
     row: FacetRow
     transcript: str
     prompt_version: int
-    run_end: RunEnd | None = None
 
 
 class StaleExtraction(BaseModel):
     state: Literal["stale"]
     row: FacetRow
     current_prompt_version: int
-    run_end: RunEnd | None = None
 
 
 class GoneExtraction(BaseModel):
     state: Literal["gone"]
     row: FacetRow
-    run_end: RunEnd | None = None
 
 
 ExtractionDisclosure = FaithfulExtraction | StaleExtraction | GoneExtraction
@@ -645,6 +643,33 @@ def summary(
     return {"enabled": cfg is not None, "days": days, "by_day": trend, "taxonomy": _taxonomy(repo), **data}
 
 
+def _with_run_ends(rows: list[dict]) -> list[dict]:
+    if not switch_value("session_analysis_run_end"):
+        return rows
+    runs = agent_runs_repo().latest_run_ends([row["thread_id"] for row in rows if row["source"] == "chat"])
+    return [
+        {**row, "run_end": _run_end(runs[row["thread_id"]])}
+        if row["source"] == "chat" and row["thread_id"] in runs
+        else row
+        for row in rows
+    ]
+
+
+def _run_end(run: dict) -> dict:
+    detail = public_end_detail(run["end_detail"]) or {}
+    return {
+        "trigger_kind": run["trigger_kind"],
+        "status": run["status"],
+        "end_reason": end_reason(run),
+        "error_code": run["error_code"],
+        "compactions": run["compactions"],
+        "finished_at": run["finished_at"],
+        "stop_reason": detail.get("stop_reason"),
+        "local_cause": detail.get("local_cause"),
+        "api_error_status": detail.get("api_error_status"),
+    }
+
+
 @router.get("/facets", response_model=FacetPage)
 def facets(
     source: str | None = Query(default=None),
@@ -719,7 +744,7 @@ def facets(
         "theme": theme,
         "topic": topic,
     }
-    rows = repo.list_facets(limit=limit, offset=offset, **filters)
+    rows = _with_run_ends(repo.list_facets(limit=limit, offset=offset, **filters))
     return {
         "rows": rows,
         "total": repo.count_facets(**filters),
@@ -1183,26 +1208,6 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
     return extractor, model
 
 
-def _run_end(source: str, thread_id: str) -> dict | None:
-    if source != "chat" or not switch_value("session_analysis_run_end"):
-        return None
-    row = agent_runs_repo().latest_run_ends([thread_id]).get(thread_id)
-    if row is None:
-        return None
-    detail = public_end_detail(row["end_detail"]) or {}
-    return {
-        "trigger_kind": row["trigger_kind"],
-        "status": row["status"],
-        "end_reason": end_reason(row),
-        "error_code": row["error_code"],
-        "compactions": row["compactions"],
-        "finished_at": row["finished_at"],
-        "stop_reason": detail.get("stop_reason"),
-        "local_cause": detail.get("local_cause"),
-        "api_error_status": detail.get("api_error_status"),
-    }
-
-
 @router.get("/facets/{source}/{thread_id}/extraction", response_model=ExtractionDisclosure)
 def extraction(
     source: str,
@@ -1236,21 +1241,19 @@ def extraction(
     if row is None:
         raise HTTPException(status_code=404, detail="no facets stored for this conversation")
 
-    run_end = _run_end(source, thread_id)
     record = _locate_record(source, thread_id)
     if record is None:
-        return {"state": "gone", "row": row, "run_end": run_end}
+        return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
     personal_signals = _personal_signals(source, knowledge_signals)
     current_version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     if row.get("prompt_version") != current_version:
-        return {"state": "stale", "row": row, "current_prompt_version": current_version, "run_end": run_end}
+        return {"state": "stale", "row": row, "current_prompt_version": current_version}
     transcript, _truncated = transcript_for_extraction(
         record, knowledge_signals=knowledge_signals, personal_signals=personal_signals
     )
     return {
         "state": "faithful",
-        "run_end": run_end,
         "row": row,
         "transcript": transcript,
         "prompt_version": current_version,
@@ -1330,7 +1333,8 @@ def reextract(
                 "such as the corporate memory prompt before memory was turned off; nothing was rewritten"
             ),
         )
-    return {"row": _facet_row(source, thread_id)}
+    fresh = _facet_row(source, thread_id)
+    return {"row": _with_run_ends([fresh])[0] if fresh else None}
 
 
 def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | None, str | None]:

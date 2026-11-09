@@ -56162,6 +56162,7 @@ export interface components {
             placement?: string | null;
             /** Prompt Version */
             prompt_version?: number | null;
+            run_end?: components["schemas"]["RunEnd"] | null;
             /** Source */
             source: string;
             /** Success Signal Source */
@@ -56399,7 +56400,6 @@ export interface components {
             /** Prompt Version */
             prompt_version: number;
             row: components["schemas"]["FacetRow"];
-            run_end?: components["schemas"]["RunEnd"] | null;
             /**
              * State
              * @constant
@@ -57815,7 +57815,6 @@ export interface components {
         /** GoneExtraction */
         GoneExtraction: {
             row: components["schemas"]["FacetRow"];
-            run_end?: components["schemas"]["RunEnd"] | null;
             /**
              * State
              * @constant
@@ -78589,7 +78588,6 @@ export interface components {
             /** Current Prompt Version */
             current_prompt_version: number;
             row: components["schemas"]["FacetRow"];
-            run_end?: components["schemas"]["RunEnd"] | null;
             /**
              * State
              * @constant

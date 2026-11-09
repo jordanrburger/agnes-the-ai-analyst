@@ -68,30 +68,6 @@ function TimingSection({ pairs }: { pairs: [string, string | null | undefined][]
   )
 }
 
-function RunEnd({ client, row }: { client: SessionAnalysisApi; row: FacetRow }) {
-  const query = useQuery({
-    queryKey: ['admin-session-analysis', 'extraction', row.source, row.thread_id],
-    queryFn: () => client.extraction(row.source, row.thread_id),
-  })
-  const end = query.data?.run_end
-  if (!end) return null
-  return (
-    <FactSection
-      title="How the run ended"
-      pairs={[
-        ['Ended as', end.end_reason],
-        ['Run status', end.status],
-        ['Trigger', end.trigger_kind],
-        ['Compactions', end.compactions],
-        ['Model stopped on', end.stop_reason],
-        ['Cause', end.local_cause],
-        ['Error code', end.error_code],
-        ['Provider status', end.api_error_status],
-      ]}
-    />
-  )
-}
-
 function Extraction({
   client,
   row,
@@ -192,7 +168,21 @@ export function ConversationPanel({
               ['Technical failure', row.is_technical_failure],
             ]}
           />
-          <RunEnd client={client} row={row} />
+          {row.run_end && (
+            <FactSection
+              title="How the run ended"
+              pairs={[
+                ['Ended as', row.run_end.end_reason],
+                ['Run status', row.run_end.status],
+                ['Trigger', row.run_end.trigger_kind],
+                ['Compactions', row.run_end.compactions],
+                ['Model stopped on', row.run_end.stop_reason],
+                ['Cause', row.run_end.local_cause],
+                ['Error code', row.run_end.error_code],
+                ['Provider status', row.run_end.api_error_status],
+              ]}
+            />
+          )}
           <FactSection
             title="Task"
             pairs={[

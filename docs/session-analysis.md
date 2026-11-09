@@ -552,7 +552,9 @@ to the rule that produced it rather than being a black box:
    `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
    the kai engine report even when they finish well, is not evidence and
    leaves the verdict to the rules below. Stored rows keep their verdict until
-   the conversation is extracted again.
+   the conversation is extracted again. The same switch adds `run_end` to each
+   chat row of `GET /api/admin/session-analysis/facets`, shown as **How the run
+   ended** on the conversation panel.
 5. **`abrupt_termination`** — the conversation ended on a tool result with
    no assistant reply after it. This fires for the analyst corpus, where a
    session can genuinely end mid-tool-call. It does not fire for the chat
