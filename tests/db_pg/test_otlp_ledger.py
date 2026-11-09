@@ -1,4 +1,5 @@
 import asyncio
+import base64
 
 import pytest
 import sqlalchemy as sa
@@ -65,9 +66,10 @@ def test_every_answer_is_counted_and_the_report_agrees(env, telemetry_token, mon
     assert (
         _post(client, "logs", body, None, **{"User-Agent": "OTel-OTLP-Exporter-JavaScript/0.208.0"}).status_code == 401
     )
-    basic = {"Authorization": "Basic dXNlcjpzZWNyZXQ=", "User-Agent": "OTel-OTLP-Exporter-Rust/0.31.1\x1b[2J"}
+    credential = base64.b64encode(b"user:secret").decode()
+    basic = {"Authorization": "Basic " + credential, "User-Agent": "OTel-OTLP-Exporter-Rust/0.31.1\x1b[2J"}
     assert _post(client, "logs", body, None, **basic).status_code == 401
-    assert _post(client, "logs", body, None, Authorization="dXNlcjpzZWNyZXQ=").status_code == 401
+    assert _post(client, "logs", body, None, Authorization=credential).status_code == 401
     assert _post(client, "logs", body, "not-a-token").status_code == 401
     assert _post(client, "logs", b"x", telemetry_token, **{"Content-Type": "application/json"}).status_code == 415
     assert _post(client, "logs", b"\x00" * (8 * 1024 * 1024 + 1), telemetry_token).status_code == 413
@@ -135,7 +137,7 @@ def test_every_answer_is_counted_and_the_report_agrees(env, telemetry_token, mon
     assert f"1 {UNAUTHORIZED_PHRASES['no_header']}" in headline
     with engine.connect() as conn:
         stored = conn.execute(sa.text("select * from otlp_rejected_token_minutes")).all()
-    assert not [row for row in stored if any("dXNlcjpzZWNyZXQ" in str(value) for value in row)]
+    assert not [row for row in stored if any(credential.rstrip("=") in str(value) for value in row)]
     text = "\n".join(_health_lines(report))
     assert "verdict: refusing" in text and "requests: 12" in text and "busy 1" in text
     assert "client OTel-OTLP-Exporter-JavaScript/0.208.0" in text
