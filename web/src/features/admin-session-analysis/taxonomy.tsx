@@ -459,21 +459,36 @@ function field(payload: Record<string, unknown> | null | undefined, key: string)
   return typeof value === 'string' ? value : null
 }
 
+const CREATION_PASS_MS = 3_600_000
+
 function completesCreation(event: TaxonomyEvent, created: TaxonomyEvent): boolean {
   if (event.node_id !== created.node_id || event.actor_user_id) return false
+  const gap = Date.parse(event.created_at) - Date.parse(created.created_at)
+  if (gap < 0 || gap > CREATION_PASS_MS) return false
   if (event.kind === 'renamed') return !field(event.before, 'name')
   if (event.kind === 'moved') return !field(event.before, 'parent_id')
   return event.kind === 'description_changed' && !field(event.before, 'description')
 }
 
+function creationParts(events: TaxonomyEvent[], created: TaxonomyEvent): TaxonomyEvent[] {
+  const kinds = new Set<string>()
+  return events
+    .filter((event) => completesCreation(event, created))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    .filter((event) => {
+      if (kinds.has(event.kind)) return false
+      kinds.add(event.kind)
+      return true
+    })
+}
+
 export function foldCreations(events: TaxonomyEvent[]): TaxonomyEvent[] {
-  const creations = events.filter((event) => event.kind === 'created' && !event.actor_user_id)
   const folded = new Set<TaxonomyEvent>()
   const rows = events.map((event) => {
-    if (!creations.includes(event)) return event
-    const parts = events.filter((other) => completesCreation(other, event))
+    if (event.kind !== 'created' || event.actor_user_id) return event
+    const parts = creationParts(events, event)
     for (const part of parts) folded.add(part)
-    const after = Object.assign({}, ...parts.map((part) => part.after).reverse(), event.after, {
+    const after = Object.assign({}, ...parts.map((part) => part.after), event.after, {
       name:
         parts.map((part) => field(part.after, 'name')).find(Boolean) ?? field(event.after, 'name'),
     })
