@@ -1,4 +1,11 @@
-import { Note, Timestamp, byUrgency, relativeAgo, type NoteAction, type NoteItem } from '../../patterns'
+import {
+  Note,
+  Timestamp,
+  byUrgency,
+  relativeAgo,
+  type NoteAction,
+  type NoteItem,
+} from '../../patterns'
 import type { Changes } from '../artifact-reading/model'
 import type { AccessRequest } from './api'
 
@@ -59,7 +66,9 @@ export function Banners(input: BannerInput) {
       id: `check-${index}`,
       tone: check.tone === 'danger' ? 'danger' : 'warn',
       title: check.text,
-      action: input.onReviewData ? { label: 'Review data', onClick: input.onReviewData } : undefined,
+      action: input.onReviewData
+        ? { label: 'Review data', onClick: input.onReviewData }
+        : undefined,
     })
   }
   if (input.validUntil)

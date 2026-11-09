@@ -81,6 +81,20 @@ describe('the publish dialog', () => {
     await waitFor(() => expect(api.openComments).toHaveBeenCalledWith('a1'))
     await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3, null))
   })
+
+  it('says readers still see the pinned version after a publish', async () => {
+    const { api } = mount(null)
+    api.publish.mockResolvedValueOnce({
+      artifact_id: 'a1',
+      page_id: null,
+      version: 4,
+      head_version: 2,
+      pinned: true,
+      url: 'https://reader.test/p1',
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+    expect(await screen.findByText(/Readers still see version 2/)).toBeTruthy()
+  })
 })
 
 describe('the publish dialog of a document with draft pages', () => {

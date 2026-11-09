@@ -52,7 +52,10 @@ export function commentsApi(api: ApiClient, id: string) {
       const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/comments', {
         params: {
           path,
-          query: { ...(status === 'all' ? {} : { status }), ...(allPages ? { all_pages: true } : {}) },
+          query: {
+            ...(status === 'all' ? {} : { status }),
+            ...(allPages ? { all_pages: true } : {}),
+          },
         },
       } as never)
       if (error || !response.ok) throw new Error('Comments couldn’t be loaded.')

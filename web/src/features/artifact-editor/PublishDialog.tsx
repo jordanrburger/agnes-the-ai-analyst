@@ -210,11 +210,13 @@ export function PublishDialog({
         open
         title={partial ? partialHeadline(failedCount(left)) : 'Published'}
         body={
-          subpage
-            ? `Version ${done.version} of this page is live.`
-            : pageCount > 0 && !partial
-              ? `Version ${done.version} is live, with its ${pageCount} ${pagesNoun(pageCount)}.`
-              : `Version ${done.version} is live.`
+          done.pinned && done.head_version != null && done.head_version !== done.version
+            ? `Version ${done.version} is published. Readers still see version ${done.head_version}, which is pinned as the current one; make version ${done.version} current under Versions when it’s ready.`
+            : subpage
+              ? `Version ${done.version} of this page is live.`
+              : pageCount > 0 && !partial
+                ? `Version ${done.version} is live, with its ${pageCount} ${pagesNoun(pageCount)}.`
+                : `Version ${done.version} is live.`
         }
         onDismiss={onKeepEditing}
         error={error}
