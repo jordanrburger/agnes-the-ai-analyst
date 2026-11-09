@@ -313,6 +313,7 @@ class Spaces:
         limit: int,
         offset: int = 0,
         q: str = "",
+        with_locked: bool = False,
     ) -> dict:
         from app.artifacts.access import effective_levels
         from app.instance_config import artifacts_config
@@ -340,6 +341,16 @@ class Spaces:
                 else None,
             }
 
+        def resolve_locked(member_id: str) -> dict | None:
+            from src.artifacts.space_map import access_request_url
+
+            member = metadata.get(member_id)
+            if member is None or member.get("status") == "trashed" or levels.get(member_id) is not None:
+                return None
+            if member.get("index_head_state") != "live":
+                return None
+            return {**member, "request_access_url": access_request_url(member, user)}
+
         return project_index(
             space,
             artifact,
@@ -349,9 +360,21 @@ class Spaces:
             limit=limit,
             offset=offset,
             q=q,
+            resolve_locked=resolve_locked if with_locked else None,
         )
 
-    def index(self, *, user: Any, artifact_id: str, limit: int = 50, offset: int = 0, q: str = "") -> dict:
+    def index(
+        self,
+        *,
+        user: Any,
+        artifact_id: str,
+        limit: int = 50,
+        offset: int = 0,
+        q: str = "",
+        include_locked: bool = False,
+    ) -> dict:
+        from src.artifacts.space_map import map_enabled
+
         require_reader_enabled()
         artifact = self._require(user, artifact_id)
         space, memberships = self.repo.index_state(artifact_id)
@@ -365,6 +388,7 @@ class Spaces:
             limit=limit,
             offset=offset,
             q=q,
+            with_locked=include_locked and map_enabled(),
         )
 
     def knowledge_index(self, *, user: Any, artifact_id: str) -> dict:

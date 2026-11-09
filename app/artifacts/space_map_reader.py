@@ -238,8 +238,7 @@ def project(
         limit=limit,
         include_links=native and request.query_params.get("include_links") in {"1", "true"},
     )
-    from app.artifacts.headers import main_origin
-    from src.artifacts import access_requests
+    from src.artifacts.space_map import offer_access_request
 
     if ctx.read_only:
         value["root"]["settings_url"] = None
@@ -253,13 +252,7 @@ def project(
             node["access_url"] = node["url"]
             node["action_label"] = "Unlock" if reason == "password" else "Sign in"
         elif ctx.user is not None and not ctx.read_only and ctx.binding and ctx.binding.get("sb") == "cookie":
-            artifact = repo.get_by_share_id(node["share_id"])
-            if artifact is not None and access_requests.request_eligible(artifact, ctx.user):
-                node["request_access_url"] = (
-                    f"{main_origin()}/artifacts-access?share={quote(node['share_id'], safe='')}"
-                )
-                node["access_url"] = node["request_access_url"]
-                node["action_label"] = "Request access"
+            offer_access_request(node, ctx.user, repo)
     if rebased:
         value["root_rebased"] = True
     hint = request.query_params.get("space_map")

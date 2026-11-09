@@ -37,6 +37,7 @@ PAGE_CONTENT_ROUTES = {
     "/_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "/p/{s}/pages/{page}/v/1/raw",
     "/_pub/p/{share_id}/pages/{page_id}/export/markdown": "/p/{s}/pages/{page}/export/markdown",
     "/_pub/p/{share_id}/pages/{page_id}/review/frame": "/p/{s}/pages/{page}/review/frame",
+    "/_pub/p/{share_id}/pages/{page_id}/v/{number}/embed": "/p/{s}/pages/{page}/v/1/embed",
 }
 
 CODE_ONLY_CONTENT_ROUTES = {"/_pub/w/{working_copy_id}/preview"}

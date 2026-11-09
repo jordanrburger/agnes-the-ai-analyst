@@ -2652,6 +2652,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/map": "artifact.read",
     "GET /_pub/p/{share_id}/pages/{page_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/v/{number}": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/v/{number}/embed": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/export/markdown": "artifact.read",

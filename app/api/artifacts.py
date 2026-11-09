@@ -1594,6 +1594,7 @@ class EmbedCodesBody(BaseModel):
     #: reader host renders like the reading page (live-data token, selection
     #: helper) when — and only when — the URL also says ``ask=1``.
     purpose: Literal["embed", "ask"] = "embed"
+    page_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
 
 
 def _ask_embed_allowed(artifact: dict, user: Any) -> bool:
@@ -1641,6 +1642,24 @@ def _embed_read_ctx(request: Request, user: Any, ref: str, purpose: str) -> tupl
     return user, pub, level
 
 
+def _require_live_page_versions(pub: dict, page_id: str, numbers: list[int]) -> None:
+    from app.artifacts.reader_auth import space_reader_enabled
+    from src.artifacts.pages import home_page_id
+    from src.repositories import artifact_pages_repo
+
+    not_found = HTTPException(status_code=404, detail={"error": "page_not_found"})
+    if not space_reader_enabled() or page_id == home_page_id(str(pub["id"])):
+        raise not_found
+    pages = artifact_pages_repo()
+    page = pages.get(str(pub["id"]), page_id)
+    if page is None or page.get("trashed_at") is not None or page.get("head_version") is None:
+        raise not_found
+    for number in numbers:
+        row = pages.version(page_id, number)
+        if row is None or row.get("state") != "live":
+            raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
+
+
 @router.post("/{artifact_id}/embed-codes", response_model=ArtifactEmbedCodesResponse, response_model_exclude_unset=True)
 def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, user: Any = Depends(get_current_user)):
     """One-time codes that let this origin frame ``/v/{n}/embed``.
@@ -1677,6 +1696,13 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
 
     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
     be the current share id (``_embed_read_ctx``).
+
+    ``page_id`` mints for one Page instead (the viewer's compare on a Page):
+    each number must be a live version of that live Page, the code is bound
+    to the Page as well, and only ``purpose="embed"`` is allowed
+    (``422 page_embed_plain_only``). The home Page is the artifact itself, so
+    it is minted without ``page_id``; an unknown, moved or trashed Page, or
+    Pages switched off, is ``404 page_not_found``.
     """
     import json as _json
 
@@ -1707,15 +1733,20 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
         raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
     repo = artifacts_repo()
     numbers = list(dict.fromkeys(int(n) for n in body.versions))
+    if body.page_id is not None and body.purpose != "embed":
+        raise HTTPException(status_code=422, detail={"error": "page_embed_plain_only"})
     if body.purpose == "ask":
         if len(numbers) != 1:
             raise HTTPException(status_code=422, detail={"error": "ask_embed_one_version"})
         if not _ask_embed_allowed(pub, user):
             raise HTTPException(status_code=409, detail={"error": "artifact_chat_disabled"})
-    for number in numbers:
-        version = repo.get_version(pub["id"], number)
-        if version is None or version["state"] != "live":
-            raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
+    if body.page_id is not None:
+        _require_live_page_versions(pub, body.page_id, numbers)
+    else:
+        for number in numbers:
+            version = repo.get_version(pub["id"], number)
+            if version is None or version["state"] != "live":
+                raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
 
     codes: dict[str, str] = {}
     backend = coordination()
@@ -1731,6 +1762,8 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
             "binding": binding,
             "purpose": body.purpose,
         }
+        if body.page_id is not None:
+            payload["page_id"] = body.page_id
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code
     return JSONResponse({"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}, headers={"cache-control": "no-store"})

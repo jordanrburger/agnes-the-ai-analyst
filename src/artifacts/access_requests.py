@@ -81,12 +81,16 @@ def resolve_link(share_id: str) -> dict | None:
     return artifact
 
 
+def may_ask_for_access(user: Any) -> bool:
+    return _is_person_account(user) and not _view_as_active()
+
+
 def request_eligible(artifact: dict, user: Any) -> bool:
     from app.artifacts.reader_auth import reader_level
 
     if artifact.get("status") == "trashed":
         return False
-    if not _is_person_account(user) or _view_as_active():
+    if not may_ask_for_access(user):
         return False
     return reader_level(user, artifact) is None
 

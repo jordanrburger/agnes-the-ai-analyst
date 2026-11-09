@@ -2651,7 +2651,7 @@ def _page_home(request: Request, ctx: ReaderContext, number: int | None = None, 
     return response
 
 
-def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> Iterator[bytes]:
+def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False, record: bool = True) -> Iterator[bytes]:
     key = row.get("source_key") if markdown else row.get("html_key")
     if not key:
         raise NotFound("Page content not found")
@@ -2660,7 +2660,8 @@ def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> It
         first = next(iterator, b"")
     except KeyError as exc:
         raise NotFound("Page content not found") from exc
-    _record_read(ctx, int(ctx.artifact["head_version"]), source="page")
+    if record:
+        _record_read(ctx, int(ctx.artifact["head_version"]), source="page")
     return _Primed(first, iterator)
 
 
@@ -3144,6 +3145,50 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     return response
 
 
+@router.get("/p/{share_id}/pages/{page_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def page_version_embed(request: Request, share_id: str, page_id: str, number: int, c: str = "") -> Response:
+    """One version of one Page as a preview the MAIN Agnes origin may frame.
+
+    The Page sibling of :func:`version_embed`, for the viewer's version
+    compare on a Page: same headers (``frame-ancestors`` naming the main
+    origin, no menu, no live-data token, ``connect-src 'none'``), not
+    recorded as a read, and ``?c=<code>`` redeems a one-time code minted with
+    ``page_id`` (``POST /api/artifacts/{id}/embed-codes``). A code is bound to
+    its Page: a plain version code opens no Page and a Page code opens no
+    other Page and no plain version. ``number`` is the Page's own version.
+    The home Page is the artifact itself and lives at :func:`version_embed`;
+    a moved Page id answers ``404`` here rather than redirecting, since the
+    code was minted for the id the caller holds.
+    """
+    if c:
+        redeemed = _embed_code_context(request, share_id, number, c, page_id=page_id)
+        if redeemed is None:
+            return _embed_gate_response(request, share_id, "sign_in")
+        ctx, _ = redeemed
+    else:
+        ctx = resolve_reader_context(request, share_id, need="read")
+    ref = resolve_page(ctx.artifact_id, page_id)
+    if ref.is_home or ref.canonical_id != page_id:
+        raise NotFound("Page not found")
+    _, row = _reader_page(ctx, page_id, number)
+    parent = main_origin()
+    stream = _delivered(
+        _linked(_page_stream(ctx, row, record=False), ctx.artifact, row.get("source_type", "markdown")),
+        ctx,
+        int(row["number"]),
+        page_id,
+    )
+    response = StreamingResponse(_bounded(stream), media_type="text/html; charset=utf-8")
+    apply_content_headers(response, asset_origin=asset_origin_for(request), assets=assets_source_for(request))
+    apply_embed_headers(
+        response,
+        csp=embed_csp(asset_origin_for(request), parent, ask=False, assets=assets_source_for(request)),
+        parent_origin=parent,
+    )
+    return response
+
+
 @router.get("/w/{working_copy_id}/preview", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def working_copy_preview(request: Request, working_copy_id: str, c: str = "") -> Response:
@@ -3287,7 +3332,7 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
 
 
 def _embed_code_context(
-    request: Request, share_id: str, number: int, code: str, *, ask: bool = False
+    request: Request, share_id: str, number: int, code: str, *, ask: bool = False, page_id: str | None = None
 ) -> tuple[ReaderContext, bool] | None:
     """Redeem a one-time embed code into a read-only :class:`ReaderContext`,
     plus whether the response is to be rendered in ask mode.
@@ -3329,6 +3374,7 @@ def _embed_code_context(
         str(ticket.get("host") or "") != _host()
         or str(ticket.get("share_id") or "") != share_id
         or bound_number != int(number)
+        or (ticket.get("page_id") or None) != page_id
         or not ticket.get("user_id")
     ):
         return None

@@ -136,6 +136,8 @@ class SpaceIndexItem(BaseModel):
     summary: str | None = None
     cover_url: str | None = None
     group_label: str | None = None
+    locked: bool = False
+    request_access_url: str | None = None
 
 
 class SpaceIndexGroup(BaseModel):
@@ -222,10 +224,11 @@ def space_map(
     include_links: bool = False,
     user: Any = Depends(_require_read),
 ) -> dict:
-    from src.artifacts.space_map import parse_path
+    from src.artifacts.space_map import offer_access_request, parse_path
+    from src.repositories import artifacts_repo
 
     try:
-        return spaces.service().map(
+        value = spaces.service().map(
             user=user[0],
             artifact_id=artifact_id,
             focus_path=parse_path(focus_path),
@@ -238,6 +241,10 @@ def space_map(
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    repo = artifacts_repo()
+    for node in value["nodes"]:
+        offer_access_request(node, user[0], repo)
+    return value
 
 
 @router.get("/{artifact_id}/space-curation", response_model=SpaceCuration)
@@ -267,12 +274,15 @@ def space_index(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=100000),
     q: str = Query(default="", max_length=200),
+    include_locked: bool = False,
     user: Any = Depends(_require_read),
 ) -> dict:
     from src.artifacts.space_index import index_markdown
 
     try:
-        projection = spaces.service().index(user=user[0], artifact_id=artifact_id, limit=limit, offset=offset, q=q)
+        projection = spaces.service().index(
+            user=user[0], artifact_id=artifact_id, limit=limit, offset=offset, q=q, include_locked=include_locked
+        )
         if representation == "markdown":
             projection["markdown"] = index_markdown(projection)
         return projection
