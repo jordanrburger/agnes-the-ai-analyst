@@ -105,7 +105,6 @@ RAIL_TOKEN = re.compile(
     re.DOTALL,
 )
 JSX_ROW_START = re.compile(r"<(?P<tag>[A-Z][\w.]*)\b")
-JSX_EXPRESSION = re.compile(r"\{[^{}]*\}")
 JSX_LABEL = re.compile(r'\blabel=(?:"([^"]*)"|\{)')
 JSX_GATE = re.compile(r"(?:^|[=({:]|return)\s*(?P<gate>[^=\n]*?\S)\s*(?:\?|&&)\s*\(?\s*$")
 JINJA_BLOCK = re.compile(r"\{%.*?%\}|\{#.*?#\}", re.DOTALL)
@@ -689,8 +688,28 @@ def jsx_gate(text: str, start: int) -> str:
 
 
 def jsx_child_text(text: str, start: int) -> str:
-    end = text.find("<", start)
-    return " ".join(JSX_EXPRESSION.sub(" ", text[start : end if end != -1 else len(text)]).split())
+    parts: list[str] = []
+    depth, i = 0, start
+    while i < len(text):
+        char = text[i]
+        if char == "{":
+            i = jsx_balanced_end(text, i, "{", "}")
+        elif char == "<" and text.startswith("</", i):
+            if depth == 0:
+                break
+            depth -= 1
+            close = text.find(">", i)
+            i = close if close != -1 else len(text)
+        elif char == "<":
+            i = jsx_opening_tag_end(text, i + 1)
+            depth += 0 if text[i - 1 : i] == "/" else 1
+        else:
+            parts.append(char)
+            i += 1
+            continue
+        parts.append(" ")
+        i += 1
+    return " ".join("".join(parts).split())
 
 
 def jsx_rail_rows(text: str) -> list[tuple[str, str]]:

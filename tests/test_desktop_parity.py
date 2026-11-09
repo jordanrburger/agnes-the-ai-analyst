@@ -256,6 +256,27 @@ def test_a_react_rail_row_without_a_label_prop_is_labelled_by_its_child_text():
     ]
 
 
+REACT_NESTED_MENU_LINK_BEFORE = """
+  {user.admin_paused ? (
+    <MenuLink className="app-user-menu-item is-state" icon="lock" href="/settings/access#admin-mode" id="rail-admin-link">
+      Admin paused <span className="app-user-menu-hint">Resume in Settings</span>
+    </MenuLink>
+  ) : null}
+"""
+
+
+def test_a_react_rail_row_label_includes_text_inside_nested_elements():
+    reworded = REACT_NESTED_MENU_LINK_BEFORE.replace("Resume in Settings", "Turn back on in Settings")
+
+    assert (
+        "label=Admin paused Resume in Settings;"
+        in dict(dp.jsx_rail_rows(REACT_NESTED_MENU_LINK_BEFORE))["rail-admin-link"]
+    )
+    assert [(c.ref, c.change) for c in dp.rail_changes(REACT_NESTED_MENU_LINK_BEFORE, reworded)] == [
+        ("rail-admin-link", "changed")
+    ]
+
+
 def test_an_operation_id_rename_is_a_change_matched_by_either_id():
     before = {"GET /api/v1/chat-channels/rail": {"operation_id": "rail_get", "digest": "d1"}}
     after = {"GET /api/v1/chat-channels/rail": {"operation_id": "channel_rail_get", "digest": "d1"}}
