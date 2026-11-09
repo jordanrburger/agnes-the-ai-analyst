@@ -3,7 +3,7 @@ import { ConfirmAction, Note, StateView } from '../../patterns'
 import { formatUsd } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import type { SessionAnalysisApi, Status } from './api'
-import { fmtMoney, fmtN } from './format'
+import { fmtN } from './format'
 
 function batchSize(status: Status | undefined): number {
   return (status?.max_conversations_per_run ?? 0) * (status?.corpora.length ?? 0)
@@ -35,9 +35,10 @@ function RunCost({ client, status }: { client: SessionAnalysisApi; status: Statu
         {pluralize(conversations, 'conversation', 'conversations')}.
       </Note>
     )
+  const most = perConversation * conversations
   return (
     <Note tone="neutral">
-      {`At most about ${fmtMoney(perConversation * conversations)}, at about ${formatUsd(perConversation, 4)} for a typical conversation. A run with less to analyze costs less.`}
+      {`At most about ${formatUsd(most, most < 0.01 ? 4 : 2)}, at about ${formatUsd(perConversation, 4)} for a typical conversation. A run with less to analyze costs less.`}
     </Note>
   )
 }
