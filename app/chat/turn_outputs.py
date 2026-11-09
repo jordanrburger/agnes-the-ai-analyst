@@ -6,6 +6,7 @@ from typing import Any
 
 from app.chat.artifact_harvest import (
     _CHEAP_REREAD_BYTES,
+    CHAT_ARTIFACT_MAX_BYTES,
     CHAT_ARTIFACT_MAX_FILES,
     OUTPUTS_SUBDIR,
     _entry_type,
@@ -20,6 +21,7 @@ from src.repository_errors import RequiresPostgresBackend
 logger = logging.getLogger(__name__)
 
 OUTPUTS_DIR = f"{SANDBOX_WORKDIR}/{OUTPUTS_SUBDIR}"
+MAX_EXAMINED_FILES = 5 * CHAT_ARTIFACT_MAX_FILES
 
 
 def _size_of(entry: Any) -> int:
@@ -31,6 +33,8 @@ async def _change_token(files_api: Any, entry: Any) -> str | None:
     mtime = getattr(entry, "mtime", None)
     if isinstance(mtime, (int, float)) and _size_of(entry) > _CHEAP_REREAD_BYTES:
         return f"{_size_of(entry)}:{mtime}"
+    if _size_of(entry) > CHAT_ARTIFACT_MAX_BYTES:
+        return f"size:{_size_of(entry)}"
     try:
         data = await _read_bytes(files_api, f"{OUTPUTS_DIR}/{entry.name}")
     except Exception:
@@ -59,7 +63,7 @@ async def record_turn_outputs(session_id: str, turn_id: str, handle: Any) -> lis
         return []
     known = _newest_tokens(repo.list_for_session(session_id))
     produced: list[dict[str, Any]] = []
-    for entry in _file_entries(entries):
+    for entry in _file_entries(entries)[:MAX_EXAMINED_FILES]:
         if len(produced) >= CHAT_ARTIFACT_MAX_FILES:
             break
         name = sanitize_filename(entry.name)
