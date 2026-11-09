@@ -210,19 +210,27 @@ class AgentHandoffsPgRepository:
         return [str(r[0]) for r in rows]
 
     def count_open_from(self, from_agent_id: str, *, pending_since: datetime | None = None) -> int:
+        with self._engine.connect() as conn:
+            return self.count_open_on(conn, from_agent_id, pending_since=pending_since)
+
+    @staticmethod
+    def lock_sender_on(conn: Connection, from_agent_id: str) -> None:
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('agent_handoffs:' || :a))"), {"a": from_agent_id})
+
+    @staticmethod
+    def count_open_on(conn: Connection, from_agent_id: str, *, pending_since: datetime | None = None) -> int:
         live = (
             "state = :open"
             if pending_since is None
             else "(state = :open OR (state = :awaiting AND created_at >= :since))"
         )
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text(f"SELECT COUNT(*) FROM agent_handoffs WHERE from_agent_id = :a AND {live}"),
-                    {"a": from_agent_id, "open": OPEN_STATE, "awaiting": AWAITING_STATE, "since": pending_since},
-                ).scalar()
-                or 0
-            )
+        return int(
+            conn.execute(
+                sa.text(f"SELECT COUNT(*) FROM agent_handoffs WHERE from_agent_id = :a AND {live}"),
+                {"a": from_agent_id, "open": OPEN_STATE, "awaiting": AWAITING_STATE, "since": pending_since},
+            ).scalar()
+            or 0
+        )
 
     def count_since_from(self, from_agent_id: str, since: datetime) -> int:
         with self._engine.connect() as conn:

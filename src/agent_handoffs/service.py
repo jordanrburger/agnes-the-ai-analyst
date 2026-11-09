@@ -370,6 +370,7 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     chain_id = (parent_handoff or {}).get("chain_id") or (parent_handoff or {}).get("id") or handoff_id
     try:
         with _engine().begin() as conn:
+            _lock_sender_under_limit_on(conn, str(from_agent["id"]), pending_since)
             if parent_handoff is not None:
                 _lock_live_parent_on(conn, parent_handoff)
             if not needs_permission:
@@ -479,6 +480,14 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
         "check back."
     )
     return result
+
+
+def _lock_sender_under_limit_on(conn: Any, from_agent_id: str, pending_since: datetime | None) -> None:
+    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
+
+    AgentHandoffsPgRepository.lock_sender_on(conn, from_agent_id)
+    if AgentHandoffsPgRepository.count_open_on(conn, from_agent_id, pending_since=pending_since) >= settings.max_open():
+        raise TaskRefusal(429, "handoff_limit_open")
 
 
 def _lock_live_parent_on(conn: Any, parent: dict[str, Any]) -> None:
@@ -626,14 +635,15 @@ def decide_permission(handoff_id: str, user_id: str, *, allow: bool) -> dict[str
     target = _agent(probe["to_agent_id"])
     if allow and (target is None or from_agent is None or not may_open(str(user_id), target)):
         raise TaskRefusal(409, "handoff_agent_unavailable")
-    if allow and _repo().count_open_from(str(probe["from_agent_id"])) >= settings.max_open():
-        raise TaskRefusal(429, "handoff_limit_open")
     resumed = False
     with _engine().begin() as conn:
         row = AgentHandoffsPgRepository.get_on(conn, str(handoff_id), lock=True)
         if row is None or row["state"] != AWAITING_STATE:
             return {"handoff_id": handoff_id, "state": (row or probe)["state"], "changed": False}
         if allow:
+            AgentHandoffsPgRepository.lock_sender_on(conn, str(row["from_agent_id"]))
+            if AgentHandoffsPgRepository.count_open_on(conn, str(row["from_agent_id"])) >= settings.max_open():
+                raise TaskRefusal(429, "handoff_limit_open")
             AgentHandoffsPgRepository.permit_on(conn, str(user_id), row["from_agent_id"], row["to_agent_id"])
             row = _start_on(conn, row, from_agent or {}, target or {})
         else:
