@@ -246,8 +246,10 @@ package query it on the server, and `agnes pull` does not copy it to laptops.
 The app writes the table, so its columns can change under the package.
 
 Deleting an app {{ brand }} hosts also deletes its code with the whole git history, who it
-is shared with, the tables it collected, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
-creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
+is shared with, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
+creates an app with that name later gets an empty repository. The tables the app collected stay in the catalog unless you also choose to delete them
+(the checkbox in the delete dialog, `--delete-tables` in the CLI, `delete_tables` in the API and MCP);
+until an admin deletes a kept table, an app created later with the same name cannot declare a table of the same name. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
 
 ## Query speed

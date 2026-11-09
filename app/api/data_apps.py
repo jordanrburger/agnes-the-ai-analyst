@@ -3918,7 +3918,7 @@ async def delete_data_app(
     slug: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    delete_tables: bool = True,
+    delete_tables: bool = False,
 ):
     """Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.
 
@@ -3956,9 +3956,10 @@ async def delete_data_app(
     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
     draft down correctly.
 
-    ``delete_tables=false`` keeps the app-owned tables: their data and
-    declarations stay in the catalog as orphans an admin can still read and
-    purge, so deleting the app does not delete what it collected.
+    The app-owned tables are kept by default: their data and declarations
+    stay in the catalog as orphans an admin can still read and purge, so
+    deleting the app does not delete what it collected. ``delete_tables=true``
+    deletes them with the app.
     """
     _feature_gate()
     # allow_hidden: a retired linked row (and its lingering grants) is exactly

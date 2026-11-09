@@ -8740,10 +8740,11 @@ deleting the draft branch on the parent's repo; 400 `not_a_draft` if
 `draft_slug` isn't a draft of `slug`. Deleting a prod app with `DELETE
 /{slug}` cascades: any live drafts are torn down first, so a parent delete
 never leaves orphaned draft rows/branches/containers behind. `DELETE /{slug}`
-also removes the app's declared tables (registry rows, parquet, declarations) so the
-slug can be created again and declare the same table; a table that cannot be removed
-(for example one that is a data package member) stays and is listed in the audit
-row's `tables_left_in_catalog`, and a cleanup failure never fails the delete.
+keeps the app's declared tables in the catalog unless `delete_tables=true`; with it, the
+registry rows, parquet and declarations are removed so the slug can be created again and
+declare the same table, and a table that cannot be removed (for example one that is a data
+package member) stays and is listed in the audit row's `tables_left_in_catalog`, and a
+cleanup failure never fails the delete.
 `DELETE /{slug}` also removes the app's git repository and its `(data_app, <slug>)` grants
 (a draft teardown removes the draft's own grants and deletes only its branch on the parent's
 repository), and `POST /api/data-apps` and `POST /{slug}/drafts` clear

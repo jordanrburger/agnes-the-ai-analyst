@@ -19483,9 +19483,10 @@ export interface paths {
          *     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
          *     draft down correctly.
          *
-         *     ``delete_tables=false`` keeps the app-owned tables: their data and
-         *     declarations stay in the catalog as orphans an admin can still read and
-         *     purge, so deleting the app does not delete what it collected.
+         *     The app-owned tables are kept by default: their data and declarations
+         *     stay in the catalog as orphans an admin can still read and purge, so
+         *     deleting the app does not delete what it collected. ``delete_tables=true``
+         *     deletes them with the app.
          */
         delete: operations["delete_data_app_api_data_apps__slug__delete"];
         options?: never;
