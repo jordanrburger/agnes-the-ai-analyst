@@ -496,6 +496,10 @@ def test_near_limit_file_is_processed(admin, seeder, remote_config, tmp_path, ex
     collection_id = cc.create_collection(admin, seeder, remote_config, f"sized-{ext}", cleanup=admin)
     if ext in cc.NEAR_LIMIT_ACCEPT_ONLY_FORMATS:
         row = _accepted_upload(admin, collection_id, [local])[0]
+        listed = {r.get("file_id"): r.get("filename") for r in cc.list_files(admin, collection_id)}
+        assert listed.get(row["file_id"]) == local.name, (
+            f"the accepted near-limit {ext} must be listed; listed={listed}"
+        )
     else:
         row = _bulk_upload(admin, collection_id, [local])[local.name]
     if ext in cc.RAW_FORMATS:
