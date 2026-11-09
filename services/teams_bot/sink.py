@@ -6,9 +6,21 @@ import re
 import time
 from typing import Any
 
-from app.chat.reply_cards import Chart, Code, Divider, Fields, Heading, Table, Text, parse_elements, visible_reply
+from app.chat.reply_cards import (
+    Chart,
+    Code,
+    Divider,
+    Element,
+    Fields,
+    Heading,
+    ReplyCard,
+    Table,
+    Text,
+    build_reply_card,
+    visible_reply,
+)
 from app.chat.reply_text import chart_text, table_text
-from services.teams_bot import sender
+from services.teams_bot import cards, sender
 
 logger = logging.getLogger(__name__)
 
@@ -64,9 +76,9 @@ def after_narration(content: str, narration: str) -> str:
     return content
 
 
-def render_answer(content: Any) -> str:
+def render_elements(elements: tuple[Element, ...]) -> str:
     parts: list[str] = []
-    for element in parse_elements(visible_reply(str(content or ""))):
+    for element in elements:
         if isinstance(element, Heading):
             parts.append(f"**{element.text}**")
         elif isinstance(element, Text):
@@ -189,6 +201,32 @@ class TeamsSinkBridge:
     async def _say(self, text: str) -> None:
         await sender.send_text(self._service_url, self._conversation_id, text)
 
+    async def _say_markdown(self, content: str) -> None:
+        for chunk in split_message(content) if content else []:
+            await self._say(chunk)
+
+    def _card_messages(self, card: ReplyCard, raw: str) -> list[cards.CardMessage]:
+        return cards.card_messages(
+            card,
+            summary=cards.summary_text(visible_reply(raw)),
+            web_link=self._web_link(),
+            images=cards.chart_images(card),
+        )
+
+    async def _send_cards(self, card: ReplyCard, raw: str) -> bool:
+        try:
+            messages = await asyncio.to_thread(self._card_messages, card, raw)
+        except Exception:
+            logger.warning("Teams answer card could not be built for %s; sending text", self._chat_id, exc_info=True)
+            return False
+        for message in messages:
+            if await sender.send_activity(self._service_url, self._conversation_id, message.activity):
+                continue
+            logger.warning("Teams refused an answer card for %s; sending the rest as text", self._chat_id)
+            await self._say_markdown(render_elements(card.elements[message.first_element :]))
+            return True
+        return True
+
     async def _typing_loop(self) -> None:
         try:
             while not self._closed.is_set() and time.monotonic() < self._typing_until:
@@ -244,11 +282,10 @@ class TeamsSinkBridge:
             if self._answer_start:
                 raw = after_narration(raw, self._turn_text[: self._answer_start])
             self._turn_text, self._answer_start = "", 0
-            content = render_answer(raw)
-            if not content:
+            card = build_reply_card(raw)
+            if cards.wants_card(card) and await self._send_cards(card, raw):
                 return
-            for chunk in split_message(content):
-                await self._say(chunk)
+            await self._say_markdown(render_elements(card.elements))
         elif kind == "error":
             await self.stop_typing()
             await self._on_error(data)
