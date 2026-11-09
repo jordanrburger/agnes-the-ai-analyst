@@ -805,10 +805,12 @@ def list_artifacts(
             or watching
             or reports
             or origin
+            or space
+            or spaces_only
         ):
             typer.echo(
                 "No artifacts match. Drop the search term or a filter (--tag, --keyword, --owner, --status, "
-                "--live, --agent, --made-by-agents, --watching, --reports, --origin) to see more."
+                "--live, --agent, --made-by-agents, --watching, --reports, --origin, --space, --spaces) to see more."
             )
         elif view == "shared":
             typer.echo("Nothing shared with you yet.")
@@ -929,6 +931,7 @@ def facets(
         ("People", body.get("owners") or [], "name"),
         ("Agents", body.get("agents") or [], "name"),
         ("Origins", body.get("origins") or [], "origin"),
+        ("Spaces", body.get("spaces") or [], "title"),
         ("My labels", body.get("my_labels") or [], "tag"),
     )
     for title, rows, key in groups:

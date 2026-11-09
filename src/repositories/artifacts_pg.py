@@ -1459,6 +1459,7 @@ class ArtifactsPgRepository:
         space: str | None = None,
         is_space: bool | None = None,
         origin: str | None = None,
+        count_spaces: bool = True,
     ) -> dict[str, Any]:
         """Counts for the list's sidebar, over exactly the rows :meth:`list_view` would page.
 
@@ -1515,14 +1516,18 @@ class ArtifactsPgRepository:
                 sa.text(f"SELECT p.origin AS k, COUNT(*) AS n {joins} WHERE {origin_where} GROUP BY p.origin"),
                 origin_params,
             ).all()
-            space_rows = conn.execute(
-                sa.text(
-                    f"SELECT sm.space_artifact_id AS k, COUNT(DISTINCT p.id) AS n {joins} "
-                    "JOIN artifact_space_members sm ON sm.member_artifact_id = p.id "
-                    f"WHERE {space_where} GROUP BY sm.space_artifact_id"
-                ),
-                space_params,
-            ).all()
+            space_rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT sm.space_artifact_id AS k, COUNT(DISTINCT p.id) AS n {joins} "
+                        "JOIN artifact_space_members sm ON sm.member_artifact_id = p.id "
+                        f"WHERE {space_where} GROUP BY sm.space_artifact_id"
+                    ),
+                    space_params,
+                ).all()
+                if count_spaces
+                else []
+            )
             keyword_rows = conn.execute(
                 sa.text(
                     f"SELECT p.id AS pid, kw.k AS k {joins} "

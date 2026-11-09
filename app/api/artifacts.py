@@ -850,6 +850,7 @@ def list_facets(
         agent=agent,
         space=space if _spaces_on() else None,
         is_space=is_space if _spaces_on() else None,
+        count_spaces=_spaces_on(),
         **filters,
     )
     if not page_tree.enabled():

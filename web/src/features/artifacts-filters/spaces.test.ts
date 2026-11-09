@@ -61,6 +61,12 @@ describe('spaces in the Artifacts list', () => {
     expect('limit' in counts).toBe(false)
   })
 
+  it('asks the server for spaces only when Kind is just Space', () => {
+    expect(listQuery({ kind: 'Space' }).is_space).toBe(true)
+    expect(listQuery({ kind: 'Space,Artifact' }).is_space).toBeUndefined()
+    expect(listQuery({}).is_space).toBeUndefined()
+  })
+
   it('never shows a raw id for a space the reader cannot open', () => {
     const counted = [{ space: 'S1', title: 'Finance handbook', count: 4 }]
     expect(spaceLabel('S1', counted)).toBe('Finance handbook')
