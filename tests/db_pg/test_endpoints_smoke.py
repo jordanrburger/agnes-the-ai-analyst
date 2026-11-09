@@ -378,6 +378,18 @@ class TestTeamsMessagesSmoke:
             return True
 
         monkeypatch.setattr(sender, "send_text", capture)
+
+        import httpx
+
+        def connector(request):
+            if request.url.host == "login.microsoftonline.com":
+                return httpx.Response(200, json={"access_token": "bot-token", "expires_in": 3600})
+            if request.url.path == "/emea/v3/conversations/a:1/members/29:1":
+                return httpx.Response(200, json={"id": "29:1", "name": "Dana Teams"})
+            return httpx.Response(404)
+
+        monkeypatch.setattr(sender, "_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(connector)))
+        sender.forget_token()
         signed = {"Authorization": f"Bearer {self._token(key, 'k1', self.SERVICE_URL)}"}
         moved = {"Authorization": f"Bearer {self._token(key, 'k1', 'https://smba.trafficmanager.net/amer/')}"}
         assert c.post(path, json=self._activity(), headers=moved).status_code == 401
@@ -397,10 +409,16 @@ class TestTeamsMessagesSmoke:
         try:
             password = c.put("/api/admin/teams-secrets/app_password", json={"value": "p" * 40}, headers=admin)
             assert password.status_code == 200
-            accepted = c.post(path, json=self._activity(), headers=signed)
+            installed = self._activity() | {
+                "type": "conversationUpdate",
+                "from": {"id": "29:1", "aadObjectId": "aad-7"},
+                "membersAdded": [{"id": "28:bot"}],
+            }
+            accepted = c.post(path, json=installed, headers=signed)
             assert accepted.status_code == 202 and accepted.json() == {"ok": True}
             self._linked_after_redeem(c, path, signed, scheduled, sent, seeded_app_both)
         finally:
+            sender.forget_token()
             _reset_ephemeral_key_for_tests()
 
     def _linked_after_redeem(self, c, path, signed, scheduled, sent, seeded):
