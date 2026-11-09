@@ -378,6 +378,7 @@ def _seed_replyless_chat(engine, email: str, kind: str) -> str:
         session_id=session_id,
         role="assistant",
         content="",
+        turn_id="last-turn",
         parts=[{"type": "tool", "tool": "query", "args": {}, "result": "ok", "is_error": False}],
     )
     with engine.begin() as conn:

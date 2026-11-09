@@ -180,6 +180,7 @@ class ConversationRecord:
     agent_id: str | None = None
     tool_error_count_by_name: dict[str, int] | None = None
     unattended: bool = False
+    last_turn_tool_names: tuple[str, ...] = ()
 
     @property
     def has_error(self) -> bool:

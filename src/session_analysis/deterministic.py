@@ -210,8 +210,8 @@ def _ended_without_a_reply(record: ConversationRecord) -> bool:
         and not record.unattended
         and last.role == "assistant"
         and not last.content.strip()
-        and bool(record.tool_names)
-        and record.tool_names[-1] not in _TOOLS_WAITING_FOR_A_PERSON
+        and bool(record.last_turn_tool_names)
+        and record.last_turn_tool_names[-1] not in _TOOLS_WAITING_FOR_A_PERSON
     )
 
 

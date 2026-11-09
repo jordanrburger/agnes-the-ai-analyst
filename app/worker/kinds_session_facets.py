@@ -368,6 +368,12 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     # "started_at"}``. ``is_error`` genuinely is the real key on both sides.
     tool_calls = conv.get("tool_calls_json") or []
     tool_names = tuple(str(t.get("tool_name") or "unknown") for t in tool_calls if isinstance(t, dict))
+    last_turn = raw_messages[-1].get("turn_id") if raw_messages and isinstance(raw_messages[-1], dict) else None
+    last_turn_tool_names = tuple(
+        str(t.get("tool_name") or "unknown")
+        for t in tool_calls
+        if isinstance(t, dict) and last_turn and t.get("turn_id") == last_turn
+    )
     tool_errors = sum(1 for t in tool_calls if isinstance(t, dict) and t.get("is_error"))
     errors_by_name = Counter(
         str(t.get("tool_name") or "unknown") for t in tool_calls if isinstance(t, dict) and t.get("is_error")
@@ -448,6 +454,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         external_outcome_rating=_external_outcome_rating(conv.get("feedback_json")),
         user_id=str(conv["user_id"]) if conv.get("user_id") else None,
         agent_id=str(conv["agent_id"]) if conv.get("agent_id") else None,
+        last_turn_tool_names=last_turn_tool_names,
     )
 
 
