@@ -151,7 +151,7 @@ SWEEP: dict[str, SweptFlag] = {
     "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
     "knowledge": SweptFlag(
         ("features", "knowledge_enabled"),
-        (StatusProbe("analyst_a", "/knowledge/definitions", (404,), (200,)),),
+        (StatusProbe("analyst_a", "/api/knowledge/topics", (404,), (200,), off_code="knowledge_not_enabled"),),
     ),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
@@ -447,6 +447,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_trust_upstream_approval": SweptFlag(
         ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
     ),
+    "session_topic_name_fit_check": SweptFlag(
+        ("features", "session_topic_name_fit_check"), inert_while_off=("session_analysis",)
+    ),
     "personal_memory_capture": SweptFlag(
         ("features", "personal_memory_capture"),
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
@@ -532,6 +535,7 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "session_analysis_run_end": SweptFlag(("session_analysis", "run_end", "enabled")),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),

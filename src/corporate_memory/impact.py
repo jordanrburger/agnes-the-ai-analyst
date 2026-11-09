@@ -98,7 +98,7 @@ def _impact_by_node(rows: Sequence[dict], level: str) -> dict[str, dict]:
 
 
 def node_impact(*, since: datetime, until: datetime) -> dict[str, dict]:
-    rows = session_taxonomy_repo().conversation_outcomes(since=since, until=until)
+    rows = session_taxonomy_repo().conversation_outcomes(since=since, until=until, window_on="conversation_start")
     counted = _counted(rows, _corpora(rows))
     return {node_id: entry for level in LEVELS for node_id, entry in _impact_by_node(counted, level).items()}
 

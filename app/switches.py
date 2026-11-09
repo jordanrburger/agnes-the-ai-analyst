@@ -241,6 +241,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_topic_name_fit_check",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("features", "session_topic_name_fit_check"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "After each refit, Conversation Topics whose name no longer matches their conversations are asked "
+            "whether the name still fits, and renamed when it does not. At most "
+            "session_analysis.taxonomy.max_name_fit_checks_per_run LLM calls per refit; pinned names never change. "
+            "Off: only Topics whose centroid moved are rechecked."
+        ),
+    ),
+    Switch(
         name="inline_agent_output",
         purpose="rollout",
         issue=6766,
@@ -920,7 +939,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
             "picked so an owner's agents are easy to tell apart. Owners can change the look or ask Agnes to choose "
             "again. Off: agents keep the single-colour avatar they have today and the avatar "
-            "routes answer 404. Choices are stored only on a Postgres-backed instance; on DuckDB "
+            "routes answer 404. Needs agent profiles on: while they are off, agents keep the single-colour "
+            "avatar. Choices are stored only on a Postgres-backed instance; on DuckDB "
             "the keyword look is computed on the fly and an owner's override is unavailable."
         ),
     ),
@@ -1632,6 +1652,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Requires the `agnes[embeddings]` extra, which the standard image ships, for the "
             "embedding model and scikit-learn; without it every job skips and the page says so. "
             "It makes no LLM calls of its own."
+        ),
+    ),
+    Switch(
+        name="session_analysis_run_end",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "run_end", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A verdict rule that files a chat conversation as a technical failure when the platform "
+            "recorded its latest agent run as stopped, instead of taking the model's opinion. It can "
+            "turn a success into a failure. `unknown` is not evidence. No LLM call and no prompt change; "
+            "it applies to conversations extracted from now on. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
         ),
     ),
     Switch(
@@ -2634,9 +2674,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Microsoft Teams bot (being built): the Teams card in the integrations settings, where an admin "
+            "Microsoft Teams bot: the Teams card in the integrations settings, where an admin "
             "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
-            "and app type settings, and the messaging endpoint, which sends a person who has not linked their Teams account a one-time link. The bot does not chat yet. Off: the Teams endpoints answer 404 "
+            "and app type settings, and the messaging endpoint. A person who has not linked their Teams account gets a "
+            "one-time link; a linked person chats with Agnes in a 1:1 Teams chat. Off: the Teams endpoints answer 404 "
             "and the Teams card is hidden. Read on every request."
         ),
     ),
@@ -4098,6 +4139,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Published Space reader: authored or generated homepages, cards, compact or list layout, "
             "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "It also lets an Editor read the stored HTML of any artifact (`agnes artifact read --html`, MCP "
+            '`artifact_read(representation="html")`); off, that read answers 404. '
             "Off preserves existing authored reading and stored content. Read on every request."
         ),
     ),

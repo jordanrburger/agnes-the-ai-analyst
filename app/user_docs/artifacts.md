@@ -940,6 +940,55 @@ same status again does not repeat it; choose **New version** too if the receiver
 should react to later updates. This is an integration hook, not automatic
 publication to the Library or an external catalog.
 
+## Changing an HTML artifact from the command line
+
+An Editor can publish a new version of an HTML artifact, not only of a Markdown
+one. A designed page is usually published together with a Markdown companion,
+the text agents read. `agnes artifact read --source` gives you that companion,
+and republishing it as Markdown would lose the design, so read the page itself
+with `--html`. An agent acting for you can do the same while it has Editor
+access; an agent content editing grant lets it publish but not read the stored page.
+
+1. Find the newest version with `agnes artifact versions <id>`. Use that number,
+   here `12`, in every step, so the page and its companion come from the same
+   version.
+2. Read the page and its companion into files:
+
+   ```bash
+   agnes artifact read <id> --html --version 12 --all --raw > page.html
+   agnes artifact read <id> --source --version 12 --all --raw > page.md
+   ```
+
+   A page over five million characters needs `--max-chars` as well. The second
+   command prints `This is not the HTML page` when it found a companion. If it
+   prints nothing, the version has none and `page.md` holds the HTML again:
+   replace it with text you write yourself. Agents read that text, so it should
+   say what the page says.
+3. Change both files, so the page and its companion stay in agreement.
+4. Publish them, repeating the summary, which a new version does not inherit:
+
+   ```bash
+   agnes artifact update <id> --base-version 12 --html page.html --markdown-source page.md --summary "What this document says" --note "What changed"
+   ```
+
+Tags, the design system, the content system and live-data queries carry over
+when you leave them out. The cover does not: a new version takes the picture the
+page itself names, or shows the generated card, and an uploaded cover stays. The
+publish is refused with `base_not_head` if someone else published in the
+meantime; start again from step 1 so you do not overwrite their change.
+
+The rules for a page you publish are the same as for its owner. Live data for
+each reader waits for the security check of the new version, and is shown only
+if you are an approved live-data author. A Reader or Commenter cannot read the
+stored page this way or publish; they can suggest the change in a comment.
+
+Before you edit, ask how the document is made. If its owner generates it from
+their own files, the next generated version replaces your edit, so a comment is
+the better way to reach them.
+
+`--html` needs the Space reader, which your administrator turns on. Without it
+the command answers `404`.
+
 ## Decisions
 
 Comments say what people think; **decisions** record what was decided. Open

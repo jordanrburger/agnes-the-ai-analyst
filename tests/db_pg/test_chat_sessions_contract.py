@@ -116,6 +116,20 @@ def test_set_title_if_unset_never_invents_a_row(repo):
     assert repo.get_session("chat_does_not_exist") is None
 
 
+def test_get_teams_dm_session_is_the_latest_unarchived_of_the_user(repo):
+    older = repo.create_session(user_email="u@x.com", surface=Surface.TEAMS_DM)
+    newer = repo.create_session(user_email="u@x.com", surface=Surface.TEAMS_DM)
+    repo.create_session(user_email="other@x.com", surface=Surface.TEAMS_DM)
+    repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    found = repo.get_teams_dm_session("u@x.com")
+    assert found is not None and found.id == newer.id
+    repo.archive_session(newer.id)
+    again = repo.get_teams_dm_session("u@x.com")
+    assert again is not None and again.id == older.id
+    repo.archive_session(older.id)
+    assert repo.get_teams_dm_session("u@x.com") is None
+
+
 def test_a_slack_thread_holds_one_session_per_person(repo):
     first = repo.create_session(
         user_email="a@x.com", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="100.1"

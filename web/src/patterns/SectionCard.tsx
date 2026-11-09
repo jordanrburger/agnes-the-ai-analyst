@@ -17,6 +17,7 @@ export interface SectionCardProps {
   onOpenChange?: (open: boolean) => void
   divider?: boolean
   titleAs?: 'h2' | 'h3'
+  density?: 'compact'
   children: ReactNode
 }
 
@@ -35,6 +36,7 @@ export function SectionCard({
   onOpenChange,
   divider = true,
   titleAs = 'h3',
+  density,
   children,
 }: SectionCardProps) {
   const [ownOpen, setOwnOpen] = useState(collapsible === 'open')
@@ -105,6 +107,7 @@ export function SectionCard({
       className="pattern-section"
       data-tone={tone}
       data-divider={divider ? undefined : 'false'}
+      data-density={density}
     >
       {collapsible ? (
         <Collapsible open={open} onOpenChange={setOpen} className="pattern-section__collapsible">

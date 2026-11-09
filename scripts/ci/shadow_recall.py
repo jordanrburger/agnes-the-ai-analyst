@@ -8,7 +8,7 @@ import sys
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +20,13 @@ from scripts.ci import coverage_map as coverage_map_module
 from scripts.ci.flakiness_score import (
     DEFAULT_MIN_EVENTS,
     DEFAULT_MIN_SCORE,
+    RERUN_PASS,
+    SAME_COMMIT_MIXED,
     Attempt,
     Result,
     RunIndex,
     candidates,
+    evidence_for,
     is_quarantined,
     load_changed,
     load_results,
@@ -32,6 +35,7 @@ from scripts.ci.flakiness_score import (
     score_tests,
     source_file,
 )
+from scripts.ci.mq_incidents import DEFAULT_MULTI_CULPRITS
 from scripts.ci.test_data import open_source, window_start
 from scripts.dev import impacted_tests
 
@@ -41,8 +45,10 @@ DEFAULT_MAX_RUNS = 400
 DEFAULT_MISSES_SHOWN = 15
 DEFAULT_COVERAGE_DEFECT_RUNS = 200
 DEFAULT_COVERAGE_GREEN_SAMPLE = 60
+DEFAULT_SHARED_BREAKAGE_HOURS = 24
 PLACEHOLDER_SHA = "0" * 40
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
+RERUN_EVIDENCE = frozenset({RERUN_PASS, SAME_COMMIT_MIXED})
 
 
 @dataclass
@@ -53,6 +59,7 @@ class Run:
     base_sha: str
     recorded_at: str
     failing: set[str]
+    pr_number: str = ""
 
 
 def attempt_number(attempt: Attempt) -> int:
@@ -73,7 +80,13 @@ def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: froz
             latest[attempt.run_id] = attempt
     runs = {
         attempt.run_id: Run(
-            attempt.run_id, attempt.event, attempt.head_sha, attempt.base_sha, attempt.recorded_at, set()
+            attempt.run_id,
+            attempt.event,
+            attempt.head_sha,
+            attempt.base_sha,
+            attempt.recorded_at,
+            set(),
+            attempt.pr_number,
         )
         for attempt in latest.values()
     }
@@ -87,16 +100,67 @@ def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: froz
 
 
 def new_failures(runs: list[Run]) -> dict[str, set[str]]:
-    broken: set[str] = set()
     failing_at: dict[str, set[str]] = defaultdict(set)
+    for run in runs:
+        if run.head_sha:
+            failing_at[run.head_sha] |= run.failing
+    broken: set[str] = set()
     found: dict[str, set[str]] = {}
     for run in runs:
         found[run.run_id] = run.failing - broken - failing_at.get(run.base_sha, set())
         if run.event in SERIES_EVENTS:
             broken = set(run.failing)
-        if run.head_sha:
-            failing_at[run.head_sha] |= run.failing
     return found
+
+
+def recorded_moment(stamp: str) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def shared_breakage(
+    runs: list[Run],
+    failures: dict[str, set[str]],
+    changed: dict[str, set[str]],
+    min_owners: int,
+    span: timedelta,
+) -> dict[str, set[str]]:
+    owners: dict[str, list[tuple[datetime, str]]] = defaultdict(list)
+    for run in runs:
+        files = changed.get(run.run_id)
+        moment = recorded_moment(run.recorded_at)
+        if not files or moment is None:
+            continue
+        for test in failures[run.run_id]:
+            if source_file(test) not in files:
+                owners[test].append((moment, run.pr_number or run.run_id))
+    shared: dict[str, set[str]] = {}
+    for run in runs:
+        files = changed.get(run.run_id)
+        moment = recorded_moment(run.recorded_at)
+        shared[run.run_id] = set()
+        if not files or moment is None:
+            continue
+        for test in failures[run.run_id]:
+            if source_file(test) in files:
+                continue
+            near = {owner for at, owner in owners[test] if abs(at - moment) <= span}
+            if len(near) >= min_owners:
+                shared[run.run_id].add(test)
+    return shared
+
+
+def rerun_flaky(
+    by_test: dict[str, list[Result]], changed: dict[str, set[str]], index: RunIndex, min_events: int
+) -> set[str]:
+    return {
+        test
+        for test, rows in by_test.items()
+        if sum(1 for item in evidence_for(test, rows, changed, index) if item.kind in RERUN_EVIDENCE) >= min_events
+    }
 
 
 def fill_bases(runs: list[Run]) -> None:
@@ -156,21 +220,34 @@ def coverage_one(job: tuple[str, str, str, str]) -> dict[str, Any]:
         stage = "commit_unresolvable"
         repo = coverage_select.Repo(REPO, base_sha, head_sha)
         stage = "selector_failed"
-        selection = coverage_select.Selector(repo, loaded).run()
-        nodes: list[str] = []
-        if selection.full:
-            selected = sorted(repo.test_files_under(""))
-            share = 1.0
-            scope = "full"
-        else:
-            selected = sorted(selection.files)
-            nodes = sorted(selection.tests)
-            total = sum(durations.values())
-            share = coverage_select.estimate_seconds(selection, durations) / total if total else 0.0
-            scope = "coverage" if loaded is not None else "rules"
+        result = selection_output(repo, coverage_select.Selector(repo, loaded).run(), loaded, durations)
+        pr_lane = selection_output(repo, coverage_select.Selector(repo, loaded, True).run(), loaded, durations)
     except COVERAGE_ERRORS as error:
         return {"run_id": run_id, "error": f"{stage} ({type(error).__name__})"}
-    return {"run_id": run_id, "scope": scope, "selected": selected, "nodes": nodes, "share": share}
+    return {"run_id": run_id, **result, "pr_lane": pr_lane}
+
+
+def selection_output(
+    repo: coverage_select.Repo, selection: Any, loaded: dict | None, durations: dict[str, float]
+) -> dict[str, Any]:
+    if selection.full:
+        return {"scope": "full", "selected": sorted(repo.test_files_under("")), "nodes": [], "share": 1.0}
+    total = sum(durations.values())
+    return {
+        "scope": "coverage" if loaded is not None else "rules",
+        "selected": sorted(selection.files),
+        "nodes": sorted(selection.tests),
+        "share": coverage_select.estimate_seconds(selection, durations) / total if total else 0.0,
+    }
+
+
+def coverage_row(found: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "scope": found["scope"],
+        "share": found["share"],
+        "selected_set": set(found["selected"]),
+        "selected_nodes": set(found["nodes"]),
+    }
 
 
 def has_commit(sha: str) -> bool:
@@ -278,6 +355,7 @@ def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
     failed = [row for row in attempted if "error" in row["coverage"]]
     evaluated = [row for row in attempted if "error" not in row["coverage"]]
     swapped = [{**row, **row["coverage"]} for row in evaluated]
+    pr_lane = [{**row, **row["coverage"].get("pr_lane", row["coverage"])} for row in evaluated]
     reasons: dict[str, int] = defaultdict(int)
     for row in failed:
         reasons[row["coverage"]["error"]] += 1
@@ -297,6 +375,11 @@ def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
             for event in sorted({row["event"] for row in swapped})
         },
         "misses": misses(swapped, shown),
+        "pr_lane": {
+            "missed_run_ids": missed_run_ids(pr_lane),
+            "overall": summarize(pr_lane),
+            "misses": misses(pr_lane, shown),
+        },
     }
 
 
@@ -319,8 +402,11 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         (
             f"Replayed {total['runs_replayed']} full-result runs through the selector on this checkout "
-            f"(skipped: {report['skipped']}). Failures of quarantined and flaky-scored tests, and failures "
-            f"already present in the previous run, are not counted ({report['excluded_failures']})."
+            f"(skipped: {report['skipped']}). Failures of quarantined, flaky-scored and rerun-flaky tests, "
+            f"failures already present in the previous run, and failures shared by at least "
+            f"{report['shared_breakage_prs']} pull requests that did not change the test's file within "
+            f"{report['shared_breakage_hours']} hours are not counted "
+            f"({report['excluded_failures']})."
         ),
         "",
         (
@@ -390,8 +476,11 @@ def build_report(
     coverage_max_defect_runs: int = DEFAULT_COVERAGE_DEFECT_RUNS,
     coverage_green_sample: int = DEFAULT_COVERAGE_GREEN_SAMPLE,
     source_label: str = "keboola",
+    shared_breakage_prs: int = DEFAULT_MULTI_CULPRITS,
+    shared_breakage_hours: int = DEFAULT_SHARED_BREAKAGE_HOURS,
 ) -> dict[str, Any]:
     failures = new_failures(runs)
+    shared = shared_breakage(runs, failures, changed, shared_breakage_prs, timedelta(hours=shared_breakage_hours))
     fill_bases(runs)
     skipped: dict[str, int] = defaultdict(int)
     jobs: list[tuple[str, str, list[str]]] = []
@@ -406,7 +495,7 @@ def build_report(
         jobs.append((run.run_id, run.head_sha, paths))
         kept.append(run)
     outputs = replay(jobs, workers)
-    excluded_counts = {"quarantined_or_flaky": 0, "carried_over": 0, "test_file_gone": 0}
+    excluded_counts = {"quarantined_or_flaky": 0, "carried_over": 0, "shared_breakage": 0, "test_file_gone": 0}
     counted_by_run: dict[str, set[str]] = {}
     for run in kept:
         counted = set()
@@ -415,6 +504,8 @@ def build_report(
                 excluded_counts["quarantined_or_flaky"] += 1
             elif test not in failures[run.run_id]:
                 excluded_counts["carried_over"] += 1
+            elif test in shared[run.run_id]:
+                excluded_counts["shared_breakage"] += 1
             elif not (REPO / source_file(test)).is_file():
                 excluded_counts["test_file_gone"] += 1
             else:
@@ -444,12 +535,7 @@ def build_report(
         if found is not None and "error" in found:
             coverage = {"error": found["error"]}
         elif found is not None:
-            coverage = {
-                "scope": found["scope"],
-                "share": found["share"],
-                "selected_set": set(found["selected"]),
-                "selected_nodes": set(found["nodes"]),
-            }
+            coverage = {**coverage_row(found), "pr_lane": coverage_row(found["pr_lane"])}
         replayed.append(
             {
                 **output,
@@ -475,6 +561,8 @@ def build_report(
     return {
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "window_days": window_days,
+        "shared_breakage_prs": shared_breakage_prs,
+        "shared_breakage_hours": shared_breakage_hours,
         "skipped": dict(skipped),
         "excluded_failures": excluded_counts,
         "overall": summarize(replayed),
@@ -510,6 +598,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--misses", type=int, default=DEFAULT_MISSES_SHOWN)
     parser.add_argument("--quarantine", type=Path, default=REPO / "tests" / "quarantine.json")
     parser.add_argument("--flaky-report", type=Path, help="a flakiness_score.py JSON report; scored here when absent")
+    parser.add_argument(
+        "--shared-breakage-prs",
+        type=int,
+        default=DEFAULT_MULTI_CULPRITS,
+        help="pull requests that must fail a test without changing its file before its failures stop counting",
+    )
+    parser.add_argument(
+        "--shared-breakage-hours",
+        type=int,
+        default=DEFAULT_SHARED_BREAKAGE_HOURS,
+        help="how close in time those pull requests' failures must be to the failure they excuse",
+    )
     parser.add_argument(
         "--coverage-select",
         action="store_true",
@@ -547,6 +647,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         scored = score_tests(by_test, changed, index)
         flaky_ids = {item.test_id for item in candidates(scored, DEFAULT_MIN_EVENTS, DEFAULT_MIN_SCORE)}
+    flaky_ids |= rerun_flaky(by_test, changed, index, DEFAULT_MIN_EVENTS)
     runs = collect_runs(by_test, index, frozenset(args.events.split(",")))
     report = build_report(
         runs,
@@ -561,6 +662,8 @@ def main(argv: list[str] | None = None) -> int:
         args.coverage_max_defect_runs,
         args.coverage_green_sample,
         "csv export" if args.from_dir else "keboola",
+        args.shared_breakage_prs,
+        args.shared_breakage_hours,
     )
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     args.markdown.write_text(render_markdown(report), encoding="utf-8")

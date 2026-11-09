@@ -369,6 +369,13 @@ carry the complete suggested text) — see `artifact-collaboration`.
    `head_mode` is `latest`; when it is `pinned`, the newest number in
    `artifact_versions(id)` (the served head can be older, and an older base
    is refused with `409 base_not_head`). That number is your `base_version`.
+   For an HTML document, read both texts at exactly that version:
+   `artifact_read(id, version=N, representation="html")` is the page (Editors
+   only; `agnes artifact read ID --html --version N --all --raw > page.html`),
+   and `representation="source"` is its Markdown companion. If `source` comes
+   back as `source_html` the version has no companion: write one. Never
+   republish a companion as `markdown=` over an HTML page, and do not edit a
+   generated document whose owner regenerates it: comment instead.
 3. Publish with everything a version does not inherit:
 
 ```python

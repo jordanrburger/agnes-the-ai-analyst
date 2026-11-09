@@ -1192,6 +1192,15 @@ def _read_all_refuse(code: str, message: str, *, exit_code: int = 1) -> NoReturn
     raise typer.Exit(exit_code)
 
 
+def _note_html_available(body: dict, artifact_id: str) -> None:
+    if body.get("html_available"):
+        typer.echo(
+            f"This is not the HTML page of v{body.get('version')}. "
+            f"Read the page with: agnes artifact read {artifact_id} --html --version {body.get('version')} --all --raw",
+            err=True,
+        )
+
+
 def _read_all_pages(
     artifact_id: str,
     *,
@@ -1286,6 +1295,7 @@ def _read_all_pages(
         and hashlib.sha256(joined.encode("utf-8")).hexdigest() != expected_hash
     ):
         _read_all_refuse("hash_mismatch", "the joined text does not match the checksum the server reported")
+    _note_html_available(first, artifact_id)
     if as_json:
         payload = {
             **first,
@@ -1311,7 +1321,10 @@ def _read_all_pages(
 def read(
     artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
     version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
-    source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
+    source: bool = typer.Option(
+        False, "--source", help="Retained source verbatim: an HTML page's Markdown companion, if it has one"
+    ),
+    as_html: bool = typer.Option(False, "--html", help="The stored HTML page of a version published as HTML"),
     offset: int = typer.Option(0, "--offset", help="Character offset to resume from (the printed next offset)"),
     limit: int | None = typer.Option(
         None,
@@ -1349,7 +1362,9 @@ def read(
     itself is unchanged between them). ``--raw`` prints the page
     byte-exact instead — for ``> file`` — and ``--json`` prints the route's
     body (raw ``content``) plus ``untrusted``, ``notice`` and
-    ``next_offset``. ``--source`` needs at least Editor access. When the
+    ``next_offset``. ``--source`` needs at least Editor access; for a page
+    published with a Markdown companion it gives the companion, and
+    ``--html`` gives the page itself, with the same access. When the
     result is truncated, re-run with ``--offset <printed next offset>``
     to keep reading, or pass ``--all`` to read every page in one go: the
     pages are joined only after each one is checked to continue the same
@@ -1358,11 +1373,15 @@ def read(
     """
     from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
 
+    if source and as_html:
+        typer.echo("Send one of --source or --html.", err=True)
+        raise typer.Exit(2)
+    representation = "html" if as_html else "source" if source else "agent"
     if read_all:
         _read_all_pages(
             artifact_id,
             version=version,
-            representation="source" if source else "agent",
+            representation=representation,
             start=offset,
             page_size=limit or _READ_LIMIT_MAX,
             max_chars=max_chars,
@@ -1371,7 +1390,7 @@ def read(
         )
         return
     params: dict = {
-        "representation": "source" if source else "agent",
+        "representation": representation,
         "offset": offset,
         "limit": limit or _READ_LIMIT_DEFAULT,
     }
@@ -1388,6 +1407,7 @@ def read(
     next_offset = body.get("next_offset")
     if next_offset is None and body.get("truncated"):
         next_offset = int(body.get("offset") or 0) + len(content)
+    _note_html_available(body, artifact_id)
     if as_json:
         # JSON is already delimited, so `content` stays raw; the envelope
         # rides as keys, exactly as the MCP tool returns them.

@@ -12497,6 +12497,18 @@
             "title": "Content",
             "type": "string"
           },
+          "html_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when this version's HTML page can be read with representation=html instead.",
+            "title": "Html Available"
+          },
           "links": {
             "anyOf": [
               {
@@ -23036,6 +23048,11 @@
             "title": "Model",
             "type": "string"
           },
+          "model_priced": {
+            "description": "The model has a known price. Off, the figures use the costliest tier and can be far too high.",
+            "title": "Model Priced",
+            "type": "boolean"
+          },
           "per_conversation_usd": {
             "title": "Per Conversation Usd",
             "type": "number"
@@ -23044,6 +23061,7 @@
         "required": [
           "enabled",
           "model",
+          "model_priced",
           "per_conversation_usd",
           "analyzed_count",
           "estimated_usd"
@@ -53723,6 +53741,16 @@
             ],
             "title": "Prompt Version"
           },
+          "run_end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunEnd"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -82699,7 +82727,7 @@
             "title": "Parent Id"
           },
           "unattributed": {
-            "description": "Conversations under this node that used no item, in Conversation Topics where some conversation did.",
+            "description": "Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation.",
             "title": "Unattributed",
             "type": "integer"
           },
@@ -87284,6 +87312,17 @@
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "html_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Available"
           },
           "kind": {
             "anyOf": [
@@ -92566,11 +92605,16 @@
             },
             "title": "Task Categories",
             "type": "array"
+          },
+          "transcript_abridgement": {
+            "title": "Transcript Abridgement",
+            "type": "string"
           }
         },
         "required": [
           "prompt_version",
           "system_prompt",
+          "transcript_abridgement",
           "task_categories",
           "outcome_types",
           "failure_types",
@@ -95805,6 +95849,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "orphan_sweep_skipped": {
+            "title": "Orphan Sweep Skipped",
+            "type": "boolean"
+          },
           "orphans_deleted": {
             "title": "Orphans Deleted",
             "type": "integer"
@@ -95814,7 +95862,8 @@
           "kind",
           "anchors_removed",
           "collection_removed",
-          "orphans_deleted"
+          "orphans_deleted",
+          "orphan_sweep_skipped"
         ],
         "title": "RecordRemoveResult",
         "type": "object"
@@ -100542,6 +100591,102 @@
           "paths"
         ],
         "title": "RunDetailConsoleOut",
+        "type": "object"
+      },
+      "RunEnd": {
+        "properties": {
+          "api_error_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Error Status"
+          },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "local_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Cause"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trigger_kind",
+          "status"
+        ],
+        "title": "RunEnd",
         "type": "object"
       },
       "RunFixOut": {
@@ -108281,6 +108426,12 @@
           },
           "total": {
             "title": "Total",
+            "type": "integer"
+          },
+          "verdict_only": {
+            "default": 0,
+            "description": "Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.",
+            "title": "Verdict Only",
             "type": "integer"
           }
         },
@@ -117697,6 +117848,11 @@
             "title": "Current Prompt Version",
             "type": "integer"
           },
+          "rendered_differently": {
+            "default": false,
+            "title": "Rendered Differently",
+            "type": "boolean"
+          },
           "row": {
             "$ref": "#/components/schemas/FacetRow"
           },
@@ -121873,7 +122029,7 @@
           },
           "conversations": {
             "default": 0,
-            "description": "Placed conversations in the active run under this node.",
+            "description": "Placed conversations in the active run under this node, all time. For the window, read `health.conversations`.",
             "title": "Conversations",
             "type": "integer"
           },
@@ -121928,7 +122084,7 @@
                 "type": "null"
               }
             ],
-            "description": "Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off."
+            "description": "Success with and without a corporate memory item under this node over the same window: conversations an item reached (delivered to them, returned by a search or cited) beside those in the same Conversation Topics that none reached. Not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. Null while corporate memory is off."
           },
           "last_run_id": {
             "anyOf": [
@@ -147758,7 +147914,7 @@
     },
     "/api/admin/graph/merges": {
       "get": {
-        "description": "List past merges and separations, newest first, with what each moved.",
+        "description": "List past merges and separations, newest first, with what each moved.\n\nNames every alias a merge moved, whatever collection it came from.",
         "operationId": "graph_merges_list_api_admin_graph_merges_get",
         "parameters": [
           {
@@ -147843,7 +147999,7 @@
     },
     "/api/admin/graph/merges/apply": {
       "post": {
-        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
+        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`, or the Node to merge away is a row of the\nEntity List. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
         "operationId": "graph_merges_apply_api_admin_graph_merges_apply_post",
         "parameters": [
           {
@@ -165372,7 +165528,7 @@
     },
     "/api/admin/session-analysis/taxonomy": {
       "get": {
-        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.\n\n`placement` counts the analysed conversations that have a Conversation\nCategory (`placed`), have none (`unplaced`: outside every Topic, not yet\ngrouped, or in a Topic with no Category yet), or were set aside as probe\nand test traffic (`probe`).",
+        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.\n\n`conversations` is all time; `health` covers the `days` window, the same\none `/summary` uses. `placement` is all time and counts the analysed conversations that have a Conversation\nCategory (`placed`), have none (`unplaced`: outside every Topic, not yet\ngrouped, or in a Topic with no Category yet), or were set aside as probe\nand test traffic (`probe`).",
         "operationId": "get_tree_api_admin_session_analysis_taxonomy_get",
         "parameters": [
           {
@@ -165507,6 +165663,7 @@
                     "enum": [
                       "created",
                       "renamed",
+                      "description_changed",
                       "moved",
                       "merged",
                       "split",
@@ -185060,7 +185217,7 @@
     },
     "/api/artifacts/{artifact_id}/content": {
       "get": {
-        "description": "One version's text, paged \u2014 the read surface an agent (MCP tool /\nCLI, later tasks) answers a question about the document from.\n\n``representation=\"agent\"`` (default) is the author's own Markdown when\nthere is one, else a Markdown/plain-text conversion \u2014 never raw markup\nto execute. ``\"source\"`` is the retained source verbatim and needs at\nleast Editor (``manage``) access, same as the export/source routes.\nCharges the per-artifact-per-client hourly export counter under the\ncaller's id \u2014 one unit per version and representation per hour,\nwhatever the ``offset`` \u2014 and only once the version is known to exist.\n\n``{artifact_id}`` is the internal id or the share id. Besides a grant, a\nsigned-in person may read a ``public`` link they hold no grant for,\nexactly as the reader host does \u2014 but only when addressing it by its\nCURRENT share id, so \"Rotate link\" cuts them off here too\n(``agent_read_level``).",
+        "description": "One version's text, paged \u2014 the read surface an agent (MCP tool /\nCLI, later tasks) answers a question about the document from.\n\n``representation=\"agent\"`` (default) is the author's own Markdown when\nthere is one, else a Markdown/plain-text conversion \u2014 never raw markup\nto execute. ``\"source\"`` is the retained source verbatim and needs at\nleast Editor (``manage``) access, same as the export/source routes.\n``\"html\"`` is the stored page of a version published as HTML, needs the\nsame access and the Space reader switches; ``html_available`` says when\nthat page exists but another representation was returned.\nCharges the per-artifact-per-client hourly export counter under the\ncaller's id \u2014 one unit per version and representation per hour,\nwhatever the ``offset`` \u2014 and only once the version is known to exist.\n\n``{artifact_id}`` is the internal id or the share id. Besides a grant, a\nsigned-in person may read a ``public`` link they hold no grant for,\nexactly as the reader host does \u2014 but only when addressing it by its\nCURRENT share id, so \"Rotate link\" cuts them off here too\n(``agent_read_level``).",
         "operationId": "get_content_api_artifacts__artifact_id__content_get",
         "parameters": [
           {
@@ -185088,7 +185245,8 @@
               "default": "agent",
               "enum": [
                 "agent",
-                "source"
+                "source",
+                "html"
               ],
               "title": "Representation",
               "type": "string"
@@ -218742,7 +218900,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {

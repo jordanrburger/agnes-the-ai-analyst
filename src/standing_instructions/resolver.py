@@ -12,8 +12,8 @@ from src.standing_instructions import settings
 logger = logging.getLogger(__name__)
 
 RULES_FILENAME = "standing_instructions.md"
-HUMAN_ORIGINS = frozenset({"session", "slack_dm", "user_pat"})
-HUMAN_SURFACES = frozenset({"web", "slack_dm", "api"})
+HUMAN_ORIGINS = frozenset({"session", "slack_dm", "teams_dm", "user_pat"})
+HUMAN_SURFACES = frozenset({"web", "slack_dm", "teams_dm", "api"})
 NON_HUMAN_RUN_KINDS = ("manual", "schedule", "webhook", "delegation", "api", "event")
 
 HEADER = (

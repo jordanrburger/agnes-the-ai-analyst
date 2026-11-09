@@ -42,6 +42,7 @@ gwChatManager -> gwAgentRuns "Records agent turns; selects trusted worker roles,
 gwChatManager -> gwTurnHandoff "Publishes the turn record; reads broker-metered usage" "in-process"
 gwChatManager -> apiLlmObservability "Hydrates routed turns from actual call records while preserving known usage floors" "in-process"
 gwChatManager -> gwSlackBot "Streams a Slack-started turn back through SlackSinkBridge" "in-process"
+gwChatManager -> gwSlackBot "Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message" "in-process"
 gwChatManager -> apiBroker "Checks the token budget; mints kai-agent engine session tokens" "in-process"
 gwChatManager -> appState "chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors" "SQL"
 gwChatManager -> coordination "Per-user session status pub/sub; push presence for the person's open chat" "Redis"
