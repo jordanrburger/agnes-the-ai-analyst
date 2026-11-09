@@ -20,9 +20,6 @@ uploading anything (sessions OR CLAUDE.local.md — both are anchored to the
 same root, so without it neither can be located). Works identically on
 Windows and macOS, with no dependency on hook stdin.
 
-Concurrency: a single-instance lock (``cli/lib/push_lock.py``) means only one
-push runs when several SessionEnd hooks fire at once; the rest exit silently.
-
 Private filter: a session whose id is on the ``/agnes-private`` list
 (``cli/lib/private_list.py``) is never uploaded; the skip is audit-logged to
 ``agnes-sessions-private-skipped.txt``.
@@ -94,6 +91,7 @@ from cli.lib.upload_log import (
 )
 
 _SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
+_PUSH_LOCK_WAIT_S = 600.0
 
 
 push_app = typer.Typer(help="Upload sessions and CLAUDE.local.md to the server")
@@ -482,9 +480,7 @@ def push(
         return
 
     # ---- REAL RUN ---------------------------------------------------------
-    # Acquire single-instance lock. Silent exit if another push already holds
-    # it — typical when several SessionEnd hooks fire at once.
-    with acquire_or_skip(workspace) as lock:
+    with acquire_or_skip(workspace, _PUSH_LOCK_WAIT_S) as lock:
         if lock is None:
             return  # another push has the lock; this one no-ops
 
@@ -492,6 +488,10 @@ def push(
         # lock while we waited may have uploaded transcripts and grown the
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
+        check_workspace_binding(workspace)
+        export_policy = read_policy(workspace)
+        export_on = export_policy.enabled
+        has_local_md = export_on and local_md.exists()
         fold_into_user_list(workspace)
         sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
 

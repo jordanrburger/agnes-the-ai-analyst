@@ -168,6 +168,7 @@ __all__ = [
     "graph_repo",
     "ontology_drafts_repo",
     "share_requests_repo",
+    "connection_access_requests_repo",
     "graph_ingest_runs_repo",
     "source_anchors_repo",
     "facts_prompt_repo",
@@ -209,6 +210,7 @@ __all__ = [
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
+    "copilot_background_runs_repo",
     # Inbound agent triggers (0150_agent_triggers) — Postgres-only
     "agent_triggers_repo",
     # Cross-domain semantic coverage (F4.1) — Postgres-only
@@ -228,6 +230,7 @@ __all__ = [
     "chat_uploads_repo",
     "chat_upload_conversions_repo",
     "chat_turns_repo",
+    "chat_turn_outputs_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
@@ -369,6 +372,7 @@ __all__ = [
     "agent_questions_repo",
     "agent_tasks_repo",
     "agent_settings_versions_repo",
+    "agent_settings_changes_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "agent_exchanges_repo",
@@ -397,6 +401,7 @@ __all__ = [
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
+    "teams_identities_repo",
 ]
 
 
@@ -815,6 +820,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "user_external_identities": {
         PG: ("src.repositories.user_external_identities_pg", "UserExternalIdentitiesPgRepository"),
     },
+    "connection_access_requests": {
+        PG: ("src.repositories.connection_access_requests_pg", "ConnectionAccessRequestsPgRepository"),
+    },
     # Agent-sharing approval queue (Track C6) — PG-only, A3 ratchet: no
     # DuckDB backend.
     "share_requests": {
@@ -897,6 +905,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_job_protocol": {
         PG: ("src.repositories.agent_job_protocol_pg", "AgentJobProtocolPgRepository"),
     },
+    "copilot_background_runs": {
+        PG: ("src.repositories.copilot_background_runs_pg", "CopilotBackgroundRunsPgRepository"),
+    },
     # Inbound agent triggers + their deliveries (0150_agent_triggers) —
     # POSTGRES-ONLY under the A3 ratchet.
     "agent_triggers": {
@@ -952,6 +963,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "chat_turns": {
         PG: ("src.repositories.chat_turns_pg", "ChatTurnsPgRepository"),
+    },
+    "chat_turn_outputs": {
+        PG: ("src.repositories.chat_turn_outputs_pg", "ChatTurnOutputsPgRepository"),
     },
     # Per-assistant-turn token usage — POSTGRES-ONLY, same reasoning. Note
     # the neighbour: "usage" above is the frozen session-grain pair; this is
@@ -1474,6 +1488,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_tasks": {
         PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
     },
+    "agent_settings_changes": {
+        PG: ("src.repositories.agent_settings_changes_pg", "AgentSettingsChangesPgRepository"),
+    },
     "agent_settings_versions": {
         PG: ("src.repositories.agent_settings_versions_pg", "AgentSettingsVersionsPgRepository"),
     },
@@ -1500,6 +1517,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "voice_dtmf_failures": {
         PG: ("src.repositories.voice_dtmf_failures_pg", "VoiceDtmfFailuresPgRepository"),
+    },
+    "teams_identities": {
+        PG: ("src.repositories.teams_identities_pg", "TeamsIdentitiesPgRepository"),
     },
 }
 
@@ -1938,6 +1958,10 @@ def user_external_identities_repo() -> Any:
     return _build("user_external_identities")
 
 
+def connection_access_requests_repo() -> Any:
+    return _build("connection_access_requests")
+
+
 def share_requests_repo() -> Any:
     """Agent-sharing approval queue (Track C6). PG-only — raises
     ``RequiresPostgresBackend`` on a DuckDB-backed instance."""
@@ -2016,6 +2040,10 @@ def agent_job_protocol_repo() -> Any:
     return _build("agent_job_protocol")
 
 
+def copilot_background_runs_repo() -> Any:
+    return _build("copilot_background_runs")
+
+
 # Inbound agent triggers (0150_agent_triggers) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance.
 def agent_triggers_repo() -> Any:
@@ -2054,6 +2082,10 @@ def chat_turns_repo() -> Any:
 
 def chat_upload_conversions_repo() -> Any:
     return _build("chat_upload_conversions")
+
+
+def chat_turn_outputs_repo() -> Any:
+    return _build("chat_turn_outputs")
 
 
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.
@@ -2689,6 +2721,10 @@ def agent_settings_versions_repo() -> Any:
     return _build("agent_settings_versions")
 
 
+def agent_settings_changes_repo() -> Any:
+    return _build("agent_settings_changes")
+
+
 def agent_questions_repo() -> Any:
     return _build("agent_questions")
 
@@ -2719,6 +2755,10 @@ def user_phone_pins_repo() -> Any:
 
 def voice_dtmf_failures_repo() -> Any:
     return _build("voice_dtmf_failures")
+
+
+def teams_identities_repo() -> Any:
+    return _build("teams_identities")
 
 
 def artifact_pages_repo() -> Any:

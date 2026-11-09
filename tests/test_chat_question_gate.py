@@ -352,7 +352,7 @@ def test_runner_subprocess_stops_the_turn_when_nobody_answers(tmp_path):
         assert proc.stdin and proc.stdout
 
         line = await asyncio.wait_for(proc.stdout.readline(), 10)
-        assert json.loads(line) == {"type": "runner_ready"}
+        assert json.loads(line) == {"type": "runner_ready", "harness": "fake", "relay_protocol_version": 2}
 
         proc.stdin.write((json.dumps({"type": "user_msg", "text": "__question__:Which color?"}) + "\n").encode())
         await proc.stdin.drain()
@@ -420,7 +420,7 @@ def test_runner_subprocess_roundtrip(tmp_path):
             proc.kill()
             err = (await proc.stderr.read())[:2000].decode(errors="replace")
             raise AssertionError(f"no runner_ready frame; runner stderr: {err}") from None
-        assert json.loads(line) == {"type": "runner_ready"}
+        assert json.loads(line) == {"type": "runner_ready", "harness": "fake", "relay_protocol_version": 2}
 
         # stale answer for an unknown request: must be silently dropped
         proc.stdin.write(

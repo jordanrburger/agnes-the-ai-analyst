@@ -69,6 +69,41 @@ def test_a_final_zero_is_stored_as_zero_not_unknown(env):
     assert env.runs.get("run_1")["compactions"] == 0
 
 
+def test_copilot_runner_diagnostics_survive_the_turn_end_recorder(env):
+    from app.chat.agent_run_chat import record_turn_end_frame
+
+    _open(env, turn_id="t1")
+    assert (
+        record_turn_end_frame(
+            "chat_1",
+            "run_1",
+            {
+                "type": "run_end",
+                "engine": "copilot",
+                "turn_id": "t1",
+                "seq": 1,
+                "facts": {
+                    "terminal_observed": True,
+                    "copilot_diagnostics": {
+                        "runner_origin_ns": 123456789,
+                        "runner_pid": 42,
+                        "sdk_start_ms": 17.25,
+                        "mcp_agnes_tools_count": 12,
+                        "context": "PRIVATE_CONTEXT",
+                    },
+                },
+            },
+        )
+        == "written"
+    )
+    assert env.runs.end_detail_for_turn("chat_1", "t1")["copilot_diagnostics"] == {
+        "runner_origin_ns": 123456789,
+        "runner_pid": 42,
+        "sdk_start_ms": 17.25,
+        "mcp_agnes_tools_count": 12,
+    }
+
+
 def test_a_missing_progress_write_is_repaired_by_the_final_count(env):
     _open(env)
     assert _write(env, seq=1, compactions=1) == "written"

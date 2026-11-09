@@ -8,6 +8,7 @@ import { toast } from '../../patterns/toast'
 
 import { AccessBody, GroupsBody, PolicyBody } from './access'
 import { profileKeys, type EffectiveAccess, type MeProfileApi, type Profile } from './api'
+import { ApprovalLevelBody } from './approvalLevel'
 import { CommentEmailsBody, NotificationsBody, notificationsMeta } from './notifications'
 import { PhoneBody, phoneMeta, type PhoneQueries } from './phone'
 import { SHAREPOINT_ACCESS_HELP, SharePointAccessBody } from './sharepointAccess'
@@ -207,6 +208,12 @@ export function notificationSections({
       id: 'comment-emails',
       title: 'Artifact comments',
       body: <CommentEmailsBody profile={profile} api={api} form={form} />,
+    })
+  if (profile.approval_level)
+    sections.push({
+      id: 'approval-level',
+      title: 'Agent approvals',
+      body: <ApprovalLevelBody profile={profile} api={api} form={form} />,
     })
   if (profile.voice_enabled)
     sections.push({

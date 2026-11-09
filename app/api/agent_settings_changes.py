@@ -1,0 +1,1075 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+
+import duckdb
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.api.agent_builder import PATCHABLE, _sanitize_patch
+from app.api.agent_settings_change_out import AgentSettingsChangeOut, CurrentAgentSettingsOut, SecretCardResponse
+from app.api.agent_settings_fields import (
+    SETTINGS,
+    Ctx,
+    ExecutionProfilePatch,
+    NotAvailable,
+    SpendingPatch,
+    TriggerPatch,
+    VoicePatch,
+)
+from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
+from app.api.agent_topics import require_posting_session
+from app.auth.access import require_agent_profiles_enabled
+from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
+from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
+from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
+from src.agent_chat_setup.switch import require_enabled
+from src.audit_helpers import log_safe
+from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
+from src.repositories import (
+    agent_schedules_repo,
+    agent_settings_changes_repo,
+    agent_settings_versions_repo,
+    agents_repo,
+    chat_session_repo,
+    mcp_sources_repo,
+    users_repo,
+)
+from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/api/v1/agent-settings-changes",
+    tags=["agents"],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_enabled)],
+)
+
+PROPOSAL_TTL = timedelta(hours=24)
+MAX_PENDING_PER_AGENT = 5
+AGENT_FIELDS = (*PATCHABLE, "connections", "sign_in_modes", "action_policy", "status", "runtime", "run_review")
+SETTING_FIELDS = (*AGENT_FIELDS, "priorities", "schedules", "check_before", *SETTINGS)
+LIST_FIELDS = ("knowledge", "plugins", "connections")
+MODE_FIELDS = ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")
+STALE_APPLYING = timedelta(minutes=5)
+TEMPLATE_KEYS = ("timezone", "template_name", "template_description")
+CHOICES = {
+    "status": frozenset({"draft", "ready"}),
+    "runtime": frozenset(RUNTIMES),
+    "run_review": frozenset(RUN_REVIEWS),
+}
+CHANGE_FENCE = "settings_change"
+OWNER_SIGN_IN_MODES = frozenset({"owner", "owner_only"})
+LABELS = {
+    "name": "Name",
+    "role": "Role",
+    "instructions": "Instructions",
+    "tone": "Tone",
+    "greeting": "Greeting",
+    "knowledge": "Knowledge",
+    "plugins": "Plugins",
+    "connections": "Connections",
+    "surfaces": "Where it answers",
+    "sign_in_modes": "Sign-in",
+    "action_policy": "Allowed actions",
+    "schedules": "Schedules",
+    "check_before": "Check with you before",
+    "priorities": "Priorities",
+    "status": "Status",
+    "runtime": "Runtime",
+    "run_review": "Review answers before delivery",
+    **{key: setting.label for key, setting in SETTINGS.items()},
+}
+MESSAGES = {
+    "agent_not_found": "This agent is not available to you.",
+    "nothing_to_change": "Nothing to change: every value is already set or was not accepted.",
+    "too_many_pending_changes": f"{MAX_PENDING_PER_AGENT} proposed changes already wait for the owner.",
+    "change_not_found": "Settings change not found.",
+    "change_not_pending": "This change is no longer waiting for a decision.",
+    "change_not_applied": "Only an applied change can be undone.",
+    "changed_since": "The agent's settings changed after this, so nothing was changed. Ask again.",
+    "change_in_progress": "This change is being applied right now. Try again in a moment.",
+    "change_not_undoable": "A copy, a template or a deleted agent cannot be undone.",
+    "human_turn_required": "Only you can do this, in your own chat with the agent.",
+    "undo_on_card": "Going back would widen what the agent may do, so undo it on the change's card.",
+    "setting_not_available": "This setting cannot be changed from here.",
+    "mcp_source_not_found": "That connection does not exist.",
+    "trigger_not_found": "That trigger does not exist.",
+    "unknown_git_host": "Agnes cannot store a token for that Git host.",
+    "unknown_secret_kind": "Agnes cannot store that kind of secret.",
+}
+
+
+def _err(status: int, code: str, **extra: Any) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": MESSAGES.get(code, code), **extra})
+
+
+class AgentSettingsScheduleItem(BaseModel):
+    name: str
+    schedule_local: str
+    prompt: str
+    enabled: bool = True
+
+
+class AgentSettingsPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    role: str | None = None
+    instructions: str | None = None
+    tone: str | None = None
+    greeting: str | None = None
+    knowledge: list[str] | None = Field(default=None, max_length=100)
+    plugins: list[str] | None = Field(default=None, max_length=100)
+    connections: list[str] | None = Field(default=None, max_length=100)
+    surfaces: dict[str, bool] | None = None
+    sign_in_modes: dict[str, str] | None = None
+    action_policy: dict[str, dict[str, Any] | None] | None = None
+    schedules: list[AgentSettingsScheduleItem] | None = None
+    timezone: str | None = None
+    check_before: Literal["writes", "outside", "deletes", "every_step"] | None = None
+    status: Literal["draft", "ready"] | None = None
+    runtime: str | None = None
+    run_review: str | None = None
+    instructions_artifact: str | None = None
+    channels_allowed: bool | None = None
+    execution_profile: ExecutionProfilePatch | None = None
+    voice: VoicePatch | None = None
+    paused: bool | None = None
+    unattended_tools: list[str] | None = Field(default=None, max_length=200)
+    sharing: list[str] | None = Field(default=None, max_length=100)
+    spending: SpendingPatch | None = None
+    triggers: dict[str, TriggerPatch | None] | None = None
+    token_budget_monthly: int | None = Field(default=None, ge=0)
+    my_approval_level: str | None = None
+    lifecycle: Literal["duplicate", "save_as_template", "delete"] | None = None
+    template_name: str | None = Field(default=None, max_length=200)
+    template_description: str | None = Field(default=None, max_length=2000)
+
+
+class AgentSettingsChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str | None = None
+    patch: AgentSettingsPatch
+
+
+def _schedule_rows(agent_id: str) -> list[dict[str, Any]]:
+    return [
+        {"name": r["name"], "schedule": r["schedule"], "prompt": r["prompt"], "enabled": bool(r["enabled"])}
+        for r in agent_schedules_repo().list_for_agent(agent_id)
+    ]
+
+
+def current_settings(agent: dict[str, Any], owner_id: str) -> dict[str, Any]:
+    from app.api.agents_admin import _serialize
+
+    view = _serialize(agent, uid=owner_id, with_toolset=False)
+    out = {field: view.get(field) for field in AGENT_FIELDS}
+    out["instructions"] = view.get("instructions") or ""
+    for field in LIST_FIELDS:
+        out[field] = list(out.get(field) or [])
+    for field in MODE_FIELDS:
+        out[field] = view.get(field)
+    out["surfaces"] = dict(out.get("surfaces") or {})
+    out["sign_in_modes"] = dict(out.get("sign_in_modes") or {})
+    out["action_policy"] = dict(out.get("action_policy") or {})
+    out["schedules"] = _schedule_rows(str(agent["id"]))
+    out["priorities"] = agent_settings_versions_repo().get_priorities(str(agent["id"]))
+    out["check_before"] = check_before_of(out["instructions"])
+    for key, setting in SETTINGS.items():
+        if setting.available():
+            out[key] = setting.read(agent)
+    return out
+
+
+def _same(field: str, left: Any, right: Any) -> bool:
+    if field in LIST_FIELDS:
+        return sorted(left or []) == sorted(right or [])
+    if field == "schedules":
+        return sorted(left or [], key=lambda s: s["name"]) == sorted(right or [], key=lambda s: s["name"])
+    return (left or None) == (right or None)
+
+
+def _merged(current: dict[str, Any], requested: dict[str, Any]) -> dict[str, Any]:
+    out = dict(current)
+    for key, value in requested.items():
+        if value is None:
+            out.pop(key, None)
+        else:
+            out[key] = value
+    return out
+
+
+def _utc_schedules(body: AgentSettingsPatch, owner_id: str) -> list[dict[str, Any]] | None:
+    from app.api.agent_self_settings import OwnSettingsPatch, _validated_schedules
+
+    if body.schedules is None:
+        return None
+    payload = OwnSettingsPatch(schedules=[item.model_dump() for item in body.schedules], timezone=body.timezone)
+    return _validated_schedules(payload, owner_id, datetime.now(UTC))
+
+
+def plan_patch(
+    body: AgentSettingsPatch, current: dict[str, Any], owner: dict[str, Any], agent: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    from app.api.agents_builder_shared import scope_item_refused
+    from app.services.agent_ingredients import knowledge_sources_for
+
+    raw = body.model_dump(exclude_unset=True)
+    unavailable = [key for key in SETTINGS if key in raw and key not in current]
+    builder = {key: raw[key] for key in PATCHABLE if key in raw}
+    knowledge_ids = {str(k["id"]) for k in knowledge_sources_for(owner)} | set(current["knowledge"])
+    for item_id in body.knowledge or []:
+        if item_id not in knowledge_ids:
+            raise scope_item_refused("knowledge", item_id)
+    values = (
+        _sanitize_patch(
+            builder,
+            knowledge_ids=knowledge_ids,
+            plugin_ids=None,
+            current_surfaces=current["surfaces"],
+        )
+        if builder
+        else {}
+    )
+    if body.connections is not None:
+        values["connections"] = [str(c) for c in dict.fromkeys(body.connections)]
+    if body.sign_in_modes is not None:
+        merged = _merged(current["sign_in_modes"], dict(body.sign_in_modes))
+        values["sign_in_modes"] = {sid: mode for sid, mode in merged.items() if mode != EACH_PERSON}
+    if body.action_policy is not None:
+        values["action_policy"] = _merged(current["action_policy"], dict(body.action_policy))
+    for key in ("status", "runtime", "run_review"):
+        if raw.get(key) is not None and raw[key] in CHOICES[key] and _offered(key, raw[key], current.get(key)):
+            values[key] = raw[key]
+    for key, setting in SETTINGS.items():
+        if key in raw and key in current:
+            values[key] = setting.plan(raw[key], current[key], agent)
+    template = {"name": body.template_name, "description": body.template_description}
+    if values.get("lifecycle") == "save_as_template":
+        values["_template"] = {key: value for key, value in template.items() if value}
+    schedules = _utc_schedules(body, str(owner["id"]))
+    if schedules is not None:
+        values["schedules"] = schedules
+    held_check = current.get("check_before")
+    if "instructions" in values and body.check_before is None and held_check:
+        values["instructions"] = with_check_before(values["instructions"], held_check)
+    if body.check_before is not None:
+        values["check_before"] = body.check_before
+        values["instructions"] = with_check_before(
+            values.get("instructions", current["instructions"]), body.check_before
+        )
+    values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
+    ignored = sorted({key for key in raw if key not in values and key not in TEMPLATE_KEYS} | set(unavailable))
+    return values, ignored
+
+
+def _offered(key: str, value: str, held: Any) -> bool:
+    from app.chat.tool_runtime import RUN_REVIEW_OFF, RUNTIME_TOOLS, tools_runtime_available
+    from connectors.llm.routing import routing_enabled
+
+    if value == held:
+        return True
+    if key == "runtime" and value == RUNTIME_TOOLS:
+        return tools_runtime_available()
+    if key == "run_review" and value != RUN_REVIEW_OFF:
+        return routing_enabled()
+    return True
+
+
+def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
+    if values.get("_beyond_reach"):
+        return True
+    if any(setting.widens(values[key], current.get(key)) for key, setting in SETTINGS.items() if key in values):
+        return True
+    if any(key in values for key in ("runtime", "run_review")):
+        return True
+    modes = values.get("sign_in_modes") or {}
+    if any(mode in OWNER_SIGN_IN_MODES and current["sign_in_modes"].get(sid) != mode for sid, mode in modes.items()):
+        return True
+    effective = values.get("sign_in_modes", current["sign_in_modes"])
+    attached = set(values.get("connections") or []) - set(current["connections"])
+    if any(effective.get(sid) in OWNER_SIGN_IN_MODES for sid in attached):
+        return True
+    policy = values.get("action_policy")
+    if policy is None:
+        return False
+    held = current["action_policy"]
+    return any(tool_id not in held or held[tool_id] != rules for tool_id, rules in policy.items())
+
+
+def _owner(owner_id: str) -> dict[str, Any]:
+    owner = users_repo().get_by_id(owner_id)
+    if owner is None or owner.get("active") is False:
+        raise _err(403, "agent_not_found")
+    return owner
+
+
+def _target_agent(agent_id: str, owner_id: str) -> dict[str, Any]:
+    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    if agent is None or agent.get("deleted_at") is not None or str(agent.get("owner_user_id")) != str(owner_id):
+        raise _err(404, "agent_not_found")
+    return agent
+
+
+def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx) -> None:
+    ctx.template = dict(values.get("_template") or {})
+    from app.api.agent_self_settings import _replace_schedules
+    from app.api.agents_admin import UpdateAgentRequest, update_agent
+
+    fields = {key: values[key] for key in (*AGENT_FIELDS, *MODE_FIELDS) if key in values}
+    if fields:
+        asyncio.run(update_agent(str(agent["id"]), UpdateAgentRequest(**fields), ctx.owner, ctx.conn))
+    if "priorities" in values:
+        agent_settings_versions_repo().set_priorities(str(agent["id"]), values["priorities"] or "")
+    if "schedules" in values:
+        _replace_schedules(agent, values["schedules"], datetime.now(UTC))
+    for key, setting in SETTINGS.items():
+        if key in values:
+            try:
+                setting.apply(agent, values[key], ctx)
+            except NotAvailable:
+                raise _err(409, "setting_not_available", field=key) from None
+
+
+def _restorable(values: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in values.items() if not key.startswith("_") and key != "check_before"}
+
+
+def apply_or_restore(agent: dict[str, Any], values: dict[str, Any], restore: dict[str, Any], ctx: Ctx) -> None:
+    try:
+        apply_values(agent, values, ctx)
+    except Exception:
+        try:
+            apply_values(agent, _restorable(restore), ctx)
+        except Exception:
+            logger.exception("settings change: could not restore agent %s after a failed change", agent.get("id"))
+        raise
+
+
+def _connection_name(source_id: str) -> str:
+    source = mcp_sources_repo().get(source_id)
+    return str((source or {}).get("name") or source_id)
+
+
+def _routine(item: dict[str, Any]) -> str:
+    state = "" if item.get("enabled", True) else ", paused"
+    return f"{item['name']} ({item['schedule']} UTC{state}): {item['prompt']}"
+
+
+def _names_for(values: dict[str, Any], owner_id: str) -> dict[str, str]:
+    from app.services.agent_ingredients import knowledge_source_names_for
+
+    if "knowledge" not in values:
+        return {}
+    try:
+        return knowledge_source_names_for(users_repo().get_by_id(owner_id) or {"id": owner_id})
+    except Exception:
+        logger.warning("settings change: knowledge names could not be read", exc_info=True)
+        return {}
+
+
+def _change_rows(values: dict[str, Any], before: dict[str, Any], names: dict[str, str]) -> list[dict[str, Any]]:
+    shown = [key for key in SETTING_FIELDS if key in values]
+    if "check_before" in values and values.get("_instructions_asked") is not True:
+        shown = [key for key in shown if key != "instructions"]
+    rows = []
+    for field in shown:
+        row: dict[str, Any] = {"field": field, "label": LABELS[field]}
+        old, new = before.get(field), values[field]
+        if field in LIST_FIELDS:
+            name = _connection_name if field == "connections" else lambda item_id: names.get(item_id, item_id)
+            row["added"] = [name(v) for v in new if v not in (old or [])]
+            row["removed"] = [name(v) for v in (old or []) if v not in new]
+        elif field == "schedules":
+            was = {_routine(item) for item in old or []}
+            now = {_routine(item) for item in new}
+            row["added"] = sorted(now - was)
+            row["removed"] = sorted(was - now)
+        elif field in SETTINGS:
+            rows.extend(_setting_rows(field, old, new))
+            continue
+        elif field == "action_policy":
+            rows.append(policy_row(LABELS[field], old, new))
+            continue
+        elif field == "surfaces":
+            row["before"], row["after"] = _surfaces_shown(old), _surfaces_shown(new)
+        elif field == "sign_in_modes":
+            row["before"], row["after"] = _sign_ins_shown(old), _sign_ins_shown(new)
+        elif field == "check_before":
+            row["before"] = CHECK_BEFORE.get(old or "")
+            row["after"] = CHECK_BEFORE[new]
+        else:
+            row["before"], row["after"] = old, new
+        rows.append(row)
+    return rows
+
+
+def _group_name(group_id: str) -> str:
+    from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
+    from src.repositories import user_groups_repo
+
+    if group_id == EVERYONE_TARGET_ID:
+        return EVERYONE_TARGET_LABEL
+    group = user_groups_repo().get(group_id)
+    return str((group or {}).get("name") or group_id)
+
+
+def _trigger_rows(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
+    changed = [f"{name} (changed)" for name in new if name in old and new[name] != old[name]]
+    return [
+        {
+            "field": "triggers",
+            "label": SETTINGS["triggers"].label,
+            "added": sorted([name for name in new if name not in old] + changed),
+            "removed": sorted(name for name in old if name not in new),
+        }
+    ]
+
+
+def _setting_rows(field: str, old: Any, new: Any) -> list[dict[str, Any]]:
+    setting = SETTINGS[field]
+    if field == "triggers":
+        return _trigger_rows(old or {}, new or {})
+    if setting.listed:
+        name = {"sharing": _group_name, "unattended_tools": grant_key_name}.get(field, str)
+        return [
+            {
+                "field": field,
+                "label": setting.label,
+                "added": [name(v) for v in new or [] if v not in (old or [])],
+                "removed": [name(v) for v in old or [] if v not in (new or [])],
+            }
+        ]
+    if not setting.parts:
+        return [{"field": field, "label": setting.label, "before": setting.show(old), "after": setting.show(new)}]
+    old, new = old or {}, new or {}
+    return [
+        {"field": f"{field}.{part}", "label": label, "before": _shown(old.get(part)), "after": _shown(new.get(part))}
+        for part, label in setting.parts.items()
+        if old.get(part) != new.get(part)
+    ]
+
+
+def _sign_ins_shown(value: Any) -> str | None:
+    return "; ".join(f"{_connection_name(sid)}: {mode}" for sid, mode in (value or {}).items()) or None
+
+
+def _surfaces_shown(value: Any) -> str:
+    return ", ".join(name for name, on in (value or {}).items() if on) or "nowhere"
+
+
+def _shown(value: Any) -> Any:
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, list):
+        return ", ".join(str(item) for item in value)
+    return value
+
+
+def undoable(values: dict[str, Any]) -> bool:
+    return all(SETTINGS[key].undoable for key in values if key in SETTINGS)
+
+
+def _reason(row: dict[str, Any], values: dict[str, Any]) -> str | None:
+    if row["status"] != "pending" or row["origin"] != "person" and not row["critical"]:
+        return None
+    if values.get("lifecycle") == "delete":
+        return "Deleting an agent always waits for you."
+    if row["critical"]:
+        return "This change widens what the agent may do, so it always waits for you."
+    return "Pausing stops this conversation, so it waits until you apply it."
+
+
+def change_view(
+    row: dict[str, Any],
+    agent: dict[str, Any] | None = None,
+    ignored: list[str] | None = None,
+    revealed: list[dict[str, Any]] | None = None,
+) -> dict:
+    agent = agent if agent is not None else (agents_repo().get_by_id(row["agent_id"]) or {})
+    values = row["patch"].get("values", {})
+    return {
+        "id": row["id"],
+        "agent_id": row["agent_id"],
+        "agent_name": agent.get("name"),
+        "status": row["status"],
+        "origin": row["origin"],
+        "critical": bool(row["critical"]),
+        "changes": _change_rows(values, row["before"], _names_for(values, str(row["owner_user_id"]))),
+        "ignored": ignored or [],
+        "created_at": row["created_at"].isoformat(),
+        "expires_at": row["expires_at"].isoformat() if row.get("expires_at") else None,
+        "decided_at": row["decided_at"].isoformat() if row.get("decided_at") else None,
+        "confirm_in_chat": True,
+        "undoable": undoable(values),
+        "reason": _reason(row, values),
+        "revealed": revealed or [],
+    }
+
+
+def _audit(action: str, owner_id: str, row: dict[str, Any], result: str = "success") -> None:
+    log_safe(
+        user_id=owner_id,
+        action=action,
+        resource=f"agent:{row['agent_id']}",
+        params={
+            "agent_id": row["agent_id"],
+            "change_id": row["id"],
+            "fields": sorted(k for k in row["patch"].get("values", {}) if not k.startswith("_")),
+            "origin": row["origin"],
+            "critical": bool(row["critical"]),
+        },
+        result=result,
+    )
+
+
+def _human_turn(session_id: str, owner: dict[str, Any]) -> bool:
+    session = chat_session_repo().get_session(session_id)
+    if session is None:
+        return False
+    try:
+        verified_human_turn(owner, session_id, str(getattr(session, "agent_id", None) or ""), HUMAN_CHAT_SURFACES)
+    except HumanTurnRefused:
+        return False
+    return True
+
+
+def _validate_reach(owner_id: str, session_id: str, authenticated: Any, values: dict, current: dict) -> None:
+    from app.api.conversational_agents import _validate_scope
+
+    session = chat_session_repo().get_session(session_id)
+    source_agent_id = str(getattr(session, "agent_id", None) or "")
+    added = {field: [v for v in values.get(field) or [] if v not in current[field]] for field in LIST_FIELDS}
+    if source_agent_id and any(added.values()):
+        _validate_scope(
+            owner_id, source_agent_id, authenticated, added["knowledge"], added["plugins"], added["connections"]
+        )
+
+
+def _before(values: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    before = {key: current.get(key) for key in values if not key.startswith("_")}
+    if any(field in values for field in LIST_FIELDS):
+        before.update({field: current.get(field) for field in MODE_FIELDS})
+    return before
+
+
+def _record(
+    *,
+    agent: dict[str, Any],
+    owner_id: str,
+    session_id: str | None,
+    values: dict[str, Any],
+    current: dict[str, Any],
+    applied: bool,
+    human: bool,
+    critical: bool,
+) -> dict[str, Any]:
+    row = agent_settings_changes_repo().create(
+        max_pending=None if applied else MAX_PENDING_PER_AGENT,
+        id=str(uuid.uuid4()),
+        agent_id=str(agent["id"]),
+        owner_user_id=owner_id,
+        session_id=session_id,
+        status="applying" if applied else "pending",
+        origin="person" if human else "agent",
+        critical=critical,
+        patch={"values": values},
+        before=_before(values, current),
+        expires_at=None if applied else datetime.now(UTC) + PROPOSAL_TTL,
+    )
+    if row is None:
+        raise _err(429, "too_many_pending_changes")
+    if not applied and not row.get("reused"):
+        _audit("agent.settings_change.propose", owner_id, row)
+        if not human:
+            _tell_owner(agent, owner_id, row)
+    return row
+
+
+def _tell_owner(agent: dict[str, Any], owner_id: str, row: dict[str, Any]) -> None:
+    from src.repositories import agent_conversation_repo
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
+
+    owner = users_repo().get_by_id(owner_id) or {}
+    repo = agent_conversation_repo()
+    content = (
+        f"{agent.get('name') or 'This agent'} proposes a change to its settings. Nothing changes until "
+        f"you apply it.\n\n```{CHANGE_FENCE}\n{row['id']}\n```"
+    )
+    try:
+        main = repo.get_main(str(owner.get("email") or ""), str(agent["id"]))
+        if main is None or main.id == row.get("session_id"):
+            return
+        with repo.engine.begin() as conn:
+            repo.lock_thread_on(conn, main.id)
+            post = repo.append_agent_post(
+                conn,
+                session_id=main.id,
+                content=content,
+                client_msg_id=f"{AGENT_POST_KEY_PREFIX}settings-change-{row['id']}",
+            )
+    except (TopicClosed, LookupError):
+        logger.info("settings change %s: the owner's conversation is closed or gone", row["id"])
+        return
+    if post.created:
+        _announce(owner_id, main.id, str(post.message.id))
+
+
+def _announce(owner_id: str, session_id: str, message_id: str) -> None:
+    from urllib.parse import quote
+
+    from app.notifications import publish_notification
+
+    payload = {
+        "kind": "agent_post",
+        "title": "New message from your agent",
+        "body": "",
+        "event_key": f"agent_post:{message_id}",
+        "url": f"/chat?session={quote(session_id, safe='')}",
+    }
+    try:
+        publish_notification(owner_id, payload, inbox=False)
+    except Exception:
+        logger.warning("settings change: live notification failed", exc_info=True)
+
+
+def propose_change(
+    *,
+    agent: dict[str, Any],
+    owner_id: str,
+    session_id: str | None,
+    values: dict[str, Any],
+    current: dict[str, Any],
+    human: bool = False,
+) -> dict[str, Any]:
+    return _record(
+        agent=agent,
+        owner_id=owner_id,
+        session_id=session_id,
+        values=values,
+        current=current,
+        applied=False,
+        human=human,
+        critical=is_critical(values, current),
+    )
+
+
+def record_change(
+    *,
+    agent: dict[str, Any],
+    owner: dict[str, Any],
+    session_id: str | None,
+    values: dict[str, Any],
+    current: dict[str, Any],
+    human: bool,
+    ctx: Ctx,
+) -> dict[str, Any]:
+    owner_id = str(owner["id"])
+    if not human or is_critical(values, current) or _stops_this_turn(values, agent, session_id):
+        return propose_change(
+            agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
+        )
+    with _agent_lock(str(agent["id"])):
+        fresh = current_settings(agent, owner_id)
+        if not all(_same(key, fresh.get(key), current.get(key)) for key in _restorable(values)):
+            raise _err(409, "changed_since")
+        return _apply_now(agent, owner, session_id, values, current, ctx)
+
+
+def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:
+    if values.get("paused") is not True or not session_id:
+        return False
+    session = chat_session_repo().get_session(session_id)
+    return str(getattr(session, "agent_id", None) or "") == str(agent["id"])
+
+
+def _apply_now(
+    agent: dict[str, Any],
+    owner: dict[str, Any],
+    session_id: str | None,
+    values: dict[str, Any],
+    current: dict[str, Any],
+    ctx: Ctx,
+) -> dict[str, Any]:
+    owner_id = str(owner["id"])
+    row = _record(
+        agent=agent,
+        owner_id=owner_id,
+        session_id=session_id,
+        values=values,
+        current=current,
+        applied=True,
+        human=True,
+        critical=False,
+    )
+    repo = agent_settings_changes_repo()
+    try:
+        apply_or_restore(agent, values, row["before"], ctx)
+    except Exception:
+        failed = repo.transition(row["id"], "applying", "failed", owner_id) or row
+        _audit("agent.settings_change.apply", owner_id, failed, "failure")
+        raise
+    applied = repo.transition(row["id"], "applying", "applied", owner_id) or row
+    _audit("agent.settings_change.apply", owner_id, applied)
+    return applied
+
+
+def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, values: dict[str, Any]) -> dict | None:
+    from src.agent_chat_setup.switch import enabled
+
+    if not enabled() or _human_turn(session_id, _owner(owner_id)):
+        return None
+    current = current_settings(agent, owner_id)
+    held_check = current.get("check_before")
+    if "instructions" in values and held_check:
+        values = {**values, "instructions": with_check_before(values["instructions"] or "", held_check)}
+    values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
+    if not values:
+        return None
+    row = propose_change(agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current)
+    return change_view(row, agent)
+
+
+@router.post("", response_model=AgentSettingsChangeOut, status_code=201)
+def change_agent_settings(
+    body: AgentSettingsChangeRequest,
+    request: Request,
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+    authenticated: Any = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
+    session_id, owner_id, _email = principal
+    owner = _owner(owner_id)
+    session = chat_session_repo().get_session(session_id)
+    agent = _target_agent(body.agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)
+    human = _human_turn(session_id, owner)
+    if not human and "unattended_tools" in body.patch.model_fields_set:
+        raise _err(403, "human_turn_required")
+    current = current_settings(agent, owner_id)
+    values, ignored = plan_patch(body.patch, current, owner, agent)
+    if "instructions" in body.patch.model_fields_set and "instructions" in values:
+        values["_instructions_asked"] = True
+    if not [key for key in values if not key.startswith("_")]:
+        raise _err(400, "nothing_to_change", ignored=ignored)
+    try:
+        _validate_reach(owner_id, session_id, authenticated, values, current)
+    except HTTPException as exc:
+        if not human or not _beyond_reach(exc):
+            raise
+        _owner_may_add(owner, conn, values, current)
+        values["_beyond_reach"] = True
+    ctx = Ctx(owner=owner, conn=conn, request=request)
+    row = record_change(
+        agent=agent,
+        owner=owner,
+        session_id=session_id,
+        values=values,
+        current=current,
+        human=human,
+        ctx=ctx,
+    )
+    return change_view(row, agent, ignored, _not_secret(ctx.reveals))
+
+
+def _owner_may_add(owner: dict[str, Any], conn: Any, values: dict[str, Any], current: dict[str, Any]) -> None:
+    from app.api.agents_admin import _refuse_beyond_creator
+    from app.api.agents_builder_shared import _validated_connections
+
+    added = {field: [v for v in values.get(field) or [] if v not in current[field]] for field in LIST_FIELDS}
+    if added["knowledge"] or added["plugins"]:
+        _refuse_beyond_creator(owner, conn, added["knowledge"], added["plugins"])
+    if added["connections"]:
+        _validated_connections(added["connections"], str(owner["id"]), set(current["connections"]))
+
+
+def _beyond_reach(exc: HTTPException) -> bool:
+    return isinstance(exc.detail, dict) and exc.detail.get("code") == "scope_item_not_accessible"
+
+
+def _not_secret(reveals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [item for item in reveals if not item.get("secret")]
+
+
+def _owned_change(change_id: str, user_id: str, reap: bool = True) -> dict[str, Any]:
+    repo = agent_settings_changes_repo()
+    row = repo.get(change_id)
+    if row is None or str(row["owner_user_id"]) != str(user_id):
+        raise _err(404, "change_not_found")
+    started = row.get("decided_at")
+    if reap and row["status"] == "applying" and started is not None and datetime.now(UTC) - started > STALE_APPLYING:
+        row = _reap_abandoned(row, str(user_id))
+    return row
+
+
+def _reap_abandoned(row: dict[str, Any], user_id: str) -> dict[str, Any]:
+    from src.repositories.agent_settings_changes_pg import AgentLockBusy
+
+    repo = agent_settings_changes_repo()
+    try:
+        with repo.agent_lock(str(row["agent_id"])):
+            return repo.transition(str(row["id"]), "applying", "failed", user_id) or repo.get(str(row["id"])) or row
+    except AgentLockBusy:
+        return row
+
+
+@contextmanager
+def _agent_lock(agent_id: str) -> Iterator[None]:
+    from src.repositories.agent_settings_changes_pg import AgentLockBusy
+
+    try:
+        with agent_settings_changes_repo().agent_lock(agent_id):
+            yield
+    except AgentLockBusy as exc:
+        raise _err(409, "change_in_progress") from exc
+
+
+def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dict[str, Any]) -> bool:
+    changed = _restorable(row["patch"].get("values", {}))
+    if not all(_same(key, current.get(key), expected.get(key)) for key in changed):
+        return False
+    modes = [field for field in MODE_FIELDS if field in row["before"]]
+    if row["status"] == "pending":
+        return all(current.get(field) == row["before"][field] for field in modes)
+    return all(current.get(field) == "selected" for field in modes)
+
+
+def _undo(change_id: str, user_id: str, ctx: Ctx, reach: Any = None) -> dict[str, Any]:
+    row = _owned_change(change_id, user_id)
+    with _agent_lock(str(row["agent_id"])):
+        return _undo_locked(_owned_change(change_id, user_id, reap=False), user_id, ctx, reach)
+
+
+def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dict[str, Any]:
+    change_id = str(row["id"])
+    if row["status"] == "applying":
+        raise _err(409, "change_in_progress")
+    if row["status"] != "applied":
+        raise _err(409, "change_not_applied")
+    values = row["patch"].get("values", {})
+    if not undoable(values):
+        raise _err(409, "change_not_undoable")
+    agent = _target_agent(row["agent_id"], user_id)
+    current = current_settings(agent, user_id)
+    if not _unchanged_since(row, current, values):
+        raise _err(409, "changed_since")
+    if reach is not None:
+        reach(_restorable(row["before"]), current)
+    repo = agent_settings_changes_repo()
+    if repo.transition(change_id, "applied", "applying", user_id) is None:
+        raise _err(409, "change_not_applied")
+    try:
+        apply_or_restore(agent, _restorable(row["before"]), values, ctx)
+    except Exception:
+        repo.restore_status(change_id, "applied")
+        raise
+    done = repo.transition(change_id, "applying", "undone", user_id) or row
+    _audit("agent.settings_change.undo", user_id, done)
+    return change_view(done, agent, revealed=ctx.reveals)
+
+
+def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: bool) -> dict[str, Any]:
+    from app.agent_execution_policy import get_execution_policy
+    from app.api.agent_settings_fields import APPROVAL_LEVELS, _share_targets
+    from app.api.agent_tool_approvals import _available, _instance_uses_engine
+    from app.services.agent_ingredients import knowledge_sources_for
+
+    policy = get_execution_policy().to_dict()
+    return {
+        "status": sorted(CHOICES["status"]),
+        "runtime": sorted(CHOICES["runtime"]),
+        "run_review": sorted(CHOICES["run_review"]),
+        "unattended_tools": [
+            {"key": item["key"], "label": item["label"], "source": item["source"]}
+            for item in _available(agent, _instance_uses_engine(request, agent))
+        ],
+        "action_policy": action_tool_choices(agent),
+        "sharing": [{"id": t, "name": name} for t, name in (_share_targets(owner_id).items() if human else [])],
+        "knowledge": [
+            {"id": str(item["id"]), "name": item["name"], "kind": item["kind"]}
+            for item in (knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id}) if human else [])
+        ],
+        "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
+        "my_approval_level": [*APPROVAL_LEVELS, "default"],
+        "lifecycle": ["duplicate", "save_as_template", "delete"],
+    }
+
+
+@router.get("/current", response_model=CurrentAgentSettingsOut)
+def current_agent_settings(
+    request: Request,
+    agent_id: str = "",
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+) -> dict:
+    """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`."""
+    session_id, owner_id, _email = principal
+    session = chat_session_repo().get_session(session_id)
+    agent = _target_agent(agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)
+    settings = current_settings(agent, owner_id)
+    settings.pop("lifecycle", None)
+    return {
+        "agent_id": str(agent["id"]),
+        "agent_name": agent.get("name"),
+        "settings": settings,
+        "choices": _choices_for(agent, owner_id, request, _human_turn(session_id, _owner(owner_id))),
+    }
+
+
+SECRET_KINDS = ("connection", "git", "agent_token", "trigger_secret")
+
+
+def _secret_target(agent: dict[str, Any], kind: str, ref: str) -> dict[str, Any]:
+    from src.agent_credentials import BINDING_GIT, BINDING_MCP_SOURCE, GIT_CREDENTIAL_HOSTS
+    from src.repositories import agent_credentials_repo, agent_triggers_repo
+
+    agent_id = str(agent["id"])
+    held = {(row["kind"], row["ref"]) for row in agent_credentials_repo().list_for_agent(agent_id)}
+    if kind == "connection":
+        source = mcp_sources_repo().get(ref)
+        if source is None:
+            raise _err(404, "mcp_source_not_found")
+        stored = (BINDING_MCP_SOURCE, ref) in held
+        return {"label": f"{source.get('name') or ref} token", "binding": BINDING_MCP_SOURCE, "stored": stored}
+    if kind == "git":
+        host = ref or "github.com"
+        if host not in GIT_CREDENTIAL_HOSTS:
+            raise _err(422, "unknown_git_host")
+        return {
+            "label": f"Git token for {host}",
+            "binding": BINDING_GIT,
+            "ref": host,
+            "stored": (BINDING_GIT, host) in held,
+        }
+    if kind == "trigger_secret":
+        trigger = agent_triggers_repo().get_by_name(agent_id, ref)
+        if trigger is None:
+            raise _err(404, "trigger_not_found")
+        return {"label": f"Secret of trigger {ref}", "trigger_id": str(trigger["id"]), "stored": True}
+    return {"label": "Agent token", "stored": False}
+
+
+@router.get("/secret-card", response_model=SecretCardResponse)
+def secret_card(
+    kind: str,
+    ref: str = "",
+    agent_id: str = "",
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+) -> dict:
+    """A card for the person's chat that opens a secure form for one of the agent's secrets, so the secret never passes through the chat: `connection` (the agent's own token for the MCP source `ref`), `git` (a Git token for host `ref`, default `github.com`), `agent_token` (a new agent token, shown once) or `trigger_secret` (a new secret for the trigger named `ref`, shown once). The person types or reads the secret in the form in their browser. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`, `404 mcp_source_not_found`, `404 trigger_not_found`, `422 unknown_secret_kind`, `422 unknown_git_host`."""
+    session_id, owner_id, _email = principal
+    if kind not in SECRET_KINDS:
+        raise _err(422, "unknown_secret_kind")
+    session = chat_session_repo().get_session(session_id)
+    agent = _target_agent(agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)
+    target = _secret_target(agent, kind, ref.strip())
+    return {
+        "secret_card": {
+            "kind": kind,
+            "agent_id": str(agent["id"]),
+            "agent_slug": str(agent["slug"]),
+            "agent_name": agent.get("name"),
+            "ref": target.pop("ref", ref.strip()),
+            **target,
+        }
+    }
+
+
+@router.get("/{change_id}", response_model=AgentSettingsChangeOut)
+def get_settings_change(change_id: str, user: dict = Depends(require_human_credential)) -> dict:
+    """One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`."""
+    return change_view(_owned_change(change_id, str(user["id"])))
+
+
+@router.post("/{change_id}/undo", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)])
+def undo_settings_change(
+    change_id: str,
+    request: Request,
+    user: dict = Depends(require_human_credential),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete."""
+    return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request))
+
+
+@router.post("/{change_id}/undo-in-chat", response_model=AgentSettingsChangeOut)
+def undo_settings_change_in_chat(
+    change_id: str,
+    request: Request,
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+    authenticated: Any = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Undo an applied settings change from the owner's live chat, when the person asks for it in this turn: the changed fields return to their values before it. `403 human_turn_required` from a scheduled, triggered or delegated run; `409 changed_since`, `409 change_not_applied`, `409 change_not_undoable`; `409 undo_on_card` when going back would widen what the agent may do (the person undoes it on the change's card)."""
+    session_id, owner_id, _email = principal
+    owner = _owner(owner_id)
+    if not _human_turn(session_id, owner):
+        raise _err(403, "human_turn_required")
+
+    def reach(restore: dict[str, Any], current: dict[str, Any]) -> None:
+        if is_critical(restore, current):
+            raise _err(409, "undo_on_card")
+        _validate_reach(owner_id, session_id, authenticated, restore, current)
+
+    done = _undo(change_id, owner_id, Ctx(owner=owner, conn=conn, request=request), reach)
+    return {**done, "revealed": _not_secret(done["revealed"])}
+
+
+@router.post(
+    "/{change_id}/confirm", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)]
+)
+def confirm_settings_change(
+    change_id: str,
+    request: Request,
+    user: dict = Depends(require_human_credential),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    user_id = str(user["id"])
+    row = _owned_change(change_id, user_id)
+    ctx = Ctx(owner=_owner(user_id), conn=conn, request=request)
+    with _agent_lock(str(row["agent_id"])):
+        return _confirm_locked(_owned_change(change_id, user_id, reap=False), user_id, ctx)
+
+
+def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
+    change_id = str(row["id"])
+    if row["status"] != "pending":
+        raise _err(409, "change_not_pending")
+    agent = _target_agent(row["agent_id"], user_id)
+    current = current_settings(agent, user_id)
+    if not _unchanged_since(row, current, row["before"]):
+        raise _err(409, "changed_since")
+    repo = agent_settings_changes_repo()
+    claimed = repo.transition(change_id, "pending", "applying", user_id)
+    if claimed is None:
+        raise _err(409, "change_not_pending")
+    try:
+        apply_or_restore(agent, claimed["patch"].get("values", {}), claimed["before"], ctx)
+    except Exception:
+        repo.restore_status(change_id, "pending")
+        raise
+    claimed = repo.transition(change_id, "applying", "applied", user_id) or claimed
+    _audit("agent.settings_change.confirm", user_id, claimed)
+    return change_view(claimed, agent, revealed=ctx.reveals)
+
+
+@router.post(
+    "/{change_id}/decline", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)]
+)
+def decline_settings_change(change_id: str, user: dict = Depends(require_human_credential)) -> dict:
+    """Decline a proposed settings change; nothing changes. Only the owner's own browser session. `409 change_not_pending` once it was decided or expired."""
+    user_id = str(user["id"])
+    _owned_change(change_id, user_id)
+    claimed = agent_settings_changes_repo().transition(change_id, "pending", "declined", user_id)
+    if claimed is None:
+        raise _err(409, "change_not_pending")
+    _audit("agent.settings_change.decline", user_id, claimed)
+    return change_view(claimed)

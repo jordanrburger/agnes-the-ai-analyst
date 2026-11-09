@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { AgentPanel, AgentPanelApi } from '../../features/agent-panel/api'
 import { agentSchedulesApi } from '../../features/agent-schedules/api'
+import { handoffsApi } from '../../features/agent-handoffs/api'
 import { standingApi } from '../../features/personal-agent/standing'
 import { ApiError } from '../../api/errors'
 import { AgentPanelIsland } from './AgentPanelIsland'
@@ -43,6 +44,7 @@ function setup(get: AgentPanelApi['get']) {
           panel: { get },
           schedules: agentSchedulesApi(createApiClient('', 'http://localhost')),
           standing: standingApi(createApiClient('', 'http://localhost')),
+          handoffs: handoffsApi(createApiClient('', 'http://localhost')),
         }}
       />
     </QueryClientProvider>,

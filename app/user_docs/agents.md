@@ -43,11 +43,19 @@ Two rules hold for every agent:
 {{ brand }} itself is the ordinary chat: every conversation starts with it, it
 uses everything you can reach, and it cannot be deleted. It is not listed on
 [Agents](/agents), which shows only the agents you build and the ones shared
-with you. In the chat's agent picker it comes first, above **Your agents**.
+with you, unless your administrator has switched on the simple agents list
+(see [The simple agents list](#the-simple-agents-list)). In the chat's agent
+picker it comes first, above **Your agents**.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
 to send, or start from one of the templates shown below it.
+
+## Creating an agent in conversation
+
+When your administrator has enabled this feature, you can ask {{ brand }} in your own web conversation to create a named agent: “Create an Invoice Helper that checks late invoices using my finance resources.” Describe its lasting responsibility and the data and connections it should use. {{ brand }} saves the agent and gives you a link to its ongoing conversation. You can return to it from [Agents](/agents).
+
+The new agent uses only the resources both you and the agent helping you can already access, narrowed to what you explicitly attach. Creation does not add a schedule or approve unattended actions. A shared conversation, delegated agent or scheduled run cannot create agents for you.
 
 ## Building an agent
 
@@ -58,16 +66,21 @@ or pick a template. Templates are grouped as **From your team**, **Yours** and
 were made from it. Selecting one shows what you get (its role and
 instructions) and what you still choose (the data, files and connections it
 can use, and when it runs); **Use template** creates your own agent from it.
-**Start blank** sets one up from scratch. You get a copy: later changes to the
+**Start blank** sets one up from scratch. With the simple agents list on,
+**+** asks only for a name instead. You get a copy: later changes to the
 template don't change your agent. Nothing is saved until you choose **Save
 draft** or **Mark ready**, preview it, or send the builder a message, so
 leaving before then keeps nothing and asks nothing unless you typed something.
 
 You have one ongoing conversation with each agent, the same one every time you
 open it. Opening an agent you have not talked to yet shows its greeting and an
-empty message box; if it is yours and runs on a schedule, its recent results
-show there too. The conversation starts with your first message. It is never
-replaced or archived. For a clean slate, start a plain chat with {{ brand }}.
+empty message box, plus up to three suggested first prompts from the data it reaches
+when first prompts are switched on (click one to send it; one with a blank to fill in
+fills the message box instead); if it is yours and runs on a schedule, its recent results
+show there too. Opening the agent prepares its conversation while you write;
+it does not send a message or start a scheduled run. The conversation starts
+with your first message. It is never replaced or archived. For a clean slate,
+start a plain chat with {{ brand }}.
 
 An open agent keeps its actions in its header. If it is yours, **Share…** sits next
 to **More actions**, which holds **Edit agent**, **Save as template…**,
@@ -208,6 +221,10 @@ task — not how to query data.
 Then test it in Preview with the questions real users will ask, including
 one it should refuse.
 
+When an admin has turned on shorter chat answers, {{ brand }} also tells the
+agent to lead with the answer and keep it under about 120 words unless the
+person asks for detail or the task needs a table, code or a list of records.
+
 Each earlier version of the instructions is kept, and you can restore one. See
 [Instruction history](/documentation/instruction-history).
 
@@ -264,6 +281,20 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   finishes and the run history stays. Pausing and deleting also work while the
   agent is paused.
 
+**Results in your conversation.** When automatic scheduled results are enabled,
+a successful check saves its final answer in your main conversation with the
+agent, even while the chat is closed. You can ask about that result in your next
+message. Delivery reuses the saved answer; it does not ask the AI to generate it
+again. Automatic result delivery stays inside Agnes.
+
+You see one saved result if delivery has to retry. Earlier progress updates
+remain separate. The saved message replaces its temporary result card once it
+loads; **Show in chat** finds that message, and **Copy answer** and **Save as
+artifact** act on the result itself. Reloading keeps the saved result and its
+link to the run. If posting is delayed, the completed run
+still keeps its answer in **Run details**. A posting problem does not repeat
+the check.
+
 **When a schedule needs you.** A scheduled run that failed, asked you a question
 or had a tool call refused while nobody was watching adds to the count beside
 [Agents](/agents). On [Agents](/agents), **Needs you** lists the agents with
@@ -299,6 +330,13 @@ tab, with how it went, how long it took and its transcript. Clicking a run in
 that list takes the chat to its report. The same tab lists the agent's
 schedules, each with **Run now** to test it once without moving its
 next run, and the agent's run history, which you can filter by schedule.
+
+Where your admin has switched on agent work in the main chat, the side panel
+of your own agent starts closed and has only **Files** and **About**: **Run
+details** on a card takes you to that run's report in the chat, and **Manage**
+next to the schedules in **About** opens the agent's schedule settings. Run
+history stays under **History** on the agent's schedules. An agent shared with
+you keeps its **Runs** tab, the list of your own runs of it.
 
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
@@ -531,6 +569,56 @@ is used for everyone, whatever you choose, though each person still gets only
 the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
+
+## The simple agents list
+
+Where your administrator has switched on the simple agents list, the list on
+[Agents](/agents) starts with Agnes, on her own above the others with a star
+on her picture, because she is your default agent. Opening her shows your one lasting
+conversation with her in the middle of the page; it stays there and never
+shows among **Chats**. Below her are your other agents in one list, ordered by
+the newest message from you or another agent, or the newest finished run: an
+agent that just received work, such as a handoff, moves up under Agnes.
+Changing an agent's settings doesn't move it. Each row shows the agent's
+picture, name and a one-line preview of its last message. A dot and a bold
+name mean it posted something you haven't read yet; opening the agent clears
+it. A separate mark shows when it needs you: a question, a failed run or one
+running too long. The **⋯** menu, or a right-click on the row, has **Mark as
+unread** (**Mark as read** while it is unread) and, on your own agents,
+**Rename** and **Delete**. **+** asks for a name, and Enter creates the agent
+and opens its chat; with no name it gets one. The magnifier next to **+**
+opens a search box. The list shows no hint about **Admin → Agents** to
+admins.
+
+## The compact agent panel
+
+Where your administrator has switched on the compact agent panel, the panel
+beside an agent's chat on [Agents](/agents) is narrower and made of small
+cards. A card shows only once it has something in it:
+
+- **About**: open from the start. The agent's name, **What I do** (one
+  line on what it is for), its instructions and **Asks before**: which of
+  its actions wait for your approval. Asks before applies to you only, also
+  on an agent shared with you. Change a field and leave it (for the name,
+  Enter works too) or pick another Asks before: it saves at once, and
+  **Undo** in the message that follows puts the earlier value back. When you
+  change the agent from its chat, the card shows the new values right away.
+  **Edit agent** opens all its settings, including its monthly token cap.
+- **Works with**: the data and connections the agent uses. Its header says
+  how many connections need you to sign in again, for example *2 to
+  reconnect*.
+- **Activity**: the agent's recent runs. Click one to read its details in the
+  panel; **Runs** takes you back.
+- **In progress**: work handed between this agent and your other agents that
+  is still running or waiting for you.
+- **Outputs**: files from this conversation and from the agent's runs.
+- **Schedule**: when the agent runs on its own, with **Manage schedules**.
+- **Spending**: for the person who funds it, the agent's Spending Mandate and
+  how much of it the agent has spent this period.
+
+Click a card's title to fold it; it stays folded the next time. **Hide panel**
+(×) hides the whole panel until you open it again with the panel button in
+the chat header, and Agnes remembers that too.
 
 ## One lasting conversation
 
@@ -965,6 +1053,11 @@ what happened — stopped, stop requested, already finished, or already stopped 
 and lists what the run bought. Amounts appear only if you funded those
 purchases or are an Admin; otherwise you see how many there were. A run whose
 stop is not confirmed yet is marked **stop requested**.
+
+The run's model cost can still be partial after it stops. **Recorded so far
+(partial)** shows only the usage already measured; it can update when a model
+call's final usage arrives. **Cost unavailable** means no cost has been
+measured yet. These figures are estimates, not invoices.
 
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see

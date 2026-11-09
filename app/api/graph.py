@@ -2,10 +2,6 @@
 2+3+4 of
 docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md).
 
-All routes sit behind the ``facts`` feature flag
-(``app.auth.access.require_graph_enabled`` — router-level, so the whole
-``/api/graph*`` surface answers `404` when the flag is off):
-
 Read surface (build order steps 2+3), any authenticated caller:
 
 - ``POST /api/graph/search``          — typed subject search with

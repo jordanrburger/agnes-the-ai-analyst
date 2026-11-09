@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from tests.metric_governance_helpers import enable_metric_governance
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Query
 from src.artifacts.verified_metrics import pin_entry
+from tests._page_refusal import closed_guard
+from tests.metric_governance_helpers import enable_metric_governance
 
 
 def _auth(token: str) -> dict:
@@ -21,9 +22,8 @@ def _auth(token: str) -> dict:
         "/certified-queries/monthly-revenue",
     ],
 )
-def test_catalog_pages_answer_404(seeded_app, path):
-    resp = seeded_app["client"].get(path, headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 404
+def test_catalog_pages_are_switched_off(seeded_app, path):
+    assert closed_guard(seeded_app["client"], path, headers=_auth(seeded_app["analyst_token"])) == "metric_governance"
 
 
 def test_approval_and_owner_apis_answer_feature_disabled(seeded_app):
@@ -76,8 +76,6 @@ def test_revoked_approval_still_withholds_rows_when_off(e2e_env):
         pin={"approval_id": "missing", "definition_hash": "h"},
     )
     row = {"evidence": {"kind": "metric", "metric_id": "revenue/mrr"}, "result_id": "r1"}
-    verification = evaluate(
-        query, mode="shared", row=row, has_object=True, now=datetime.now(UTC), loaded=(None, None)
-    )
+    verification = evaluate(query, mode="shared", row=row, has_object=True, now=datetime.now(UTC), loaded=(None, None))
     assert verification["status"] == "lapsed"
     assert withholds_rows(verification)

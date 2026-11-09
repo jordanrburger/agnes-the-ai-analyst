@@ -88,6 +88,16 @@ export const Beam: Story = {
   },
 }
 
+export const QuietPreparation: Story = {
+  render: () => (
+    <Stage>
+      <AiBeam active quiet radius={26}>
+        <div style={{ ...surface, borderRadius: 26 }}>Ask a question…</div>
+      </AiBeam>
+    </Stage>
+  ),
+}
+
 export const Thinking: Story = {
   parameters: {
     docs: {

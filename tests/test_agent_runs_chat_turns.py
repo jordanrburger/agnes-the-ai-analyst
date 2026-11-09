@@ -25,6 +25,7 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -135,6 +136,10 @@ def runs_repo(monkeypatch):
     repo = FakeRunsRepo()
     monkeypatch.setattr(repositories, "use_pg", lambda: True)
     monkeypatch.setattr(repositories, "agent_runs_repo", lambda: repo)
+    monkeypatch.setattr(
+        "src.routed_usage.llm_calls_repo",
+        lambda: SimpleNamespace(routed_turn_calls=lambda session_id, turn_id: []),
+    )
     monkeypatch.setattr(
         repositories,
         "agents_repo",
@@ -461,7 +466,8 @@ class TestATurnThatEndsBadlyStillEndsItsRun:
         # row their colleagues can read.
         assert opened["prompt"] == WITHHELD_PROMPT
 
-    def test_a_cancelled_turn_is_cancelled_rather_than_failed(self, manager, runs_repo):
+    @pytest.mark.parametrize("answer", [None, "", "Partial answer"])
+    def test_a_cancelled_turn_is_cancelled_rather_than_failed(self, manager, runs_repo, answer):
         """The agent did not fail — the person stopped it. It must not then
         ask that same person for attention about it."""
 
@@ -470,7 +476,12 @@ class TestATurnThatEndsBadlyStillEndsItsRun:
                 manager,
                 agent_id="ag_1",
                 surface=Surface.WEB,
-                frames=[{"type": "cancelled"}, {"type": "done"}],
+                frames=(
+                    [{"type": "cancelled"}]
+                    if answer is None
+                    else [{"type": "assistant_message", "content": answer, "interrupted_reason": "stopped_by_user"}]
+                )
+                + [{"type": "done"}],
             )
 
         asyncio.run(_run())

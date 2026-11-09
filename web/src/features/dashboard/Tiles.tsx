@@ -53,8 +53,9 @@ import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
 import { credentialFailure, useCandidateFix, type CandidateFailure } from './candidateFix'
 import { AskToTrack, trackPrompt } from './AskToTrack'
 import { askInChat } from './HomeAsk'
-import { NoNumbersYet } from './NoNumbersYet'
-import { metricTileKey, tileQuery } from './livePins'
+import { NEEDS_CHAT, NoNumbersYet } from './NoNumbersYet'
+import { SuggestedNumbers } from './SuggestedNumbers'
+import { candidateKey, candidateTileQuery, metricTileKey, tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
 import {
   failureFix,
@@ -315,17 +316,6 @@ function PinnedTile({
     />
   )
 }
-
-const candidateKey = (c: { artifact_id: string; query_name: string }) =>
-  `${c.artifact_id}:${c.query_name}`
-
-const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = true) => ({
-  queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
-  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
-  enabled,
-  staleTime: 60_000,
-  retry: false,
-})
 
 function candidateState(
   data: TileQuery,
@@ -702,6 +692,18 @@ export function AddTileDialog({
           }}
         />
       )
+    ) : guided && !atLimit ? (
+      <ListRow
+        interactive={false}
+        muted
+        mark={
+          <span className="metric-gallery__ask" aria-hidden="true">
+            <Sparkles size={16} />
+          </span>
+        }
+        title={`Ask ${brand} to track a number…`}
+        sub={NEEDS_CHAT}
+      />
     ) : null
   const fix = onTrack
     ? (prompt: string) => {
@@ -823,7 +825,7 @@ export function AddTileDialog({
         ) : candidates.isError ? (
           <StateView state="failed" message="Numbers you can pin could not be loaded." />
         ) : none ? (
-          <NoNumbersYet guided={guided} brand={brand} canAsk={Boolean(track)} />
+          <NoNumbersYet guided={guided} brand={brand} canAsk={Boolean(onTrack) && !atLimit} />
         ) : groups.length === 0 && !usageGroup && !metricsGroup ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
@@ -913,6 +915,7 @@ export function Tiles({
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [askFirst, setAskFirst] = useState(false)
+  const guided = !!client.features.guidedAdd
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const reorder = useMutation({
     mutationKey: PIN_ORDER_KEY,
@@ -953,7 +956,7 @@ export function Tiles({
   const offered = useQuery({
     queryKey: CANDIDATES_KEY,
     queryFn: client.candidates,
-    enabled: addTile,
+    enabled: addTile || (guided && filled === 0),
     select: (list: TileCandidateList) => ({
       usage: (list.usage ?? []).length > 0,
       metrics: (list.metrics ?? []).length > 0,
@@ -1070,6 +1073,39 @@ export function Tiles({
       },
     ]
   })
+  const noneYet = (
+    <SectionEmpty
+      icon={<ChartLine />}
+      title="No numbers pinned yet"
+      action={
+        <Button variant="secondary" size="small" onClick={() => setAdding(true)}>
+          Add a number
+        </Button>
+      }
+    >
+      Pin the numbers you check every day and they stay live here.
+    </SectionEmpty>
+  )
+  const addNumber = (
+    <MetricTileAdd
+      label="Add a number"
+      {...addTileActions({
+        brand,
+        usage: !!offered.data?.usage,
+        metrics: !!offered.data?.metrics,
+        onPick: () => setAdding(true),
+        onBuild:
+          client.features.artifacts && onTrack
+            ? client.features.guidedAdd
+              ? () => {
+                  setAskFirst(true)
+                  setAdding(true)
+                }
+              : onTrack
+            : undefined,
+      })}
+    />
+  )
   return (
     <LandingSection
       id={NUMBERS_ID}
@@ -1104,40 +1140,42 @@ export function Tiles({
       ) : pins.isError ? (
         <SectionFailed title="Your numbers didn’t load" onRetry={() => void pins.refetch()} />
       ) : filled === 0 ? (
-        <>
-          <SectionEmpty
-            icon={<ChartLine />}
-            title="No numbers pinned yet"
-            action={
-              <Button variant="secondary" size="small" onClick={() => setAdding(true)}>
-                Add a number
-              </Button>
-            }
-          >
-            Pin the numbers you check every day and they stay live here.
-          </SectionEmpty>
-          {pinnable.length > 0 && (
-            <MetricTileGrid label="Numbers you could pin">
-              {pinnable.map((c) => (
-                <MetricTileNotice
-                  key={`${c.artifact_id}:${c.query_name}`}
-                  title={tileLabel(c.query_name, c.description)}
-                  hint={c.artifact_title ?? 'Artifact'}
-                  action={
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      disabled={pinStarter.isPending}
-                      onClick={() => pinStarter.mutate(c)}
-                    >
-                      Pin
-                    </Button>
-                  }
-                />
-              ))}
-            </MetricTileGrid>
-          )}
-        </>
+        guided ? (
+          <SuggestedNumbers
+            client={client}
+            candidates={starters.data ?? []}
+            shown={ROW - 1}
+            busy={pinStarter.isPending}
+            onPin={(c) => pinStarter.mutate(c)}
+            more={addNumber}
+            fallback={noneYet}
+          />
+        ) : (
+          <>
+            {noneYet}
+            {pinnable.length > 0 && (
+              <MetricTileGrid label="Numbers you could pin">
+                {pinnable.map((c) => (
+                  <MetricTileNotice
+                    key={`${c.artifact_id}:${c.query_name}`}
+                    title={tileLabel(c.query_name, c.description)}
+                    hint={c.artifact_title ?? 'Artifact'}
+                    action={
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={pinStarter.isPending}
+                        onClick={() => pinStarter.mutate(c)}
+                      >
+                        Pin
+                      </Button>
+                    }
+                  />
+                ))}
+              </MetricTileGrid>
+            )}
+          </>
+        )
       ) : (
         <LandingArrange
           kind="tiles"
@@ -1163,26 +1201,7 @@ export function Tiles({
                   }
                 />
               ))}
-              {addTile && (
-                <MetricTileAdd
-                  label="Add a number"
-                  {...addTileActions({
-                    brand,
-                    usage: !!offered.data?.usage,
-                    metrics: !!offered.data?.metrics,
-                    onPick: () => setAdding(true),
-                    onBuild:
-                      client.features.artifacts && onTrack
-                        ? client.features.guidedAdd
-                          ? () => {
-                              setAskFirst(true)
-                              setAdding(true)
-                            }
-                          : onTrack
-                        : undefined,
-                  })}
-                />
-              )}
+              {addTile && addNumber}
             </>
           }
         />

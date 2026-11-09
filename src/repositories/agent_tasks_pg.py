@@ -423,6 +423,21 @@ class AgentTasksPgRepository:
         with self._engine.connect() as conn:
             return get_on(conn, task_id)
 
+    def still_waiting_runs(self, run_ids: Iterable[str]) -> set[str]:
+        ids = list(run_ids)
+        if not ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT tr.run_id FROM agent_task_runs tr JOIN agent_tasks t ON t.id = tr.task_id "
+                    "WHERE tr.run_id IN :ids AND tr.yield_kind = 'wait' AND t.state = 'queued' "
+                    "AND t.dispatch_generation = tr.generation"
+                ).bindparams(sa.bindparam("ids", expanding=True)),
+                {"ids": ids},
+            ).all()
+        return {str(r.run_id) for r in rows}
+
     def task_for_run(self, run_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             link = task_run_on(conn, run_id)

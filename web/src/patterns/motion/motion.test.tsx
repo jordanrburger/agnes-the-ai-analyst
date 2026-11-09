@@ -1,7 +1,8 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, renderHook, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiBeam } from './AiBeam'
+import { useMotionEnv } from './motionEnv'
 import { Iridescence } from './Iridescence'
 import { ThinkingOrb } from './ThinkingOrb'
 import { VoiceGlow } from './VoiceGlow'
@@ -220,4 +221,25 @@ describe('AiBeam ready', () => {
     )
     expect(beam()).toHaveAttribute('data-ai-beam', 'on')
   })
+})
+
+it('updates motion preferences through legacy media listeners and releases them', () => {
+  const listeners = new Set<() => void>()
+  const query = {
+    matches: false,
+    addListener: vi.fn((listener: () => void) => listeners.add(listener)),
+    removeListener: vi.fn((listener: () => void) => listeners.delete(listener)),
+  }
+  vi.stubGlobal('matchMedia', () => query)
+  const { result, unmount } = renderHook(useMotionEnv)
+  expect(result.current.reduced).toBe(false)
+  expect(listeners.size).toBe(1)
+  act(() => {
+    query.matches = true
+    for (const listener of listeners) listener()
+  })
+  expect(result.current.reduced).toBe(true)
+  unmount()
+  expect(listeners.size).toBe(0)
+  expect(query.removeListener).toHaveBeenCalledOnce()
 })

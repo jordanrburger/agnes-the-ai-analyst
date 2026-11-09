@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.usage import ANALYST_SOURCE
 
 import logging
 import time
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -34,7 +36,7 @@ from src.corporate_memory.signal_pass import (
 from src.corporate_memory.signal_routing import OUTCOME_STORED, dropped, route_signal
 from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
 from src.db_transient import is_transient_db_error
-from src.repositories import memory_signals_repo
+from src.repositories import client_sessions_repo, memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
 from src.session_analysis.llm_model import extractor_model
@@ -267,6 +269,16 @@ def _repo(repo_factory: Callable[[], Any] | None) -> Any:
         return None
 
 
+def analyst_mark_held(record: ConversationRecord) -> AbstractContextManager[bool]:
+    if record.source != ANALYST_SOURCE or not record.user_id:
+        return nullcontext(False)
+    try:
+        sessions = client_sessions_repo()
+    except RequiresPostgresBackend:
+        return nullcontext(False)
+    return sessions.private_mark_held(record.thread_id, record.user_id)
+
+
 class ReconcileFailed(Exception):
     pass
 
@@ -362,19 +374,23 @@ def capture_signals(
         )
     row_model = extractor_model(extractor) or model
     try:
-        stored = store_signals(
-            repo,
-            source=record.source,
-            thread_id=record.thread_id,
-            conversation_end=record.conversation_end,
-            prompt_version=prompt_version,
-            rows=[draft.to_row(record, model=row_model) for draft in dispatch.organisation],
-            knowledge_signals=dispatch.ledger,
-            agent_rows=[
-                {**draft.to_row(record, model=row_model), "content_hash": content_hash(draft.statement)}
-                for draft in dispatch.lessons
-            ],
-        )
+        with analyst_mark_held(record) as private:
+            if private:
+                logger.info("memory-signals: %s/%s is private, storing nothing", record.source, record.thread_id)
+                return CaptureStatus.STALE
+            stored = store_signals(
+                repo,
+                source=record.source,
+                thread_id=record.thread_id,
+                conversation_end=record.conversation_end,
+                prompt_version=prompt_version,
+                rows=[draft.to_row(record, model=row_model) for draft in dispatch.organisation],
+                knowledge_signals=dispatch.ledger,
+                agent_rows=[
+                    {**draft.to_row(record, model=row_model), "content_hash": content_hash(draft.statement)}
+                    for draft in dispatch.lessons
+                ],
+            )
     except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)
         return _record_incomplete(
@@ -414,16 +430,19 @@ def _store_personal(
 ) -> None:
     try:
         if personal:
-            repo.record_personal_signals(
-                source=record.source,
-                thread_id=record.thread_id,
-                conversation_end=record.conversation_end,
-                prompt_version=prompt_version,
-                rows=[
-                    {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
-                    for draft in personal
-                ],
-            )
+            with analyst_mark_held(record) as private:
+                if private:
+                    return
+                repo.record_personal_signals(
+                    source=record.source,
+                    thread_id=record.thread_id,
+                    conversation_end=record.conversation_end,
+                    prompt_version=prompt_version,
+                    rows=[
+                        {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
+                        for draft in personal
+                    ],
+                )
     except Exception:
         logger.exception("personal-capture: storing failed for %s/%s", record.source, record.thread_id)
         return
@@ -443,15 +462,18 @@ def _record_incomplete(
     failed: int,
     transient: bool = False,
 ) -> CaptureStatus:
-    status = repo.record_incomplete(
-        source=record.source,
-        thread_id=record.thread_id,
-        conversation_end=record.conversation_end,
-        prompt_version=prompt_version,
-        knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
-        max_attempts=MAX_CAPTURE_ATTEMPTS,
-        count_attempt=failed > 0 and not transient,
-    )
+    with analyst_mark_held(record) as private:
+        if private:
+            return CaptureStatus.STALE
+        status = repo.record_incomplete(
+            source=record.source,
+            thread_id=record.thread_id,
+            conversation_end=record.conversation_end,
+            prompt_version=prompt_version,
+            knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
+            max_attempts=MAX_CAPTURE_ATTEMPTS,
+            count_attempt=failed > 0 and not transient,
+        )
     logger.warning(
         "memory-signals: degraded run for %s/%s (%d skipped, %d failed%s); keeping the previously stored set, "
         "capture is %s",

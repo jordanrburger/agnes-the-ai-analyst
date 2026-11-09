@@ -878,11 +878,48 @@ code follows for marketplace PATs.
 
 ### Upgrades
 
+Choose the immutable application release and check its schema requirements
+before stopping the serving stack. Back up Postgres and rehearse pending DDL on
+a restored copy; [Copilot upgrade and rollback](migrations.md#copilot-upgrade-and-rollback)
+applies even when its rollout is off. Extract the candidate's host bundle and
+prepare its matching sandbox before application adoption, using the private-base
+credentials described under [Chat](#chat).
+
+Automatic upgrades resolve the chat provider from the `AGNES_CHAT_PROVIDER`
+deployment pin first, then the writable `${STATE_DIR}/instance.yaml`, defaulting
+to `kai-agent` when neither specifies a provider. YAML is read in the selected
+application image with a read-only state mount; host Python needs no PyYAML and
+the serving API need not be healthy. An unreadable or invalid configuration,
+unsupported provider, or unavailable parser runtime holds the running release
+and sends the configured upgrade alert with a corrective action.
+
+When an older standard installed updater receives this host bundle through the
+shared compose resolver, it first installs the current driver and ends that
+tick. The serving release, database schema and applied-configuration markers
+remain unchanged. The next allowed scheduled tick runs the current driver and
+prepares the matching sandbox and sidecar before migration. A failed driver
+installation holds the upgrade for a later retry. No manual restart or extra
+configuration switch is needed for this transition.
+
+With the Postgres compose overlays from Phase 2, pull the candidate and run its
+one-shot migration while the previous application still serves:
+
 ```bash
 cd /opt/agnes
 docker compose pull
+docker compose up -d --no-deps --wait apps-runner
+docker compose run --rm --no-deps -T migrate
 docker compose up -d
 ```
+
+Run the sidecar step only when Docker chat or data apps use it, with `apps`
+added to the existing `COMPOSE_PROFILES` list as described under [Chat](#chat). For Docker chat, verify the
+candidate application can read `/sandboxes/probe` with integer
+`container_identity_protocol: 1` before migrating or replacing the gateway. A
+sidecar override must be upgraded too. A failed sandbox preparation, capability
+check or migration stops adoption; retain the serving image and investigate.
+The migration targets the real instance database and cannot be undone by merely
+restoring an image tag.
 
 The managed path runs this from a cron tick every five minutes and refreshes
 its bind-mounted host artifacts — compose overlays, `Caddyfile`, the ops
@@ -1389,7 +1426,10 @@ Prerequisites, all yours to provide:
 1. A Docker daemon on the host running the gateway.
 2. The `apps-runner` sidecar (compose profile `apps`) — the only process that
    touches `/var/run/docker.sock`; the gateway reaches it over a token-gated
-   HTTP API. Needs `APPS_RUNNER_TOKEN` and `DOCKER_GID`.
+   HTTP API. Needs `APPS_RUNNER_TOKEN` and `DOCKER_GID`. Run the sidecar from the
+   matching application release. Every Docker harness requires probe capability
+   `container_identity_protocol: 1`; a custom older sidecar is refused even with
+   Copilot disabled. Update and verify it before replacing the gateway.
 3. The sandbox image matching the chosen application release:
 
    **Ordinary image:** on a source-less host, the host helper extracts the build
@@ -1401,10 +1441,31 @@ Prerequisites, all yours to provide:
    ```
 
    It takes any app-image reference — upstream, a mirror, a tag, or a
-   digest-pinned one. From a source checkout,
-   `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-   is equivalent. This build pulls from npm and a Python index, so run it where
-   that works and move the image if your runtime host has no egress.
+   digest-pinned one. The Dockerfile's base is a SHA-256-pinned private Python
+   image in `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/python`.
+   The build identity needs read access and a Docker credential helper for that
+   registry host, independently of how it reads the application image. For an
+   authorized Artifact Registry identity, configure
+   `gcloud auth configure-docker europe-west1-docker.pkg.dev`; this configures
+   authentication and does not grant access.
+
+   To build without an Agnes-operated registry dependency, publish the equivalent
+   base in your own private registry, authenticate using its normal Docker
+   mechanism, and pass the immutable reference explicitly:
+
+   ```bash
+   /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh \
+       "$AGNES_IMAGE_REPO:$AGNES_TAG" agnes-chat-sandbox:latest \
+       'registry.example.internal/base/python:3.13-slim@sha256:<64-hex-digest>'
+   ```
+
+   The helper passes this build argument and includes it in the image identity.
+   It refuses unpinned or Docker Hub references. From a source checkout, use
+   `docker build --build-arg AGNES_SANDBOX_BASE_IMAGE=<private-image@sha256:digest> -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`.
+   This build also pulls from npm, a Python index and pinned native-runtime release
+   assets, so build where those are permitted and distribute the finished sandbox
+   if the runtime host has no egress. See the [private image
+   contract](container-images.md#keeping-a-version-available-automatically).
 
    **Opt-in bundled release:** retain `deployment-release.json` from the
    [variant build](cloud-chat.md#bundled-native-runtime-releases), install both
@@ -1422,7 +1483,14 @@ Prerequisites, all yours to provide:
    `chat.docker_image` in `/admin/server-config` to that same `sandbox_tag`, and
    keep upgrades manual. The archive loader needs no npm or Python index access.
    Do not pass `agnes-chat-sandbox:latest` for a bundled release: a mismatched tag
-   is refused. Keep enough disk space for both the application and sandbox images.
+   is refused. Supplying a third base-image argument instead builds the shipped
+   context and opts out of the sealed archive; that is a separate custom build,
+   not the verified bundled release. Keep enough disk space for both images.
+
+   After the compatible release is running, an administrator selects Copilot and
+   its existing prerequisites in [one configuration
+   save](CONFIGURATION.md#copilot-model-routing), then applies the returned
+   process restart targets. No VM recreation or per-user model setup is needed.
 4. **A model credential on the Agnes server** — `ANTHROPIC_API_KEY`, or Vertex
    credentials if you set `chat.llm.provider: vertex`. Chat refuses to spawn
    without one. This is server-side, not in the sandbox: the sandbox's only
@@ -1474,13 +1542,20 @@ Limits to accept: single-gateway only, sandboxes contend with the gateway for
 host resources (`docker_max_total_sandboxes` defaults to 10), and `pause` is
 `docker pause`, lost on a daemon restart.
 
-**The LLM is the real constraint here.** The chat broker forwards only to the
-first-party model API or to one specific cloud vendor's hosted variant;
+**The LLM.** The chat broker forwards to the first-party model API, to one
+specific cloud vendor's hosted variant, or, with `chat.llm.provider: gateway`,
+to an Anthropic-compatible gateway you run (a LiteLLM proxy, a corporate AI
+gateway). On a gateway every chat completion and token count goes to
+`chat.llm.gateway.base_url` with the gateway's own key from the vault, and chat
+titles and the other calls that use the chat credentials follow it, so chat
+needs no egress to the model provider. The gateway's host must be in
+`AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the gateway must serve the Claude model ids
+chat asks for, and the feature sits behind the `chat_llm_gateway` switch; see
+[`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
 `chat.llm.provider` accepts nothing else and refuses an unknown value at boot.
-`LLM_DISPATCHER_URL` will redirect `POST /v1/messages` to an endpoint you own,
-but it is a proof of concept — every other subpath, `count_tokens` included,
-still goes to the pinned upstream. If your policy forbids that egress, chat is
-blocked today even though everything else here is not.
+`LLM_DISPATCHER_URL`, which redirected only `POST /v1/messages` and sent every
+other path to the pinned upstream, is deprecated: it logs a warning at startup,
+a gateway ignores it, and a later release removes it.
 
 The **other** LLM surface is more flexible, but not uniformly — check
 per-feature before you promise anything. The shared `ai:` factory supports
@@ -1555,10 +1630,11 @@ cannot work for them. Templates are in
 | Container registry | image pull, every upgrade | Mirror it. Something must serve the bytes. |
 | Package index (workstations) | CLI install and self-upgrade | The *public* index is avoidable: point `UV_INDEX_URL` / `PIP_INDEX_URL` at an internal mirror, or ship pre-resolved environments and take the install path out entirely. What is **not** avoidable is needing *some* dependency source. |
 | DuckDB extension repository | every boot, per remote-mode source | Not with a `local` source. Otherwise vendoring, which is unimplemented. |
-| Model provider API | chat, and the Artifacts security check (`artifacts.code_review`, on by default) | Not on the chat surface. The `ai:` block is redirectable. The Artifacts check can be switched off with `artifacts.code_review.enabled: false`; an admin then approves each viewer-data version by hand. |
+| Model provider API | chat, and the Artifacts security check (`artifacts.code_review`, on by default) | On the chat surface only with `chat.llm.provider: gateway` (the `chat_llm_gateway` switch): chat, its titles and the Artifacts check then go to a gateway you run, whose host is on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, and saving a gateway host the instance does not use yet needs an admin's acknowledgement as a new subprocessor. The `ai:` block is redirectable. The Artifacts check can be switched off with `artifacts.code_review.enabled: false`; an admin then approves each viewer-data version by hand. |
 | Model provider API (document processing) | Collection image transcription, scanned-PDF OCR, document anonymization, fact extraction and knowledge digests | Image uploads: set `extraction.image_transcription.enabled: false` (default on). Scans: `extraction.scan_ocr.enabled: false` (default off). Images and scans share the scan-OCR provider ladder. Fact extraction and knowledge digests have their own switches. Anonymization is configured per scope; disabling it leaves content unanonymized. These calls send document content to the selected provider. |
 | Gemini API (`generativelanguage.googleapis.com`), OpenAI API (`api.openai.com`) and Gemini on Vertex AI (`aiplatform.googleapis.com` or the configured region's host) | Only with the `inprocess_llm_runtime` switch on and `ai.provider` set to `google`, `openai`, or `vertex` with a `gemini-*` model, or with `llm_model_routing` on and a route or tier on a model a named provider (`ai.providers`) of one of those kinds serves: the prompts and structured answers of the server's own calls configured under `ai:`, and of the personal artifact agent's wakes when `personal_agent.model` is not Claude, sent from the API server and worker processes. The Gemini API and OpenAI get the AI key (`ai/api_key`), or a named provider's own key (`ai/providers/<name>/api_key`), in a request header; Vertex gets the server's Google credentials. Retention and processing location follow the provider's API terms | Leave the switch off, or keep `ai.provider` on `anthropic`, on `vertex` with a Claude model, or on `openai_compat` pointed at an internal endpoint (vLLM, LiteLLM), and add no named provider of those kinds. A named provider the instance does not use yet is saved only after an admin acknowledges it as a new subprocessor. |
 | Slack API (`slack.com`) | Only with `autonomous_agent` on and Slack configured: a title and a link to the agent's message in Agnes, sent as a DM to a person who linked Slack. Never the message content | Leave Slack unconfigured or `autonomous_agent` off; the message stays in Agnes and the conversation notes that Slack was skipped. |
+| Slack API (`slack.com`) and the upload URL Slack returns for a file | With the Slack bot configured: the questions people ask it and Agnes's answers, posted to their Slack conversation. With the `slack_rich_replies` switch on, answer content is also sent as Slack blocks (tables and chart data), and when the app has the `files:write` scope each chart is uploaded as a PNG image of its labels and values | Leave Slack unconfigured. Without `files:write`, or with `slack_rich_replies` off, no image is uploaded; the answer itself still goes to Slack. |
 | Search model endpoints (the hosts in `search.embeddings.url` and `search.reranker.url`) | Only with the `better_search` switch on and an endpoint set: at indexing, the worker sends each artifact's section text (its home document and its pages, titles and heading paths included) to the embeddings endpoint; at search, the API server sends the query text to the embeddings endpoint and the query with the leading results' titles and passages to the re-ranker. The optional key is the vault secret `search/api_key`, sent as a bearer token. A host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; no redirects are followed | Run both models inside your network (the intended setup), or leave the endpoints empty or the switch off; search then ranks by words alone. |
 | Hugging Face Hub (`huggingface.co`) | Not on the standard image: the default embedding model's weights (bge-small, used for Collections search and session-analysis topics) are in the image, so it loads with no network. Only when `AGNES_EMBED_MODEL` names another model, or on the `-rich` image when Docling fetches its layout models on first use | Keep the default model. For another model or Docling, pre-populate `HF_HOME` (`/opt/agnes-models/huggingface`) from a host that can reach the hub. Blocked with an empty cache, embedding degrades until the worker restarts and the page says so. |
 | Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |
@@ -1570,6 +1646,7 @@ cannot work for them. Templates are in
 | Gravatar (`secure.gravatar.com`) | browser, on the admin People (`/admin/users`) and Adoption (`/admin/adoption`) pages, and when an admin expands "See people" on an agent share request (`/admin/agents/requests`, `/admin/access` and the share-request notification): one avatar image request per listed person, its URL carrying a SHA-256 hash of that person's trimmed, lowercased email | Block the host. Only the avatar photos are lost: each avatar keeps its generated pattern, with the browser's broken-image mark and the person's name drawn over it, and the pages otherwise work unchanged. There is no setting to turn the requests off. |
 | cdnjs (CodeMirror) | browser, `/admin/prompts` only | No. That editor does not work offline. |
 | npm + package index | sandbox image build only | Build elsewhere, ship the image. |
+| GitHub release assets (`github.com`, `release-assets.githubusercontent.com`) | Pinned Copilot runtime archive and checksum download during both the application image build and sandbox image build, including an application build that uses the default chat engine; conversation execution uses the configured model broker | Build both images on a permitted build host and distribute them through a private registry. Running prebuilt images needs no runtime download. A source build requires these hosts. |
 | W3C (`www.w3.org`) | Never by Agnes itself. The sandbox's `pre_tool_use.py` hook does not refuse a command that contains a `www.w3.org` URL, because SVG and XML namespace names are URLs on this host (`http://www.w3.org/2000/svg`) and a chart script contains them as text. A sandbox command reaches the host only where the enforced egress policy allows it | Yes. Nothing needs the host: no program fetches a namespace name. |
 | Directory / OAuth endpoints | only for the providers you enable | Use `password`. |
 | A workflow owner's run-event receiver (any public HTTPS host the owner sets) | Only with `agent_workflows` on and an owner who set a run-event address in a workflow's Settings: signed `workflow_run.started`, `.waiting` and `.finished` messages for live runs, carrying ids, states, times and counts, never text, outputs, names or emails; sent by the worker's `workflow-event-deliveries` job. Private, loopback and link-local addresses are refused | Yes. Leave `agent_workflows` off, or block outbound HTTPS from the worker except to the receivers you allow; deliveries then fail, retry and stop, and the workflow keeps running. |
@@ -1577,6 +1654,7 @@ cannot work for them. Templates are in
 | Stripe MCP (`mcp.stripe.com`) and OAuth (`access.stripe.com`) | only for a configured Stripe MCP source: discovery, client registration, token exchange and refresh, tool discovery and tool calls; calls use the signed-in user's credential and send the tool's arguments | Leave the Stripe source unconfigured or disabled. |
 | Intercom MCP and OAuth (`mcp.intercom.com` for US workspaces, `mcp.eu.intercom.com` for EU workspaces) | only for a configured Intercom MCP source: discovery, client registration, token exchange and refresh, tool discovery and tool calls; calls use the signed-in user's credential and send the tool's arguments | Leave the Intercom source unconfigured or disabled. Allow the host for the selected workspace region only. |
 | Google OAuth token endpoint (`oauth2.googleapis.com`) and BigQuery API (`bigquery.googleapis.com`), per person | only with a BigQuery source in `passthrough` enforcement mode: each person's token exchange, refresh and revocation, and their queries | Use `service` mode, or no BigQuery source. |
+| The signing keys of an identity-aware edge proxy (the host in `mcp_edge_identity.jwks_url`, for Cloudflare Access `<team>.cloudflareaccess.com`) | Only with the `mcp_edge_identity` switch on and a key URL set: the API process fetches the public signing keys over HTTPS, caches them for five minutes and refetches on an unknown key id; and once when an admin saves the `mcp_edge_identity` section. Never the assertion or any user data | Leave the switch off. |
 | Your Okta org (`https://<your-okta-domain>`) | only when the Okta group source is turned on; about one token request an hour; one or more API calls per active user every 15 minutes | Leave the group source off. |
 | Microsoft Graph (`graph.microsoft.com`) | only when Entra group sync is on (`auth.microsoft.group_sync_enabled` for the `microsoft` provider, `auth.sso.group_sync_enabled` for the `sso` provider's `entra` preset): one `GET /me/transitiveMemberOf` call, paged, per sign-in, with the signed-in user's delegated token | Leave both group-sync switches off; groups are then assigned by an admin. |
 | Microsoft Graph (`graph.microsoft.com`) and the Microsoft token endpoint (`login.microsoftonline.com`) | only when the Entra group source is turned on: one token request an hour, and per active user every 15 minutes one user lookup plus one group listing request per 999 groups, all against your own tenant | Leave the group source off. |
@@ -1586,7 +1664,7 @@ cannot work for them. Templates are in
 | Your reply mailbox (IMAP host and port 993, TLS with certificate verification) | only when workflow email is on (`workflow_email_send`) and a workflow reads replies: a read-only login that lists and fetches replies to workflow emails; Agnes never changes or deletes mail. The workflow mail itself goes through your SMTP relay above, which must use TLS when it needs a login | Leave `workflow_email_send` off, or do not set the reply mailbox: no reply is read. |
 | OTLP collector, log/metric vendors | only when configured | All off by default. |
 | Product-event receiver (`product_events.endpoint`) | only when `product_events.enabled` is on: batches of usage metadata (no content; person ids hashed, or none with `include_person: false`) every `flush_interval_s` from the worker, plus an admin's *Send test* from the API | Leave the switch off (the default). An on-prem instance can instead let its own warehouse pull `GET /api/admin/product-events/export`. |
-| Keboola Storage API (`connection.<stack>`) and its import service (`import.<stack>`), same stack, both on a `keboola.com` or `keboola.cloud` host | only when `ops_export.enabled` is on and a Storage token is stored (`ops_export/token` in the vault): once a day (`ops_export.interval_hours`) from the worker, the `ops_*` operating aggregates (the same 30 numbers the maintainer pull reads, plus the instance's version and health, and unless `ops_export.include_recent` is off the lists of recent calls and sessions with opaque ids; no account id, e-mail address or prompt, message, title, body or query text), written to the one bucket named in `ops_export.bucket`, every row tagged with the instance's name. HTTPS only, public addresses pinned at connect time, no redirects, no proxy; a table description read, then for the daily tables a delete of that instance's recent days, then a gzipped CSV upload to the import service. The token and the destination are an admin's or the operator's provisioning call's to set; nothing is derived from the host | Leave the switch off (the default), or clear the token (`agnes admin ops-export token clear`, which also writes `enabled: false`; that choice is never overwritten by provisioning). An on-prem instance that never sets a destination sends nothing. |
+| Keboola Storage API (`connection.<stack>`) and its import service (`import.<stack>`), same stack, both on a `keboola.com` or `keboola.cloud` host | only when `ops_export.enabled` is on and a Storage token is stored (`ops_export/token` in the vault): once a day (`ops_export.interval_hours`) from the worker, the `ops_*` operating aggregates (the same 30 numbers the maintainer pull reads, plus the instance's version and health, and unless `ops_export.include_recent` is off the lists of recent calls and sessions with opaque ids; no account id, e-mail address or prompt, message, title, body or query text; plus, only while `ops_export.include_product_events` and `product_events` are on with no `product_events.endpoint`, one row per product event with a hashed person id, see `docs/observability.md`), written to the one bucket named in `ops_export.bucket`, every row tagged with the instance's name. HTTPS only, public addresses pinned at connect time, no redirects, no proxy; a table description read, then for the daily tables a delete of that instance's recent days, then a gzipped CSV upload to the import service. The token and the destination are an admin's or the operator's provisioning call's to set; nothing is derived from the host | Leave the switch off (the default), or clear the token (`agnes admin ops-export token clear`, which also writes `enabled: false`; that choice is never overwritten by provisioning). An on-prem instance that never sets a destination sends nothing. |
 | Maintainer reads of operating tables (`POST /api/query`, inbound) | only when the `maintainer_ops` switch is on and a person in the `Maintainer` group authenticates: that person queries the `agnes_ops_*` tables (`agnes-ops` data package), which are operating numbers (LLM spend and errors, sessions, tool and action counts, extraction runs, issue counts, counts of people, analysed-conversation outcomes, the company-memory loop's health): mostly totals per day plus a few lists of recent calls and sessions with opaque ids, with no account id, e-mail address or prompt, message, title, body or query text; short labels pass a filter that accepts any short identifier-like text, opaque ids can be matched against logs the operator holds, and on an instance with one active person a day's totals are that person's numbers. The direction is **pulled by the operator**: the instance sends nothing and opens no connection of its own. The pull needs the instance's origin to be reachable by the puller, so it cannot happen on an instance nobody outside can reach (see *Private-network-only instances*) | Leave the switch off (the default): nothing can query the tables then, admins included, and that applies at once. Choose who belongs to `Maintainer` and remove membership when access is no longer needed. |
 | Your S3-compatible bucket, or Google Cloud Storage (`storage.googleapis.com`, plus the metadata server for the service account token) | hosted data app files, only with `data_apps.object_store.backend` `s3` and a bucket, or `gcs` and a bucket; the `gcs` backend is for instances on Google Cloud and is not for on-prem use | Use `s3` against an in-network store (MinIO, SeaweedFS), or `local` (files under `${DATA_DIR}/data-apps-files`, nothing leaves the host); off by default. |
 | Base JSON-RPC endpoint | Agent Wallet only: the URL an admin stores (`agnes admin wallet rpc set`) for the wallet's network (Base Sepolia, or Base mainnet when `wallet.network: base`), called from the API and worker | The URL must be a public https host (private and internal addresses are refused, so a node inside your network cannot be used). Block the host, or leave the wallet off (`wallet` switch, off by default). |
@@ -1595,6 +1673,7 @@ cannot work for them. Templates are in
 | Purchased Access merchant (Apify) | Agent Wallet only: `https://agi.apify.com` (purchase and prepaid-balance reads) and `https://mcp.apify.com` (tool calls), from the API server and worker, and only when an access is bought, called or its balance polled. HTTPS only, public addresses pinned at connect time, no redirects | Block both hosts, or leave the wallet off (`wallet` switch); existing accesses then answer `upstream_error` or `destination_refused` and a balance shows `unknown`. The hosts are fixed by Agnes's reviewed Access Adapter, not by instance configuration. |
 | Model provider (intent check) | Agent Wallet only, once per purchase | Set `wallet.intent_check_enabled: false`, or point the `ai:` block at an internal provider. |
 | Google Gemini Live (`generativelanguage.googleapis.com`, WebSocket) | Voice calls only, from the gateway-role process, for the length of every call: the caller's audio, the agent's instruction text (including an Instruction Artifact's content) and the conversation, from which Gemini returns audio and the transcript. The API key travels in a request header, never in the URL. Processing location and retention follow Google's Gemini API terms for paid services, which the operator accepts with the key: Google does not use paid-tier prompts and responses to improve its products, keeps them for a limited period to detect abuse, and offers no regional pinning on this API. Confirm the current terms before turning it on | Leave the `voice_calls` switch off, or store no Gemini key: with `voice.enabled` and no key the Call button is hidden and every voice route answers `503 voice_not_configured`. There is no on-prem speech model in this release. |
+| Microsoft Bot Framework (`login.botframework.com`, `login.microsoftonline.com`, `smba.trafficmanager.net`, and the Bot Framework Connector connecting in) | Only with the `teams_bot` switch on and the Teams bot configured. Agnes fetches Microsoft's public signing keys from `login.botframework.com` to check each inbound request, gets an access token from `login.microsoftonline.com` with the bot's app ID and app password, and posts its replies to `smba.trafficmanager.net`: today the binding link for a person whose Teams account is not linked, and a short notice for one who is. Inbound, the Bot Framework Connector must reach `<public-url>/api/teams/messages`, carrying what people write to the bot in Teams; publishing that one path is enough, and every request on it must carry a valid Bot Framework token | Leave the `teams_bot` switch off (the default) or the Teams bot unconfigured: the path answers 404 or 503 and nothing is sent to Microsoft. A private-network-only instance cannot serve the Teams bot. |
 | Twilio (`api.twilio.com`, and Twilio's Media Streams connecting in) | Phone calls only: Twilio carries the call audio between the phone network and this instance, and sees the caller's and the dialled number. Agnes calls `api.twilio.com` to place each Phone Enrolment call (the code is read to the person by Twilio's text-to-speech) and to hang up a call whose gateway was lost. Only with `workflow_phone_calls` on, Agnes also calls the Twilio REST API (`POST /Calls` to place an approved workflow call, `GET /Calls/{sid}` to read its status, duration and price, and a hang-up when the run is cancelled or the call times out), and the call's text-to-speech opening is played by Twilio; Twilio's status callbacks for such a call reach `/api/voice/twilio/status`, and the speech callback that opens it reaches `/api/voice/twilio/outbound/opening`, each with a one-off correlation in the query string. Inbound, Twilio must reach `<public-url>/api/voice/twilio/incoming`, `/api/voice/twilio/status`, `/api/voice/twilio/outbound/opening` and the `wss://` stream, so the instance's public origin has to be reachable from the internet. Agnes asks for no recording; Twilio keeps its own call logs (numbers, times, durations) under the account's retention settings | Store no Twilio credentials and assign no agent a number: browser calls keep working, phone calls and Phone Enrolment answer `503 voice_not_configured`; leave `workflow_phone_calls` off and no outbound call is ever placed. A private-network-only instance cannot take phone calls. |
 | Apple Push Notification service (`api.push.apple.com`, and `api.sandbox.push.apple.com` for development builds), over HTTP/2 | Push notifications to the Agnes iPhone app only: from the worker, one request per alert when an answer is ready or an approval or question is waiting, for each registered iPhone. The request carries the device token, the app's bundle ID, the agent's name and a fixed line ("Answered", "Needs your approval" or "Needs your answer"), never message content; it is signed with the push key stored in the vault. Apple sees the device token, the bundle ID and the time | Leave the `push_notifications` switch off (the default), or remove the push signing keys (`agnes admin push-secret clear`). Not redirectable: there is no proxy or self-hosted alternative to Apple's service. |
 
@@ -1638,6 +1717,13 @@ Things the managed path provides that you now own:
   `app/initial_workspace_default/docker-sandbox/Dockerfile.scout` next to the
   chat sandbox image (see `docs/cloud-chat.md` → *Sandbox templates*). They add
   no outbound destination: the repository is served from your own data disk.
+- **The Microsoft Teams bot on a private-network-only instance.** The Bot
+  Framework Connector calls the bot from Microsoft's cloud, so the instance
+  must publish `/api/teams/messages` to the internet and reach
+  `login.botframework.com`, `login.microsoftonline.com` and
+  `smba.trafficmanager.net` (Appendix A). With no inbound path from the
+  internet, leave the `teams_bot` switch off; people use web chat or another
+  surface instead.
 - **Uptime monitoring and alerting.** Point any external prober at
   `/api/health`; use `/api/health/detailed` with a Bearer token for
   service-level detail.

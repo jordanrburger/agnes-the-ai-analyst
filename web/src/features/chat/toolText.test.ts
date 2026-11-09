@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { MASKED } from './secretMask'
 import { argsText, errorLine, isFailedResult, notConnectedTarget, resultView } from './toolText'
 import type { ToolPart } from './model'
-import { runLabel } from './steps'
+import { progressLine, runLabel } from './steps'
 import { stripTrailerFences } from './trailerFences'
 
 describe('tool step text', () => {
@@ -43,6 +43,9 @@ describe('tool step text', () => {
     expect(isFailedResult(null, missing)).toBe(true)
     expect(isFailedResult(undefined, 'Traceback (most recent call last)')).toBe(true)
     expect(isFailedResult(false, 'Error-free run')).toBe(false)
+    expect(
+      errorLine(JSON.stringify({ error: 'query_failed', message: 'Column x not found' })),
+    ).toContain('Column x not found')
   })
 
   it('counts a retry against one failure only', () => {
@@ -63,6 +66,41 @@ describe('tool step text', () => {
     expect(runLabel([fail('a'), fail('b'), ok], false, 0, true)).toBe(
       '3 steps · 1 retried · 1 failed',
     )
+  })
+
+  it('keeps progress to one line that names the step and never says Ran a command', () => {
+    const step = (id: string, tool: string, args: ToolPart['args'], done = true): ToolPart => ({
+      type: 'tool',
+      tool,
+      tool_use_id: id,
+      state: done ? 'output-available' : 'input-available',
+      args,
+    })
+    const finished = [
+      step('a', 'query', {}),
+      step('b', 'query', {}),
+      step('c', 'Bash', { command: 'ls && cat x' }),
+      step('d', 'catalog', {}),
+      step('e', 'WebSearch', { query: 'x' }),
+    ]
+    const done = progressLine(finished, false, 0, true)
+    const broken: ToolPart = { ...step('x', 'artifact_create', {}), state: 'output-error' }
+    expect(progressLine([broken], false, 0, true)).not.toContain('Created')
+    expect(progressLine([broken], false, 0, true)).toContain('1 failed')
+    expect(done).not.toContain('Ran a command')
+    expect(done).not.toContain('\n')
+    expect(progressLine(finished.slice(2, 3), false, 0, true)).not.toContain('Ran a command')
+    const working = progressLine(
+      [...finished, step('f', 'query', { sql: 'select 1 from sales' }, false)],
+      true,
+      0,
+      true,
+    )
+    expect(working).toContain('sales')
+    expect(working).not.toBe(done)
+    expect(
+      progressLine([step('g', 'Bash', { command: 'ls | wc' }, false)], true, 0, true),
+    ).not.toContain('command')
   })
 
   it('takes trailer fences out of the visible answer', () => {

@@ -246,6 +246,22 @@ def test_env_pinned_switch_is_locked(seeded_app, monkeypatch):
     assert row["kind"] == "toggle"
 
 
+def test_env_pinned_email_sender_is_locked(seeded_app, monkeypatch):
+    monkeypatch.delenv("SMTP_FROM", raising=False)
+    monkeypatch.setenv("EMAIL_FROM_ADDRESS", "ops@example.com")
+    row = _settings(seeded_app)["email.from_address"]
+    assert row["source"] == "env"
+    assert row["locked"] is True
+    assert row["env_var"] == "EMAIL_FROM_ADDRESS"
+    assert row["value"] == "ops@example.com"
+
+
+def test_email_sender_is_editable_without_an_env_pin(seeded_app, monkeypatch):
+    monkeypatch.delenv("SMTP_FROM", raising=False)
+    monkeypatch.delenv("EMAIL_FROM_ADDRESS", raising=False)
+    assert _settings(seeded_app)["email.from_address"]["locked"] is False
+
+
 def test_auth_leaf_and_danger_field_need_confirmation(seeded_app):
     rows = _settings(seeded_app)
     assert rows["auth.allowed_domain"]["needs_confirmation"] is True

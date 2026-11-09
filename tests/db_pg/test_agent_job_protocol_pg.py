@@ -123,6 +123,198 @@ def test_create_inserts_the_job_its_binding_and_its_run_together(env):
     assert run["status"] == "queued"
 
 
+def _background_parent(env, thread="topic"):
+    from src.repositories.copilot_background_runs_pg import CopilotBackgroundRunsPgRepository
+
+    root = _chat(env, "chat_background_root")
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users(id,email) VALUES ('u_owner','owner@example.com')"))
+        conn.execute(
+            sa.text("INSERT INTO agents(id,owner_user_id,name,slug) VALUES ('ag_1','u_owner','Analyst','analyst')")
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE chat_sessions SET agent_id='ag_1',agent_thread=:thread,relay_protocol_version=4,sandbox_id='sb1',runner_pid=11 WHERE id=:c"
+            ),
+            {"c": root, "thread": thread},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_owner(chat_id,owner_gateway,generation,lease_expires_at) VALUES (:c,'gw1',1,now()+interval '5 minutes')"
+            ),
+            {"c": root},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_turns(chat_id,turn_id,seq,generation,sandbox_id,user_email,exec_state) VALUES (:c,'parent_turn',1,1,'sb1','owner@example.com','delivered')"
+            ),
+            {"c": root},
+        )
+    repo = CopilotBackgroundRunsPgRepository(env.engine)
+    authority = {
+        "parent_session_id": root,
+        "parent_turn_id": "parent_turn",
+        "actor_user_id": "u_owner",
+        "agent_id": "ag_1",
+        "owner_gateway": "gw1",
+        "owner_generation": 1,
+        "sandbox_id": "sb1",
+        "runner_pid": 11,
+    }
+    limits = {
+        "budget_usd": 0.17,
+        "root_budget_usd": None,
+        "deadline_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+        "model": "claude-opus-5-5",
+        "reasoning_effort": "high",
+    }
+    return repo, authority, limits
+
+
+def _background_admitted(env, thread="topic"):
+    repo, authority, limits = _background_parent(env, thread)
+    first = env.repo.create(
+        KIND,
+        {"agent_id": "ag_1"},
+        run=_run_spec("run_background"),
+        lock_key=repo.root_key(authority["parent_session_id"]),
+        in_txn=lambda conn, job: repo.bind_on(conn, job, authority, "invoke1", "a" * 64, limits),
+    )
+    return repo, authority, first
+
+
+@pytest.mark.parametrize("conflict", [False, True], ids=["replay", "changed-goal"])
+@pytest.mark.parametrize("thread", [None, "main", "topic"], ids=["ordinary", "main", "topic"])
+def test_background_admission_receipt_survives_terminal_job_and_refuses_changed_goal(
+    env, conflict, thread, monkeypatch
+):
+    from src.repositories.agent_conversations_pg import AgentConversationPgRepository
+    from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
+
+    monkeypatch.setattr("src.repositories.agent_conversation_repo", lambda: AgentConversationPgRepository(env.engine))
+    repo, authority, first = _background_admitted(env, thread)
+    root = authority["parent_session_id"]
+    update = repo.add_update(authority, "update_1", "Use only completed sales in US; exclude CZ.")
+    assert (update["state"], update["phase"]) == ("requested", "queued")
+    assert (
+        repo.add_update(authority, "update_1", "Use only completed sales in US; exclude CZ.")["update_id"] == "update_1"
+    )
+    from app.chat.types import Surface
+
+    child = env.chats.create_session(user_email="owner@example.com", surface=Surface.API, agent_id="ag_1")
+    env.jobs.claim_next(kinds=[KIND], worker_id="worker1")
+    repo.bind_session(first["id"], child.id)
+    prompt = repo.dispatch_prompt(first["id"], child.id, "worker_turn", "Analyze regional sales.")
+    assert prompt.endswith("Use only completed sales in US; exclude CZ.")
+    assert repo.get_for_job(first["id"])["updates"][0]["state"] == "requested"
+    repo.settle_initial_updates(first["id"], child.id, "worker_turn", "delivered")
+    assert repo.get_for_job(first["id"])["updates"][0]["state"] == "delivered"
+    repo.add_update(authority, "update_after_snapshot", "Exclude incomplete sales from the final answer.")
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE jobs SET status='done',payload_json=:p WHERE id=:j"),
+            {"j": first["id"], "p": json.dumps({"result": {"answer": "US completed sales: 200 USD; CZ excluded."}})},
+        )
+        conn.execute(sa.text("UPDATE agent_runs SET status='succeeded' WHERE id='run_background'"))
+        conn.execute(
+            sa.text("UPDATE agent_job_bindings SET state='terminal',outcome='done' WHERE job_id=:j"), {"j": first["id"]}
+        )
+    repo.reconcile_updates(first["id"])
+    settled = repo.get_for_job(first["id"])["updates"]
+    assert [(u["state"], u.get("reason")) for u in settled] == [("delivered", None), ("rejected", "too_late")]
+    if conflict:
+        with pytest.raises(BackgroundRunRefused, match="background_invocation_conflict"):
+            repo.receipt(root, "parent_turn", "invoke1", "b" * 64)
+    else:
+        receipt = repo.receipt(root, "parent_turn", "invoke1", "a" * 64)
+        assert (receipt["job_id"], receipt["run_id"], receipt["limits"]["budget_usd"]) == (
+            first["id"],
+            "run_background",
+            0.17,
+        )
+    posted = repo.append_bound_result(first["id"])
+    replay = repo.append_bound_result(first["id"])
+    assert (posted["created"], replay["created"], posted["message_id"] == replay["message_id"]) == (True, False, True)
+    with env.engine.connect() as conn:
+        row = (
+            conn.execute(
+                sa.text("SELECT content,parts,tokens_in,tokens_out FROM chat_messages WHERE id=:m"),
+                {"m": posted["message_id"]},
+            )
+            .mappings()
+            .one()
+        )
+    assert row["content"] == "US completed sales: 200 USD; CZ excluded."
+    assert row["parts"][0]["background_run_result"] == {"v": 1, "run_id": "run_background"}
+    assert (row["tokens_in"], row["tokens_out"]) == (None, None)
+
+
+def test_background_parent_stop_waits_for_original_child_and_does_not_touch_successor(env):
+    from src.repositories.chat_turns_pg import ChatTurnsPgRepository
+
+    repo, authority, job = _background_admitted(env)
+    turns = ChatTurnsPgRepository(env.engine)
+    root = authority["parent_session_id"]
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_turns(chat_id,turn_id,seq,generation,sandbox_id,user_email,exec_state) VALUES (:c,'successor',2,1,'sb1','owner@example.com','delivered')"
+            ),
+            {"c": root},
+        )
+    assert turns.request_stop(root, "parent_turn", "u_owner").state == "requested"
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE chat_turns SET exec_state='ended',outcome='stopped',evidence='verified',stop_confirmed_at=now() WHERE chat_id=:c AND turn_id='parent_turn'"
+            ),
+            {"c": root},
+        )
+    assert turns.get_turn(root, "parent_turn")["stop_confirmed_at"] is None
+    assert turns.stop_state(root, "parent_turn") == "requested"
+    assert env.repo.request_run_cancel(job["id"], "run_background", "u_owner")["state"] == "stopped"
+    assert turns.get_turn(root, "parent_turn")["stop_confirmed_at"] is not None
+    assert turns.get_turn(root, "successor")["stop_requested_at"] is None
+    assert repo.get_for_job(job["id"])["stop_requested_at"] is not None
+
+
+def test_background_admission_rolls_back_job_when_parent_stopped_and_keeps_decoy(env):
+    from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
+
+    repo, authority, limits = _background_parent(env)
+    root = authority["parent_session_id"]
+    _created(env, run_id="run_decoy")
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET stop_requested_at=now() WHERE chat_id=:c AND turn_id='parent_turn'"),
+            {"c": root},
+        )
+    with pytest.raises(BackgroundRunRefused, match="background_parent_inactive"):
+        env.repo.create(
+            KIND,
+            {},
+            run=_run_spec("run_refused"),
+            lock_key=repo.root_key(root),
+            in_txn=lambda conn, job: repo.bind_on(conn, job, authority, "invoke1", "a" * 64, limits),
+        )
+    assert (_count(env, "jobs"), _count(env, "agent_runs"), _count(env, "copilot_background_runs")) == (1, 1, 0)
+    assert env.runs.get("run_decoy")["status"] == "queued"
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET stop_requested_at=NULL WHERE chat_id=:c AND turn_id='parent_turn'"),
+            {"c": root},
+        )
+    accepted = env.repo.create(
+        KIND,
+        {},
+        run=_run_spec("run_accepted"),
+        lock_key=repo.root_key(root),
+        in_txn=lambda conn, job: repo.bind_on(conn, job, authority, "invoke1", "a" * 64, limits),
+    )
+    assert repo.get_for_job(accepted["id"])["parent_turn_id"] == "parent_turn"
+    assert (_count(env, "jobs"), _count(env, "agent_runs"), _count(env, "copilot_background_runs")) == (2, 2, 1)
+
+
 def test_create_dedup_returns_the_existing_job_unchanged_without_a_second_binding_or_run(env):
     first = _created(env, run_id="run_1", key="k1")
     second = _created(env, run_id="run_2", key="k1")
@@ -595,6 +787,50 @@ def test_delivery_lease_is_exclusive_and_recoverable(env):
     assert row["status"] == "delivered" and row["delivered_at"] is not None and row["claim_token"] is None
 
 
+@pytest.mark.parametrize("contention", ["privacy", "binding"])
+def test_delivery_lease_continues_while_orphan_cleanup_is_contended(env, contention):
+    from src.repositories.copilot_background_runs_pg import lock_privacy_on
+
+    background, authority, orphan = _background_admitted(env)
+    background.add_update(authority, "private_update", "Private background instructions")
+    _seed_delivery(env)
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("DELETE FROM chat_sessions WHERE id=:parent"),
+            {"parent": authority["parent_session_id"]},
+        )
+    with env.engine.begin() as held:
+        if contention == "privacy":
+            lock_privacy_on(held)
+        else:
+            held.execute(
+                sa.text("SELECT job_id FROM copilot_background_runs WHERE job_id=:job FOR UPDATE"),
+                {"job": orphan["id"]},
+            )
+        leased = env.repo.lease_due_deliveries(10, 60)
+        assert [(row["id"], row["attempts"]) for row in leased] == [("d_wh_1", 1)]
+        assert leased[0]["claim_token"]
+        retained = background.get_for_job(orphan["id"])
+        assert retained["parent_session_id"] == authority["parent_session_id"]
+        assert retained["updates"][0]["text"] == "Private background instructions"
+    assert env.repo.lease_due_deliveries(10, 60) == []
+    retained = background.get_for_job(orphan["id"])
+    assert retained["parent_session_id"] == "deleted:" + orphan["id"]
+    assert (retained["actor_user_id"], retained["agent_id"], retained["updates"], retained["limits"]) == (
+        "",
+        "",
+        [],
+        {},
+    )
+    with env.engine.connect() as conn:
+        delivery = conn.execute(sa.text("SELECT * FROM agent_job_deliveries WHERE id='d_wh_1'")).mappings().one()
+    assert (delivery["status"], delivery["attempts"], delivery["claim_token"]) == (
+        "pending",
+        1,
+        leased[0]["claim_token"],
+    )
+
+
 def test_delivery_retry_and_dead_are_token_fenced(env):
     _seed_delivery(env)
     leased = env.repo.lease_due_deliveries(10, 60)[0]
@@ -661,3 +897,82 @@ def test_get_open_binding_for_chat_ignores_terminal_bindings(env):
     assert env.repo.get_open_binding_for_chat("chat_other") is None
     assert env.repo.finalize(job_id, generation, "done", result={"answer": "x"})
     assert env.repo.get_open_binding_for_chat("chat_1") is None
+
+
+@pytest.mark.parametrize(
+    ("phase", "boundary"),
+    [
+        ("dispatching", "live"),
+        ("running", "live"),
+        ("dispatching", "cancelled"),
+        ("running", "paused"),
+        ("dispatching", "expired"),
+        ("running", "expired"),
+        ("running", "owner"),
+        ("running", "generation"),
+        ("running", "outcome"),
+        ("running", "agent"),
+        ("running", "run_identity"),
+    ],
+)
+def test_routing_claim_requires_live_exact_job_authority(env, phase, boundary):
+    claimed, generation = _dispatching(env)
+    job_id = claimed["id"]
+    if phase == "running":
+        assert env.repo.hand_off(job_id, claimed["lease_token"], generation, "gw1", 120)
+    if boundary == "paused":
+        from src.repositories.agents_pg import AgentsPgRepository
+
+        AgentsPgRepository(env.engine).create(id="ag_1", owner_user_id="u_owner", name="Agent", slug="agent")
+    with env.engine.begin() as conn:
+        params = {"job": job_id, "now": datetime.now(UTC) - timedelta(seconds=5)}
+        if boundary == "cancelled":
+            conn.execute(sa.text("UPDATE agent_runs SET cancel_requested_at = now() WHERE id = 'run_1'"))
+        elif boundary == "paused":
+            conn.execute(sa.text("INSERT INTO agent_pauses (agent_id, paused_at) VALUES ('ag_1', now())"))
+        elif boundary == "expired":
+            target = "jobs" if phase == "dispatching" else "agent_job_bindings"
+            field = "lease_expires_at" if phase == "dispatching" else "owner_lease_expires_at"
+            identity = "id" if phase == "dispatching" else "job_id"
+            conn.execute(sa.text(f"UPDATE {target} SET {field} = :now WHERE {identity} = :job"), params)
+        elif boundary == "outcome":
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_turn_outcomes (chat_id, turn_id, job_id, generation, kind, recorded_at) "
+                    "VALUES ('chat_1', 'turn_1', :job, 1, 'interrupted', now())"
+                ),
+                params,
+            )
+        elif boundary == "run_identity":
+            conn.execute(sa.text("UPDATE agent_runs SET turn_id = 'other-turn' WHERE id = 'run_1'"))
+    claim = env.repo.hold_routing_turn(
+        "chat_1",
+        "turn_1",
+        "other-agent" if boundary == "agent" else "ag_1",
+        "other-owner" if boundary == "owner" else "gw1",
+        expected_generation=2 if boundary == "generation" else generation,
+    )
+    if boundary != "live":
+        assert claim is None
+        return
+    try:
+        assert claim.snapshot == {
+            "job_id": job_id,
+            "run_id": "run_1",
+            "chat_id": "chat_1",
+            "turn_id": "turn_1",
+            "generation": 1,
+            "state": phase,
+            "owner_gateway": "gw1",
+            "agent_id": "ag_1",
+        }
+        with pytest.raises(sa.exc.OperationalError), env.engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL lock_timeout = 250"))
+            conn.execute(sa.text("UPDATE jobs SET attempts = attempts WHERE id = :job"), {"job": job_id})
+    finally:
+        claim.release()
+    claim.release()
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("SET LOCAL lock_timeout = 250"))
+        changed = conn.execute(sa.text("UPDATE jobs SET attempts = attempts WHERE id = :job"), {"job": job_id})
+        assert changed.rowcount == 1
