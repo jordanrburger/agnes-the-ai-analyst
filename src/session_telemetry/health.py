@@ -455,7 +455,7 @@ def _unauthorized_sentence(count: int, by_reason: list[dict[str, Any]]) -> str:
         split[UNAUTHORIZED_PHRASES.get(row["reason"], TOKEN_REFUSED_PHRASE)] += int(row["requests"])
     parts = [f"{n:,} {phrase}" for phrase, n in sorted(split.items(), key=lambda item: (-item[1], item[0]))]
     unexplained = count - sum(split.values())
-    if parts and unexplained > 0:
+    if unexplained > 0:
         parts.append(f"{unexplained:,} without a recorded reason")
     sentence = f"{_plural(count, 'request was', 'requests were')} refused as unauthorized"
     return f"{sentence}: {', '.join(parts)}." if parts else f"{sentence}."
