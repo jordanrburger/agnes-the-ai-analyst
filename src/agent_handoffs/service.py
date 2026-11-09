@@ -637,13 +637,13 @@ def decide_permission(handoff_id: str, user_id: str, *, allow: bool) -> dict[str
         raise TaskRefusal(409, "handoff_agent_unavailable")
     resumed = False
     with _engine().begin() as conn:
+        if allow:
+            AgentHandoffsPgRepository.lock_sender_on(conn, str(probe["from_agent_id"]))
         row = AgentHandoffsPgRepository.get_on(conn, str(handoff_id), lock=True)
         if row is None or row["state"] != AWAITING_STATE:
             return {"handoff_id": handoff_id, "state": (row or probe)["state"], "changed": False}
-        if allow:
-            AgentHandoffsPgRepository.lock_sender_on(conn, str(row["from_agent_id"]))
-            if AgentHandoffsPgRepository.count_open_on(conn, str(row["from_agent_id"])) >= settings.max_open():
-                raise TaskRefusal(429, "handoff_limit_open")
+        if allow and AgentHandoffsPgRepository.count_open_on(conn, str(row["from_agent_id"])) >= settings.max_open():
+            raise TaskRefusal(429, "handoff_limit_open")
             AgentHandoffsPgRepository.permit_on(conn, str(user_id), row["from_agent_id"], row["to_agent_id"])
             row = _start_on(conn, row, from_agent or {}, target or {})
         else:
