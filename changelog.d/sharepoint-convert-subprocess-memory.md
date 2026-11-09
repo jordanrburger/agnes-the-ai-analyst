@@ -16,8 +16,8 @@
   than the worker. This is a preference, not a guarantee: the kernel may still
   pick a different conversion process, the worker, or the whole container. A
   document whose conversion process was stopped counts as `convert_failed`;
-  when an idle conversion process was stopped before it received a document,
-  the document goes to a ready standby process if there is one. A LibreOffice
+  when an idle conversion process is found dead before a document is sent to
+  it, the document goes to a ready standby process if there is one. A LibreOffice
   process killed this way is reported as `memory_kill`, no longer as a
   document LibreOffice could not convert. After each conversion, its
   conversion process kills any processes the conversion left behind.
