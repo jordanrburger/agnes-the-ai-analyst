@@ -920,7 +920,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
             "picked so an owner's agents are easy to tell apart. Owners can change the look or ask Agnes to choose "
             "again. Off: agents keep the single-colour avatar they have today and the avatar "
-            "routes answer 404. Choices are stored only on a Postgres-backed instance; on DuckDB "
+            "routes answer 404. Needs agent profiles on: while they are off, agents keep the single-colour "
+            "avatar. Choices are stored only on a Postgres-backed instance; on DuckDB "
             "the keyword look is computed on the fly and an owner's override is unavailable."
         ),
     ),
@@ -4099,6 +4100,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Published Space reader: authored or generated homepages, cards, compact or list layout, "
             "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "It also lets an Editor read the stored HTML of any artifact (`agnes artifact read --html`, MCP "
+            '`artifact_read(representation="html")`); off, that read answers 404. '
             "Off preserves existing authored reading and stored content. Read on every request."
         ),
     ),

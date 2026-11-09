@@ -96,6 +96,7 @@ class PageContent(BaseModel):
     properties: dict[str, Any] = Field(default_factory=dict)
     links: list[ArtifactPageLink] | None = None
     links_omitted: Literal["too_large"] | None = None
+    html_available: bool | None = None
 
 
 def _pages(svc: Any = Depends(_service)) -> Any:

@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.admin_session_taxonomy_health import TaxonomyNodeHealth, require_hierarchy
+from app.api.admin_session_taxonomy_health import TaxonomyNodeHealth, require_hierarchy, window_since
 from app.auth.access import require_admin
 from app.auth.super_admin import require_transcript_access
 from app.instance_config import get_memory_config, get_session_analysis_clustering_config
@@ -63,7 +63,10 @@ class TaxonomyNode(BaseModel):
     named_at: datetime | None
     first_run_id: str | None
     last_run_id: str | None
-    conversations: int = Field(default=0, description="Placed conversations in the active run under this node.")
+    conversations: int = Field(
+        default=0,
+        description="Placed conversations in the active run under this node, all time. For the window, read `health.conversations`.",
+    )
     health: TaxonomyNodeHealth | None = Field(
         default=None, description="Per-node health over the trailing `days` window; null for a retired or merged node."
     )
@@ -187,13 +190,13 @@ _DAYS = Query(default=30, ge=1, le=365, description="Window, in days, for each n
 
 def _with_health(nodes: list[dict[str, Any]], days: int) -> list[dict[str, Any]]:
     until = datetime.now(UTC)
-    since = until - timedelta(days=days)
+    since = window_since(days)
     repo = session_taxonomy_repo()
     levels = {node["level"] for node in nodes}
     health = {
         row["node_id"]: row
         for level in sorted(levels)
-        for row in repo.node_health(level=level, since=since, until=until)
+        for row in repo.node_health(level=level, since=since, until=until, window_on="conversation_start")
     }
     impact = _impact(since, until)
     return [
@@ -221,7 +224,9 @@ def _with_trend(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         since = now - timedelta(days=7 * week)
         until = since + timedelta(days=7)
         rows = {
-            row["node_id"]: row for level in levels for row in repo.node_health(level=level, since=since, until=until)
+            row["node_id"]: row
+            for level in levels
+            for row in repo.node_health(level=level, since=since, until=until, window_on="conversation_start")
         }
         for node in nodes:
             row = rows.get(node["id"])
@@ -255,7 +260,8 @@ def get_tree(
 ) -> dict:
     """The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.
 
-    `placement` counts the analysed conversations that have a Conversation
+    `conversations` is all time; `health` covers the `days` window, the same
+    one `/summary` uses. `placement` is all time and counts the analysed conversations that have a Conversation
     Category (`placed`), have none (`unplaced`: outside every Topic, not yet
     grouped, or in a Topic with no Category yet), or were set aside as probe
     and test traffic (`probe`).

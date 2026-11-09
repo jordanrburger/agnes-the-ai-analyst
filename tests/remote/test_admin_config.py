@@ -151,7 +151,7 @@ SWEEP: dict[str, SweptFlag] = {
     "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
     "knowledge": SweptFlag(
         ("features", "knowledge_enabled"),
-        (StatusProbe("analyst_a", "/knowledge/definitions", (404,), (200,)),),
+        (StatusProbe("analyst_a", "/api/knowledge/topics", (404,), (200,), off_code="knowledge_not_enabled"),),
     ),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
