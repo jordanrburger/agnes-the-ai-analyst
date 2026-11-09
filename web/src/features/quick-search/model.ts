@@ -107,17 +107,22 @@ export const messageItems = (
 ): QuickItem[] => {
   const agentOf = new Map(conversations.map((row) => [row.session_id, row.agent_id]))
   const agentName = new Map(conversations.map((row) => [row.session_id, row.agent_name]))
-  return turns.map((turn) => ({
-    kind: 'message',
-    key: `message:${turn.message_id}`,
-    title: snippet(turn.text, query),
-    sub: line([
-      turn.conversation_title || agentName.get(turn.conversation_id) || 'Earlier conversation',
-      momentText(turn.created_at, now, { withDay: true }),
-    ]),
-    href: messageHref(turn, agentOf),
-    haystack: [],
-  }))
+  return turns.map((turn) => {
+    const title = snippet(turn.text, query)
+    const where =
+      turn.conversation_title || agentName.get(turn.conversation_id) || 'Earlier conversation'
+    return {
+      kind: 'message',
+      key: `message:${turn.message_id}`,
+      title,
+      sub: line([
+        where === title ? null : where,
+        momentText(turn.created_at, now, { withDay: true }),
+      ]),
+      href: messageHref(turn, agentOf),
+      haystack: [],
+    }
+  })
 }
 
 const rank = (item: QuickItem, folded: string): number => {

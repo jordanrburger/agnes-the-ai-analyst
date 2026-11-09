@@ -218,7 +218,6 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
       <SearchInput
         ref={input}
         id={QUICK_SEARCH_INPUT_ID}
-        type="search"
         role="combobox"
         aria-label={PLACEHOLDER}
         aria-expanded={items.length > 0}
