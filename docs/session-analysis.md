@@ -1005,7 +1005,11 @@ first experience.
 
 - **Both corpora, from the admin page or the API**:
   `POST /api/admin/session-analysis/run?corpus=both|chat|analyst` — what the
-  "Run now" button on `/admin/session-analysis` calls. This is a dispatcher,
+  "Run now" button on `/admin/session-analysis` calls, after a confirmation
+  that estimates the extraction cost (`backfill/estimate`, which spends nothing,
+  at the per-corpus batch cap). Signal drafting and capture retries with
+  corporate memory on make further calls the estimate leaves out, and the dialog
+  says so. This is a dispatcher,
   not a third pipeline: it runs the analyst corpus through the same
   session-pipeline runner and enqueues the chat corpus as the same worker job
   as the two per-corpus routes below, taking the same per-processor lock and

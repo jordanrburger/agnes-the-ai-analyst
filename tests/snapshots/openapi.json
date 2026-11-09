@@ -22956,6 +22956,11 @@
             "title": "Model",
             "type": "string"
           },
+          "model_priced": {
+            "description": "The model has a known price. Off, the figures use the costliest tier and can be far too high.",
+            "title": "Model Priced",
+            "type": "boolean"
+          },
           "per_conversation_usd": {
             "title": "Per Conversation Usd",
             "type": "number"
@@ -22964,6 +22969,7 @@
         "required": [
           "enabled",
           "model",
+          "model_priced",
           "per_conversation_usd",
           "analyzed_count",
           "estimated_usd"

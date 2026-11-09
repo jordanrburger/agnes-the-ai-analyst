@@ -17,6 +17,7 @@ import {
 import { ConversationPanel } from '../../features/admin-session-analysis/detail'
 import type { CategoryOrdering } from '../../features/admin-session-analysis/overview'
 import { PromptDialog } from '../../features/admin-session-analysis/prompt'
+import { RunConfirm } from '../../features/admin-session-analysis/run'
 import {
   listKey,
   resolve,
@@ -61,6 +62,7 @@ function SessionAnalysisRoute() {
   const openRow = opened && opened.list === currentList ? opened.row : null
   const [openTopic, setOpenTopic] = useState<Topic | null>(null)
   const [prompt, setPrompt] = useState(false)
+  const [confirmingRun, setConfirmingRun] = useState(false)
   const [changesTerm, setChangesTerm] = useState('')
 
   const summary = useQuery({
@@ -133,7 +135,7 @@ function SessionAnalysisRoute() {
     setSearch,
     status: status.data,
     running: run.isPending,
-    onRun: () => run.mutate(),
+    onRun: () => setConfirmingRun(true),
     onPrompt: () => setPrompt(true),
     filters,
     conversations,
@@ -202,6 +204,16 @@ function SessionAnalysisRoute() {
         />
       )}
       <PromptDialog client={client} open={prompt} onClose={() => setPrompt(false)} />
+      <RunConfirm
+        client={client}
+        status={status.data}
+        open={confirmingRun}
+        onCancel={() => setConfirmingRun(false)}
+        onConfirm={() => {
+          setConfirmingRun(false)
+          run.mutate()
+        }}
+      />
     </DetailPage>
   )
 }
