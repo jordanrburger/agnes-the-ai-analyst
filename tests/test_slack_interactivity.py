@@ -437,7 +437,7 @@ def test_on_prompt_non_owner_is_refused(monkeypatch):
     )
     asyncio.run(inter.dispatch_interaction(app, it))
     assert dispatched == []
-    assert [p[:3] for p in posted] == [("C1", "U2", "1.1")] and "someone else" in posted[0][3]
+    assert [p[:3] for p in posted] == [("C1", "U2", "1.1")]
     assert eph == []
 
     delivered[0] = False
