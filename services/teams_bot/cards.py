@@ -122,8 +122,10 @@ def _spans(text: str, limit: int, *, soft: bool = False) -> list[tuple[int, int]
             elif space > start:
                 end, skip = space, 1
         for link_start, link_end in links:
-            if link_start < end < link_end:
-                end, skip = (link_start if link_start > start else link_end), 0
+            if link_start < end < link_end and link_start > start:
+                end, skip = link_start, 0
+            elif link_start < end < link_end and link_end - start <= 2 * limit:
+                end, skip = link_end, 0
         if text[start:end].strip():
             spans.append((start, end))
         start = end + skip
