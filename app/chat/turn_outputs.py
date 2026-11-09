@@ -5,6 +5,7 @@ import logging
 from typing import Any
 
 from app.chat.artifact_harvest import (
+    _CHEAP_REREAD_BYTES,
     CHAT_ARTIFACT_MAX_FILES,
     OUTPUTS_SUBDIR,
     _entry_type,
@@ -26,14 +27,15 @@ def _size_of(entry: Any) -> int:
     return size if isinstance(size, int) else 0
 
 
-async def _change_token(files_api: Any, entry: Any) -> str:
+async def _change_token(files_api: Any, entry: Any) -> str | None:
     mtime = getattr(entry, "mtime", None)
-    if isinstance(mtime, (int, float)):
+    if isinstance(mtime, (int, float)) and _size_of(entry) > _CHEAP_REREAD_BYTES:
         return f"{_size_of(entry)}:{mtime}"
     try:
         data = await _read_bytes(files_api, f"{OUTPUTS_DIR}/{entry.name}")
     except Exception:
-        return str(_size_of(entry))
+        logger.debug("record_turn_outputs: could not read %s — not recorded this turn", entry.name)
+        return None
     return f"md5:{hashlib.md5(data).hexdigest()}"
 
 
@@ -57,10 +59,12 @@ async def record_turn_outputs(session_id: str, turn_id: str, handle: Any) -> lis
         return []
     known = _newest_tokens(repo.list_for_session(session_id))
     produced: list[dict[str, Any]] = []
-    for entry in _file_entries(entries)[:CHAT_ARTIFACT_MAX_FILES]:
+    for entry in _file_entries(entries):
+        if len(produced) >= CHAT_ARTIFACT_MAX_FILES:
+            break
         name = sanitize_filename(entry.name)
         token = await _change_token(handle.files, entry)
-        if known.get(name) != token:
+        if token is not None and known.get(name) != token:
             produced.append(
                 {
                     "path": f"{OUTPUTS_PREFIX}{name}",
