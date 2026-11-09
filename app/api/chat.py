@@ -3592,7 +3592,22 @@ def _recorded_turn_outputs(chat_id: str) -> list[dict]:
     except Exception:
         logger.exception("chat history: recorded turn outputs lookup failed for session %s", chat_id)
         return []
-    return [{"filename": row["name"], "size_bytes": row["size_bytes"], "turn_id": row["turn_id"]} for row in rows]
+    return [
+        {
+            "filename": row["name"],
+            "size_bytes": row["size_bytes"],
+            "turn_id": row["turn_id"],
+            "created_at": row["recorded_at"],
+        }
+        for row in rows
+    ]
+
+
+def _row_time(row: dict) -> datetime:
+    stamp = row.get("created_at")
+    if not isinstance(stamp, datetime):
+        return datetime.min.replace(tzinfo=UTC)
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
 
 
 def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
@@ -3603,7 +3618,7 @@ def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     harvested = _harvested_rows(chat_id)
     harvested_turns = {row.get("turn_id") for row in harvested}
     recorded = [row for row in _recorded_turn_outputs(chat_id) if row["turn_id"] not in harvested_turns]
-    rows = harvested + recorded
+    rows = sorted(harvested + recorded, key=_row_time)
     newest_turn_by_name = {
         sanitize_filename(str(row.get("filename") or "")): row.get("turn_id") for row in rows if row.get("turn_id")
     }

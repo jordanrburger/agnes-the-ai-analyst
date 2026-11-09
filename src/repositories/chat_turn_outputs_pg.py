@@ -15,7 +15,8 @@ class ChatTurnOutputsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT session_id, turn_id, path, name, size_bytes, recorded_at FROM chat_turn_outputs "
+                        "SELECT session_id, turn_id, path, name, size_bytes, change_token, recorded_at "
+                        "FROM chat_turn_outputs "
                         "WHERE session_id = :session_id ORDER BY recorded_at, path"
                     ),
                     {"session_id": session_id},
@@ -32,10 +33,11 @@ class ChatTurnOutputsPgRepository:
             conn.execute(
                 sa.text(
                     """
-                    INSERT INTO chat_turn_outputs (session_id, turn_id, path, name, size_bytes)
-                    VALUES (:session_id, :turn_id, :path, :name, :size_bytes)
+                    INSERT INTO chat_turn_outputs (session_id, turn_id, path, name, size_bytes, change_token)
+                    VALUES (:session_id, :turn_id, :path, :name, :size_bytes, :change_token)
                     ON CONFLICT (session_id, turn_id, path)
-                    DO UPDATE SET size_bytes = EXCLUDED.size_bytes, recorded_at = current_timestamp
+                    DO UPDATE SET size_bytes = EXCLUDED.size_bytes, change_token = EXCLUDED.change_token,
+                                  recorded_at = current_timestamp
                     """
                 ),
                 [
@@ -45,6 +47,7 @@ class ChatTurnOutputsPgRepository:
                         "path": f["path"],
                         "name": f["name"],
                         "size_bytes": int(f["size_bytes"]),
+                        "change_token": str(f["change_token"]),
                     }
                     for f in files
                 ],

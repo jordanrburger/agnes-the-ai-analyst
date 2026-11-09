@@ -43,9 +43,11 @@ def api(pg_engine_at_head, monkeypatch):
     return SimpleNamespace(client=TestClient(app), repo=repo)
 
 
-def _outputs(*names_and_sizes: tuple[str, int]) -> SimpleNamespace:
-    entries = [SimpleNamespace(name=name, size=size, type="file") for name, size in names_and_sizes]
-    return SimpleNamespace(files=SimpleNamespace(list=AsyncMock(return_value=entries)))
+def _outputs(name: str, data: bytes) -> SimpleNamespace:
+    entries = [SimpleNamespace(name=name, size=len(data), type="file")]
+    return SimpleNamespace(
+        files=SimpleNamespace(list=AsyncMock(return_value=entries), read=AsyncMock(return_value=data))
+    )
 
 
 def test_a_reload_keeps_the_file_card_of_a_turn_recorded_without_an_object_store(api):
@@ -53,12 +55,15 @@ def test_a_reload_keeps_the_file_card_of_a_turn_recorded_without_an_object_store
     from app.chat.types import Surface
 
     session = api.repo.create_session(user_email=OWNER["email"], surface=Surface.WEB)
-    api.repo.append_message(session_id=session.id, role="assistant", content="primes.csv is ready", turn_id="t1")
-    api.repo.append_message(session_id=session.id, role="assistant", content="nothing new", turn_id="t2")
-    asyncio.run(record_turn_outputs(session.id, "t1", _outputs(("primes.csv", 31))))
-    asyncio.run(record_turn_outputs(session.id, "t2", _outputs(("primes.csv", 31))))
+    for turn_id in ("t1", "t2", "t3"):
+        api.repo.append_message(session_id=session.id, role="assistant", content=turn_id, turn_id=turn_id)
+    asyncio.run(record_turn_outputs(session.id, "t1", _outputs("primes.csv", b"n,prime\n1,2\n")))
 
     rows = api.client.get(f"/api/chat/sessions/{session.id}/messages").json()
+    assert rows[0]["files"] == [{"path": "outputs/primes.csv", "name": "primes.csv", "size_bytes": 12}]
 
-    assert rows[0]["files"] == [{"path": "outputs/primes.csv", "name": "primes.csv", "size_bytes": 31}]
-    assert rows[1]["files"] == []
+    asyncio.run(record_turn_outputs(session.id, "t2", _outputs("primes.csv", b"n,prime\n1,2\n")))
+    asyncio.run(record_turn_outputs(session.id, "t3", _outputs("primes.csv", b"n,prime\n1,3\n")))
+
+    rows = api.client.get(f"/api/chat/sessions/{session.id}/messages").json()
+    assert [[f["name"] for f in row["files"]] for row in rows] == [[], [], ["primes.csv"]]

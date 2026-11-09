@@ -1,10 +1,3 @@
-"""chat_turn_outputs: the outputs/ files each chat turn produced, recorded without an object store
-
-Revision ID: 0509_chat_turn_outputs
-Revises: 0508_mcp_sources_display_name
-Create Date: 2026-11-09
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -26,6 +19,7 @@ def upgrade() -> None:
         sa.Column("path", sa.String(), nullable=False),
         sa.Column("name", sa.String(), nullable=False),
         sa.Column("size_bytes", sa.BigInteger(), nullable=False),
+        sa.Column("change_token", sa.String(), nullable=False),
         sa.Column(
             "recorded_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
         ),
