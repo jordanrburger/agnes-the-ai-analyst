@@ -64,3 +64,21 @@ def test_without_the_parity_switch_only_the_web_session_sets_the_level(world):
 
     assert client.put(LEVEL, headers=pat("all"), json={"level": "everything"}).status_code == 403
     assert client.get(LEVEL, headers=_connector()).status_code == 403
+
+
+def test_a_service_account_s_full_surface_token_cannot_raise_a_level(world, seeded_app_both):
+    client, _flags, _pat = world
+    admin = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    account = client.post("/api/admin/service-accounts", headers=admin, json={"name": "Nightly", "slug": "nightly"})
+    assert account.status_code == 201, account.text
+    minted = client.post(
+        f"/api/admin/service-accounts/{account.json()['id']}/tokens",
+        headers=admin,
+        json={"name": "svc", "expires_in_days": 5, "surface": "all"},
+    )
+    assert minted.status_code == 201, minted.text
+
+    put = client.put(LEVEL, headers={"Authorization": f"Bearer {minted.json()['token']}"}, json={"level": "everything"})
+
+    assert put.status_code == 403
+    assert put.json()["detail"]["code"] == "person_credential_required"

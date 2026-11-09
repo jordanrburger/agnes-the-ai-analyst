@@ -39,6 +39,23 @@ def parity_gate(off: Gate, on: Gate) -> Callable[..., dict]:
 
 require_person_credential_for_agents = parity_gate(require_human_credential, person_agent_credential)
 require_person_credential_to_read_own = parity_gate(require_session_or_user_pat(), person_agent_credential)
-require_human_credential_to_raise = parity_gate(require_session_token, require_human_credential)
+
+
+def human_person_credential(request: Request, user: dict) -> dict:
+    from src.service_accounts import is_person
+
+    user = require_human_credential(request, user)
+    if not is_person(user):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "person_credential_required",
+                "message": "Only a person can do this: in the web UI or with their own full-surface personal token.",
+            },
+        )
+    return user
+
+
+require_human_credential_to_raise = parity_gate(require_session_token, human_person_credential)
 require_session_or_person_credential = parity_gate(require_session_token, person_agent_credential)
 require_session_or_own_person_credential = parity_gate(require_session_token, require_own_person_credential)

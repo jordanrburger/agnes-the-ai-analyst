@@ -9973,8 +9973,10 @@ requires_postgres_backend` on DuckDB).
 "except_critical" | "everything"}`; session token or user PAT, own value only.
 
 `PUT /api/me/preferences/approval-level` with `{"level": ...}` → `200
-{"level": ...}`. Interactive session only: a PAT, an agent PAT or a chat
-sandbox credential gets `403`, so an agent can never raise its own level.
+{"level": ...}`. Interactive session only (with `agent_surface_parity` on, also
+a person's own full-surface PAT; never a service account's): a stack-surface
+PAT, an agent PAT, a connector or a chat sandbox credential gets `403`, so an
+agent can never raise its own level.
 Any other value → `422`. Audit action `user.approval_level.update`. The page is
 `/settings/notifications`. With `agent_surface_parity` on, `GET` also accepts the
 person's CLI login token and Claude connector (never a chat sandbox), and `PUT`
@@ -9989,8 +9991,9 @@ MCP `approval_level_get` (read-only, a person's own connector only).
 The caller's own override for one agent they own, administer or were shared
 (`404 agent_not_found` otherwise). `GET` → `200 {"agent_id", "level": ... |
 null, "effective": ...}` (`level` null = the caller's default applies). `PUT`
-with `{"level": ... | null}` sets or clears it, interactive session only (as
-above). It applies to the caller only, never to the agent's owner or other
+with `{"level": ... | null}` sets or clears it, interactive session only, or
+with `agent_surface_parity` on also the person's own full-surface personal token
+(as above). It applies to the caller only, never to the agent's owner or other
 users. Audit action `user.approval_level.agent_update`. Same switch and backend
 rules as above; the control is in the agent builder's Unattended approvals
 section.
@@ -12577,7 +12580,7 @@ Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
 
 With `agent_handoff_chains` on, the receiving agent may be any agent the caller's person may use, work handed to an agent may be handed on, and a first handoff between two agents answers `status: needs_permission` until the person allows it. `POST /api/v1/agent-handoffs/{handoff_id}/allow|deny` → `{handoff_id, state, changed}` records or refuses that one-time permission (the person only, own credential; anyone else `404 handoff_not_found`). `GET /api/v1/agent-handoff-chains?session_id=|agent_id=` lists the person's chains and `GET /api/v1/agent-handoff-chains/{chain_id}` reads one: `{chain_id, agents: [{id, name, openable}], status, stoppable, session_id, steps}`. `POST /api/v1/agent-handoff-chains/{chain_id}/stop` cancels every task in the chain. `409 handoff_loop|handoff_chain_too_long` (`agent_handoffs.max_chain`). Off: `404 agent_handoff_chains_disabled`. Audited as `agent.handoff.allow`, `agent.handoff.deny`, `agent.handoff.stop`.
 
-With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept the person's own CLI login token, personal token or Claude connector (never an agent run, chat sandbox or agent token); `/allow` keeps needing a web session or a full-surface personal token. MCP `agent_handoff_chains_list`, `agent_handoff_chain_get`, `agent_handoff_chain_stop`, `agent_handoff_deny` (listed to a person's own connector only); CLI `agnes agent handoff list|chains|show|stop|allow|deny`.
+With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept the person's own CLI login token, personal token or Claude connector (never an agent run, chat sandbox or agent token); `/allow` keeps needing a web session or a full-surface personal token. MCP `agent_handoff_chains_list`, `agent_handoff_chain_get`, `agent_handoff_chain_stop`, `agent_handoff_deny` (listed to a person's own connector only); CLI `agnes agent handoff chains|show|stop|allow|deny`.
 
 - /api/v1/agent-handoffs
 - /api/v1/agent-handoffs/{handoff_id}/allow

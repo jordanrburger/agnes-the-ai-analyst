@@ -5461,19 +5461,21 @@ def register_foundation_tools(
         return _exchange_result(status, data)
 
     @tool(read_only=True)
-    async def agent_handoff_chains_list(session_id: str = "", agent_id: str = "") -> dict:
+    async def agent_handoff_chains_list(session_id: str = "", agent_id: str = "", limit: int = 20) -> dict:
         """The person's chains of work their agents handed to each other, newest first: which agents passed it on (`agents`, in order), each step with its `goal` and `status`, and where the chain stands (`working`, `waiting_for_permission`, `done`, `failed`, `denied`, `stopped`, `queued`). Narrow to one conversation with `session_id` or to the chains one agent took part in with `agent_id`. For the person themselves from their Claude connector; an agent run gets `sandbox_credential_not_allowed`. Free and read-only.
 
         Args:
             session_id: Only chains started in this conversation.
             agent_id: Only chains this agent took part in.
+            limit: How many chains to return, newest first, at most 200.
 
         Mirrors ``GET /api/v1/agent-handoff-chains``.
         """
-        params = {key: value.strip() for key, value in (("session_id", session_id), ("agent_id", agent_id))}
-        status, data = await _wallet_call(
-            "GET", "/api/v1/agent-handoff-chains", params={k: v for k, v in params.items() if v}
-        )
+        params: dict[str, Any] = {
+            key: value.strip() for key, value in (("session_id", session_id), ("agent_id", agent_id)) if value.strip()
+        }
+        params["limit"] = max(1, min(int(limit), 200))
+        status, data = await _wallet_call("GET", "/api/v1/agent-handoff-chains", params=params)
         return _exchange_result(status, data)
 
     @tool(read_only=True)

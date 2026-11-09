@@ -735,9 +735,11 @@ def chain_view(chain_id: str, person_id: str) -> dict[str, Any]:
     }
 
 
-def chains_for(person_id: str, *, session_id: str | None = None, agent_id: str | None = None) -> list[dict[str, Any]]:
+def chains_for(
+    person_id: str, *, session_id: str | None = None, agent_id: str | None = None, limit: int = 20
+) -> list[dict[str, Any]]:
     require_chains()
-    ids = _repo().chain_ids_for(str(person_id), session_id=session_id, agent_id=agent_id)
+    ids = _repo().chain_ids_for(str(person_id), session_id=session_id, agent_id=agent_id, limit=limit)
     return [chain_view(c, person_id) for c in ids]
 
 
