@@ -169,4 +169,11 @@ def test_unanswered_permission_requests_stop_blocking_handoffs_after_the_wait_wi
             {"h": settings.wait_hours() + 1},
         )
 
-    assert ask()["status"] == "needs_permission"
+    fresh = ask()
+    assert fresh["status"] == "needs_permission"
+    for row in service._repo().list_for(owner_user_id=PERSON, agent_id=world.pipeline, limit=10):
+        if row["id"] != fresh["handoff_id"]:
+            service.decide_permission(row["id"], PERSON, allow=True)
+    with pytest.raises(TaskRefusal) as over:
+        service.decide_permission(fresh["handoff_id"], PERSON, allow=True)
+    assert over.value.code == "handoff_limit_open"

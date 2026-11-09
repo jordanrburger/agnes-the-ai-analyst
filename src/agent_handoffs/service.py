@@ -626,6 +626,8 @@ def decide_permission(handoff_id: str, user_id: str, *, allow: bool) -> dict[str
     target = _agent(probe["to_agent_id"])
     if allow and (target is None or from_agent is None or not may_open(str(user_id), target)):
         raise TaskRefusal(409, "handoff_agent_unavailable")
+    if allow and _repo().count_open_from(str(probe["from_agent_id"])) >= settings.max_open():
+        raise TaskRefusal(429, "handoff_limit_open")
     resumed = False
     with _engine().begin() as conn:
         row = AgentHandoffsPgRepository.get_on(conn, str(handoff_id), lock=True)
