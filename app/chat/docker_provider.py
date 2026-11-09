@@ -765,6 +765,8 @@ class DockerSandboxProvider:
         state = status.get("container")
         if state not in ("paused", "running"):
             raise RuntimeError(f"docker sandbox {sandbox_id} is {state!r} — cannot resume")
+        if status.get("metadata_guarded") is not True:
+            raise RuntimeError(f"docker sandbox {sandbox_id} predates the metadata guard — respawning it")
         identity = status.get("container_id")
         if not isinstance(identity, str) or re.fullmatch(r"[0-9a-f]{64}", identity) is None:
             raise RuntimeError("Sandbox sidecar returned no immutable container identity")

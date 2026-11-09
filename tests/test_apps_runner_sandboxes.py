@@ -197,6 +197,7 @@ class FakeDocker:
         c.id = format(len(self.run_calls), "064x")
         self.by_id[c.id] = c
         c.attrs["NetworkSettings"] = {"Networks": {kw["network"]: {}} if kw.get("network") else {}}
+        c.attrs["Config"] = {"Labels": dict(kw.get("labels") or {})}
         self.by_name[kw["name"]] = c
         return c
 
@@ -360,7 +361,9 @@ def test_up_runs_hardened_container(client):
     assert kw["detach"] is True
     assert kw["stdin_open"] is True
     assert kw["tty"] is False
-    assert kw["command"] == ["python3", "/work/runner.py", "--session-id", "chat1"]
+    assert kw["command"][:4] == ["python3", "-I", "-S", "-c"]
+    assert kw["command"][5:] == ["gate", "python3", "/work/runner.py", "--session-id", "chat1"]
+    assert kw["labels"]["agnes.chat-sandbox-metadata-guarded"] == "1"
     assert kw["working_dir"] == "/work"
     assert kw["user"] == "999:999"
     assert kw["labels"]["agnes.chat-sandbox"] == "1"
@@ -946,7 +949,30 @@ def test_status_absent_and_exit_code(client):
     fake.by_name[NAME].status = "exited"
     fake.by_name[NAME].attrs = {"State": {"ExitCode": 3}}
     r = c.get(f"/sandboxes/{NAME}/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
-    assert r.json() == {"container": "stopped", "exit_code": 3, "container_id": fake.by_name[NAME].id}
+    assert r.json() == {
+        "container": "stopped",
+        "exit_code": 3,
+        "container_id": fake.by_name[NAME].id,
+        "metadata_guarded": False,
+    }
+
+
+def test_resume_refuses_a_sandbox_that_predates_the_metadata_guard(client):
+    c, fake, tmp = client
+    _up(c, tmp)
+    cont = fake.by_name[NAME]
+    cont.attrs["Config"] = {"Labels": {"agnes.chat-sandbox": "1"}}
+    r = c.post(f"/sandboxes/{NAME}/resume", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "sandbox_metadata_unguarded"
+    assert cont.unpaused is False
+
+
+def test_up_refuses_a_spec_without_a_command(client):
+    c, fake, tmp = client
+    r = _up(c, tmp, cmd=[])
+    assert r.status_code == 400
+    assert fake.run_calls == []
 
 
 def test_pause_absent_is_404(client):

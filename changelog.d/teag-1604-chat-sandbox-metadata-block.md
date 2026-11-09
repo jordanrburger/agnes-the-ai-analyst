@@ -4,9 +4,11 @@
   bridge and could reach `169.254.169.254`, which on a cloud VM can hand out
   the VM's service-account token. apps-runner now installs blackhole routes for
   the IPv4 and IPv6 metadata addresses inside every new sandbox's network
-  namespace, which the sandbox cannot remove, and checks that they hold. If
-  they do not, it removes the sandbox and refuses the create
-  (`sandbox_metadata_guard_failed`, `sandbox_metadata_reachable`). This needs
+  namespace before the sandbox's runner starts, which the sandbox cannot
+  remove, and checks that they hold. If they do not, it removes the sandbox
+  and refuses the create (`sandbox_metadata_guard_failed`,
+  `sandbox_metadata_reachable`). A sandbox created before this release is
+  respawned fresh instead of resumed. This needs
   no firewall from the deployment, and an on-prem host without a metadata
   server is not affected. As a second layer, the host firewall rule from
   `scripts/ops/agnes-metadata-harden.sh` now covers the `agnes-apps` chat

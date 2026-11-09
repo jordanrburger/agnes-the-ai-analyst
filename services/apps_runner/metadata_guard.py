@@ -1,28 +1,24 @@
-"""Blackhole the cloud metadata addresses inside one chat sandbox's network namespace.
-
-apps-runner runs this file with the sandbox image's ``python3`` in a short-lived
-container that shares the sandbox's network namespace and holds only
-``NET_ADMIN``. It installs a blackhole route for every metadata address over
-netlink (stdlib only, the sandbox image has no ``iproute2``), then proves that
-a TCP connection to each address fails. The sandbox itself has no
-``NET_ADMIN``, so it cannot remove the routes. The verdict is the exit code,
-so the caller never depends on the container's logging driver.
-"""
-
 from __future__ import annotations
 
 import os
 import socket
 import struct
 import sys
+import time
 
 METADATA_ADDRESSES = ("169.254.169.254", "fd00:ec2::254", "fd20:ce::254")
 METADATA_PORT = 80
 CONNECT_TIMEOUT_SECONDS = 2.0
+GATE_ADDRESS = "\0agnes-metadata-guard"
+GATE_WAIT_SECONDS = 30.0
+GATE_RETRY_SECONDS = 0.1
+GATE_TOKEN = b"routes-installed"
 
 EXIT_BLOCKED = 0
 EXIT_ROUTE_FAILED = 2
 EXIT_REACHABLE = 3
+EXIT_GATE_FAILED = 4
+EXIT_USAGE = 64
 
 _AF_NETLINK = 16
 _NETLINK_ROUTE = 0
@@ -103,7 +99,21 @@ def connects(address: str) -> bool:
     return True
 
 
-def main() -> int:
+def release_gate() -> None:
+    deadline = time.monotonic() + GATE_WAIT_SECONDS
+    while True:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.connect(GATE_ADDRESS)
+                sock.sendall(GATE_TOKEN)
+                return
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(GATE_RETRY_SECONDS)
+
+
+def guard() -> int:
     no_ipv6 = ipv6_disabled()
     for sequence, address in enumerate(METADATA_ADDRESSES, start=1):
         if family_of(address) == socket.AF_INET6 and no_ipv6:
@@ -115,8 +125,52 @@ def main() -> int:
             return EXIT_ROUTE_FAILED
     if any(connects(address) for address in METADATA_ADDRESSES):
         return EXIT_REACHABLE
+    try:
+        release_gate()
+    except OSError as exc:
+        print(f"gate: {exc}", file=sys.stderr)
+        return EXIT_GATE_FAILED
     return EXIT_BLOCKED
 
 
+def peer_uid(conn: socket.socket) -> int:
+    credentials = conn.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_PEERCRED", 17), struct.calcsize("3i"))
+    return struct.unpack("3i", credentials)[1]
+
+
+def gate(argv: list[str]) -> int:
+    if not argv:
+        return EXIT_USAGE
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(GATE_ADDRESS)
+        listener.listen(1)
+        listener.settimeout(GATE_WAIT_SECONDS)
+        deadline = time.monotonic() + GATE_WAIT_SECONDS
+        released = False
+        while not released and time.monotonic() < deadline:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                break
+            with conn:
+                conn.settimeout(GATE_WAIT_SECONDS)
+                try:
+                    released = peer_uid(conn) == 0 and conn.recv(len(GATE_TOKEN)) == GATE_TOKEN
+                except OSError:
+                    released = False
+    if not released:
+        print("metadata guard did not release the sandbox", file=sys.stderr)
+        return EXIT_GATE_FAILED
+    os.execvp(argv[0], argv)
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["guard"]:
+        return guard()
+    if argv[:1] == ["gate"]:
+        return gate(argv[1:])
+    return EXIT_USAGE
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

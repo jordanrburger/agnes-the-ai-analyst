@@ -92,6 +92,8 @@ _EXIT_POLL_SECONDS = 5.0
 _EXIT_DRAIN_IDLE_SECONDS = 1.0
 
 GUARD_LABEL = "agnes.chat-sandbox-guard"
+METADATA_GUARDED_LABEL = "agnes.chat-sandbox-metadata-guarded"
+_STALE_GUARD_STATES = ("created", "exited", "dead")
 _GUARD_NAME_SUFFIX = "-netguard"
 _GUARD_WAIT_SECONDS = 30
 _GUARD_MEM_LIMIT = "64m"
@@ -274,6 +276,11 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
     }
 
 
+def _metadata_guarded(container) -> bool:
+    labels = ((container.attrs or {}).get("Config") or {}).get("Labels") or {}
+    return labels.get(METADATA_GUARDED_LABEL) == "1"
+
+
 def _guard_exit_detail(status: int) -> str:
     from services.apps_runner import metadata_guard
 
@@ -284,15 +291,21 @@ def _guard_exit_detail(status: int) -> str:
     return "sandbox_metadata_guard_failed"
 
 
+def _remove_stale_guards(client, guard_name: str) -> None:
+    for container in client.containers.list(all=True, filters={"label": f"{GUARD_LABEL}=1"}):
+        if container.name == guard_name or container.status in _STALE_GUARD_STATES:
+            with contextlib.suppress(Exception):
+                container.remove(force=True)
+
+
 def _block_metadata(client, image: str, name: str, container_id: str) -> str:
     guard_name = f"{name}{_GUARD_NAME_SUFFIX}"
-    with contextlib.suppress(Exception):
-        client.containers.get(guard_name).remove(force=True)
     guard = None
     try:
+        _remove_stale_guards(client, guard_name)
         guard = client.containers.create(
             image,
-            command=["python3", "-c", _GUARD_SOURCE],
+            command=["python3", "-c", _GUARD_SOURCE, "guard"],
             name=guard_name,
             labels={GUARD_LABEL: "1"},
             network_mode=f"container:{container_id}",
@@ -348,9 +361,16 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         raise HTTPException(status_code=400, detail="bad_sandbox_limit")
 
-    from services.apps_runner.memory_budget import admission
+    cmd = [str(part) for part in spec.get("cmd") or []]
+    if not cmd:
+        raise HTTPException(status_code=400, detail="bad_sandbox_cmd")
 
-    with admission(client, spec.get("mem_limit"), replace_name=name, serialize=True) as old:
+    from services.apps_runner.memory_budget import admission, memory_bytes
+
+    requested = spec.get("mem_limit")
+    if requested:
+        requested = str(memory_bytes(requested) + memory_bytes(_GUARD_MEM_LIMIT))
+    with admission(client, requested, replace_name=name, serialize=True) as old:
         if limit > 0:
             residents = 0
             for container in client.containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
@@ -379,10 +399,10 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             init=True,
             stdin_open=True,
             tty=False,
-            command=spec.get("cmd") or None,
+            command=["python3", "-I", "-S", "-c", _GUARD_SOURCE, "gate", *cmd],
             working_dir=str(spec.get("working_dir") or "") or None,
             environment=spec.get("env") or {},
-            labels=spec.get("labels") or {},
+            labels={**(spec.get("labels") or {}), METADATA_GUARDED_LABEL: "1"},
             network=network or None,
             volumes=volumes,
             mem_limit=spec.get("mem_limit") or None,
@@ -413,7 +433,10 @@ def sandbox_pause(name: str, x_runner_token: str | None = Header(default=None)):
 @_docker_errors
 def sandbox_resume(name: str, x_runner_token: str | None = Header(default=None)):
     _guard(name, x_runner_token)
-    _require_container(name).unpause()
+    container = _require_container(name)
+    if not _metadata_guarded(container):
+        raise HTTPException(status_code=409, detail="sandbox_metadata_unguarded")
+    container.unpause()
     return {"status": "running"}
 
 
@@ -470,7 +493,12 @@ def sandbox_status(name: str, x_runner_token: str | None = Header(default=None))
     if state == "stopped":
         raw = ((c.attrs or {}).get("State") or {}).get("ExitCode")
         exit_code = int(raw) if raw is not None else None
-    return {"container": state, "exit_code": exit_code, "container_id": str(c.id)}
+    return {
+        "container": state,
+        "exit_code": exit_code,
+        "container_id": str(c.id),
+        "metadata_guarded": _metadata_guarded(c),
+    }
 
 
 @router.get("")

@@ -1318,21 +1318,29 @@ deployment; the second does not depend on the first:
   sudo scripts/ops/agnes-metadata-harden.sh <chat.docker_network> "chat sandbox"
   ```
 
-- **Every sandbox blackholes it itself.** Right after apps-runner starts a
-  sandbox, and before it hands the sandbox to the gateway, it runs a
-  short-lived guard container from the sandbox image in the sandbox's own
-  network namespace (`network_mode: container:<id>`, only `NET_ADMIN`,
-  `no-new-privileges`). The guard (`services/apps_runner/metadata_guard.py`)
-  adds a blackhole route for each metadata address over netlink, then checks
-  that a TCP connection to each one fails. The sandbox has no `NET_ADMIN`, so
-  agent code cannot remove the routes, and a firewall reload on the host does
-  not touch them. If the guard cannot install the routes or a metadata address
-  still connects, apps-runner removes the sandbox and the create fails with
-  `503 sandbox_metadata_guard_failed` or `503 sandbox_metadata_reachable`. The
-  guard needs `python3` in the sandbox image, which every supported image has
-  because the runner is Python. This holds in every egress mode and whatever
-  the deployment's own infrastructure does. On a host without a metadata
-  server (on-prem) the routes are harmless and nothing is refused.
+- **Every sandbox blackholes it before its runner starts.** apps-runner
+  starts the sandbox behind a gate: its command is
+  `python3 -I -S -c <services/apps_runner/metadata_guard.py> gate <runner argv>`,
+  which reads nothing from `/work` or site-packages and waits on an abstract
+  Unix socket in the sandbox's network namespace. A short-lived guard
+  container from the sandbox image then joins that namespace
+  (`network_mode: container:<id>`, root, only `NET_ADMIN`,
+  `no-new-privileges`), adds a blackhole route for each metadata address over
+  netlink, checks that a TCP connection to each one fails, and only then
+  releases the gate, which `exec`s the runner. No agent-written file is read
+  before the routes exist. The sandbox has no `NET_ADMIN`, so agent code cannot
+  remove the routes, and a firewall reload on the host does not touch them. If
+  the guard cannot install the routes, a metadata address still connects, or
+  the gate is not released, apps-runner removes the sandbox and the create
+  fails with `503 sandbox_metadata_guard_failed` or
+  `503 sandbox_metadata_reachable`. Every guarded sandbox carries the
+  `agnes.chat-sandbox-metadata-guarded` label. A sandbox created before this
+  guard existed is refused on resume (`409 sandbox_metadata_unguarded`), and
+  the gateway respawns it fresh with restore-context. The guard needs
+  `python3` in the sandbox image, which every supported image has because the
+  runner is Python. This holds in every egress mode and whatever the
+  deployment's own infrastructure does. On a host without a metadata server
+  (on-prem) the routes are harmless and nothing is refused.
 
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).
