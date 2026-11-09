@@ -194,13 +194,21 @@ def _scratch_owner_gone(scratch_dir: str) -> bool | None:
     except FileNotFoundError:
         return None
     except OSError as e:
-        logger.warning("Cannot probe the owner lock of scratch dir %s, keeping it: %s", scratch_dir, e)
+        logger.warning(
+            "Cannot probe the owner lock of scratch dir %s, keeping it until the lock can be probed or no sync runs and it is removed by hand: %s",
+            scratch_dir,
+            e,
+        )
         return False
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as e:
         if not isinstance(e, BlockingIOError):
-            logger.warning("Cannot probe the owner lock of scratch dir %s, keeping it: %s", scratch_dir, e)
+            logger.warning(
+                "Cannot probe the owner lock of scratch dir %s, keeping it until the lock can be probed or no sync runs and it is removed by hand: %s",
+                scratch_dir,
+                e,
+            )
         return False
     finally:
         os.close(fd)
