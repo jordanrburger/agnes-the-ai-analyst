@@ -66,6 +66,7 @@ export interface FacetQuery {
   source?: string
   category?: string
   succeeded?: boolean
+  correct_refusal?: boolean
   sentiment?: string
   failure_type?: string
   flag?: 'any' | FacetFlag

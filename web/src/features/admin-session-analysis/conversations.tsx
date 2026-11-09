@@ -62,7 +62,16 @@ export const QUALITY_LABELS: Record<Quality, string> = {
 
 const MEMORY_REACHED = 'Reached by a memory item'
 
-const OUTCOME_LABELS: Record<Outcome, string> = { succeeded: 'Succeeded', failed: 'Failed' }
+const OUTCOME_LABELS: Record<Outcome, string> = {
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  refused: 'Correct Refusal',
+}
+
+function outcomeOf(row: FacetRow): Outcome {
+  if (row.task_succeeded) return 'succeeded'
+  return row.correct_refusal ? 'refused' : 'failed'
+}
 
 function reverse<K extends string>(labels: Record<K, string>, label: string): K | undefined {
   return (Object.keys(labels) as K[]).find((key) => labels[key] === label)
@@ -142,7 +151,7 @@ export function useConversationFilters(
       key: 'outcome',
       label: 'Outcome',
       single: true,
-      values: (row) => [row.task_succeeded ? OUTCOME_LABELS.succeeded : OUTCOME_LABELS.failed],
+      values: (row) => [OUTCOME_LABELS[outcomeOf(row)]],
       options: Object.values(OUTCOME_LABELS),
     },
     {
@@ -348,6 +357,7 @@ export function OutcomeChip({ succeeded }: { succeeded: boolean | null | undefin
 
 function signalChips(row: FacetRow): ReactNode[] {
   const chips: ReactNode[] = [<OutcomeChip key="outcome" succeeded={row.task_succeeded} />]
+  if (row.correct_refusal) chips.push(<Chip key="refusal">Correct Refusal</Chip>)
   if (row.is_technical_failure)
     chips.push(
       <Chip key="technical" warn>

@@ -7763,6 +7763,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "correct_refusal": {
+            "kind": "object",
+            "hint": (
+                "Reads failed conversations for a Correct Refusal, so a request the assistant rightly "
+                "withheld leaves failure rates and stays visible. One small AI call per failed conversation."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "correct_refusal", "enabled"), False),
+                    "hint": "Off by default. Spends a small amount per failed conversation.",
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "The model for this check. Use the cheapest one this instance can call.",
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (

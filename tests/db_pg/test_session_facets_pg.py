@@ -276,6 +276,52 @@ def test_summary_headline_counts_leave_probes_out(pg_engine_at_head, monkeypatch
     assert out["technical_failures"] + out["behavioral_failures"] == out["total"] - out["succeeded"]
 
 
+def test_a_correct_refusal_leaves_the_rates_and_clears_when_feedback_decides(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
+    repo.upsert(_row("ok", task_succeeded=True))
+    repo.upsert(_row("gap", task_succeeded=False, failure_type="capability_gap"))
+    repo.upsert(_row("refused", task_succeeded=False, failure_type="capability_gap"))
+    repo.upsert(_row("broke", task_succeeded=False, is_technical_failure=True))
+    repo.upsert(_row("thumbed", task_succeeded=False, success_signal_source="explicit_feedback"))
+
+    pending = {row["thread_id"]: row["extracted_at"] for row in repo.pending_correct_refusal_checks(10)}
+    assert set(pending) == {"gap", "refused"}
+    stale = pending["refused"] - timedelta(hours=1)
+    assert not repo.mark_correct_refusal("chat", "refused", True, extracted_at=stale)
+    assert repo.mark_correct_refusal("chat", "refused", True, extracted_at=pending["refused"])
+    assert repo.mark_correct_refusal("chat", "gap", False, extracted_at=pending["gap"])
+    assert not repo.mark_correct_refusal("chat", "refused", False, extracted_at=pending["refused"])
+    assert repo.pending_correct_refusal_checks(10) == []
+
+    out = repo.summary(since=None, source=None)
+    assert (out["total"], out["succeeded"], out["correct_refusals"]) == (4, 1, 1)
+
+    def failed(refusal: bool) -> list[dict]:
+        return repo.list_facets(
+            source=None, category=None, succeeded=False, limit=10, offset=0, correct_refusal=refusal
+        )
+
+    assert [r["thread_id"] for r in failed(True)] == ["refused"]
+    assert {r["thread_id"] for r in failed(False)} == {"gap", "broke", "thumbed"}
+
+    stored = failed(True)[0]
+    assert repo.update_reconciliation(
+        source="chat",
+        thread_id="refused",
+        expected_conversation_end=stored["conversation_end"],
+        expected_prompt_version=stored["prompt_version"],
+        extracted_at=datetime(2026, 9, 3, tzinfo=UTC),
+        task_succeeded=False,
+        failure_type="capability_gap",
+        failure_detail="",
+        failure_category=None,
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+        feedback_seen_at=datetime(2026, 9, 3, tzinfo=UTC),
+    )
+    assert repo.summary(since=None, source=None)["correct_refusals"] == 0
+
+
 def test_a_slower_older_extraction_cannot_overwrite_a_newer_one(pg_engine_at_head, monkeypatch):
     """Two jobs can be in flight over one corpus — the queue dedupes a PENDING
     key, not a running one — and each reads and extracts independently, so
