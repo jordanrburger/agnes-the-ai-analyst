@@ -1419,8 +1419,9 @@ is one verdict message per candidate, posted at the end.
   passed on the re-run: listed, no effect on the colour), `known` (matches
   `tests/remote/known_issues.yaml`), `new coverage` (the test id is not in
   qa-baseline's build), `regression` (failed twice on the candidate, passed twice on
-  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). Every
-  failed UI page variant of one test is one finding.
+  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). A
+  known test that fails outside its `match` is a `regression` ahead of `new coverage` when qa-baseline ran it and
+  only passed or failed the known way. Every failed UI page variant of one test is one finding.
 - **Verdict.**
   - **RED**: any `regression` or `upgrade`.
   - **AMBER**: any `pre-existing`, `new coverage`, or a known issue that now
