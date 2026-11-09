@@ -1416,7 +1416,8 @@ is one verdict message per candidate, posted at the end.
   supported. UI pages run in Chromium, Firefox and WebKit at 768 and 1440 px.
   Resolved issue reports cannot be deleted and stay.
 - **Classes of a failure**, in the order they are tried: `flaky` (failed, then
-  passed on the re-run: listed, no effect on the colour), `known` (matches
+  passed on the re-run, or a known test that failed outside its `match` once and
+  only the known way on every re-run: listed, no effect on the colour), `known` (matches
   `tests/remote/known_issues.yaml`), `new coverage` (the test id is not in
   qa-baseline's build), `regression` (failed twice on the candidate, passed twice on
   qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). A
