@@ -348,7 +348,8 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     if parent_handoff is not None and str(parent_handoff["owner_user_id"]) != owner_id:
         raise TaskRefusal(403, "handoff_owner_only")
     chain = _chain_of(parent_handoff, from_agent, target) if chains else None
-    if _repo().count_open_from(str(from_agent["id"]), with_pending=chains) >= settings.max_open():
+    pending_since = _now() - timedelta(hours=settings.wait_hours()) if chains else None
+    if _repo().count_open_from(str(from_agent["id"]), pending_since=pending_since) >= settings.max_open():
         raise TaskRefusal(429, "handoff_limit_open")
     if _repo().count_since_from(str(from_agent["id"]), _now() - timedelta(days=1)) >= settings.max_per_day():
         raise TaskRefusal(429, "handoff_daily_limit")

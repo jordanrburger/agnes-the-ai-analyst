@@ -209,13 +209,17 @@ class AgentHandoffsPgRepository:
             ).all()
         return [str(r[0]) for r in rows]
 
-    def count_open_from(self, from_agent_id: str, *, with_pending: bool = False) -> int:
-        states = [OPEN_STATE, AWAITING_STATE] if with_pending else [OPEN_STATE]
+    def count_open_from(self, from_agent_id: str, *, pending_since: datetime | None = None) -> int:
+        live = (
+            "state = :open"
+            if pending_since is None
+            else "(state = :open OR (state = :awaiting AND created_at >= :since))"
+        )
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
-                    sa.text("SELECT COUNT(*) FROM agent_handoffs WHERE from_agent_id = :a AND state = ANY(:s)"),
-                    {"a": from_agent_id, "s": states},
+                    sa.text(f"SELECT COUNT(*) FROM agent_handoffs WHERE from_agent_id = :a AND {live}"),
+                    {"a": from_agent_id, "open": OPEN_STATE, "awaiting": AWAITING_STATE, "since": pending_since},
                 ).scalar()
                 or 0
             )
