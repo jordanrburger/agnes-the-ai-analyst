@@ -929,6 +929,7 @@ export function InboxPage({
       loading={needsYou.isPending || updates.isPending}
       content={selected ? paneContent(selected, routes) : { kind: 'summary' }}
       fullScreen={narrow}
+      agentProfiles={agentProfiles}
       now={now}
       onClose={close}
       onOpenPage={(item, href) => openPage.mutate({ item, href })}
