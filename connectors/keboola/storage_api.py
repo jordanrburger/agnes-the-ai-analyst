@@ -191,14 +191,17 @@ def _scratch_owner_gone(scratch_dir: str) -> bool | None:
 
     try:
         fd = os.open(os.path.join(scratch_dir, SCRATCH_OWNER_LOCK), os.O_RDWR)
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError as e:
+        logger.warning("Cannot probe the owner lock of scratch dir %s, keeping it: %s", scratch_dir, e)
+        return False
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    except OSError as e:
+        if not isinstance(e, BlockingIOError):
+            logger.warning("Cannot probe the owner lock of scratch dir %s, keeping it: %s", scratch_dir, e)
         return False
-    except OSError:
-        return None
     finally:
         os.close(fd)
     return True
@@ -280,15 +283,13 @@ def warn_if_scratch_survived(path: str) -> None:
     silently swallows the failure too, so a leaked dir was previously
     indistinguishable from a hard-kill orphan and the only operator-visible
     signal was the disk slowly filling (see PROD incident 2026-07-16: two
-    12 GiB dirs survived with nothing in the logs explaining why). This makes
-    that failure mode visible; :func:`sweep_orphaned_scratch` still owns
-    actual reclamation.
+    12 GiB dirs survived with nothing in the logs explaining why).
     """
     if os.path.isdir(path):
         logger.warning(
             "kbc-export scratch dir %s still present after TemporaryDirectory "
             "cleanup (ignore_cleanup_errors swallowed the failure) — it will "
-            "be reclaimed by the next sweep_orphaned_scratch() pass",
+            "be reclaimed by a later sweep_orphaned_scratch() pass",
             path,
         )
 

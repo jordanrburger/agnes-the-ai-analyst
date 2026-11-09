@@ -861,16 +861,18 @@ class TestSweepOrphanedScratch:
             """
         )
         env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
-        live = subprocess.Popen(
-            [sys.executable, "-c", code, "kbc-export-live-", str(tmp_path)], stdout=subprocess.PIPE, text=True, env=env
-        )
-        killed = subprocess.Popen(
-            [sys.executable, "-c", code, "kbc-export-killed-", str(tmp_path)],
-            stdout=subprocess.PIPE,
-            text=True,
-            env=env,
-        )
+        procs = []
+
+        def spawn(prefix):
+            proc = subprocess.Popen(
+                [sys.executable, "-c", code, prefix, str(tmp_path)], stdout=subprocess.PIPE, text=True, env=env
+            )
+            procs.append(proc)
+            return proc
+
         try:
+            live = spawn("kbc-export-live-")
+            killed = spawn("kbc-export-killed-")
             live_dir = Path(live.stdout.readline().strip())
             killed_dir = Path(killed.stdout.readline().strip())
             assert live_dir.parent == tmp_path and live_dir.name.startswith("kbc-export-live-")
@@ -885,7 +887,7 @@ class TestSweepOrphanedScratch:
             assert not killed_dir.exists()
             assert live_dir.exists()
         finally:
-            for proc in (live, killed):
+            for proc in procs:
                 proc.kill()
                 proc.wait()
 
