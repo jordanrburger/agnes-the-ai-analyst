@@ -1085,9 +1085,6 @@ class TestReviewFindings:
     def test_a_caller_cte_named_after_an_ungranted_table_stays_a_cte(
         self, seeded_app, warehouse, monkeypatch, policy_sql, mapping
     ):
-        """TEAG-1635. The analyst holds no grant on `region_map`. The policy body's
-        own `region_map` reads the physical mapping table; the analyst's CTE of
-        that name must stay a CTE and never become the physical table."""
         wh, _settings = warehouse
         self._setup_with_region_map(monkeypatch, policy_sql, mapping=mapping)
 
