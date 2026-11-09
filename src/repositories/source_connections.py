@@ -82,10 +82,10 @@ class SourceConnectionsRepository:
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 [id, name, source_type, json.dumps(config), token_env, is_default, created_by],
             )
-            self.conn.execute("COMMIT")
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
 
     def get(self, connection_id: str) -> Optional[Dict[str, Any]]:
         return self._fetch_one("SELECT * FROM source_connections WHERE id = ?", [connection_id])
@@ -166,10 +166,10 @@ class SourceConnectionsRepository:
                         "UPDATE source_connections SET is_default = FALSE WHERE id = ?",
                         [connection_id],
                     )
-            self.conn.execute("COMMIT")
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
 
     def config_patch(self, connection_id: str, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Atomically merge ``patch``'s TOP-LEVEL keys into this row's
