@@ -1303,15 +1303,18 @@ read the VM's service-account token. Two layers close that on every
 deployment; the second does not depend on the first:
 
 - **The host blocks it.** `scripts/ops/agnes-metadata-harden.sh` installs a
-  `DOCKER-USER` DROP from the `agnes-apps` subnet (the default
-  `chat.docker_network`) to the metadata addresses, IPv4 through `iptables`
-  and IPv6 through `ip6tables`. The `customer-instance` boot script runs it
-  after `compose up`, and every `agnes-auto-upgrade` tick extracts the current
-  helper from the image and runs it again, so a recreated network is covered
-  within one tick on any host that runs the tick. The rule is source-scoped:
-  the Agnes app keeps its own metadata access (BigQuery GCE-metadata auth)
-  because its gateway network is pinned to `default`. On a host without the
-  tick, or with a custom `chat.docker_network`, run it yourself after
+  `DOCKER-USER` DROP from the sandbox network's subnets to the metadata
+  addresses, IPv4 through `iptables` and IPv6 through `ip6tables`, for
+  `agnes-apps` and for the configured `chat.docker_network` when it differs
+  (read from `instance.yaml` by `agnes_chat_docker_network` in
+  `scripts/ops/agnes-compose-file.sh`). The `customer-instance` boot script
+  has long blocked `agnes-apps` this way when data apps are on; it now runs
+  the helper for the chat sandbox network whatever `data_apps_enabled` is, and
+  every `agnes-auto-upgrade` tick extracts the current helper from the image
+  and runs it again, so a recreated network is covered within one tick on any
+  host that runs the tick. The rule is source-scoped: the Agnes app keeps its
+  own metadata access (BigQuery GCE-metadata auth) because its gateway network
+  is pinned to `default`. On a host without the tick, run it yourself after
   `compose up`:
 
   ```bash

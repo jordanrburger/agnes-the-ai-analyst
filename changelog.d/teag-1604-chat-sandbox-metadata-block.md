@@ -12,7 +12,8 @@
   orphan sweep once it is older than two minutes and no live chat holds it. This needs
   no firewall from the deployment, and an on-prem host without a metadata
   server is not affected. As a second layer, the host firewall rule from
-  `scripts/ops/agnes-metadata-harden.sh` now covers the `agnes-apps` chat
-  network and the IPv6 metadata addresses. It is installed at boot and
+  `scripts/ops/agnes-metadata-harden.sh` now covers the chat sandbox
+  network (`agnes-apps` and the configured `chat.docker_network`) whether or
+  not data apps are on, and the IPv6 metadata addresses. It is installed at boot and
   re-applied on every `agnes-auto-upgrade` tick, which now also refreshes the
   helper from the image.

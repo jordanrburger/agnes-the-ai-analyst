@@ -158,6 +158,30 @@ PY
     [ "$_acf_egress" = "allowlist" ]
 }
 
+agnes_chat_docker_network() {
+    _acf_netdir=$1
+    _acf_network=""
+    if [ -f "$_acf_netdir/instance.yaml" ] && python3 -c 'import yaml' 2>/dev/null; then
+        _acf_network=$(python3 - "$_acf_netdir/instance.yaml" <<'PY' 2>/dev/null
+import re
+import sys
+
+import yaml
+
+try:
+    doc = yaml.safe_load(open(sys.argv[1])) or {}
+except Exception:
+    sys.exit(0)
+chat = doc.get("chat") if isinstance(doc, dict) else None
+network = (chat or {}).get("docker_network") if isinstance(chat, dict) else None
+if isinstance(network, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", network.strip()):
+    print(network.strip())
+PY
+)
+    fi
+    printf '%s\n' "${_acf_network:-agnes-apps}"
+}
+
 # agnes_gcp_logging_active <compose_dir>
 #
 # True (exit 0) when the GCP Cloud Logging overlay

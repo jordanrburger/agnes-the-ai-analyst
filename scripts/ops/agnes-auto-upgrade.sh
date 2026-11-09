@@ -945,14 +945,19 @@ if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/a
       || logger -t agnes-auto-upgrade "WARN: kai-sandbox metadata hardening helper failed"
 fi
 
+SANDBOX_NETWORKS="agnes-apps"
+CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$STATE_DIR")"
+[ "$CHAT_SANDBOX_NETWORK" = agnes-apps ] || SANDBOX_NETWORKS="$SANDBOX_NETWORKS $CHAT_SANDBOX_NETWORK"
 if [ -x "$METADATA_HARDEN" ]; then
-    METADATA_HARDEN_OUTPUT="$("$METADATA_HARDEN" agnes-apps "chat sandbox" 2>&1 >/dev/null)" \
-      || METADATA_HARDEN_OUTPUT="${METADATA_HARDEN_OUTPUT}${METADATA_HARDEN_OUTPUT:+
-}WARN: chat-sandbox metadata hardening helper failed"
-    if [ -n "$METADATA_HARDEN_OUTPUT" ]; then
-        printf '%s\n' "$METADATA_HARDEN_OUTPUT" | logger -t agnes-auto-upgrade \
-          || printf '%s\n' "$METADATA_HARDEN_OUTPUT" >&2
-    fi
+    for sandbox_network in $SANDBOX_NETWORKS; do
+        METADATA_HARDEN_OUTPUT="$("$METADATA_HARDEN" "$sandbox_network" "chat sandbox" 2>&1 >/dev/null)" \
+          || METADATA_HARDEN_OUTPUT="${METADATA_HARDEN_OUTPUT}${METADATA_HARDEN_OUTPUT:+
+}WARN: chat-sandbox metadata hardening helper failed for $sandbox_network"
+        if [ -n "$METADATA_HARDEN_OUTPUT" ]; then
+            printf '%s\n' "$METADATA_HARDEN_OUTPUT" | logger -t agnes-auto-upgrade \
+              || printf '%s\n' "$METADATA_HARDEN_OUTPUT" >&2
+        fi
+    done
 fi
 
 # Retry the optional kai-agent engine on EVERY tick it is found down, not

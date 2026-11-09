@@ -427,7 +427,7 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     from services.apps_runner.memory_budget import admission, memory_bytes
 
     requested = spec.get("mem_limit")
-    if requested:
+    with contextlib.suppress(ValueError, TypeError):
         requested = str(memory_bytes(requested) + memory_bytes(_GUARD_MEM_LIMIT))
     with admission(client, requested, replace_name=name, serialize=True) as old:
         if limit > 0:

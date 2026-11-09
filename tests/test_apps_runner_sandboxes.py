@@ -982,6 +982,12 @@ def test_a_restarted_sandbox_is_no_longer_reported_as_guarded(client):
     assert c.post(f"/sandboxes/{NAME}/resume", headers=headers).status_code == 409
 
 
+def test_up_keeps_a_docker_memory_limit_the_budget_cannot_parse(client):
+    c, fake, tmp = client
+    assert _up(c, tmp, mem_limit="1.5g").status_code == 200
+    assert fake.run_calls[-1][1]["mem_limit"] == "1.5g"
+
+
 def test_up_refuses_a_spec_without_a_command(client):
     c, fake, tmp = client
     r = _up(c, tmp, cmd=[])
