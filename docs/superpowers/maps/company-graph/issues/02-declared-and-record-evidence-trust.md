@@ -67,7 +67,15 @@ because `artifact_knowledge_spaces` is off on internal.
 - **The optional entity ID** isn't needed for ambiguity on this sample. It's the only thing that could separate "about this customer"
   from "uses this technology", and it would reach new publishes only.
 
-The customer question in ticket 10 can't rest on this route. Whether to drop it is Jordan's ruling.
+**Text test (9 Nov, same sample and list).** #6833's conservative mention rule over head title and text, with no keyword filter,
+writes 366 links on 175 artifacts (21%). About 95% name the right company and about 5% are namesakes or the wrong row, so namesakes
+are less of a problem than this ticket assumed. But only 2.5% of the links are to artifacts mainly about that customer. About 46% name
+a tool or vendor that's also a CRM account, about 28% are list entries, and about 18% are passing mentions. Recall on 36 known
+keyword-named uses is 14%. It also has failure modes of its own: inline base64 images, a lower-case row name matching inside URLs,
+and a legal-form match picking the wrong company. These figures are by class for the 10 biggest vendor names, not exact.
+
+So this answers "which artifacts mention this company?", not "which are about it?". The customer question in ticket 10 can't rest
+on either route as an "about" link. Whether to drop "about" links, or replace them with a labelled mention, is Jordan's ruling.
 
 Some connections need no declaring. An artifact's data queries already name the tables it
 reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can
