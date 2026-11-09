@@ -49905,6 +49905,8 @@ export interface components {
              * @enum {string}
              */
             kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "not_registered";
+            /** Logo */
+            logo?: string | null;
             /** Name */
             name: string;
             /**
@@ -49943,6 +49945,8 @@ export interface components {
         ConnectionOffer: {
             /** Attached */
             attached: boolean;
+            /** Logo */
+            logo?: string | null;
             /** Name */
             name: string;
             /**
@@ -70699,6 +70703,11 @@ export interface components {
              */
             acts_as_sentence?: string | null;
             /**
+             * Display Name
+             * @description Connections only: the name people know the service by, e.g. `Slack`.
+             */
+            display_name?: string | null;
+            /**
              * Fix Href
              * @description Where the caller fixes `state`.
              */
@@ -76751,6 +76760,8 @@ export interface components {
             catalog_slug?: string | null;
             /** Detail */
             detail?: string | null;
+            /** Display Name */
+            display_name?: string | null;
             /** Group Has */
             group_has?: boolean | null;
             /**

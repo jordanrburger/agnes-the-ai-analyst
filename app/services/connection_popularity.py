@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from src.mcp_catalog import catalog_entry_by_slug, catalog_family, load_catalog, match_catalog_entry
 
 POPULARITY_MIN_USERS = 3
 POPULAR_TOP_N = 3
+
+_CATALOG_ICON_DIR = Path(__file__).resolve().parents[1] / "web" / "static" / "icons" / "mcp"
 
 
 def source_catalog_entry(source: dict[str, Any]) -> dict[str, Any] | None:
@@ -21,6 +25,17 @@ def source_catalog_entry(source: dict[str, Any]) -> dict[str, Any] | None:
         return entry
     name = str(source.get("name") or "").strip().lower()
     return next((e for e in load_catalog() if name and e["name"].lower() == name), None)
+
+
+def catalog_logo(entry: dict[str, Any] | None) -> str | None:
+    slug = entry["slug"] if entry else None
+    if not slug or not (_CATALOG_ICON_DIR / f"{slug}.svg").is_file():
+        return None
+    return f"/static/icons/mcp/{quote(str(slug), safe='')}.svg"
+
+
+def source_logo(source: dict[str, Any]) -> str | None:
+    return catalog_logo(source_catalog_entry(source))
 
 
 def source_key(source: dict[str, Any]) -> str:

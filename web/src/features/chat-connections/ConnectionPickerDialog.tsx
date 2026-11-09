@@ -1,7 +1,7 @@
 import { Button, SearchInput } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { DialogShell, KindTile, ListRow, StateView } from '../../patterns'
+import { DialogShell, ListRow, LogoOrMonogram, StateView } from '../../patterns'
 import type { ChatConnectionsClient, ConnectionCard, ConnectionOffer } from './api'
 import { offerState } from './copy'
 import {
@@ -101,7 +101,9 @@ export const ConnectionPickerDialog = ({
           <ListRow
             key={offer.source_id}
             size="large"
-            mark={<KindTile kind="connection" size={32} />}
+            mark={
+              <LogoOrMonogram name={offer.name} src={offer.logo} seed={offer.source_id} size={32} />
+            }
             title={offer.name}
             sub={offerState(offer, agentName)}
             disabled={busy}
@@ -111,7 +113,7 @@ export const ConnectionPickerDialog = ({
         {unlisted && (
           <ListRow
             size="large"
-            mark={<KindTile kind="connection" size={32} />}
+            mark={<LogoOrMonogram name={unlisted} size={32} />}
             title={unlisted}
             sub="Not set up in Agnes yet"
             disabled={busy}

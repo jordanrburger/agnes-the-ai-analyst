@@ -56,6 +56,7 @@ def _browser_context(session: str, user: dict[str, Any]) -> offers.ChatContext:
 class ConnectionOffer(BaseModel):
     source_id: str
     name: str
+    logo: str | None = None
     state: Literal["connected", "sign_in_needed", "no_access", "requested"]
     sign_in: Literal["oauth", "secret", "none"]
     attached: bool
@@ -71,6 +72,7 @@ class ConnectionOffers(BaseModel):
 class ConnectionCard(BaseModel):
     kind: Literal["connect", "attach", "ready", "not_in_agent", "request_access", "requested", "not_registered"]
     name: str
+    logo: str | None = None
     source_id: str | None = None
     agent_id: str | None = None
     agent_name: str | None = None

@@ -1959,6 +1959,9 @@ class ReachItem(BaseModel):
     )
     fix_href: str | None = Field(default=None, description="Where the caller fixes `state`.")
     logo: str | None = Field(default=None, description="Connections only: the service's logo, when one ships.")
+    display_name: str | None = Field(
+        default=None, description="Connections only: the name people know the service by, e.g. `Slack`."
+    )
     acts_as_owner: bool | None = Field(
         default=None, description="Connections only: runs with the owner's login, not the caller's."
     )

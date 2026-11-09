@@ -1,7 +1,7 @@
 import { Button, ButtonInline, Card } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { AppLink, KindTile, Note } from '../../patterns'
+import { AppLink, LogoOrMonogram, Note } from '../../patterns'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
 import { cardDetail, cardTitle } from './copy'
@@ -135,7 +135,12 @@ export const ConnectionOfferCard = ({
         className="tw:flex-row tw:flex-wrap tw:items-center tw:justify-between tw:gap-3"
       >
         <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-3">
-          <KindTile kind="connection" size={28} />
+          <LogoOrMonogram
+            name={current.name}
+            src={current.logo}
+            seed={current.source_id ?? current.name}
+            size={28}
+          />
           <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
             <span className="tw:text-sm tw:font-medium tw:wrap-anywhere">{cardTitle(current)}</span>
             <span className="tw:text-sm tw:text-muted-foreground">{cardDetail(current)}</span>

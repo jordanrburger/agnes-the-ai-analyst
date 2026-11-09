@@ -213,9 +213,12 @@ export function reachGroups(areas: ReachArea[], everywhere: boolean): ReachGroup
 export function reachChip(item: ReachItem, owner: string | null): ResourceChipProps {
   const base: ResourceChipProps = {
     kind: ITEM_KIND[item.type] ?? 'data',
-    name: friendly(item.name),
+    name: item.display_name ?? friendly(item.name),
     href: item.href ?? undefined,
-    logo: item.logo ? { src: item.logo, seed: item.id ?? item.name } : undefined,
+    logo:
+      item.logo || item.type === 'connection'
+        ? { src: item.logo, seed: item.id ?? item.name }
+        : undefined,
   }
   if (item.state === 'expired')
     return {
