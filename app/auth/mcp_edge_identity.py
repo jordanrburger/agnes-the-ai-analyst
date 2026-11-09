@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
 import re
 import threading
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
@@ -18,6 +20,7 @@ SWITCH = "mcp_edge_identity"
 EDGE_CLIENT_ID = "agnes-edge-identity"
 DEFAULT_HEADER = "Cf-Access-Jwt-Assertion"
 DEFAULT_REQUEST_ID_HEADER = "Cf-Ray"
+DEFAULT_CLIENT_IP_HEADER = "Cf-Connecting-Ip"
 STATE_KEY = "agnes_edge_identity"
 TOKEN_TTL_SECONDS = 300
 
@@ -31,6 +34,7 @@ class EdgeIdentityConfig:
     audience: str
     allowed_email_domains: tuple[str, ...]
     tool_allowlist: tuple[str, ...]
+    client_ip_header: str = DEFAULT_CLIENT_IP_HEADER
 
     @property
     def complete(self) -> bool:
@@ -43,6 +47,7 @@ class EdgeIdentity:
     email: str
     user_id: str
     request_id: str
+    client_ip: str = ""
 
 
 def _items(raw: object) -> tuple[str, ...]:
@@ -80,7 +85,19 @@ def load() -> EdgeIdentityConfig:
             for d in _items(instance_config.get_value(SECTION, "allowed_email_domains", default=[]))
         ),
         tool_allowlist=_items(instance_config.get_value(SECTION, "tool_allowlist", default=[])),
+        client_ip_header=header_name(text("client_ip_header", DEFAULT_CLIENT_IP_HEADER)),
     )
+
+
+def reported_client_ip(headers: Iterable[tuple[bytes, bytes]], cfg: EdgeIdentityConfig) -> str:
+    wanted = cfg.client_ip_header.lower().encode("latin-1")
+    values = [v for k, v in headers if wanted and k.lower() == wanted]
+    if len(values) != 1:
+        return ""
+    try:
+        return str(ipaddress.ip_address(values[0].decode("latin-1").strip()))
+    except ValueError:
+        return ""
 
 
 def switched_on() -> bool:
@@ -405,7 +422,7 @@ def refusal_is_due(reason: str, who: str) -> bool:
         return True
 
 
-def audit_refusal(scope: Any, reason: str, subject: str, request_id: str) -> None:
+def audit_refusal(scope: Any, reason: str, subject: str, request_id: str, client_ip: str = "") -> None:
     from starlette.requests import Request
 
     from app.auth.client_ip import trusted_client_ip
@@ -423,4 +440,5 @@ def audit_refusal(scope: Any, reason: str, subject: str, request_id: str) -> Non
         result=reason,
         edge_subject=subject or None,
         edge_request_id=request_id or None,
+        edge_client_ip=client_ip or None,
     )

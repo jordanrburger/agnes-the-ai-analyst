@@ -3121,6 +3121,15 @@ FIELDS: dict[str, _Field] = {
         "control": "text",
         "help": "Request header carrying the edge's request id, recorded on each audited tool call. Default Cf-Ray.",
     },
+    "mcp_edge_identity.client_ip_header": {
+        "label": "Client IP header",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Request header in which the edge proxy reports the client's IP address, recorded on each "
+        "audited call. Default Cf-Connecting-Ip. A value that is not an IP address is ignored.",
+    },
     "mcp_edge_identity.jwks_url": {
         "label": "Signing keys address",
         "area": "integrations",
