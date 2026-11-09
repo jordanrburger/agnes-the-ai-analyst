@@ -80,6 +80,7 @@ def setup_ops_export(
             token=body.token,
             project_id=body.project_id,
             interval_hours=body.interval_hours,
+            product_events=body.product_events,
             require_unprovisioned=True,
         )
     except provision.Refused as exc:

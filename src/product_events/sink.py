@@ -477,6 +477,10 @@ def delivery_status(
         return "stalled", "instance_slug_missing"
     oldest = backlog.get("oldest_pending_at")
     if oldest is not None and not _setting(settings(), "endpoint"):
+        from src.ops_export import product_events as ops_export_events
+
+        if ops_export_events.delivers():
+            return "ok", None
         return "stalled", "endpoint_not_configured"
     if oldest is not None:
         oldest = _utc(oldest)

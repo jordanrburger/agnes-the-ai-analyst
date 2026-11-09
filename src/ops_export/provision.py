@@ -95,6 +95,21 @@ def _write_overlay_locked(values: dict[str, Any], *, enable_if_unset: bool) -> b
     return enabled_by_provision
 
 
+def _enable_product_events(instance_slug: str) -> bool:
+    from app.instance_config import get_value, reset_cache
+    from app.instance_overlay import overlay_path, write_overlay_sections
+
+    reset_cache()
+    if get_value("product_events", "enabled", default=None) is not None:
+        return False
+    patch: dict[str, Any] = {"enabled": True}
+    if not get_value("product_events", "instance_slug", default=""):
+        patch["instance_slug"] = instance_slug
+    write_overlay_sections(overlay_path(), {"product_events": patch})
+    reset_cache()
+    return True
+
+
 def provision(
     *,
     endpoint: str,
@@ -103,6 +118,7 @@ def provision(
     token: str,
     project_id: str = "",
     interval_hours: int | None = None,
+    product_events: bool = False,
     require_unprovisioned: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -133,11 +149,16 @@ def provision(
         previous = settings.settings()
         store_token(token)
         enabled_by_provision = _write_overlay_locked(values, enable_if_unset=True)
+        events_enabled_by_provision = product_events and _enable_product_events(instance_slug)
         if any(previous[key] != str(values[key]) for key in ("endpoint", "bucket", "instance_slug", "project_id")):
             repo.reset_run_state()
         repo.set_state(provisioned_at=now or datetime.now(UTC), provisioned_slug=instance_slug)
     job = jobs_repo().enqueue(JOB_KIND, {"force": True, "trigger": "provision"}, idempotency_key=ENQUEUE_KEY_PROVISION)
-    return {"enabled_by_provision": enabled_by_provision, "job_id": str(job["id"]) if job else None}
+    return {
+        "enabled_by_provision": enabled_by_provision,
+        "product_events_enabled_by_provision": events_enabled_by_provision,
+        "job_id": str(job["id"]) if job else None,
+    }
 
 
 def clear_token() -> None:
