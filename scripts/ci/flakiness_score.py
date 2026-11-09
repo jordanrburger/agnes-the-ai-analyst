@@ -63,6 +63,7 @@ class Attempt:
     recorded_at: str
     jobs: set[tuple[str, str]] = field(default_factory=set)
     has_empty_job: bool = False
+    pr_number: str = ""
 
     @property
     def key(self) -> tuple[str, str]:
@@ -161,7 +162,13 @@ def load_runs(source: Source, since: datetime) -> RunIndex:
         attempt = attempts.get(key)
         if attempt is None:
             attempt = attempts[key] = Attempt(
-                key[0], key[1], row.get("event", ""), row.get("head_sha", ""), row.get("base_sha", ""), stamp
+                key[0],
+                key[1],
+                row.get("event", ""),
+                row.get("head_sha", ""),
+                row.get("base_sha", ""),
+                stamp,
+                pr_number=row.get("pr_number", ""),
             )
         attempt.recorded_at = min(attempt.recorded_at, stamp) if attempt.recorded_at else stamp
         attempt.jobs.add((row.get("job", ""), row.get("shard", "")))
