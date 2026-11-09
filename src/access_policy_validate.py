@@ -29,6 +29,8 @@ has already accepted the SQL's shape.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 import sqlglot
 from sqlglot import exp
@@ -219,6 +221,8 @@ def validate_policy_sql(
     mapping_table_names: set[str],
     for_remote: bool,
     view_name: str | None = None,
+    unreadable_mapping_tables: Mapping[str, str] | None = None,
+    rewritten_mapping_names: frozenset[str] = frozenset(),
 ) -> None:
     """Validate an admin-authored access-policy SQL body (design doc §14).
 
@@ -239,6 +243,13 @@ def validate_policy_sql(
         table_name=table_name,
         mapping_table_names=mapping_table_names,
         view_name=view_name,
+    )
+    _reject_unreadable_mapping_tables(
+        statement,
+        table_name=table_name,
+        view_name=view_name,
+        unreadable=unreadable_mapping_tables or {},
+        rewritten=rewritten_mapping_names,
     )
     _reject_bad_variables(statement)
     if for_remote:
@@ -724,3 +735,101 @@ def _reject_duplicate_output_columns(column_names: list[str]) -> None:
                 f"`SELECT * EXCLUDE ({original}), <expr> AS {original}`",
             )
         seen[key] = name
+
+
+_MODE_LABELS = {"service": "Service Identity", "passthrough": "Passthrough"}
+
+
+def bigquery_unreadable_mapping_tables(
+    row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]
+) -> dict[str, str]:
+    from src.source_access.modes import current_snapshot, effective_modes_for, is_bigquery_row
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    if not is_bigquery_row(row) or (row.get("query_mode") or "") != "remote":
+        return {}
+    try:
+        own_mode: str | None = current_snapshot().mode_as_if(row)
+    except EnforcementUnresolvable:
+        own_mode = None
+    mappings = [m for m in registry_rows if m.get("policy_mapping") and m.get("name")]
+    mapping_modes, _ = effective_modes_for(mappings)
+    unreadable: dict[str, str] = {}
+    for mapping in mappings:
+        name = str(mapping["name"])
+        reason = _bigquery_mapping_unreadable_reason(mapping, own_mode, mapping_modes.get(str(mapping.get("id"))))
+        if reason:
+            unreadable[name.lower()] = (
+                f"mapping table {name!r} {reason}. A policy on a remote BigQuery table runs as one BigQuery job, "
+                "which can read only mapping tables registered as remote BigQuery tables with the same Enforcement "
+                "Mode. Register the mapping table that way, or make this table server_only."
+            )
+    return unreadable
+
+
+def _bigquery_mapping_unreadable_reason(
+    mapping: Mapping[str, Any], own_mode: str | None, mapping_mode: str | None
+) -> str | None:
+    if mapping.get("source_type") != "bigquery":
+        return f"is a {mapping.get('source_type') or 'non-BigQuery'} table"
+    query_mode = mapping.get("query_mode") or "local"
+    if query_mode != "remote":
+        return f"has query_mode={query_mode!r}, so BigQuery cannot read its rows"
+    if own_mode and mapping_mode and mapping_mode != own_mode:
+        return (
+            f"uses the {_MODE_LABELS.get(mapping_mode, mapping_mode)} Enforcement Mode while this table uses "
+            f"{_MODE_LABELS.get(own_mode, own_mode)}"
+        )
+    return None
+
+
+def reject_unreadable_mapping_tables(
+    sql: str,
+    *,
+    table_name: str,
+    view_name: str | None,
+    unreadable_mapping_tables: Mapping[str, str],
+    rewritten_mapping_names: frozenset[str] = frozenset(),
+) -> None:
+    if unreadable_mapping_tables or rewritten_mapping_names:
+        _reject_unreadable_mapping_tables(
+            _parse_as_select(sql),
+            table_name=table_name,
+            view_name=view_name,
+            unreadable=unreadable_mapping_tables,
+            rewritten=rewritten_mapping_names,
+        )
+
+
+def bigquery_rewritten_mapping_names(
+    row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]
+) -> frozenset[str]:
+    from src.source_access.modes import is_bigquery_row
+
+    if not is_bigquery_row(row) or (row.get("query_mode") or "") != "remote":
+        return frozenset()
+    return frozenset(str(r["name"]).lower() for r in registry_rows if r.get("policy_mapping") and r.get("name"))
+
+
+def _reject_unreadable_mapping_tables(
+    statement: exp.Select,
+    *,
+    table_name: str,
+    view_name: str | None,
+    unreadable: Mapping[str, str],
+    rewritten: frozenset[str],
+) -> None:
+    own_names = {table_name.lower()} | ({view_name.lower()} if view_name else set())
+    cte_names = {c.alias_or_name.lower() for c in statement.find_all(exp.CTE) if c.alias_or_name}
+    for cte_name in sorted(cte_names & rewritten):
+        raise PolicyValidationError(
+            "policy_cte_shadows_table",
+            f"policy defines a CTE named {cte_name!r}, which is the name of a mapping table; on a remote "
+            "BigQuery table that name is read as the mapping table itself, so rename the CTE",
+        )
+    for table in statement.find_all(exp.Table):
+        name = table.name.lower()
+        if name in own_names or (name in cte_names and not table.db):
+            continue
+        if name in unreadable:
+            raise PolicyValidationError("policy_mapping_unreadable", unreadable[name])

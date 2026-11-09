@@ -1,2 +1,0 @@
-### Fixed
-- **A video or audio file dropped into the editor now plays as a player.** A Markdown link to a stored video or audio file of the same artifact is shown as a player with the link text as its caption once the page is published; the Markdown source and the editor keep the link, and the editor preview still shows a link. Opening such a file's address directly now saves it instead of showing an empty black player. `agnes artifact page show` and `read` print a page's properties, keys included, inside one untrusted-content fence.

@@ -1687,6 +1687,22 @@ FIELDS: dict[str, _Field] = {
         "help": "Adds Started by, Person and Agent filters to Session analysis, so "
         "success rates can be read without automated conversations. Off by default.",
     },
+    "session_analysis.correct_refusal.enabled": {
+        "label": "Find correct refusals",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Reads failed conversations for a request the assistant rightly withheld, so it "
+        "leaves failure rates and stays visible. One small AI call per failed conversation, from "
+        "stored text only. Off by default.",
+    },
+    "session_analysis.correct_refusal.model": {
+        "label": "Model for finding correct refusals",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Use the cheapest model this instance can call.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",

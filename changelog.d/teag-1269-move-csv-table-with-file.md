@@ -1,2 +1,0 @@
-### Fixed
-- **Moving a CSV or spreadsheet to another collection now moves its table with it.** The table keeps its id but is filed under the target collection: people granted only the source collection lose SQL read on it and people granted the target gain it, deleting the source no longer removes the moved table, and deleting the target or the file does. Grants made directly on the table, data-package memberships and access policies stay with it, and a failed move leaves the table under the source.
