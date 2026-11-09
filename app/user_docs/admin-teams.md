@@ -92,7 +92,7 @@ root, not in a folder:
 
 The fields that matter in `manifest.json`:
 
-- `id`: a new GUID of your own for the Teams app. It is not the bot's ID.
+- `id`: a new GUID of your own for the Teams app package. It is not the bot's ID.
   Keep it when you publish a new version.
 - `bots[0].botId`: the app registration's Application (client) ID, the same
   value as **Teams app ID** in {{ brand }}.
@@ -112,7 +112,7 @@ A minimal `manifest.json`, with placeholders in angle brackets:
   "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
   "manifestVersion": "1.17",
   "version": "1.0.0",
-  "id": "<new GUID for the Teams app>",
+  "id": "<new GUID for the Teams app package>",
   "developer": {
     "name": "<your organization>",
     "websiteUrl": "https://<your website>",
