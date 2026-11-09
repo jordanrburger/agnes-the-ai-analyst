@@ -306,7 +306,7 @@ async def add_webhook(slug: str, body: DataAppWebhookAdd, user: dict = Depends(g
                 webhook_id=webhook_id,
                 url=alerts.mask_webhook_url(body.url),
                 signing_key_enc=sealed,
-                events=body.events or list(alerts.EVENTS),
+                events=body.events if body.events is not None else list(alerts.EVENTS),
                 user_id=user["id"],
             )
         )

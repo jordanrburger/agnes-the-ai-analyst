@@ -626,9 +626,9 @@ def _finish_deployment(
     sha: str | None = None,
     error: str = "",
     deploy_check: dict | None = None,
-) -> None:
+) -> bool:
     if deployment_id is None:
-        return
+        return False
     from src.data_apps import deployments
     from src.repositories import data_app_deployments_repo
 
@@ -643,8 +643,9 @@ def _finish_deployment(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not record deployment result for data app %s: %s", row.get("slug"), exc)
-        return
+        return False
     app_alerts.emit_deploy_result(row, finished)
+    return True
 
 
 def _op_lease_held(slug: str) -> bool:
@@ -676,8 +677,7 @@ def _fail_pending_deployment(row: dict, error: str) -> bool:
     try:
         latest = data_app_deployments_repo().latest(row["id"])
         if latest is not None and latest["state"] == "deploying":
-            _finish_deployment(latest["id"], row, state="failed", error=error)
-            return True
+            return _finish_deployment(latest["id"], row, state="failed", error=error)
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not fail pending deployment for data app %s: %s", row.get("slug"), exc)
     return False

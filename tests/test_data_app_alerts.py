@@ -119,7 +119,7 @@ def test_slack_channel_is_an_id_or_a_link_never_a_name():
 )
 def test_a_repeated_deploy_failure_holds_back_slack_but_not_the_bell(setup, monkeypatch, trigger, bell_sent):
     repo, published = setup(suppressed=True)
-    repo.list_slack_channels = lambda app_id: [{"channel_id": "C0123ABCDEF"}]
+    repo.list_slack_channels = lambda app_id: [{"channel_id": "C0123ABCDEF", "created_by": "u1"}]
     deployment = {"id": "dep_1", "state": "failed", "trigger": trigger, "error": "build failed", "mode": "prod"}
 
     class _Deployments:

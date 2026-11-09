@@ -55,3 +55,22 @@ def test_defaults_dedupe_cooldown_and_log_pruning(repos):
     assert alerts.get_webhook("whk_1")["active"] is False
     apps.delete(app_id)
     assert alerts.get_webhook("whk_1") is None
+
+
+def test_partial_settings_updates_keep_what_they_omit_and_tests_are_capped(repos):
+    apps, alerts = repos
+    app_id = apps.create(slug="capped", name="Capped", owner_user_id="u1")
+
+    alerts.update_settings(app_id, user_id="u1", bell=False)
+    alerts.update_settings(app_id, user_id="u1", telegram=True)
+    settings = alerts.get_settings(app_id)
+    assert settings["bell"] is False and settings["telegram"] is True
+    assert settings["events"] == ["deploy_succeeded", "deploy_failed", "app_error"]
+    alerts.update_settings(app_id, user_id="u1", events=["deploy_failed"])
+    assert alerts.get_settings(app_id)["events"] == ["deploy_failed"]
+    assert alerts.get_settings(app_id)["bell"] is False
+
+    first = alerts.reserve_test_event(app_id, dedupe_key="t1", limit=2)
+    second = alerts.reserve_test_event(app_id, dedupe_key="t2", limit=2)
+    assert first is not None and second is not None
+    assert alerts.reserve_test_event(app_id, dedupe_key="t3", limit=2) is None

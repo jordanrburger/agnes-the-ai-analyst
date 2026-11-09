@@ -80,26 +80,25 @@ class DataAppAlertsPgRepository:
         bell: bool | None = None,
         telegram: bool | None = None,
     ) -> dict[str, Any]:
-        current = self.get_settings(app_id)
-        merged = {
-            "events": current["events"] if events is None else _events(events),
-            "bell": current["bell"] if bell is None else bool(bell),
-            "telegram": current["telegram"] if telegram is None else bool(telegram),
-        }
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     "INSERT INTO data_app_alert_settings (app_id, events, bell, telegram, updated_by, updated_at) "
-                    "VALUES (:app, CAST(:events AS jsonb), :bell, :telegram, :by, CURRENT_TIMESTAMP) "
-                    "ON CONFLICT (app_id) DO UPDATE SET events = EXCLUDED.events, bell = EXCLUDED.bell, "
-                    "telegram = EXCLUDED.telegram, updated_by = EXCLUDED.updated_by, "
-                    "updated_at = CURRENT_TIMESTAMP"
+                    "VALUES (:app, COALESCE(CAST(:events AS jsonb), CAST(:default_events AS jsonb)), "
+                    "COALESCE(CAST(:bell AS boolean), true), COALESCE(CAST(:telegram AS boolean), false), "
+                    ":by, CURRENT_TIMESTAMP) "
+                    "ON CONFLICT (app_id) DO UPDATE SET "
+                    "events = COALESCE(CAST(:events AS jsonb), data_app_alert_settings.events), "
+                    "bell = COALESCE(CAST(:bell AS boolean), data_app_alert_settings.bell), "
+                    "telegram = COALESCE(CAST(:telegram AS boolean), data_app_alert_settings.telegram), "
+                    "updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP"
                 ),
                 {
                     "app": app_id,
-                    "events": json.dumps(merged["events"]),
-                    "bell": merged["bell"],
-                    "telegram": merged["telegram"],
+                    "events": None if events is None else json.dumps(_events(events)),
+                    "default_events": json.dumps(list(ALERT_EVENTS)),
+                    "bell": None if bell is None else bool(bell),
+                    "telegram": None if telegram is None else bool(telegram),
                     "by": user_id,
                 },
             )
@@ -331,17 +330,30 @@ class DataAppAlertsPgRepository:
                 ).scalar_one()
             )
 
-    def tests_in_last_hour(self, app_id: str) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text(
-                        "SELECT COUNT(*) FROM data_app_alert_events WHERE app_id = :app AND event = 'test' "
-                        "AND created_at > CURRENT_TIMESTAMP - interval '1 hour'"
-                    ),
-                    {"app": app_id},
-                ).scalar_one()
+    def reserve_test_event(self, app_id: str, *, dedupe_key: str, limit: int) -> dict[str, Any] | None:
+        event_id = _new_id("evt")
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"data_app_alert_test:{app_id}"},
             )
+            used = conn.execute(
+                sa.text(
+                    "SELECT COUNT(*) FROM data_app_alert_events WHERE app_id = :app AND event = 'test' "
+                    "AND created_at > CURRENT_TIMESTAMP - interval '1 hour'"
+                ),
+                {"app": app_id},
+            ).scalar_one()
+            if int(used) >= limit:
+                return None
+            conn.execute(
+                sa.text(
+                    "INSERT INTO data_app_alert_events (id, app_id, event, dedupe_key, suppressed) "
+                    "VALUES (:id, :app, 'test', :dedupe, false)"
+                ),
+                {"id": event_id, "app": app_id, "dedupe": dedupe_key},
+            )
+        return {"id": event_id, "suppressed": False}
 
     def add_delivery(
         self,

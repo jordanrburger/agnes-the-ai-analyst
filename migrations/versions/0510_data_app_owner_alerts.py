@@ -1,10 +1,3 @@
-"""data_app_owner_alerts
-
-Revision ID: 0510_data_app_owner_alerts
-Revises: 0509_chat_turn_outputs
-Create Date: 2026-11-05
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

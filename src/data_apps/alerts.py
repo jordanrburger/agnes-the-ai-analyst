@@ -30,6 +30,9 @@ EVENT_LABELS = {
 ALERT_TRIGGERS_FOR_SUCCESS = ("manual", "rollback")
 WAKE_TRIGGER = "wake-redeploy"
 DEPLOY_FAILURE_SHADOW_MINUTES = 10
+SHADOWED_BY_DEPLOY_FAILURE = frozenset(
+    {"container_not_running", "start_timeout", "container_exited_during_deploy", "container_exited_during_redeploy"}
+)
 JOB_KIND = "data-app-alert-deliver"
 WEBHOOK_ATTEMPTS = 3
 SEAL_PURPOSE = "data_app_alert_webhook"
@@ -193,12 +196,15 @@ def send_test(app_row: dict, *, started_by: str) -> dict[str, Any]:
     from app.instance_config import get_data_app_alert_tests_per_hour
 
     repo = _repo()
-    if repo.tests_in_last_hour(app_row["id"]) >= get_data_app_alert_tests_per_hour():
+    dedupe_key = f"test:{app_row['id']}:{time.time_ns()}"
+    reserved = repo.reserve_test_event(app_row["id"], dedupe_key=dedupe_key, limit=get_data_app_alert_tests_per_hour())
+    if reserved is None:
         return {"limited": True, "deliveries": []}
     result = _emit(
         app_row["id"],
         EVENT_TEST,
-        dedupe_key=f"test:{app_row['id']}:{time.time_ns()}",
+        dedupe_key=dedupe_key,
+        reserved=reserved,
         reason_key=None,
         reason_code="test",
         error=None,
@@ -257,6 +263,7 @@ def _emit(
     deployment: dict | None = None,
     wait: bool = False,
     test_user: str | None = None,
+    reserved: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]] | None:
     from src.repositories import RequiresPostgresBackend, data_apps_repo, users_repo
 
@@ -270,9 +277,13 @@ def _emit(
     settings = repo.get_settings(app_id)
     if event != EVENT_TEST and event not in settings["events"]:
         return None
-    shadowed = event == EVENT_APP_ERROR and repo.recent_deploy_failure(app_id, minutes=DEPLOY_FAILURE_SHADOW_MINUTES)
+    shadowed = (
+        event == EVENT_APP_ERROR
+        and reason_code in SHADOWED_BY_DEPLOY_FAILURE
+        and repo.recent_deploy_failure(app_id, minutes=DEPLOY_FAILURE_SHADOW_MINUTES)
+    )
     repo.prune_events(app_id)
-    recorded = repo.record_event(
+    recorded = reserved or repo.record_event(
         app_id,
         event=event,
         dedupe_key=dedupe_key,
@@ -292,7 +303,7 @@ def _emit(
         repo.add_delivery(**base, channel="bell", status="skipped", error="the app's owner is deactivated")
         return []
 
-    destinations = _destinations(repo, app_id, event, settings)
+    destinations = _destinations(repo, app, event, settings)
     if recorded["suppressed"]:
         held = [d for d in destinations if not (bell_always and d[0] == "bell")]
         for channel, target_id, _ in held:
@@ -327,18 +338,27 @@ def _emit(
     return results
 
 
-def _destinations(repo: Any, app_id: str, event: str, settings: dict) -> list[tuple[str, str | None, Any]]:
+def _destinations(repo: Any, app: dict, event: str, settings: dict) -> list[tuple[str, str | None, Any]]:
+    owner_id = app["owner_user_id"]
     out: list[tuple[str, str | None, Any]] = []
     if settings["bell"]:
         out.append(("bell", None, None))
     if settings["telegram"]:
         out.append(("telegram", None, None))
-    for channel in repo.list_slack_channels(app_id):
-        out.append(("slack", channel["channel_id"], None))
-    for hook in repo.list_webhooks(app_id):
-        if hook["active"] and (event == EVENT_TEST or event in hook["events"]):
+    for channel in repo.list_slack_channels(app["id"]):
+        if channel.get("created_by") == owner_id:
+            out.append(("slack", channel["channel_id"], None))
+    for hook in repo.list_webhooks(app["id"]):
+        if hook["active"] and hook.get("created_by") == owner_id and (event == EVENT_TEST or event in hook["events"]):
             out.append(("webhook", hook["id"], None))
     return out
+
+
+def _owner_unchanged(context: dict) -> bool:
+    from src.repositories import data_apps_repo
+
+    current = data_apps_repo().get(context["app"]["id"])
+    return current is not None and current.get("owner_user_id") == context["app"]["owner_user_id"]
 
 
 def _run_delivery(
@@ -346,7 +366,9 @@ def _run_delivery(
 ) -> dict[str, Any]:
     status, error, attempts = "failed", "delivery failed", 1
     try:
-        if channel == "bell":
+        if not _owner_unchanged(context):
+            status, error, attempts = "skipped", "the app changed owner before this was sent", 0
+        elif channel == "bell":
             status, error = _deliver_bell(context)
         elif channel == "telegram":
             status, error = _deliver_telegram(context)
@@ -529,6 +551,13 @@ def run_deliver(payload: dict) -> None:
     if webhook is None or not webhook["active"]:
         if delivery_id:
             repo.update_delivery(delivery_id, status="skipped", error="the webhook is off or removed", attempts=0)
+        return
+    from src.repositories import data_apps_repo
+
+    app = data_apps_repo().get(webhook["app_id"])
+    if app is None or webhook.get("created_by") != app.get("owner_user_id"):
+        if delivery_id:
+            repo.update_delivery(delivery_id, status="skipped", error="the app changed owner", attempts=0)
         return
     attempts = repo.bump_delivery_attempts(delivery_id) if delivery_id else 1
     ok, error = _send_webhook(webhook, payload["body"])

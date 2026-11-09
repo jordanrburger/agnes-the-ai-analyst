@@ -1288,12 +1288,12 @@ def get_data_app_labels_enabled() -> bool:
 
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
-    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1 else 60
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
 
 
 def get_data_app_alert_tests_per_hour() -> int:
     raw = get_value("data_apps", "alerts", "tests_per_hour", default=10)
-    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1 else 10
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 1000 else 10
 
 
 def get_data_app_owner_alerts_enabled() -> bool:
