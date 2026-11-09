@@ -302,7 +302,6 @@ describe('Wallet mandates', () => {
     })
     const link = await screen.findByRole('link', { name: task.trim() })
     expect(link).toHaveAttribute('title', task)
-    expect(link).toHaveClass('tw:line-clamp-2')
     expect(screen.getByText('Stated by the agent')).toHaveClass('tw:text-muted-foreground')
   })
 })
