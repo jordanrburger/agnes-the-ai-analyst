@@ -1,14 +1,23 @@
 from __future__ import annotations
 
+import ctypes
 import logging
 import os
 import signal
+import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 _PF_EXITING = 0x4
-_OOM_SCORE_ADJ_MAX = 1000
+_PR_SET_DUMPABLE = 4
+_IDLE_OOM_SCORE_ADJ = 500
+_ACTIVE_OOM_SCORE_ADJ = 1000
+_LEFTOVER_EXIT_WAIT_S = 2.0
+_LEFTOVER_EXIT_POLL_S = 0.02
 
 
 def isolate_conversion_process() -> None:
@@ -16,11 +25,42 @@ def isolate_conversion_process() -> None:
         os.setsid()
     except OSError:
         pass
+    _write_oom_score_adj(_IDLE_OOM_SCORE_ADJ)
+
+
+def _write_oom_score_adj(value: int) -> None:
     try:
         with open("/proc/self/oom_score_adj", "w") as f:
-            f.write(str(_OOM_SCORE_ADJ_MAX))
+            f.write(str(value))
     except OSError:
         pass
+
+
+def _set_dumpable(flag: int) -> None:
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_DUMPABLE, flag, 0, 0, 0)
+    except (OSError, AttributeError):
+        pass
+
+
+def _set_oom_score_adj_while_undumpable(value: int) -> None:
+    _set_dumpable(1)
+    try:
+        _write_oom_score_adj(value)
+    finally:
+        _set_dumpable(0)
+
+
+@contextmanager
+def converting() -> Iterator[None]:
+    _set_oom_score_adj_while_undumpable(_ACTIVE_OOM_SCORE_ADJ)
+    try:
+        yield
+    finally:
+        kill_own_group_leftovers()
+        _set_oom_score_adj_while_undumpable(_IDLE_OOM_SCORE_ADJ)
 
 
 def _rss_bytes(pid: int) -> int | None:
@@ -55,14 +95,21 @@ def _process_table() -> list[tuple[int, int, int, str]]:
     return table
 
 
-def kill_own_group_leftovers() -> None:
+def _own_group_leftovers() -> list[int]:
     me = os.getpid()
-    for pid, _ppid, pgrp, _name in _process_table():
-        if pgrp == me and pid != me:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+    return [pid for pid, _ppid, pgrp, _name in _process_table() if pgrp == me and pid != me]
+
+
+def kill_own_group_leftovers() -> None:
+    leftovers = _own_group_leftovers()
+    for pid in leftovers:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    deadline = time.monotonic() + _LEFTOVER_EXIT_WAIT_S
+    while leftovers and _own_group_leftovers() and time.monotonic() < deadline:
+        time.sleep(_LEFTOVER_EXIT_POLL_S)
 
 
 def _members(leader: int) -> set[int]:

@@ -4154,7 +4154,6 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
         return max(0, _peak_rss_bytes() - start_peak)
 
     while True:
-        process_tree.kill_own_group_leftovers()
         try:
             task = conn.recv()
         except (EOFError, OSError):
@@ -4163,7 +4162,8 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
             return
         tmp_path_str, mime, source_path = task
         try:
-            converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
+            with process_tree.converting():
+                converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
             image_count = int(getattr(converted, "image_count", 0) or 0)
