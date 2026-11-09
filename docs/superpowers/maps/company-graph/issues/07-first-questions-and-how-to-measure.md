@@ -148,6 +148,34 @@ What follows from that:
   an adoption gap, so it is not used as the measure.
 - **Document mode still waits on ticket 13**, so the internal instance goes first (ticket 10).
 
+## Rerun of questions 1 to 3 (9 Nov)
+
+Same subjects as 3 Nov, on the internal instance with the record route on, skills and memory included, and organisation nodes
+off. **Of 6 answers, 4 pass and 2 are partly answered, with none failed.** On 3 Nov the same 6 were 0 passed, 4 partly and 2 failed.
+Question 2 does not pass as written, because it asks about data apps and nothing links them.
+
+| Question, subject | 3 Nov | 9 Nov | Calls, answer size | What it found and what it still misses |
+|---|---|---|---|---|
+| 1, `<metric A>` | Partly | Pass | 3, under 1 KB plus the owner read | No artifact pins the metric. One artifact reads its table, and the owner comes from the artifact list. The link is through the table, so it doesn't prove the artifact uses this metric's logic. |
+| 1, `<metric B>` | Partly | Pass | 3, under 1 KB plus the owner read | Same shape, and the same artifact as 3 Nov. |
+| 2, `<table A>` | Failed | Partly | 1, about 3 KB | 23 of 23 declared metrics, the 1 live artifact and 5 skills. Misses 6 metrics that use it only in SQL, 1 semantic model and 2 documents. Data apps and pipelines remain unknown. |
+| 2, `<table B>` | Failed | Partly | 1, under 1 KB | 2 of 2 metrics and 1 of 2 live artifacts. The other was seen on 3 Nov only in the admin-wide list, which this credential is now refused, so I can't say whether a reader rule or a gap hid it. Data apps and pipelines remain unknown. |
+| 3, `<table A>` | Partly | Pass | 1, about 3 KB | 5 skills and no memory, matching 3 Nov on memory. It includes the Store skill that search missed, and 4 plugin skills that 3 Nov could not reach. |
+| 3, `<table B>` | Partly | Pass | 1, under 1 KB | No skills and no memory, matching 3 Nov. The plugin search match 3 Nov could not confirm has no link here, and still can't be confirmed. |
+
+**What was checked against what.**
+- **The baseline** is 3 Nov's exact-name scan, which was itself a lower bound. It was not repeated.
+- **Confirmed:** the Store skill's text names `<table A>`, and the artifact and its owner come from the artifact's own record.
+- **Not confirmed:** whether the plugin skills really mention the tables. Plugin bodies aren't readable from this profile, and a mention's quote is only the skill's name. Unified search does return plugin matches for these table names, but I didn't match them one by one.
+
+**What this does and doesn't show.**
+- **It shows the links exist and can be read cheaply:** 1 to 3 calls and under about 3 KB, against 10 to 20 calls and 45k to 75k tokens on 3 Nov.
+- **It doesn't show that agents answer better.** I ran the graph commands by hand, knowing the schema and the expected answers. No agent or Agnes chat was tested, and the analyst prompt was not checked for steering agents to these tools.
+- **It doesn't argue for a graph over a plain lookup.** Each question needed at most one extra hop, which a table of mentions could also answer. The graph's case still rests on question 4 (ticket 05).
+- **The credential reads artifacts like any analyst,** so this is closer to a normal user than 3 Nov but is not the source-parity check.
+
+**Before any customer.** The ticket 10 condition "questions 1 to 3 pass" isn't met as written, because of question 2. Getting there needs data apps to declare their tables, which no route provides, or a ruling that narrows question 2 to what records hold.
+
 ### Small fixes noticed, whichever way this goes
 
 Recorded here under rule 15. None is built.
