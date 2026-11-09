@@ -13,6 +13,7 @@ import pyarrow as pa
 import pytest
 
 from app.api.ui_previews import PREVIEW_SWITCHES
+from tests._page_refusal import refused_with
 from tests.helpers.factories import (
     make_agent_zip,
     make_bad_desc_zip,
@@ -2864,19 +2865,15 @@ class TestMcpBuilderSmoke:
     def test_editing_an_unknown_package_is_a_404(self, seeded_app_both):
         """Same reason as the source below: an edit page pointed at nothing
         would render an empty builder that CREATES on save."""
-        r = seeded_app_both["client"].get(
-            "/admin/data-packages/does-not-exist/edit", headers=_admin_headers(seeded_app_both)
-        )
-        assert r.status_code == 404, r.text
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert refused_with(client, "/admin/data-packages/does-not-exist/edit", headers=headers) == 404
 
     def test_editing_an_unknown_source_is_a_404(self, seeded_app_both):
         """The edit page is the create page pointed at a row — so it has to
         refuse an id that is not one, rather than rendering an empty builder
         that would register a second source on save."""
-        r = seeded_app_both["client"].get(
-            "/admin/mcp-sources/does-not-exist/edit", headers=_admin_headers(seeded_app_both)
-        )
-        assert r.status_code == 404, r.text
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert refused_with(client, "/admin/mcp-sources/does-not-exist/edit", headers=headers) == 404
 
     def test_builder_page_renders_for_an_admin(self, seeded_app_both):
         r = seeded_app_both["client"].get("/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
@@ -3419,8 +3416,7 @@ class TestLibraryConnectionsSmoke:
         page = client.get("/connections/src_smoke_tracker", headers=headers)
         assert page.status_code == 200, page.text
 
-        missing = client.get("/connections/no-such-source", headers=headers)
-        assert missing.status_code == 404
+        assert refused_with(client, "/connections/no-such-source", headers=headers) == 404
 
 
 class TestCLISmoke:

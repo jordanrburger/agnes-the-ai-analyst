@@ -10602,15 +10602,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mobile behaviour applies either way."
             ),
         },
-        "client_navigation": {
-            "kind": "bool",
-            "default": _flag_default("instance", "client_navigation", False),
-            "hint": (
-                "On by default. On: the React app draws the app rail and the admin navigation "
-                "instead of the server. Off: the server draws them, as before. Rollout switch for "
-                "client-side navigation."
-            ),
-        },
         # Named browse destinations — Marketplace, Data Packages, Memory and
         # Activity center as their own rail rows/pages instead of Library
         # bands / a hidden profile-menu page. Resolved by
@@ -12734,6 +12725,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("data_source", "bigquery", "enforcement_mode"): (
         "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "
         "in the table's settings. Send null to remove a leftover value."
+    ),
+    ("instance", "client_navigation"): (
+        "it is ignored; every instance uses client-side navigation. Send null to remove a leftover value."
     ),
 }
 

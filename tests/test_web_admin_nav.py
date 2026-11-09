@@ -44,8 +44,7 @@ from app.web.admin_nav import (
     visible_sections,
 )
 from app.web.spa import load_spa_routes
-
-pytestmark = pytest.mark.usefixtures("server_rail")
+from tests._page_refusal import page_bootstrap
 
 ROUTER_SRC = Path("app/web/server_routes.py").read_text(encoding="utf-8")
 # Admin pages whose routes are NOT declared in the web router. `/admin/chat` is
@@ -183,21 +182,6 @@ def _all_nav_prefixes() -> list[str]:
     return prefixes
 
 
-def _rail_admin_menu(text: str) -> str:
-    return text.split('class="rail-nav rail-admin-nav"', 1)[1].split('class="rail-overflow"', 1)[0]
-
-
-def _active_labels(menu: str) -> list[str]:
-    found = []
-    for cls, body in re.findall(r'<a class="([^"]*)"[^>]*>(.*?)</a>', menu, re.DOTALL):
-        if "on" not in cls.split():
-            continue
-        label = re.search(r'class="(?:rail-i-label|rail-admin-group__label)">([^<]+)<', body)
-        if label:
-            found.append(label.group(1).strip())
-    return found
-
-
 class TestAdminNavInventoryCoverage:
     def test_every_admin_page_route_has_a_nav_entry(self) -> None:
         prefixes = _all_nav_prefixes()
@@ -324,54 +308,11 @@ class TestAdminNavDoesNotCollapse:
         exit_rule = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-i.rail-exit {', 1)[1].split("}", 1)[0]
         assert "margin" not in exit_rule, "Exit admin must take the same room as New chat, or Search moves"
 
-    def test_the_brand_in_admin_mode_leads_home(self, seeded_app, monkeypatch) -> None:
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        c = seeded_app["client"]
-        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        admin_text = c.get("/admin/users", headers=headers).text
-        logo = admin_text.split('class="rail-logo"', 1)[1][:200]
-        assert 'href="/admin"' not in logo
-        assert 'aria-label="Home"' in logo
-        assert "rail-logo-sub" not in admin_text
-
-    def test_admin_rail_drops_inbox_and_api_docs(self, seeded_app, monkeypatch) -> None:
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        c = seeded_app["client"]
-        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        admin_text = c.get("/admin/users", headers=headers).text
-        assert 'id="nav-notifications"' not in admin_text
-        assert 'id="railDocsTrigger"' not in admin_text
-        assert 'id="rail-api-docs" href="/documentation/api"' in admin_text
-
-    def test_app_rail_has_no_admin_row(self, seeded_app, monkeypatch) -> None:
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        c = seeded_app["client"]
-        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        lib_text = c.get("/library", headers=headers).text
-        assert re.search(r'class="rail-i[^"]*" href="/admin"', lib_text) is None
-        assert 'id="rail-admin-link"' in lib_text
-
-    def test_per_section_disclosure_survives(self, seeded_app) -> None:
-        """Only the WHOLE-COLUMN collapse went. A section still opens and
-        closes — that is what makes the nesting legible."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/admin/users", headers={"Authorization": f"Bearer {token}"})
-        assert "data-admin-nav-toggle" in resp.text
-        assert "agnes.adminNav.sections" in ADMIN_NAV_JS
-
 
 class TestAdminNavHomeRow:
     """The hub is the sidebar's first row. It used to be reachable only by
     clicking the column's uppercase "Admin" TITLE, which nobody reads as a
     link."""
-
-    def test_hub_page_lights_the_home_row_and_no_section_row(self, seeded_app) -> None:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/admin", headers={"Authorization": f"Bearer {token}"})
-        assert resp.status_code == 200, resp.text
-        assert _active_labels(_rail_admin_menu(resp.text)) == [ADMIN_NAV_HOME["label"]]
 
 
 class TestAdminNavHeadPerChrome:
@@ -458,79 +399,6 @@ class TestRailCollapsePreference:
         resource_grants_repo().create(admin_group["id"], "chat", "chat")
         conn.close()
         seeded_app["client"].app.state.chat_config = ChatConfig(enabled=True)
-
-    def test_every_builder_keeps_the_app_rail_not_the_admin_default(self, seeded_app, monkeypatch) -> None:
-        """The JS builders live under /admin/* for routing reasons but are
-        authoring surfaces reached from the Library, so they are exempt from
-        the collapsed admin default AND from the admin-scoped remembered width
-        — an author who expanded the rail on /library must not watch it
-        collapse mid-task.
-
-        Parametrized over ALL of them because the exemption was keyed on
-        `_path.endswith('/new')`, which silently excluded the apps builder:
-        /admin/linked-apps IS its own route, so it got the admin rail while
-        the other two did not. Add a builder → add it here."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        c = seeded_app["client"]
-        for path in ("/admin/data-packages/new",):
-            resp = c.get(path, headers=self._auth(seeded_app["admin_token"]))
-            assert resp.status_code == 200, f"{path} → {resp.status_code}"
-            text = resp.text
-            nav = text[text.index("<nav class=") :]
-            head = nav[: nav.index(">") + 1]
-            assert "rail-icon-mode" not in head, f"{path} renders a collapsed rail"
-            assert "rail-admin-mode" not in head, f"{path} renders the admin menu instead of the app rail"
-            assert 'data-rail-context="app"' in head, f"{path} is on the admin-scoped remembered width"
-            # The admin sidebar is the other half of "treated as an admin
-            # page" — a builder must not render it either.
-            assert 'class="admin-nav"' not in text, f"{path} renders the admin sidebar"
-            opened = c.get(path + "?from=admin", headers=self._auth(seeded_app["admin_token"])).text
-            opened_head = opened[opened.index("<nav class=") :]
-            opened_head = opened_head[: opened_head.index(">") + 1]
-            assert "rail-admin-mode" in opened_head, f"{path}?from=admin drops the caller out of admin mode"
-            assert 'data-rail-context="admin"' in opened_head
-
-    def test_preference_bootstrap_script_renders_on_every_rail_page(self, seeded_app, monkeypatch) -> None:
-        """The before-first-paint bootstrap (reads localStorage, applies a
-        stored preference to the `<nav>` class before the browser paints —
-        same no-flash technique as _theme_resolve.html) must render on EVERY
-        rail page, not just /admin — the preference applies everywhere."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        c = seeded_app["client"]
-        for path in ("/admin/users", "/library"):
-            text = c.get(path, headers=self._auth(seeded_app["admin_token"])).text
-            assert "agnes.rail.collapsed" in text
-            assert "document.currentScript.parentNode" in text
-            # The bootstrap script is the FIRST thing inside <nav> — before
-            # any visible chrome — so it runs before that subtree paints.
-            nav_open = text.index("<nav class=")
-            script_pos = text.index("<script>", nav_open)
-            logo_pos = text.index('class="rail-logo-row"', nav_open)
-            assert nav_open < script_pos < logo_pos
-
-    def test_toggle_js_loaded_on_every_rail_page(self, seeded_app, monkeypatch) -> None:
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        c = seeded_app["client"]
-        for path in ("/admin/users", "/library"):
-            text = c.get(path, headers=self._auth(seeded_app["admin_token"])).text
-            assert "js/rail_toggle.js" in text
-
-    def test_rail_keeps_destinations_and_profile_when_collapsed(self, seeded_app, monkeypatch) -> None:
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(seeded_app)
-        c = seeded_app["client"]
-        admin_text = c.get("/admin/users", headers=self._auth(seeded_app["admin_token"])).text
-        for anchor in ('class="rail-orb"', 'id="rail-back"', 'id="rail-search-trigger"', 'id="userMenuTrigger"'):
-            assert anchor in admin_text, f"admin mode is missing {anchor}"
-        lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
-        for anchor in (
-            'class="rail-orb"',
-            'id="new-chat"',
-            'id="rail-search-trigger"',
-            'href="/library"',
-            'id="userMenuTrigger"',
-        ):
-            assert anchor in lib_text, f"app rail is missing {anchor}"
 
     # `test_topnav_default_is_unaffected_on_admin_and_non_admin_pages` was
     # here. It asserted the rail renders on NO page under the default layout —
@@ -870,36 +738,33 @@ def test_the_proposal_detail_page_keeps_the_review_tab_lit():
     assert active == ["Review"]
 
 
-def _rail_for(seeded_app, monkeypatch, path, memory_on):
+def _admin_sections(seeded_app, monkeypatch, path, memory_on) -> list[dict]:
     from app.web import spa
 
     monkeypatch.setattr("app.web.router.delivery_enabled", lambda: memory_on)
     monkeypatch.setitem(spa.GUARDS, "corporate_memory_v2", lambda: memory_on)
-    resp = seeded_app["client"].get(
-        path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}", "Accept": "text/html"}
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.text
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    return page_bootstrap(seeded_app["client"], path, headers=headers)["nav"]["admin"]["sections"]
 
 
 class TestImprovementSectionRendering:
     def test_the_rail_shows_improvement_as_a_flat_row_when_memory_is_on(self, seeded_app, monkeypatch) -> None:
-        html = _rail_for(seeded_app, monkeypatch, "/admin/users", True)
-        menu = _rail_admin_menu(html)
-        assert 'href="/admin/improvement"' in menu
-        assert "Improvement" in menu
-        assert menu.index("Access") < menu.index('href="/admin/improvement"') < menu.index(">Maintain<")
+        sections = _admin_sections(seeded_app, monkeypatch, "/admin/users", True)
+        labels, hrefs = [s["label"] for s in sections], [s["href"] for s in sections]
+        assert "/admin/improvement" in hrefs
+        assert "Improvement" in labels
+        dividers = [s["divider_before"] for s in sections]
+        assert labels.index("Access") < hrefs.index("/admin/improvement") < dividers.index("Maintain")
 
     def test_the_rail_has_no_improvement_row_when_memory_is_off(self, seeded_app, monkeypatch) -> None:
-        html = _rail_for(seeded_app, monkeypatch, "/admin/users", False)
-        menu = _rail_admin_menu(html)
-        assert 'href="/admin/improvement"' not in menu
-        assert ">Maintain<" in menu and ">Manage<" in menu
+        sections = _admin_sections(seeded_app, monkeypatch, "/admin/users", False)
+        assert "/admin/improvement" not in [s["href"] for s in sections]
+        assert {"Maintain", "Manage"} <= {s["divider_before"] for s in sections}
 
     def test_content_no_longer_lists_improvement(self, seeded_app, monkeypatch) -> None:
-        html = _rail_for(seeded_app, monkeypatch, "/admin/marketplaces", True)
-        body = html.split('id="admin-nav-body-library"', 1)[1].split("</div>", 1)[0]
-        assert "/admin/improvement" not in body
+        sections = _admin_sections(seeded_app, monkeypatch, "/admin/marketplaces", True)
+        library = next(s for s in sections if s["key"] == "library")
+        assert "/admin/improvement" not in [e["href"] for e in (*library["tabs"], *library["items"])]
 
 
 class TestCuratorImprovementEntry:

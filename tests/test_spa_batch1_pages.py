@@ -1,5 +1,7 @@
 import pytest
 
+from tests._page_refusal import closed_guard
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -49,9 +51,8 @@ def test_store_moderation_off_sends_the_shell_home(seeded_app, monkeypatch):
     from app.web import spa
 
     monkeypatch.setitem(spa.GUARDS, "store_moderation", lambda: False)
-    resp = seeded_app["client"].get("/admin/store", headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-    assert resp.status_code == 302
-    assert resp.headers["location"] == "/"
+    client, admin = seeded_app["client"], _auth(seeded_app["admin_token"])
+    assert closed_guard(client, "/admin/store", headers=admin) == "store_moderation"
 
 
 def test_issue_reports_unavailable_sends_the_shell_home(seeded_app, monkeypatch):
@@ -59,17 +60,12 @@ def test_issue_reports_unavailable_sends_the_shell_home(seeded_app, monkeypatch)
 
     monkeypatch.setitem(spa.GUARDS, "issue_reports", lambda: False)
     for path, token_key in (("/admin/issues", "admin_token"), ("/me/issues", "analyst_token")):
-        resp = seeded_app["client"].get(path, headers=_auth(seeded_app[token_key]), follow_redirects=False)
-        assert resp.status_code == 302, path
-        assert resp.headers["location"] == "/", path
+        assert closed_guard(seeded_app["client"], path, headers=_auth(seeded_app[token_key])) == "issue_reports", path
 
 
 def test_agent_profiles_off_sends_the_schedules_shell_home(seeded_app, monkeypatch):
     from app.web import spa
 
     monkeypatch.setitem(spa.GUARDS, "agent_profiles", lambda: False)
-    resp = seeded_app["client"].get(
-        "/agents/schedules", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
-    )
-    assert resp.status_code == 302
-    assert resp.headers["location"] == "/"
+    analyst = _auth(seeded_app["analyst_token"])
+    assert closed_guard(seeded_app["client"], "/agents/schedules", headers=analyst) == "agent_profiles"

@@ -1403,7 +1403,7 @@ SWITCHES: tuple[Switch, ...] = (
             "The /chat route stamps the value on the page, so a flip reaches "
             "every chat opened after the save without a restart; a tab that is "
             "already open keeps the painter it loaded with until it reloads. "
-            "The gate is web/gates/chat-stream.spec.ts."
+            "Its test is web/src/features/chat/AnswerMarkdown.test.tsx."
         ),
     ),
     Switch(
@@ -4857,26 +4857,6 @@ SWITCHES: tuple[Switch, ...] = (
             "everyone else, labels it for admins, and its successor lists what it replaces. Off: marks are "
             "kept but ignored, and setting one answers 404. Postgres only. Live: cached for up to five minutes and "
             "cleared when the setting is saved or a table is edited."
-        ),
-    ),
-    Switch(
-        name="spa_client_navigation",
-        purpose="rollout",
-        issue=3132,
-        introduced="2026-10-22",
-        default_on_since="2026-11-04",
-        config_keys=("instance", "client_navigation"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Client-side navigation for the React pages: the app rail and the admin navigation "
-            "are drawn by the React app instead of the server, from the page bootstrap. On by default after "
-            "soaking on internal instances with the per-archetype client-navigation smoke green. Off: every "
-            "page renders the server rail exactly as before. Read on every request."
         ),
     ),
     Switch(

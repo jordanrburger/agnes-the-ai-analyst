@@ -155,7 +155,7 @@ SWEEP: dict[str, SweptFlag] = {
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
         (
-            StatusProbe("analyst_a", "/me/issues", REDIRECTS, (200,)),
+            MarkerProbe("analyst_a", "/home", '"issue_reports":true'),
             MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"', spa_marker='"can_report_issue":true'),
         ),
     ),
@@ -182,41 +182,37 @@ SWEEP: dict[str, SweptFlag] = {
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
-            StatusProbe("admin", "/admin/studio", REDIRECTS, (200,)),
+            MarkerProbe("admin", "/home", '"studio":true'),
             StatusProbe("analyst_a", "/api/studio/suggestions/mine", (403,), (200,)),
         ),
     ),
     "news": SweptFlag(
         ("features", "news_enabled"),
         (
-            StatusProbe("analyst_a", "/news", REDIRECTS, (200,)),
-            StatusProbe("admin", "/admin/news", REDIRECTS, (200,)),
+            MarkerProbe("analyst_a", "/home", '"news":true'),
+            StatusProbe("analyst_a", "/api/news", (404,), (200, 404), off_code="news_disabled"),
         ),
     ),
     "metric_governance": SweptFlag(
         ("features", "metric_governance_enabled"),
-        (StatusProbe("analyst_a", "/metric-catalog", (404,), (200,)),),
+        (MarkerProbe("analyst_a", "/home", '"metric_governance":true'),),
     ),
     "knowledge_digests": SweptFlag(
         ("features", "knowledge_digests_enabled"),
-        (StatusProbe("admin", "/admin/knowledge-digests", REDIRECTS, (200,)),),
+        (MarkerProbe("admin", "/home", '"knowledge_digests":true'),),
     ),
     "contribute_skill": SweptFlag(
         ("features", "contribute_skill_enabled"),
-        (StatusProbe("admin", "/admin/contribute-skill", REDIRECTS, (200,)),),
+        (MarkerProbe("admin", "/home", '"contribute_skill":true'),),
     ),
     "store_moderation": SweptFlag(
         ("features", "store_moderation_enabled"),
-        (StatusProbe("admin", "/admin/store", REDIRECTS, (200,)),),
+        (MarkerProbe("admin", "/home", '"store_moderation":true'),),
     ),
     "rail_library_bands": SweptFlag(
         ("library", "rail_bands"),
         (MarkerProbe("analyst_a", "/home", 'id="nav-data-packages"', spa_marker='"rail_library_bands":true'),),
         surface_needs_off=("named_browse_destinations",),
-    ),
-    "spa_client_navigation": SweptFlag(
-        ("instance", "client_navigation"),
-        (MarkerProbe("analyst_a", "/settings/profile", 'id="agnes-rail"'),),
     ),
     "named_browse_destinations": SweptFlag(
         ("instance", "named_browse_destinations"),

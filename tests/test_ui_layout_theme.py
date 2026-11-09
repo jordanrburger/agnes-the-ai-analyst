@@ -21,6 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.instance_config import get_instance_theme, get_ui_layout
+from tests._page_refusal import page_bootstrap
 
 
 @pytest.fixture
@@ -969,15 +970,13 @@ class TestRailAdminIsOnePlainLink:
     anatomy (subitem rows, button-not-nested-details, positioned-not-inline,
     and the active/traced-area marking)."""
 
-    @pytest.mark.usefixtures("server_rail")
     def test_documentation_is_still_reachable_from_the_hub(self, web_client, admin_cookie, monkeypatch):
         """The flyout was the only rail path to the API Guide. Retiring it is
         only safe because /admin carries those links — assert that, rather
         than trusting it."""
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        resp = web_client.get("/admin", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'href="/documentation/api"' in resp.text
+        docs = page_bootstrap(web_client, "/admin", cookies=admin_cookie)["nav"]["admin"]["docs"]
+        assert "/documentation/api" in {doc["href"] for doc in docs}
 
 
 class TestDashboardLandingRedirect:
@@ -1105,23 +1104,6 @@ class TestRailDashboard:
         self._tables_registered(monkeypatch)
         text = web_client.get("/chat?preview=wat", cookies=admin_cookie, follow_redirects=False).text
         assert "Set up Agnes for your team" not in text
-
-    @pytest.mark.usefixtures("server_rail")
-    def test_rail_nav_new_chat_active_on_empty_chat(self, web_client, admin_cookie, monkeypatch):
-        """New chat carries the `.on` active state (folded over from the retired
-        Dashboard item) exactly while the pre-conversation state is showing —
-        /chat with no session deep link."""
-        self._enable_chat(web_client, monkeypatch)
-        # Empty /chat → New chat is active.
-        resp = web_client.get("/chat", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert re.search(r'class="rail-i[^"]*\bon\b[^"]*"\s+id="new-chat"', resp.text)
-        # Deep-linked into a conversation → New chat is not active, and carries
-        # no standing tint of its own either (test_new_chat_is_an_ordinary_row),
-        # so the row is genuinely plain.
-        resp = web_client.get("/chat?session=abc", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert not re.search(r'class="rail-i[^"]*\bon\b[^"]*"\s+id="new-chat"', resp.text)
 
 
 class TestStackWorkspace:
@@ -1387,7 +1369,6 @@ class TestRedesignedPageContracts:
             conn.close()
         return web_client.get("/chat", cookies=admin_cookie)
 
-    @pytest.mark.usefixtures("server_rail")
     def test_the_two_setup_surfaces_never_share_the_rail_and_never_share_a_name(
         self, web_client, admin_cookie, monkeypatch
     ):
@@ -1405,22 +1386,16 @@ class TestRedesignedPageContracts:
         is what an admin does to the instance; "Getting started" is what anyone
         does with the product. Neither may borrow the other's words.
         """
-        import app.web.router as _router
+        import app.web.rail_model as rail_model
 
         # A settled instance: the analyst checklist is this admin's job now.
-        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
-        resp = self._chat(web_client, admin_cookie)
-        assert resp.status_code == 200
-        rail = resp.text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        monkeypatch.setattr(rail_model, "admin_setup_rail", lambda: None)
+        self._chat(web_client, admin_cookie)
+        nav = page_bootstrap(web_client, "/chat", cookies=admin_cookie)["nav"]
 
-        assert 'id="railGetStarted"' in rail
-        assert "data-chain-alternate" not in rail
-        assert ">Getting started<" in rail
-        # …and it does not borrow the instance chain's name.
-        assert "Continue setup" not in rail
-        assert "Set up Agnes" not in rail
+        assert nav["journey"] is not None
         # The rail never carries both jobs at once.
-        assert "rail-setup" not in rail
+        assert nav["setup"] is None
 
     def test_the_analyst_journey_is_untouched_for_a_non_admin(self):
         """The narrowing keys off `admin_setup`, which the chat route computes
