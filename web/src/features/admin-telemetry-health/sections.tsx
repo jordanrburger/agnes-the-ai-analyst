@@ -305,6 +305,12 @@ const TOKEN_COLUMNS: Column<RejectedToken>[] = [
   },
   { id: 'token', header: 'Token', cell: (row) => row.token_name || row.token_id || '—' },
   { id: 'reason', header: 'Why it is refused', cell: (row) => row.reason_text },
+  {
+    id: 'client',
+    header: 'Client',
+    cell: (row) =>
+      `${row.user_agent || 'Not sent'}${row.user_agents > 1 ? ` and ${formatNumber(row.user_agents - 1)} more` : ''}`,
+  },
   { id: 'requests', header: 'Requests', cell: (row) => formatNumber(row.requests) },
   { id: 'seen', header: 'Last seen', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
@@ -414,7 +420,9 @@ function RejectedBlock({ report }: { report: TelemetryHealth }) {
       <IndexBody<RejectedToken>
         columns={TOKEN_COLUMNS}
         rows={rejected.tokens}
-        rowKey={(row) => `${row.token_id}-${row.user_id}-${row.reason}`}
+        rowKey={(row) =>
+          `${row.token_id}-${row.user_id}-${row.reason}-${row.scheme}-${row.user_agent}`
+        }
         state={rejected.tokens.length > 0 ? 'ready' : 'empty'}
         tableClassName="ds-table"
         messages={{
@@ -422,6 +430,15 @@ function RejectedBlock({ report }: { report: TelemetryHealth }) {
           empty: 'No token was refused in this period.',
         }}
       />
+      {rejected.by_reason.length > 0 && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          Refused as unauthorized:{' '}
+          {rejected.by_reason
+            .map((row) => `${row.reason_text} ${formatNumber(row.requests)}`)
+            .join(', ')}
+          .
+        </p>
+      )}
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         {formatNumber(rejected.identified_requests)} requests came from a known token and{' '}
         {formatNumber(rejected.anonymous_requests)} from a token the server cannot read or none at

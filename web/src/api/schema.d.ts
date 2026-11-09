@@ -71383,6 +71383,15 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** RejectedReason */
+        RejectedReason: {
+            /** Reason */
+            reason: string;
+            /** Reason Text */
+            reason_text: string;
+            /** Requests */
+            requests: number;
+        };
         /** RejectedToken */
         RejectedToken: {
             /**
@@ -71401,10 +71410,16 @@ export interface components {
             reason_text: string;
             /** Requests */
             requests: number;
+            /** Scheme */
+            scheme: string | null;
             /** Token Id */
             token_id: string | null;
             /** Token Name */
             token_name: string | null;
+            /** User Agent */
+            user_agent: string | null;
+            /** User Agents */
+            user_agents: number;
             /** User Email */
             user_email: string | null;
             /** User Id */
@@ -71414,6 +71429,8 @@ export interface components {
         RejectedTokens: {
             /** Anonymous Requests */
             anonymous_requests: number;
+            /** By Reason */
+            by_reason: components["schemas"]["RejectedReason"][];
             /** Identified Requests */
             identified_requests: number;
             /** Tokens */

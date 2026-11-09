@@ -19,6 +19,7 @@ from src.session_telemetry.inbox import inbox_limit_bytes, store_first_enabled
 from src.session_telemetry.ledger import (
     BUCKET_UPPER_MS,
     FLUSH_INTERVAL_SECONDS,
+    OTHER_SCHEME,
     OUTCOMES,
     REFUSED_OUTCOMES,
     RETENTION_DAYS,
@@ -46,7 +47,9 @@ LISTED_IDENTITIES = 10
 LISTED_TOKENS = 30
 
 REASON_TEXT = {
-    "no_token": "No token was sent",
+    "no_header": "No Authorization header was sent",
+    "malformed_header": "The Authorization header is not a Bearer token",
+    "no_token": "No usable token was sent",
     "invalid_token": "The token is not one this server issued",
     "pat_expired": "The token has expired",
     "pat_revoked": "The token was revoked",
@@ -57,6 +60,18 @@ REASON_TEXT = {
     "session_revoked": "The sign-in was revoked",
     "pat_scope_forbidden": "The token's scope is not accepted here",
     "not_account_credential": "This kind of token is not accepted here",
+}
+
+UNAUTHORIZED_PHRASES = {
+    "no_header": "sent no Authorization header",
+    "malformed_header": "sent an Authorization header that is not a Bearer token",
+    "no_token": "sent no usable token",
+}
+TOKEN_REFUSED_PHRASE = "came with a token the server refuses"
+SCHEME_TEXT = {
+    "": "The Authorization header holds a bare value with no scheme",
+    "Bearer": "The Authorization header says Bearer but carries no token",
+    OTHER_SCHEME: "The Authorization header uses a scheme the server does not know",
 }
 
 OUTCOME_EVIDENCE = {
@@ -369,7 +384,10 @@ def _rejected(since: datetime, until: datetime) -> dict[str, Any]:
                 "user_id": owner_id,
                 "user_email": emails.get(owner_id) if owner_id else None,
                 "reason": row["reason"],
-                "reason_text": REASON_TEXT.get(row["reason"], row["reason"]),
+                "reason_text": _reason_text(row["reason"], row["scheme"]),
+                "scheme": row["scheme"] if row["reason"] == "malformed_header" else None,
+                "user_agent": row["user_agent"] or None,
+                "user_agents": int(row["user_agents"]),
                 "requests": int(row["requests"]),
                 "first_seen_at": row["first_minute"],
                 "last_seen_at": row["last_minute"],
@@ -377,9 +395,18 @@ def _rejected(since: datetime, until: datetime) -> dict[str, Any]:
         )
     return {
         "tokens": listed,
+        "by_reason": [
+            {**row, "reason_text": REASON_TEXT.get(row["reason"], row["reason"])} for row in found["by_reason"]
+        ],
         "identified_requests": found["identified_requests"],
         "anonymous_requests": found["anonymous_requests"],
     }
+
+
+def _reason_text(reason: str, scheme: str) -> str:
+    if reason != "malformed_header":
+        return REASON_TEXT.get(reason, reason)
+    return SCHEME_TEXT.get(scheme) or f"The Authorization header uses {scheme} instead of a Bearer token"
 
 
 def _coverage(period: Period) -> dict[str, Any]:
@@ -422,6 +449,18 @@ def _inbox_backlog(inbox: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _unauthorized_sentence(count: int, by_reason: list[dict[str, Any]]) -> str:
+    split: dict[str, int] = defaultdict(int)
+    for row in by_reason:
+        split[UNAUTHORIZED_PHRASES.get(row["reason"], TOKEN_REFUSED_PHRASE)] += int(row["requests"])
+    parts = [f"{n:,} {phrase}" for phrase, n in sorted(split.items(), key=lambda item: (-item[1], item[0]))]
+    unexplained = count - sum(split.values())
+    if parts and unexplained > 0:
+        parts.append(f"{unexplained:,} without a recorded reason")
+    sentence = f"{_plural(count, 'request was', 'requests were')} refused as unauthorized"
+    return f"{sentence}: {', '.join(parts)}." if parts else f"{sentence}."
+
+
 def _percent(part: int, whole: int) -> str:
     if not whole:
         return "0 %"
@@ -443,7 +482,7 @@ def verdict(
     processing = _processing_evidence(inbox["failed"])
     backlog = _inbox_backlog(inbox)
     unprocessed = sum(processing.values())
-    turned_away = rejected["identified_requests"]
+    unauthorized = max(totals.get("unauthorized", 0), sum(int(row["requests"]) for row in rejected["by_reason"]))
     hot = headroom["hot_minutes"]
     words = WINDOW_WORDS[period.window]
     evidence: list[dict[str, Any]] = [
@@ -464,12 +503,12 @@ def verdict(
                 "text": "Stored batches the worker has not processed yet, so their events are not in the reports",
             }
         )
-    if turned_away:
+    if unauthorized:
         evidence.append(
             {
-                "code": "rejected_tokens",
-                "count": turned_away,
-                "text": "Requests with a token the server knows but refuses",
+                "code": "unauthorized",
+                "count": unauthorized,
+                "text": "Requests refused because they carried no token the server accepts",
             }
         )
     if hot >= HOT_MINUTES:
@@ -503,7 +542,7 @@ def verdict(
         )
     if not total:
         evidence.append({"code": "no_requests", "count": 0, "text": "No requests were counted in this period"})
-    if unprocessed or refused or turned_away:
+    if unprocessed or refused or unauthorized:
         state = "missing_events" if unprocessed else "refusing"
         sentences = [backlog["sentence"]] if backlog else []
         if unprocessed:
@@ -521,14 +560,20 @@ def verdict(
                 f"{_plural(totals['inbox_full'], 'request was', 'requests were')} refused because the inbox of "
                 "waiting batches was full, so the worker is not keeping up."
             )
-        if turned_away:
-            sentences.append(f"{_plural(turned_away, 'request', 'requests')} came with a token the server refuses.")
+        if unauthorized:
+            sentences.append(_unauthorized_sentence(unauthorized, rejected["by_reason"]))
         headline = " ".join(sentences)
-        detail = (
-            "A failed batch is processed again after the next deploy and expires after seven days. "
-            if unprocessed
-            else "Clients retry a refused request, so this is not the same as lost data. "
-        ) + "Missing events are not measured yet."
+        detail = ""
+        if unprocessed:
+            detail = "A failed batch is processed again after the next deploy and expires after seven days. "
+        elif refused:
+            detail = "Clients retry a refused request, so this is not the same as lost data. "
+        if unauthorized:
+            detail += (
+                "A request refused as unauthorized is refused again on every retry until the client's "
+                "token or header is fixed, so its events are lost. "
+            )
+        detail += "Missing events are not measured yet."
     elif hot >= HOT_MINUTES or freshness["behind"] or backlog:
         state = "near_limit"
         if backlog:

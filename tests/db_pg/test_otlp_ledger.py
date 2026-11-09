@@ -55,11 +55,19 @@ def test_every_answer_is_counted_and_the_report_agrees(env, telemetry_token, mon
     from app import switches
     from app.api import otlp
     from cli.commands.admin_usage import _health_lines
+    from src.session_telemetry.health import UNAUTHORIZED_PHRASES
 
     client, admin_token, engine = env
     signal, body = next(b for b in batches("codex_basic") if b[0] == "logs")
     assert _post(client, signal, body, telemetry_token).status_code == 200
-    assert _post(client, "logs", body, None).status_code == 401
+    lowercase = {"Content-Type": "application/x-protobuf", "Authorization": f"bearer {telemetry_token}"}
+    assert client.post("/api/otlp/v1/logs", content=body, headers=lowercase).status_code == 200
+    assert (
+        _post(client, "logs", body, None, **{"User-Agent": "OTel-OTLP-Exporter-JavaScript/0.208.0"}).status_code == 401
+    )
+    basic = {"Authorization": "Basic dXNlcjpzZWNyZXQ=", "User-Agent": "OTel-OTLP-Exporter-Rust/0.31.1\x1b[2J"}
+    assert _post(client, "logs", body, None, **basic).status_code == 401
+    assert _post(client, "logs", body, None, Authorization="dXNlcjpzZWNyZXQ=").status_code == 401
     assert _post(client, "logs", body, "not-a-token").status_code == 401
     assert _post(client, "logs", b"x", telemetry_token, **{"Content-Type": "application/json"}).status_code == 415
     assert _post(client, "logs", b"\x00" * (8 * 1024 * 1024 + 1), telemetry_token).status_code == 413
@@ -80,8 +88,8 @@ def test_every_answer_is_counted_and_the_report_agrees(env, telemetry_token, mon
     assert ledger.flush() is True
     counted = _rows(engine)
     assert counted == {
-        ("logs", "accepted"): 1,
-        ("logs", "unauthorized"): 2,
+        ("logs", "accepted"): 2,
+        ("logs", "unauthorized"): 4,
         ("logs", "unsupported_media_type"): 1,
         ("logs", "too_large"): 1,
         ("logs", "undecodable"): 1,
@@ -96,22 +104,68 @@ def test_every_answer_is_counted_and_the_report_agrees(env, telemetry_token, mon
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_health" or real(name))
     report = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()
     assert {o["outcome"]: o["requests"] for o in report["requests"]["by_outcome"]} == {
-        "accepted": 1,
+        "accepted": 2,
         "busy": 1,
         "db_unavailable": 1,
         "too_large": 1,
         "undecodable": 1,
-        "unauthorized": 2,
+        "unauthorized": 4,
         "unknown_signal": 1,
         "unsupported_media_type": 1,
     }
-    assert report["requests"]["total"] == 9 and report["requests"]["refused"] == 4
+    assert report["requests"]["total"] == 12 and report["requests"]["refused"] == 4
     assert report["verdict"]["state"] == "refusing" and report["verdict"]["loss_measured"] is False
-    assert sum(sum(point["outcomes"].values()) for point in report["series"]) == 9
-    reasons = {t["reason"]: t["requests"] for t in report["coverage"]["rejected"]["tokens"]}
-    assert reasons == {"no_token": 1, "invalid_token": 1}
+    assert sum(sum(point["outcomes"].values()) for point in report["series"]) == 12
+    rejected = report["coverage"]["rejected"]
+    senders = {(t["reason"], t["scheme"], t["user_agent"]): t["requests"] for t in rejected["tokens"]}
+    assert senders == {
+        ("no_header", None, "OTel-OTLP-Exporter-JavaScript/0.208.0"): 1,
+        ("malformed_header", "Basic", "OTel-OTLP-Exporter-Rust/0.31.1?[2J"): 1,
+        ("malformed_header", "", "testclient"): 1,
+        ("invalid_token", None, "testclient"): 1,
+    }
+    assert {r["reason"]: r["requests"] for r in rejected["by_reason"]} == {
+        "no_header": 1,
+        "malformed_header": 2,
+        "invalid_token": 1,
+    }
+    assert any(e["code"] == "unauthorized" and e["count"] == 4 for e in report["verdict"]["evidence"])
+    headline = report["verdict"]["headline"]
+    assert f"2 {UNAUTHORIZED_PHRASES['malformed_header']}" in headline
+    assert f"1 {UNAUTHORIZED_PHRASES['no_header']}" in headline
+    with engine.connect() as conn:
+        stored = conn.execute(sa.text("select * from otlp_rejected_token_minutes")).all()
+    assert not [row for row in stored if any("dXNlcjpzZWNyZXQ" in str(value) for value in row)]
     text = "\n".join(_health_lines(report))
-    assert "verdict: refusing" in text and "requests: 9" in text and "busy 1" in text
+    assert "verdict: refusing" in text and "requests: 12" in text and "busy 1" in text
+    assert "client OTel-OTLP-Exporter-JavaScript/0.208.0" in text
+
+
+def test_a_client_rotating_its_user_agent_folds_into_one_row(env, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import telemetry_health_repo
+
+    engine = env[2]
+    monkeypatch.setattr(ledger.time, "time", lambda: 1_800_000_000.0)
+    for n in range(ledger.MAX_USER_AGENTS_PER_MINUTE + 15):
+        ledger.record_rejected_token(None, None, "no_header", user_agent=f"agent/{n}")
+    ledger.record_rejected_token(None, None, "no_header", user_agent="agent/0")
+    ledger.record_rejected_token("t1", "u1", "pat_expired", user_agent="agent/0")
+    ledger.record_rejected_token("t1", "u1", "pat_expired", user_agent="agent/1")
+    monkeypatch.setattr(ledger, "MAX_REJECTED_CELLS", len(ledger._rejected))
+    ledger.record_rejected_token("t1", "u1", "pat_expired")
+    assert ledger.flush() is True
+    with engine.connect() as conn:
+        rows = dict(
+            conn.execute(sa.text("select user_agent || '/' || reason, requests from otlp_rejected_token_minutes")).all()
+        )
+    assert len(rows) == ledger.MAX_USER_AGENTS_PER_MINUTE + 4
+    assert rows[f"{ledger.OTHER_USER_AGENTS}/no_header"] == 15 and rows["agent/0/no_header"] == 2
+    assert rows[f"{ledger.OTHER_USER_AGENTS}/pat_expired"] == 1
+    at = datetime.fromtimestamp(1_800_000_000, UTC)
+    listed = telemetry_health_repo().rejected_tokens(at - timedelta(minutes=1), at + timedelta(minutes=1), 30)
+    assert [(r["requests"], r["user_agents"]) for r in listed["tokens"] if r["token_id"] == "t1"] == [(2, 2)]
 
 
 def test_a_stored_batch_counts_as_one_request_and_a_failed_one_as_missing_events(env, telemetry_token, monkeypatch):
@@ -247,3 +301,27 @@ def test_a_full_inbox_is_counted_as_its_own_refusal_and_named_in_the_verdict(env
     report = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()
     assert report["requests"]["refused"] == 1
     assert "inbox_full" in {item["code"] for item in report["verdict"]["evidence"]}
+
+
+def test_refusals_without_a_usable_token_alone_make_the_verdict_refusing():
+    from datetime import UTC, datetime
+
+    from src.session_telemetry.health import UNAUTHORIZED_PHRASES, period_for, verdict
+
+    rejected = {
+        "identified_requests": 0,
+        "by_reason": [{"reason": "no_header", "requests": 2729}, {"reason": "malformed_header", "requests": 1020}],
+    }
+    found = verdict(
+        period_for("24h", datetime.now(UTC)),
+        {"accepted": 10, "unauthorized": 3749},
+        {"hot_minutes": 0},
+        {"behind": False},
+        rejected,
+        {"failed": {}},
+        False,
+    )
+    assert found["state"] == "refusing"
+    assert {"code": "unauthorized", "count": 3749} == {k: found["evidence"][0][k] for k in ("code", "count")}
+    assert f"2,729 {UNAUTHORIZED_PHRASES['no_header']}" in found["headline"]
+    assert f"1,020 {UNAUTHORIZED_PHRASES['malformed_header']}" in found["headline"]

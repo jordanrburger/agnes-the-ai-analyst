@@ -96412,6 +96412,29 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
+      "RejectedReason": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_text": {
+            "title": "Reason Text",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "reason_text",
+          "requests"
+        ],
+        "title": "RejectedReason",
+        "type": "object"
+      },
       "RejectedToken": {
         "properties": {
           "first_seen_at": {
@@ -96436,6 +96459,17 @@
             "title": "Requests",
             "type": "integer"
           },
+          "scheme": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheme"
+          },
           "token_id": {
             "anyOf": [
               {
@@ -96457,6 +96491,21 @@
               }
             ],
             "title": "Token Name"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent"
+          },
+          "user_agents": {
+            "title": "User Agents",
+            "type": "integer"
           },
           "user_email": {
             "anyOf": [
@@ -96488,6 +96537,9 @@
           "user_email",
           "reason",
           "reason_text",
+          "scheme",
+          "user_agent",
+          "user_agents",
           "requests",
           "first_seen_at",
           "last_seen_at"
@@ -96500,6 +96552,13 @@
           "anonymous_requests": {
             "title": "Anonymous Requests",
             "type": "integer"
+          },
+          "by_reason": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedReason"
+            },
+            "title": "By Reason",
+            "type": "array"
           },
           "identified_requests": {
             "title": "Identified Requests",
@@ -96515,6 +96574,7 @@
         },
         "required": [
           "tokens",
+          "by_reason",
           "identified_requests",
           "anonymous_requests"
         ],
