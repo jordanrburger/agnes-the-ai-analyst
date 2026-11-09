@@ -115,7 +115,7 @@ export function mandateColumns({
           <SpaLink
             href={mandateHref(m.id)}
             title={m.task || m.id}
-            className="tw:line-clamp-2 tw:min-h-6 tw:break-words"
+            className="tw:line-clamp-2 tw:min-h-6 tw:self-start tw:break-words"
           >
             {m.task || m.id}
           </SpaLink>
