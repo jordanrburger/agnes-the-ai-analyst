@@ -1,4 +1,5 @@
 ### Fixed
 - **Deleting a collection while its files are still processing no longer leaves its tables
-  behind.** A file that finishes after the delete is refused instead of writing its table into
-  the deleted collection, where every later rebuild kept attaching it.
+  behind.** Each such file is either refused or has its table removed by the delete. Before,
+  the file wrote its table into the deleted collection, and every later rebuild kept attaching
+  it.
