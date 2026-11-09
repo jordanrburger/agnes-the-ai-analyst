@@ -413,7 +413,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="agent_surface_parity",
         purpose="rollout",
-        issue=1614,
+        issue=6978,
         introduced="2026-11-09",
         config_keys=("features", "agent_surface_parity"),
         env_var="",
