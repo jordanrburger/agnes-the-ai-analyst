@@ -9,6 +9,8 @@ import {
   ListChecksIcon,
   ListIcon,
   ListOrderedIcon,
+  FunctionSquareIcon,
+  PiIcon,
   PilcrowIcon,
   QuoteIcon,
   SeparatorHorizontalIcon,
@@ -32,6 +34,8 @@ export const BLOCK_ICON: Record<BlockId, ReactNode> = {
   codeBlock: <SquareCodeIcon aria-hidden size={16} />,
   table: <TableIcon aria-hidden size={16} />,
   image: <ImageIcon aria-hidden size={16} />,
+  formulaInline: <PiIcon aria-hidden size={16} />,
+  formulaBlock: <FunctionSquareIcon aria-hidden size={16} />,
   divider: <SeparatorHorizontalIcon aria-hidden size={16} />,
 }
 

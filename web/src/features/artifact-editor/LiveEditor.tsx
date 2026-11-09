@@ -217,7 +217,11 @@ export function LiveEditor({
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
   const key = recordKey(userId, copy.id)
 
-  const [formula, setFormula] = useState<{ kind: FormulaKind; target: FormulaTarget | null }>({
+  const [formula, setFormula] = useState<{
+    kind: FormulaKind
+    target: FormulaTarget | null
+    seed?: string
+  }>({
     kind: 'inline',
     target: null,
   })
@@ -1636,7 +1640,12 @@ export function LiveEditor({
             editor={editor}
             mode={mode}
             lockedReason={lockedReason}
+            media={readerOn && artifactId !== null && !assetsOffRef.current}
             onImage={() => setDialog('image')}
+            onFormula={(kind) => {
+              setFormula({ kind, target: null })
+              setDialog('formula')
+            }}
           />
           <TableToolbar editor={editor} lockedReason={lockedReason} />
           <InsertButton editor={editor} lockedReason={lockedReason} />
@@ -1647,6 +1656,14 @@ export function LiveEditor({
           editor={editor}
           mode={mode}
           onLink={() => setDialog('link')}
+          onFormula={
+            lockedReason
+              ? undefined
+              : (seed) => {
+                  setFormula({ kind: 'inline', target: null, seed })
+                  setDialog('formula')
+                }
+          }
           extra={slotContext ? (open) => <AssistantBubbleAction onOpen={open} /> : undefined}
           agnesRow={
             slotContext
@@ -1673,7 +1690,7 @@ export function LiveEditor({
       )}
       {dialog === 'formula' && editor && (
         <FormulaDialog
-          initial={formula.target?.raw ?? ''}
+          initial={formula.target?.raw ?? formula.seed ?? ''}
           kind={formula.kind}
           insideTable={
             formula.target

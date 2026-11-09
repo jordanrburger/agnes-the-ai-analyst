@@ -13,6 +13,8 @@ export type BlockId =
   | 'codeBlock'
   | 'table'
   | 'image'
+  | 'formulaInline'
+  | 'formulaBlock'
   | 'divider'
 
 export interface Block {
@@ -23,12 +25,18 @@ export interface Block {
   shortcut?: string
   turnInto: boolean
   nestedReason?: boolean
+  tableReason?: boolean
   apply?: (chain: ChainedCommands) => ChainedCommands
 }
 
 export const NESTED = 'Not available inside a list, quote or table.'
 
-export function blocks(mode: EditorMode): Block[] {
+export const IN_TABLE = 'Not available inside a table.'
+
+export const NUMBERING_BLOCKED =
+  'Not available here: a formula with a % comment over several lines cannot go in a numbered list.'
+
+export function blocks(mode: EditorMode, { media = false }: { media?: boolean } = {}): Block[] {
   return [
     {
       id: 'text',
@@ -121,10 +129,25 @@ export function blocks(mode: EditorMode): Block[] {
     },
     {
       id: 'image',
-      label: 'Image',
+      label: media ? 'Image, video or audio' : 'Image',
       group: 'Insert',
-      words: 'picture photo upload',
+      words: media ? 'picture photo upload media video audio sound movie' : 'picture photo upload',
       turnInto: false,
+    },
+    {
+      id: 'formulaInline',
+      label: 'Formula in text',
+      group: 'Insert',
+      words: 'math equation latex tex katex inline',
+      turnInto: false,
+    },
+    {
+      id: 'formulaBlock',
+      label: 'Formula on its own line',
+      group: 'Insert',
+      words: 'math equation latex tex katex block display',
+      turnInto: false,
+      tableReason: true,
     },
     {
       id: 'divider',

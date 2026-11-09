@@ -10,13 +10,15 @@ import {
   Code2Icon,
   ItalicIcon,
   LinkIcon,
+  PiIcon,
   StrikethroughIcon,
 } from '@keboola/design/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconButton } from '../../patterns'
 import { BLOCK_ICON } from './blockIcons'
-import { blocks, currentBlock, type BlockId } from './blocks'
+import { NUMBERING_BLOCKED, blocks, currentBlock, type BlockId } from './blocks'
 import type { EditorMode } from './frontMatter'
+import { blocksNumbering } from './mathNodes'
 
 type Row = 'marks' | 'blocks' | 'agnes'
 
@@ -61,12 +63,14 @@ export function BubbleToolbar({
   editor,
   mode,
   onLink,
+  onFormula,
   extra,
   agnesRow,
 }: {
   editor: Editor
   mode: EditorMode
   onLink: () => void
+  onFormula?: (seed: string) => void
   extra?: (openAgnes: () => void) => ReactNode
   agnesRow?: (back: () => void) => ReactNode
 }) {
@@ -100,6 +104,11 @@ export function BubbleToolbar({
       code: current.isActive('code'),
       link: current.isActive('link'),
       block: currentBlock(current),
+      numberingBlocked: blocksNumbering(
+        current.state.doc,
+        current.state.selection.from,
+        current.state.selection.to,
+      ),
     }),
   })
   const choices = blocks(mode).filter((block) => block.turnInto)
@@ -157,6 +166,11 @@ export function BubbleToolbar({
                 variant="invisible"
                 size="small"
                 aria-pressed={on.block === block.id}
+                disabledReason={
+                  block.id === 'ordered' && on.numberingBlocked && on.block !== 'ordered'
+                    ? NUMBERING_BLOCKED
+                    : undefined
+                }
                 style={{ justifyContent: 'flex-start' }}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
@@ -217,6 +231,18 @@ export function BubbleToolbar({
                 <Mark label="Link" active={on.link} onClick={onLink}>
                   <LinkIcon aria-hidden size={16} />
                 </Mark>
+                {onFormula && (
+                  <Mark
+                    label="Formula"
+                    active={false}
+                    onClick={() => {
+                      const { from, to } = editor.state.selection
+                      onFormula(editor.state.doc.textBetween(from, to, ' ').trim())
+                    }}
+                  >
+                    <PiIcon aria-hidden size={16} />
+                  </Mark>
+                )}
                 {extra?.(() => switchTo('agnes'))}
               </>
             )}

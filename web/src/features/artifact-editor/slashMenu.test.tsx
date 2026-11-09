@@ -132,6 +132,17 @@ describe('slash helpers', () => {
 })
 
 describe('block matching', () => {
+  it('finds formulas by math words and offers media only when it can be stored', () => {
+    expect(matchBlocks(blocks('document'), 'latex').map((b) => b.id)).toEqual([
+      'formulaInline',
+      'formulaBlock',
+    ])
+    expect(blocks('document').find((b) => b.id === 'image')?.label).toBe('Image')
+    expect(blocks('document', { media: true }).find((b) => b.id === 'image')?.label).toBe(
+      'Image, video or audio',
+    )
+  })
+
   it('finds blocks by label start first, then by a known word', () => {
     expect(matchBlocks(blocks('document'), 'head').map((b) => b.id)).toEqual(['h1', 'h2', 'h3'])
     expect(matchBlocks(blocks('document'), 'todo').map((b) => b.id)).toEqual(['task'])
@@ -141,11 +152,41 @@ describe('block matching', () => {
 })
 
 describe('SlashCommands', () => {
+  it('opens the formula dialog for a formula on its own line', () => {
+    const editor = make()
+    const onFormula = vi.fn()
+    try {
+      newLine(editor)
+      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} onFormula={onFormula} />)
+      act(() => typeText(editor, '/display'))
+      expect(screen.getByText('Formula on its own line')).toBeInTheDocument()
+      act(() => key(editor, 'Enter'))
+      expect(onFormula).toHaveBeenCalledWith('block')
+      expect(editor.state.doc.textContent).not.toContain('/formula')
+    } finally {
+      editor.destroy()
+    }
+  })
+
+  it('names video and audio when the artifact can hold them', () => {
+    const editor = make()
+    try {
+      newLine(editor)
+      render(
+        <SlashCommands editor={editor} mode="document" media onImage={vi.fn()} onFormula={vi.fn()} />,
+      )
+      act(() => typeText(editor, '/video'))
+      expect(screen.getByText('Image, video or audio')).toBeInTheDocument()
+    } finally {
+      editor.destroy()
+    }
+  })
+
   it('turns the line into the picked block and removes what was typed', () => {
     const editor = make()
     try {
       newLine(editor)
-      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} />)
+      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} onFormula={vi.fn()} />)
       act(() => typeText(editor, '/bul'))
       expect(screen.getByText('Bulleted list')).toBeInTheDocument()
       act(() => key(editor, 'Enter'))
@@ -160,7 +201,7 @@ describe('SlashCommands', () => {
     const editor = make()
     try {
       newLine(editor)
-      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} />)
+      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} onFormula={vi.fn()} />)
       act(() => {
         typeText(editor, '/bul')
         key(editor, 'Enter')
@@ -176,7 +217,7 @@ describe('SlashCommands', () => {
     const editor = make()
     try {
       newLine(editor)
-      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} />)
+      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} onFormula={vi.fn()} />)
       act(() => typeText(editor, '/head'))
       act(() => key(editor, 'ArrowDown'))
       act(() => key(editor, 'Enter'))
@@ -194,7 +235,7 @@ describe('SlashCommands', () => {
     const editor = make()
     try {
       newLine(editor)
-      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} />)
+      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} onFormula={vi.fn()} />)
       act(() => typeText(editor, '/'))
       act(() => key(editor, 'ArrowUp'))
       act(() => key(editor, 'Enter'))
@@ -215,7 +256,7 @@ describe('SlashCommands', () => {
     const editor = make()
     try {
       newLine(editor)
-      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} />)
+      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} onFormula={vi.fn()} />)
       act(() => typeText(editor, 'A or /'))
       const blocksBefore = editor.state.doc.childCount
       act(() => key(editor, 'Enter'))
@@ -247,7 +288,7 @@ describe('SlashCommands', () => {
     const onImage = vi.fn()
     try {
       newLine(editor)
-      render(<SlashCommands editor={editor} mode="document" onImage={onImage} />)
+      render(<SlashCommands editor={editor} mode="document" onImage={onImage} onFormula={vi.fn()} />)
       act(() => typeText(editor, '/ima'))
       act(() => key(editor, 'Enter'))
       expect(onImage).toHaveBeenCalled()
@@ -261,7 +302,7 @@ describe('SlashCommands', () => {
     const editor = make('- Lunch\n')
     try {
       editor.commands.focus(8)
-      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} />)
+      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} onFormula={vi.fn()} />)
       act(() => typeText(editor, ' /tab'))
       expect(screen.getByText('Not available inside a list, quote or table.')).toBeInTheDocument()
       act(() => key(editor, 'Enter'))
@@ -280,7 +321,7 @@ describe('SlashCommands', () => {
           editor={editor}
           mode="document"
           lockedReason="The editor is still loading."
-          onImage={vi.fn()}
+          onImage={vi.fn()} onFormula={vi.fn()}
         />,
       )
       act(() => typeText(editor, '/'))
@@ -301,7 +342,7 @@ describe('table actions in the menu', () => {
     try {
       editor.commands.focus(4)
       expect(editor.isActive('table')).toBe(true)
-      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} />)
+      render(<SlashCommands editor={editor} mode="document" onImage={vi.fn()} onFormula={vi.fn()} />)
       const rows = editor.view.dom.querySelectorAll('tr').length
       act(() => typeText(editor, ' /row'))
       expect(screen.getByText('Add row below')).toBeInTheDocument()

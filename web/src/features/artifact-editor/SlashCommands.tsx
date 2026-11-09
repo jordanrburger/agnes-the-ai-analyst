@@ -2,8 +2,17 @@ import type { Editor } from '@tiptap/core'
 import { useEffect, useRef, useState } from 'react'
 import { CommandMenu, nextCommand, useNarrow, type CommandMenuItem } from '../../patterns'
 import { BLOCK_ICON, TABLE_ICON } from './blockIcons'
-import { NESTED, blocks, isNested, matchBlocks, matchTableActions } from './blocks'
+import {
+  IN_TABLE,
+  NESTED,
+  NUMBERING_BLOCKED,
+  blocks,
+  isNested,
+  matchBlocks,
+  matchTableActions,
+} from './blocks'
 import type { EditorMode } from './frontMatter'
+import { blocksNumbering } from './mathNodes'
 import { openedByPlus, slashMatch, type SlashMatch, type SlashStorage } from './slashMenu'
 
 const MENU_ID = 'editor-slash-menu'
@@ -47,10 +56,14 @@ function menuFor(
   mode: EditorMode,
   lockedReason: string | undefined,
   active: string | null,
+  media: boolean,
 ) {
   const nested = match ? isNested(editor) : false
   const inTable = match ? editor.isActive('table') : false
-  const shown = match ? matchBlocks(blocks(mode), match.query) : []
+  const numbering =
+    match !== null &&
+    blocksNumbering(editor.state.doc, editor.state.selection.from, editor.state.selection.to)
+  const shown = match ? matchBlocks(blocks(mode, { media }), match.query) : []
   const tableShown = inTable && match ? matchTableActions(match.query) : []
   const items: CommandMenuItem[] = [
     ...tableShown.map((action) => ({
@@ -66,7 +79,15 @@ function menuFor(
       group: block.group,
       icon: BLOCK_ICON[block.id],
       hint: block.shortcut,
-      disabledReason: lockedReason ?? (block.nestedReason && nested ? NESTED : undefined),
+      disabledReason:
+        lockedReason ??
+        (block.nestedReason && nested
+          ? NESTED
+          : block.tableReason && inTable
+            ? IN_TABLE
+            : block.id === 'ordered' && numbering
+              ? NUMBERING_BLOCKED
+              : undefined),
     })),
   ]
   const firstOpen = items.find((item) => !item.disabledReason)?.id ?? null
@@ -80,12 +101,16 @@ export function SlashCommands({
   editor,
   mode,
   lockedReason,
+  media = false,
   onImage,
+  onFormula,
 }: {
   editor: Editor
   mode: EditorMode
   lockedReason?: string
+  media?: boolean
   onImage: () => void
+  onFormula: (kind: 'inline' | 'block') => void
 }) {
   const match = useSlash(editor)
   const phone = useNarrow('(max-width: 767px)')
@@ -107,10 +132,10 @@ export function SlashCommands({
     setSeenAt(openedAt)
     setActive(null)
   }
-  const { items, current } = menuFor(editor, match, mode, lockedReason, active)
+  const { items, current } = menuFor(editor, match, mode, lockedReason, active, media)
 
-  const latest = useRef({ mode, lockedReason, active, onImage, seenAt })
-  latest.current = { mode, lockedReason, active, onImage, seenAt }
+  const latest = useRef({ mode, lockedReason, active, onImage, onFormula, seenAt, media })
+  latest.current = { mode, lockedReason, active, onImage, onFormula, seenAt, media }
 
   const pick = (id: string) => {
     const now = slashMatch(editor.state)
@@ -119,7 +144,14 @@ export function SlashCommands({
       shown,
       tableShown,
       items: list,
-    } = menuFor(editor, now, latest.current.mode, latest.current.lockedReason, null)
+    } = menuFor(
+      editor,
+      now,
+      latest.current.mode,
+      latest.current.lockedReason,
+      null,
+      latest.current.media,
+    )
     if (list.find((i) => i.id === id)?.disabledReason) return
     const action = tableShown.find((a) => `table:${a.id}` === id)
     const block = shown.find((b) => b.id === id)
@@ -135,6 +167,11 @@ export function SlashCommands({
       latest.current.onImage()
       return
     }
+    if (block.id === 'formulaInline' || block.id === 'formulaBlock') {
+      chain.run()
+      latest.current.onFormula(block.id === 'formulaBlock' ? 'block' : 'inline')
+      return
+    }
     block.apply?.(chain).run()
   }
   const pickRef = useRef(pick)
@@ -144,9 +181,9 @@ export function SlashCommands({
     const storage = (editor.storage as unknown as { slashMenu?: SlashStorage }).slashMenu
     if (!storage) return
     storage.onKey = (key) => {
-      const { mode: m, lockedReason: locked, active, seenAt: at } = latest.current
+      const { mode: m, lockedReason: locked, active, seenAt: at, media: md } = latest.current
       const now = slashMatch(editor.state)
-      const fresh = menuFor(editor, now, m, locked, now?.from === at ? active : null)
+      const fresh = menuFor(editor, now, m, locked, now?.from === at ? active : null, md)
       if (key === 'ArrowDown' || key === 'ArrowUp') {
         const next = nextCommand(fresh.items, fresh.current, key === 'ArrowDown' ? 1 : -1)
         latest.current.active = next
