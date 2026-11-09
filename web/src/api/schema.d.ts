@@ -56176,6 +56176,7 @@ export interface components {
             placement?: string | null;
             /** Prompt Version */
             prompt_version?: number | null;
+            run_end?: components["schemas"]["RunEnd"] | null;
             /** Source */
             source: string;
             /** Success Signal Source */
@@ -72820,6 +72821,27 @@ export interface components {
             steps: {
                 [key: string]: unknown;
             }[];
+        };
+        /** RunEnd */
+        RunEnd: {
+            /** Api Error Status */
+            api_error_status?: number | null;
+            /** Compactions */
+            compactions?: number | null;
+            /** End Reason */
+            end_reason?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Local Cause */
+            local_cause?: string | null;
+            /** Status */
+            status: string;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
         };
         /**
          * RunFixOut

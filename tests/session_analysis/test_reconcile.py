@@ -1,8 +1,9 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 
-from src.session_analysis.deterministic import compute_deterministic
+from src.session_analysis.deterministic import compute_deterministic, is_probe
 from src.session_analysis.reconcile import LlmFacets, reconcile, reconcile_explicit_feedback
 from src.session_analysis.record import ConversationRecord, Message
 
@@ -71,6 +72,34 @@ def test_terminal_error_type_is_a_technical_failure():
     out = _reconcile(rec, _llm(task_succeeded=True))
     assert out.task_succeeded is False
     assert out.failure_type == "rate_limit_error"
+
+
+def test_a_run_recorded_as_stopped_is_a_technical_failure():
+    out = _reconcile(_record(run_end_reason="context_exhausted"), _llm(task_succeeded=True))
+    assert (out.task_succeeded, out.failure_type, out.success_signal_source) == (False, "context_overflow", "run_end")
+    assert out.is_technical_failure is True
+
+
+def test_a_cancelled_run_leaves_the_verdict_to_the_model():
+    out = _reconcile(_record(run_end_reason="cancelled"), _llm(task_succeeded=True))
+    assert (out.task_succeeded, out.success_signal_source) == (True, "llm_verdict")
+
+
+def test_a_stopped_run_is_not_a_probe():
+    rec = _record(
+        run_end_reason="timed_out",
+        messages=(Message("user", "reply with exactly OK"), Message("assistant", "OK")),
+        tool_names=(),
+        tool_call_count=0,
+        turn_count=1,
+    )
+    assert is_probe(rec) is False
+    assert is_probe(replace(rec, run_end_reason=None)) is True
+
+
+def test_a_thumb_outranks_a_recorded_stop():
+    out = _reconcile(_record(run_end_reason="error", explicit_feedback_rating=1), _llm(task_succeeded=False))
+    assert (out.task_succeeded, out.success_signal_source) == (True, "explicit_feedback")
 
 
 def test_abrupt_termination_after_tool():

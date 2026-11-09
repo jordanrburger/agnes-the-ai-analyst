@@ -59,8 +59,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config
+from app.switches import switch_value
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
-from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -466,6 +467,19 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     )
 
 
+def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
+    if not switch_value("session_analysis_run_end"):
+        return records
+    try:
+        runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
+    except RequiresPostgresBackend:
+        return records
+    return [
+        replace(record, run_end_reason=end_reason(runs[record.thread_id])) if record.thread_id in runs else record
+        for record in records
+    ]
+
+
 def with_unattended(records: list[ConversationRecord]) -> list[ConversationRecord]:
     try:
         unattended = agent_runs_repo().session_ids_for_trigger_kinds(
@@ -648,7 +662,7 @@ def run_session_facets(payload: dict) -> dict:
     last_key = raw_page[-1][1]
 
     page = [record_from_conversation(conv) for conv, _key in raw_page]
-    page = with_unattended([r for r in page if r.thread_id and r.has_conversation])
+    page = with_run_ends(with_unattended([r for r in page if r.thread_id and r.has_conversation]))
 
     # Taken from the SAME export record the verdict is computed from, never
     # re-queried afterwards — a later read could return feedback this record

@@ -1662,6 +1662,15 @@ FIELDS: dict[str, _Field] = {
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
     },
+    "session_analysis.run_end.enabled": {
+        "label": "Use how a run ended in the verdict",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Files a run the platform recorded as stopped as a technical failure, even "
+        "where the model called it a success. No AI call. Applies to conversations analysed "
+        "from now on. Off by default.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",
