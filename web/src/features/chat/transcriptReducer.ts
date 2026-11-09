@@ -61,7 +61,6 @@ export type TranscriptAction =
     }
   | { type: 'localExchange'; clientMsgId: string; text: string; reply: string; at: string }
   | { type: 'localReply'; id: string; text: string; at: string }
-  | { type: 'localTool'; id: string; tool: string; result: JsonValue; at: string }
   | { type: 'steer'; clientMsgId: string; text: string; turnId: string; at: string }
   | { type: 'resend'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
@@ -1746,28 +1745,6 @@ export const transcriptReducer = (
             id: `local-reply-${action.id}`,
             role: 'assistant',
             parts: [{ type: 'text', text: action.text }],
-            createdAt: action.at,
-          }),
-        ],
-      }
-    case 'localTool':
-      return {
-        ...state,
-        items: [
-          ...state.items,
-          messageItem({
-            id: `local-tool-${action.id}`,
-            role: 'assistant',
-            parts: [
-              {
-                type: 'tool',
-                tool: action.tool,
-                tool_use_id: `local-${action.id}`,
-                state: 'output-available',
-                args: {},
-                result: action.result,
-              },
-            ],
             createdAt: action.at,
           }),
         ],

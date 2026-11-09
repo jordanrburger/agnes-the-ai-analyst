@@ -77,14 +77,12 @@ import { StarterQuestions } from './StarterQuestions'
 import { artifactsApi } from './artifactsApi'
 import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
-import { chatConnectionsApi, type ConnectionCard } from '../chat-connections/api'
+import { chatConnectionsApi } from '../chat-connections/api'
 import { canAddConnection } from '../chat-connections/access'
 import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
 import {
-  CONNECTION_OFFER_TOOL,
-  connectionOfferResult,
   useParentConnectionPick,
-  useReturnedConnection,
+  usePickedConnections,
 } from '../chat-connections/useConnectionEntry'
 import {
   dataAppTitle,
@@ -684,20 +682,8 @@ export const ChatPage = ({
   ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
   const canConnect = agentChatSetup && panelInParent && canAddConnection(pageAgent) && !readOnly
-  const localTool = session.localTool
-  const showConnection = useCallback(
-    (card: ConnectionCard) => localTool(CONNECTION_OFFER_TOOL, connectionOfferResult(card)),
-    [localTool],
-  )
+  const picked = usePickedConnections(chatId, session.state)
   useParentConnectionPick(canConnect, () => setTool('connection'))
-  useReturnedConnection({
-    enabled: canConnect,
-    chatId,
-    loaded: !session.loading,
-    items: session.state.items,
-    client: chatConnectionsClient,
-    show: showConnection,
-  })
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -1360,7 +1346,7 @@ export const ChatPage = ({
         client={chatConnectionsClient}
         agentName={agent.label}
         session={session.ensureChat}
-        onPicked={showConnection}
+        onPicked={picked.add}
         onClose={() => setTool(null)}
       />
     ) : null
@@ -1746,7 +1732,7 @@ export const ChatPage = ({
         ) : (
           <Transcript
             chatKey={chatId}
-            state={session.state}
+            state={picked.state}
             identity={{
               seed: agent.seed,
               isDefault: agent.isDefault,

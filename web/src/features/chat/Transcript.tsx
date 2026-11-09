@@ -31,6 +31,7 @@ import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { SettingsChangesClient } from '../settings-changes/api'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { UserMessage, type Viewer } from './UserMessage'
+import { PICKED_PREFIX } from '../chat-connections/pickedCards'
 
 const OLDER_TRIGGER_PX = 160
 const OVERFLOW_SLACK_PX = 40
@@ -80,7 +81,12 @@ const isAnswering = (state: TranscriptState) => {
 const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant') => {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i]
-    if (item?.kind === 'message' && item.message.role === role) return i
+    if (
+      item?.kind === 'message' &&
+      item.message.role === role &&
+      !item.message.id.startsWith(PICKED_PREFIX)
+    )
+      return i
   }
   return -1
 }

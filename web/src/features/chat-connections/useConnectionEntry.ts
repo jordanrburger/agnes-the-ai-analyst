@@ -1,22 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CONNECTION_PICK_MESSAGE } from '../agent-conversation/model'
-import type { TranscriptItem } from '../chat/model'
-import type { ChatConnectionsClient, ConnectionCard } from './api'
-import { connectionCardOf } from './connectionCardResult'
-import { returnedSource } from './returnParams'
-
-export const CONNECTION_OFFER_TOOL = 'mcp__agnes__connection_offer'
-
-export const connectionOfferResult = (card: ConnectionCard) => ({ connection_card: card })
-
-const shows = (items: readonly TranscriptItem[], sourceId: string) =>
-  items.some(
-    (item) =>
-      item.kind === 'message' &&
-      item.message.parts.some(
-        (part) => part.type === 'tool' && connectionCardOf(part)?.source_id === sourceId,
-      ),
-  )
+import type { TranscriptState } from '../chat/model'
+import type { ConnectionCard } from './api'
+import { loadPicked, savePicked, withPickedState, type PickedCard } from './pickedCards'
 
 export const useParentConnectionPick = (enabled: boolean, open: () => void) => {
   const latest = useRef(open)
@@ -34,34 +20,22 @@ export const useParentConnectionPick = (enabled: boolean, open: () => void) => {
   }, [enabled])
 }
 
-export const useReturnedConnection = ({
-  enabled,
+const pickedFor = (chatId: string | null) => ({
   chatId,
-  loaded,
-  items,
-  client,
-  show,
-}: {
-  enabled: boolean
-  chatId: string | null
-  loaded: boolean
-  items: readonly TranscriptItem[]
-  client: ChatConnectionsClient
-  show: (card: ConnectionCard) => void
-}) => {
-  const handled = useRef<string | null>(null)
-  const latestShow = useRef(show)
-  latestShow.current = show
-  useEffect(() => {
-    if (!enabled || !chatId || !loaded) return
-    const sourceId = returnedSource(chatId)
-    const key = `${chatId}:${sourceId ?? ''}`
-    if (!sourceId || handled.current === key) return
-    handled.current = key
-    if (shows(items, sourceId)) return
-    client.card({ sourceId }, chatId).then(
-      (card) => latestShow.current(card),
-      () => undefined,
-    )
-  }, [enabled, chatId, loaded, items, client])
+  cards: chatId ? loadPicked(chatId) : [],
+})
+
+export const usePickedConnections = (chatId: string | null, state: TranscriptState) => {
+  const [shown, setShown] = useState<{ chatId: string | null; cards: PickedCard[] }>(() =>
+    pickedFor(chatId),
+  )
+  if (shown.chatId !== chatId) setShown(pickedFor(chatId))
+  const add = useCallback((card: ConnectionCard) => {
+    const cards = [...loadPicked(card.session_id), { card, at: new Date().toISOString() }]
+    savePicked(card.session_id, cards)
+    setShown({ chatId: card.session_id, cards })
+  }, [])
+  const cards = shown.chatId === chatId ? shown.cards : null
+  const merged = useMemo(() => (cards ? withPickedState(state, cards) : state), [state, cards])
+  return { add, state: merged }
 }
