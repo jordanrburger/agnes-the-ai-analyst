@@ -44,9 +44,9 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
+    InternalQueryBusy,
     SHARED_USAGE_TABLE_IDS,
     InternalAccessError,
-    InternalQueryBusy,
     execute_internal_query,
     find_internal_refs,
     is_aggregate_table,
@@ -5635,10 +5635,12 @@ def _bq_policied_execution_sql(
     touches a policied `query_mode='remote'` table (§7.1-§7.3).
 
     Ordering (§7.3): the policy substitution runs FIRST -- via `rewrite_sql`
-    (Task 6) -- and the existing bare-name -> physical-path pass
+    (Task 6) with its `resolve` callable bound to
+    `policied_relation(..., dialect='bigquery')`, so the policied table's
+    node is replaced by its policy body already transpiled to BigQuery
+    dialect (§7.2) -- and the existing bare-name -> physical-path pass
     (`_rewrite_bq_table_refs_to_native`, the same one the non-policied
-    push-down uses) runs SECOND, over the whole substituted result.
-    Reversing the order would
+    push-down uses) runs SECOND, over the whole substituted result. Reversing the order would
     leave the AST substitution nothing to match (a prior bare-name pass
     would have already turned the caller's own reference into an opaque
     backtick path sqlglot no longer recognises as the same table, §7.3).
@@ -5682,21 +5684,31 @@ def _bq_policy_body_to_native(body_sql: str, table_id: str, data_project: str) -
     rows: dict[str, list[dict]] = {}
     for row in table_registry_repo().list_by_source("bigquery"):
         name = str(row.get("name") or "").lower()
-        if name in named and (row.get("query_mode") or "") == "remote":
+        readable = (row.get("query_mode") or "") == "remote"
+        if name in named and readable and (row.get("id") == table_id or row.get("policy_mapping")):
             rows.setdefault(name, []).append(row)
     lookups = []
     for name in sorted(named):
         matches = rows.get(name, [])
         dataset, table, project = _bq_row_target(matches[0]) if len(matches) == 1 else ("", "", None)
-        if not (dataset and table):
+        if not _bq_addressable(dataset, table, project):
             logger.warning(
-                "bigquery policy of %s names %r, which is not exactly one registered remote BigQuery table",
+                "bigquery policy of %s names %r, which is not this table or exactly one remote BigQuery mapping table",
                 table_id,
                 name,
             )
             raise PolicyError(table_id)
         lookups.append((str(matches[0]["name"]), dataset, table, project))
     return _rewrite_bq_table_refs_to_native(body_sql, lookups, data_project)
+
+
+def _bq_addressable(dataset: str, table: str, project: str | None) -> bool:
+    from src.identifier_validation import validate_quoted_identifier
+
+    parts = [(dataset, "dataset"), (table, "table"), *([(project, "project")] if project else [])]
+    if "." in dataset or "." in table:
+        return False
+    return all(value and validate_quoted_identifier(value, kind) for value, kind in parts)
 
 
 def _execute_policied_remote_bq(

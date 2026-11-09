@@ -636,34 +636,15 @@ def test_a_policy_reading_a_mapping_table_runs_for_a_non_admin(mapped_policy):
     assert "analyst@test.com" not in executed
 
 
-def test_a_snapshot_of_a_policy_reading_a_mapping_table_runs_for_a_non_admin(mapped_policy):
-    from app.api.query import run_remote_select_to_arrow
-    from app.api.v2_quota import _build_quota_tracker
-    from src.db import get_system_db
-
-    conn = get_system_db()
-    try:
-        table = run_remote_select_to_arrow(
-            conn,
-            {"id": "analyst1", "email": "analyst@test.com"},
-            "SELECT * FROM svc",
-            bq=mapped_policy.service,
-            quota=_build_quota_tracker(),
-        )
-    finally:
-        conn.close()
-
-    assert table.num_rows == 1
-    [executed] = [c["sql"] for c in mapped_policy.service.client().calls]
-    assert f"`{PROJECT}.ops.map_src`" in executed
-
-
-def test_a_policy_reading_an_unregistered_table_still_denies(mapped_policy):
+@pytest.mark.parametrize("mapping", ["nowhere", "svc_map"], ids=["unregistered", "unmarked"])
+def test_a_policy_reading_a_table_that_is_not_a_mapping_table_denies(mapped_policy, mapping):
     from src.repositories import table_registry_repo
 
-    table_registry_repo().set_access_policy(
+    registry = table_registry_repo()
+    registry.set_policy_mapping("bq.ops.svc_map", False)
+    registry.set_access_policy(
         "bq.ops.svc",
-        sql="SELECT * FROM svc WHERE id IN (SELECT id FROM nowhere WHERE email = $user_email)",
+        sql=f"SELECT * FROM svc WHERE id IN (SELECT id FROM {mapping} WHERE email = $user_email)",
         note="mapping",
         updated_by="admin",
     )

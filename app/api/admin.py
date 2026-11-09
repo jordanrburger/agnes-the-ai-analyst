@@ -18128,7 +18128,17 @@ def update_table(
                         ),
                     )
 
-                _validate_policy_for_row(updates["access_policy_sql"], table_id=table_id, row=merged)
+                _validate_policy_for_row(
+                    updates["access_policy_sql"],
+                    table_id=table_id,
+                    row={**merged, "enforcement_mode": _final_enforcement_mode},
+                )
+            elif merged.get("access_policy_sql") and updates.keys() & _POLICY_ENGINE_FIELDS:
+                _refuse_unreadable_policy_mappings(
+                    merged["access_policy_sql"],
+                    table_id=table_id,
+                    row={**merged, "enforcement_mode": _final_enforcement_mode},
+                )
 
             # §4 (Task 14) — access_policy_note is MANDATORY whenever a non-null
             # access_policy_sql is attached or replaced. Tasks 2/4 deliberately
@@ -18877,6 +18887,28 @@ def _policy_preview_matrix_derived(
                 }
             )
     return union_coverage, no_op, pairwise_overlap
+
+
+_POLICY_ENGINE_FIELDS = frozenset({"source_type", "query_mode", "connection_id", "enforcement_mode"})
+
+
+def _refuse_unreadable_policy_mappings(policy_sql: str, *, table_id: str, row: dict) -> None:
+    from src.access_policy_validate import (
+        PolicyValidationError,
+        bigquery_unreadable_mapping_tables,
+        reject_unreadable_mapping_tables,
+    )
+
+    row = {**row, "id": table_id}
+    try:
+        reject_unreadable_mapping_tables(
+            policy_sql,
+            table_name=row.get("name") or table_id,
+            view_name=view_name_for_registry_row(row),
+            unreadable_mapping_tables=bigquery_unreadable_mapping_tables(row, table_registry_repo().list_all()),
+        )
+    except PolicyValidationError as e:
+        raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
 
 
 def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict) -> None:

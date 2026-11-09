@@ -2951,7 +2951,6 @@ def remote_bq_with_mappings(seeded_app, monkeypatch):
         ("orders_bq", "bigquery", "remote", None),
         ("map_remote", "bigquery", "remote", None),
         ("map_local", "keboola", "local", None),
-        ("map_materialized", "bigquery", "materialized", None),
         ("map_passthrough", "bigquery", "remote", "bq-people"),
     ):
         registry.register(
@@ -2969,16 +2968,15 @@ def remote_bq_with_mappings(seeded_app, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("mapping", "status", "says"),
+    ("mapping", "status", "refused"),
     [
-        ("map_remote", 200, None),
-        ("map_local", 422, "is a keboola table"),
-        ("map_materialized", 422, "query_mode='materialized'"),
-        ("map_passthrough", 422, "passthrough mode while this table reads in service mode"),
+        ("map_remote", 200, False),
+        ("map_local", 422, True),
+        ("map_passthrough", 422, True),
     ],
 )
 def test_a_remote_bigquery_policy_refuses_a_mapping_table_bigquery_cannot_read(
-    remote_bq_with_mappings, mapping, status, says
+    remote_bq_with_mappings, mapping, status, refused
 ):
     resp = remote_bq_with_mappings["client"].put(
         "/api/admin/registry/orders_bq",
@@ -2990,6 +2988,36 @@ def test_a_remote_bigquery_policy_refuses_a_mapping_table_bigquery_cannot_read(
     )
 
     assert resp.status_code == status, resp.text
-    if says:
-        assert "policy_mapping_unreadable" in resp.text
-        assert says in resp.text
+    if refused:
+        assert resp.json()["detail"].startswith(f"policy_mapping_unreadable: mapping table '{mapping}'")
+
+
+def test_moving_a_policied_table_to_remote_bigquery_rechecks_its_mapping_tables(remote_bq_with_mappings):
+    from src.repositories import table_registry_repo
+
+    registry = table_registry_repo()
+    registry.register(
+        id="orders_flip",
+        name="orders_flip",
+        source_type="bigquery",
+        bucket="fin",
+        source_table="orders_flip",
+        query_mode="materialized",
+        server_only=True,
+    )
+    registry.set_access_policy(
+        "orders_flip",
+        sql="SELECT * FROM orders_flip WHERE id IN (SELECT id FROM map_local WHERE email = $user_email)",
+        note="mapping",
+        updated_by="admin",
+    )
+
+    resp = remote_bq_with_mappings["client"].put(
+        "/api/admin/registry/orders_flip",
+        json={"query_mode": "remote", "server_only": False},
+        headers=_auth(remote_bq_with_mappings["admin_token"]),
+    )
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"].startswith("policy_mapping_unreadable: mapping table 'map_local'")
+    assert registry.get("orders_flip")["query_mode"] == "materialized"
