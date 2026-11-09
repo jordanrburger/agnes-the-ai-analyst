@@ -1647,6 +1647,10 @@
       "kind": "not-a-page",
       "reason": "A search inside the tag picker popover; it ends when the choice is made."
     },
+    "features/chat-connections/ConnectionPickerDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "A search inside the Add a connection dialog; it ends when a service is picked or the dialog closes."
+    },
     "features/chat/AgentPicker.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
