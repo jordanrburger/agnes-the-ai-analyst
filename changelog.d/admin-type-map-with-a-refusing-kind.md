@@ -1,0 +1,2 @@
+### Fixed
+- **An admin's type map, facets and collection summaries stay quick on a large Knowledge Graph while a kind of Source Record can't answer "all".** Entities with document evidence pass on the maintained totals, and only those whose evidence all sits behind a refusing kind are checked one by one, so nothing of that kind shows. An admin also keeps every audience variant of a claim again. In `graph.visibility_mode: all_evidence` these reads stay on the slow path while a kind refuses.

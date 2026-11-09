@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import type { PageHeaderProps, QueryLike } from '../../patterns'
@@ -67,7 +68,7 @@ function LinkButton({
 }) {
   return (
     <Button asChild variant={variant}>
-      <a href={href}>{children}</a>
+      <AppLink href={href}>{children}</AppLink>
     </Button>
   )
 }

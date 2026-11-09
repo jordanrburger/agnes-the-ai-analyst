@@ -2,8 +2,11 @@ import { Badge, Button, ButtonInline, Tooltip, TooltipProvider } from '@keboola/
 import { ArrowRightIcon, ChevronRightIcon } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import {
+  AppLink,
   CollapsibleList,
   FitGuide,
+  ResourceChip,
+  ResourceGroup,
   IndexBody,
   KindTile,
   ListSearch,
@@ -69,17 +72,20 @@ function TableName({ table }: { table: DataPackageDetailTable }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <a
+        <AppLink
           className="tw:min-w-0 tw:font-semibold tw:break-words tw:text-foreground tw:no-underline tw:hover:underline"
           href={`/catalog/t/${encodeURIComponent(table.id)}`}
         >
           {tableLabel(table)}
-        </a>
+        </AppLink>
         {modeBadge(table)}
         {gotchaBadge(table)}
       </span>
       {table.description && (
-        <span className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground">
+        <span
+          className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
+          title={table.description}
+        >
           {table.description}
         </span>
       )}
@@ -203,10 +209,10 @@ function PackageTables({
         footer={
           open && (
             <Button asChild variant="secondary">
-              <a href={`/catalog/t/${encodeURIComponent(open.id)}`}>
+              <AppLink href={`/catalog/t/${encodeURIComponent(open.id)}`}>
                 Open table page
                 <ArrowRightIcon className="tw:size-4" aria-hidden="true" />
-              </a>
+              </AppLink>
             </Button>
           )
         }
@@ -230,7 +236,10 @@ export function WatchOut({ pkg }: { pkg: DataPackageDetail }) {
           id: String(i),
           summary: (
             <>
-              <a href={`/catalog/t/${encodeURIComponent(table.id)}`}>{tableLabel(table)}</a>: {body}
+              <AppLink href={`/catalog/t/${encodeURIComponent(table.id)}`}>
+                {tableLabel(table)}
+              </AppLink>
+              : {body}
             </>
           ),
         }))}
@@ -267,6 +276,42 @@ export function mainSections(
             </ReadMore>
           )}
           {hasFit && <FitGuide fits={pkg.when_to_use} misfits={pkg.when_not_to_use} />}
+        </div>
+      ),
+    })
+  }
+
+  const definitions = pkg.definitions ?? []
+  if (definitions.length > 0) {
+    const metrics = definitions.filter((d) => d.kind === 'metric')
+    const terms = definitions.filter((d) => d.kind === 'term')
+    const chip = (d: (typeof definitions)[number], glyph: 'metric' | 'bulb') => (
+      <ResourceChip
+        key={`${d.kind}:${d.id}`}
+        kind="metric"
+        glyph={glyph}
+        name={d.name}
+        title={d.summary}
+        href={`/knowledge/definitions?sel=${encodeURIComponent(`def:${d.kind}:${d.id}`)}`}
+        neutral
+      />
+    )
+    sections.push({
+      id: 'pkg-definitions',
+      frame: false,
+      title: 'Definitions used here',
+      meta: `What ${pkg.name} means by these words when Agnes answers from it`,
+      actions: <AppLink href="/knowledge/definitions">All definitions →</AppLink>,
+      body: (
+        <div className="tw:flex tw:flex-col tw:gap-3">
+          {metrics.length > 0 && (
+            <ResourceGroup label="Metrics">{metrics.map((d) => chip(d, 'metric'))}</ResourceGroup>
+          )}
+          {terms.length > 0 && (
+            <ResourceGroup label="Glossary terms">
+              {terms.map((d) => chip(d, 'bulb'))}
+            </ResourceGroup>
+          )}
         </div>
       ),
     })

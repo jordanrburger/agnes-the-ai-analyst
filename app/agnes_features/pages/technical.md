@@ -168,7 +168,7 @@ title: Request routing between roles
 kind: layers
 nodes: Caddy; scheduler; api replicas; gateway; apps-runner
 edges: Caddy -> gateway: chat, notifications, Slack; Caddy -> api replicas: everything else; scheduler -> api replicas: REST on cadence; gateway -> apps-runner: sandboxes (Docker provider)
-caption: Caddy sends /api/chat/*, /api/notifications/ws and /api/slack/* to the gateway and everything else to the api replicas. The scheduler only calls REST.
+caption: Caddy sends /api/chat/*, /api/notifications/ws, /api/slack/* and /api/teams/messages to the gateway and everything else to the api replicas. The scheduler only calls REST.
 ```
 
 ```diagram
@@ -179,7 +179,7 @@ edges: api replicas -> Postgres: enqueue job + NOTIFY; gateway -> Postgres: enqu
 caption: Workers claim jobs with SKIP LOCKED; the gateway holds a routing lease per chat and writes the chat-out stream. A single process runs all three roles with in-memory coordination; the role split adds Redis, Postgres and Caddy routing by path.
 ```
 
-**Topologies.** Single process (`docker-compose.yml`: `app` with all roles + `scheduler`, optional `caddy`, `extraction-worker`, `apps-runner`, egress proxies, `telegram-bot`) uses in-memory coordination. `docker-compose.postgres.yml` adds Postgres and a one-shot `migrate`. The role split (`docker-compose.mtier.yml`) runs two api replicas, a gateway, a worker, Redis and Caddy (`deploy/caddy/Caddyfile.mtier` routes `/api/chat/*`, `/api/notifications/ws` and `/api/slack/*` to the gateway). `app/startup_guards.py` refuses a multi-process topology unless app state is in Postgres, shared secrets are explicit and coordination is Redis.
+**Topologies.** Single process (`docker-compose.yml`: `app` with all roles + `scheduler`, optional `caddy`, `extraction-worker`, `apps-runner`, egress proxies, `telegram-bot`) uses in-memory coordination. `docker-compose.postgres.yml` adds Postgres and a one-shot `migrate`. The role split (`docker-compose.mtier.yml`) runs two api replicas, a gateway, a worker, Redis and Caddy (`deploy/caddy/Caddyfile.mtier` routes `/api/chat/*`, `/api/notifications/ws`, `/api/slack/*` and `/api/teams/messages` to the gateway). `app/startup_guards.py` refuses a multi-process topology unless app state is in Postgres, shared secrets are explicit and coordination is Redis.
 
 ## 3. Data plane
 
@@ -256,7 +256,7 @@ edges: api -> jobs table: enqueue + NOTIFY; gateway -> jobs table: agent jobs; s
 caption: One table, several lanes with fixed concurrency, so a long extraction never starves a webhook delivery.
 ```
 
-Lanes (`app/worker/runtime.py`, chosen with `AGNES_WORKER_LANES`): `heavy` (concurrency 1), `light` (2), `agent` (4), `ingest` (4), `extraction` (default 1, clamp 1–24). Default lanes are heavy, light, agent and ingest. The `ingest` lane claims no jobs: its slots drain the telemetry inbox (`otlp_inbox`) that the OTLP receiver fills when `otlp_store_first` is on. Starting the extraction lane also adds an `interactive` lane (2). Agent kinds register only in a process that also runs a `ChatManager`.
+Lanes (`app/worker/runtime.py`, chosen with `AGNES_WORKER_LANES`): `heavy` (concurrency 1), `light` (2), `agent` (4), `ingest` (8), `extraction` (default 1, clamp 1–24). Default lanes are heavy, light, agent and ingest. The `ingest` lane claims no jobs: its slots drain the telemetry inbox (`otlp_inbox`) that the OTLP receiver fills when `otlp_store_first` is on. Starting the extraction lane also adds an `interactive` lane (2). Agent kinds register only in a process that also runs a `ChatManager`.
 
 Enqueue by hand (admin): `POST /api/jobs` with `{"kind": "...", "payload": {...}, "idempotency_key": "..."}` → 202; `GET /api/jobs/{id}`; CLI `agnes admin jobs enqueue|list|show`; MCP `admin_job_enqueue`, `admin_jobs_list`, `admin_job_get`. An unknown kind answers 400 listing the registered kinds. `agent_run` cannot be enqueued this way — start it through the agent API.
 

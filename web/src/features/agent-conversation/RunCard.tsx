@@ -2,10 +2,11 @@ import { Button, ButtonInline } from '@keboola/design'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, Note, ResourceChip, StatusMark, type NoteAction } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
-import { FINISHED_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
+import { FINISHED_WORD, STATUS_WORDS, runStatus, type StatusTone } from '../../patterns/statusWords'
 import { runReadingOn } from '../../patterns/runReading'
 import type { ApiClient } from '../../api/client'
 import { useCardFix, type CardFix } from '../agent-fixes/useCardFix'
+import { plainPreview } from './plainPreview'
 import { stopOffText } from '../agents-list/runStop'
 import { elapsed } from '../agents-list/when'
 import {
@@ -53,7 +54,7 @@ function Label({ tone, word, rest }: { tone: StatusTone; word?: string; rest: st
 
 function cardSource(item: RunCardItem, now: number): string {
   return [
-    item.schedule_name || 'Scheduled run',
+    item.schedule_name || (item.schedule_id ? 'Scheduled run' : 'Run'),
     item.run_now ? 'Run now' : null,
     whenText(item, now),
   ]
@@ -91,7 +92,9 @@ function Runs({
       {items.map((item) => (
         <li key={item.run_id} data-run-id={item.run_id}>
           <span>
-            {withSchedule ? `${item.schedule_name || 'Scheduled run'} · ` : ''}
+            {withSchedule
+              ? `${item.schedule_name || (item.schedule_id ? 'Scheduled run' : 'Run')} · `
+              : ''}
             {whenText(item, now)}
           </span>
           <Button variant="invisible" size="small" onClick={() => onDetails(item.run_id)}>
@@ -121,7 +124,7 @@ function Findings({
 }) {
   const item = card.items[0]!
   const text = (item.body || item.summary || '').trim()
-  const headline = item.headline || item.schedule_name || 'Run finished'
+  const headline = plainPreview(item.headline || item.schedule_name || 'Run finished')
   const shown = text && text !== (item.headline || '').trim()
   const body = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(0)
@@ -233,7 +236,7 @@ function Question({
           <Meta word={STATUS_WORDS['needs-you']} rest={sourceText(item, card.now)} />
         )}
         <h3 className="run-card__title">
-          {item.headline || item.schedule_name || 'A run needs you'}
+          {plainPreview(item.headline || item.schedule_name || 'A run needs you')}
         </h3>
         {asked && asked !== item.headline ? <p className="run-card__text">{asked}</p> : null}
         <FixNote oneClick={oneClick} />
@@ -277,8 +280,9 @@ function Failed({
   const last = card.items[card.items.length - 1]!
   const oneClick = useCardFix(api, last)
   const multiple = card.items.length > 1
-  const name = last.schedule_name || 'Scheduled run'
-  const reason = (last.error && last.error.text) || last.headline || last.summary || ''
+  const name = last.schedule_name || (last.schedule_id ? 'Scheduled run' : 'Run')
+  const reason =
+    (last.error && last.error.text) || plainPreview(last.headline || last.summary || '')
   const fix = last.error?.fix
   return (
     <Note
@@ -321,7 +325,7 @@ function Fixed({ card }: { card: RunCardData }) {
   return (
     <Line kind="fixed">
       <span>
-        {`Failed · fixed by the next run · ${item.schedule_name || 'Scheduled run'} · ${whenText(item, card.now)}`}
+        {`Failed · fixed by the next run · ${item.schedule_name || (item.schedule_id ? 'Scheduled run' : 'Run')} · ${whenText(item, card.now)}`}
       </span>
     </Line>
   )
@@ -345,9 +349,10 @@ function startedPhrase(item: RunCardItem, now: number): string {
 function Live({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   const [confirming, setConfirming] = useState(false)
   const item = card.items[0]!
-  const name = item.schedule_name || 'Scheduled run'
+  const name = item.schedule_name || (item.schedule_id ? 'Scheduled run' : 'Run')
   const started = item.started_at || momentOf(item)
-  const ran = started ? elapsed(started, new Date(card.now)) : ''
+  const ran = started && item.status !== 'queued' ? elapsed(started, new Date(card.now)) : ''
+  const status = runStatus(item.status ?? 'running')
   const stopOff = item.can_cancel === false
   const canStop = card.live && !card.stopping && !stopOff
   const confirm = (
@@ -367,7 +372,10 @@ function Live({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   if (!liveStuck(item, card.now)) {
     return (
       <Line kind="running">
-        <span>{[STATUS_WORDS.running, name, ran].filter(Boolean).join(' · ')}</span>
+        <span>
+          <StatusMark tone={status.tone} bare />{' '}
+          {[status.label, name, ran].filter(Boolean).join(' · ')}
+        </span>
         {card.stopping ? <span>Stopping…</span> : null}
         {canStop ? (
           <Button variant="invisible" size="small" onClick={() => setConfirming(true)}>
@@ -418,7 +426,7 @@ function Quiet({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   )
 }
 
-export function RunCard({
+function RunCardBody({
   card,
   on,
   api,
@@ -449,4 +457,39 @@ export function RunCard({
     default:
       return <Quiet card={card} on={on} />
   }
+}
+
+export function RunCard(props: Parameters<typeof RunCardBody>[0]) {
+  const updates = props.card.items.flatMap((item) =>
+    (item.background_updates ?? []).filter((update) => update.run_id === item.run_id),
+  )
+  const reasons: Record<string, string> = {
+    too_late: 'The run had already finished.',
+    owner_changed: 'The run changed owners.',
+    delivery_unconfirmed: 'Delivery could not be confirmed.',
+    unavailable: 'The run was unavailable.',
+    outcome_not_recorded: 'No delivery outcome was recorded.',
+    update_stopped: 'Delivery was stopped.',
+  }
+  const states = {
+    requested: 'Update waiting for delivery.',
+    delivered: 'Update delivered to the run.',
+    rejected: 'Update was not delivered.',
+    unconfirmed: 'Update delivery is unconfirmed.',
+  }
+  return (
+    <>
+      <RunCardBody {...props} />
+      {updates.length > 0 ? (
+        <ul className="run-card__runs" aria-label="Updates for this run">
+          {updates.map((update) => (
+            <li key={update.update_id}>
+              {states[update.state]}
+              {update.reason && reasons[update.reason] ? ` ${reasons[update.reason]}` : ''}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  )
 }

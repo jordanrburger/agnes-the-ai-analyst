@@ -31,6 +31,9 @@ GUARDED: dict[str, tuple[str, str]] = {
 }
 
 
+REPLAY_METHODS = frozenset({"reserve_version", "finalize_version"})
+
+
 def _is_repository_call(call: ast.Call) -> bool:
     """Whether a guarded call reaches the repository, whatever the receiver is
     named (``self.repo``, ``artifacts_repo()``, an alias like ``pubs``).
@@ -72,7 +75,8 @@ def _violations(path: str, source: str) -> list[str]:
     out = []
     for method, where in _repo_calls(source):
         allowed_file, allowed_fn = GUARDED[method]
-        if (path, where) != (allowed_file, allowed_fn):
+        replay = path == SERVICE and where == "ArtifactsService._replay_version" and method in REPLAY_METHODS
+        if (path, where) != (allowed_file, allowed_fn) and not replay:
             out.append(f"{path}:{where or '<module>'} calls repo.{method}; only {allowed_file}:{allowed_fn} may")
     return out
 
@@ -134,6 +138,7 @@ ACTOR_SITES: dict[str, frozenset[tuple[str, str]]] = {
     "create": frozenset(
         {
             ("app/api/artifacts.py", "create_artifact"),
+            ("app/api/collaborative_artifact.py", "seat_session_artifact_create"),
             ("app/api/collections.py", "publish_collection_file"),
             ("app/api/chat_session_files.py", "publish_session_file._publish"),
             ("app/api/content_system_examples.py", "_publish"),

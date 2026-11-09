@@ -1131,6 +1131,26 @@ def test_every_foundation_tool_of_a_feature_with_a_switch_is_in_the_gate_table()
     )
 
 
+@pytest.mark.parametrize(
+    ("repository_on", "sharing_on", "listed"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_the_shared_tools_need_the_repository_switch_and_the_sharing_switch(
+    monkeypatch, repository_on, sharing_on, listed
+):
+    from app import instance_config
+    from app.api.mcp.foundation_tools import SHARED_KNOWLEDGE_TOOL_NAMES, feature_hidden_tool_names
+
+    def switch(section, key, **_kwargs):
+        if section == "knowledge_repository":
+            return repository_on
+        return sharing_on if key == "knowledge_repository_sharing" else False
+
+    monkeypatch.setattr(instance_config, "feature_enabled_with_legacy", switch)
+    hidden = feature_hidden_tool_names()
+    assert SHARED_KNOWLEDGE_TOOL_NAMES.isdisjoint(hidden) if listed else SHARED_KNOWLEDGE_TOOL_NAMES <= hidden
+
+
 def test_switch_independent_tools_are_registered_and_ungated():
     from app.api.mcp.foundation_tools import _FEATURE_GATED_TOOL_GROUPS, FOUNDATION_TOOL_NAMES
 
@@ -1352,3 +1372,19 @@ def test_invoke_credential_unreadable_at_forward_time_is_a_403_not_a_502(seeded_
         )
     assert r.status_code == 403, r.text
     assert r.json()["detail"] == credential_read_refusal({"id": "src_test", "name": "test-upstream"})
+
+
+@pytest.mark.parametrize("switched_on", [True, False])
+def test_the_exact_answer_tool_follows_its_own_switch(monkeypatch, switched_on):
+    from app import instance_config
+    from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+    real_get_value = instance_config.get_value
+
+    def configured(*keys, default=None):
+        return switched_on if keys == ("graph", "exact_answers") else real_get_value(*keys, default=default)
+
+    monkeypatch.setattr(instance_config, "feature_enabled_with_legacy", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(instance_config, "get_value", configured)
+    assert ("graph_aggregate" in feature_hidden_tool_names()) is not switched_on
+

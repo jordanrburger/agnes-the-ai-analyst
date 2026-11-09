@@ -15,6 +15,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from src.grant_access_levels import validate as validate_access_level
+from src.source_anchors import refuse_anchor_grant
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
 from src.grant_scopes import normalize as normalize_scope
 
@@ -282,6 +283,7 @@ class ResourceGrantsPgRepository:
         *,
         conn: Optional[Connection] = None,
     ) -> str:
+        refuse_anchor_grant(resource_type, resource_id)
         if resource_type == "agent":
             assert_unmanaged(resource_id)
         """Insert a new grant. Returns the assigned id.
@@ -400,6 +402,7 @@ class ResourceGrantsPgRepository:
         *,
         conn: Optional[Connection] = None,
     ) -> bool:
+        refuse_anchor_grant(resource_type, resource_id)
         if resource_type == "agent":
             assert_unmanaged(resource_id)
         """Create a grant if it does not already exist, and widen a

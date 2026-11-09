@@ -61,3 +61,11 @@ def test_summaries_name_spaces_counts_and_memberships(spaces_world):
     assert sorted(summary["memberships"][ids["travel"]]) == sorted([ids["handbook"], ids["policies"]])
     assert ids["loose"] not in summary["memberships"]
     assert spaces.list_summaries([]) == {"spaces": set(), "counts": {}, "memberships": {}}
+
+
+def test_space_counts_ignore_the_space_filter_but_keep_the_others(spaces_world):
+    repo, _spaces, ids = spaces_world
+    counts = {row["space"]: row["count"] for row in _facets(repo, space=ids["policies"])["spaces"]}
+    assert counts == {ids["handbook"]: 3, ids["policies"]: 1}
+    counts = {row["space"]: row["count"] for row in _facets(repo, q="Travel")["spaces"]}
+    assert counts == {ids["handbook"]: 1, ids["policies"]: 1}

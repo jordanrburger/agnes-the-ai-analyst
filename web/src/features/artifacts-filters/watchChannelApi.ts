@@ -5,7 +5,7 @@ import type { components } from '../../api/schema'
 export type WatchChannel = components['schemas']['WatchChannel']
 export type WatchChannelsResponse = components['schemas']['WatchChannelsResponse']
 export type WatchChannelCreate = components['schemas']['WatchChannelCreate']
-export type WatchEvent = 'version' | 'comment'
+export type WatchEvent = 'version' | 'comment' | 'read' | 'expiry'
 export type ChannelKind = 'agent' | 'url'
 export type Surface = 'agnes' | 'telegram' | 'slack'
 export type SurfaceState = 'ready' | 'not_linked' | 'not_configured'
@@ -89,7 +89,19 @@ const DIGEST_LABELS: Record<number, string> = {
 export const WATCH_EVENTS: { value: WatchEvent; title: string; description: string }[] = [
   { value: 'version', title: 'New version', description: 'The owner published a new version.' },
   { value: 'comment', title: 'New comment', description: 'Someone left a note on a passage.' },
+  { value: 'read', title: 'Read', description: 'Someone opened it.' },
+  {
+    value: 'expiry',
+    title: 'Expiry',
+    description: 'It is about to expire, or has expired — timed by the reminder under Lifecycle.',
+  },
 ]
+
+const MANAGER_EVENTS: readonly WatchEvent[] = ['read', 'expiry']
+
+export function watchEventsFor(canManage: boolean): typeof WATCH_EVENTS {
+  return canManage ? WATCH_EVENTS : WATCH_EVENTS.filter((e) => !MANAGER_EVENTS.includes(e.value))
+}
 
 export function digestLabel(minutes: number | null | undefined): string {
   return DIGEST_LABELS[minutes ?? 0] ?? `every ${minutes} min`
@@ -129,7 +141,7 @@ export function channelItems(
   return [
     ...channels.map((c) => ({
       value: c.id,
-      label: `${c.name ?? ''}${c.id === defaultId ? ' (default)' : ''} — ${describeChannel(c)}`,
+      label: `${c.name ?? ''}${c.id === defaultId ? ' (default)' : ''}`,
     })),
     { value: NEW_CHANNEL, label: 'Set up a new one…' },
   ]
@@ -138,9 +150,11 @@ export function channelItems(
 export function initialChannel(
   channels: WatchChannel[],
   defaultId: string | null | undefined,
+  taken: ReadonlySet<string>,
 ): string {
-  if (defaultId && channels.some((c) => c.id === defaultId)) return defaultId
-  return channels[0]?.id ?? NEW_CHANNEL
+  const free = channels.filter((c) => !taken.has(c.id))
+  if (defaultId && free.some((c) => c.id === defaultId)) return defaultId
+  return free[0]?.id ?? NEW_CHANNEL
 }
 
 export function suggestName(kind: ChannelKind, channels: WatchChannel[]): string {
@@ -181,7 +195,6 @@ function isSlugTaken(error: unknown): boolean {
   return d?.error === 'slug_taken' || d?.code === 'slug_taken'
 }
 
-const channelPath = (id: string) => ({ params: { path: { channel_id: id } } })
 const artifactPath = (id: string) => ({ params: { path: { artifact_id: id } } as never })
 
 export function watchChannelApi(api: ApiClient) {
@@ -233,14 +246,6 @@ export function watchChannelApi(api: ApiClient) {
           cause: error,
         })
       }
-    },
-    makeDefault: async (channelId: string): Promise<void> => {
-      await unwrap(
-        api.PATCH('/api/me/artifact-watch-channels/{channel_id}', {
-          ...channelPath(channelId),
-          body: { is_default: true },
-        }),
-      )
     },
   }
 }

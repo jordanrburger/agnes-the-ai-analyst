@@ -4,7 +4,7 @@ import { loadSpaces, memberPairs, spaceUnavailable } from './AddToSpaceDialog'
 import { PAGE, SPACE, APP, kindOf } from './appRows'
 import { spaceFacts } from './columns'
 import { rowFacets } from './rowFacets'
-import { validateSearch } from './state'
+import { listQuery, spaceFacetQuery, validateSearch } from './state'
 import type { ArtifactRowData } from './types'
 
 const row = (over: Partial<ArtifactRowData> = {}) =>
@@ -49,6 +49,15 @@ describe('spaces in the Artifacts list', () => {
     expect(facet.label).toBe('In space')
     expect(facet.values(row({ spaces: [{ id: 's', title: 'Policies' }] }))).toEqual(['s'])
     expect(facet.display?.('s')).toBe('Policies')
+  })
+
+  it('asks the server for one space, like Origin', () => {
+    const query = listQuery({ space: 'S1', origin: 'confluence' })
+    expect(query.space).toBe('S1')
+    const counts = spaceFacetQuery(query)
+    expect(counts.space).toBeUndefined()
+    expect(counts.origin).toBe('confluence')
+    expect('limit' in counts).toBe(false)
   })
 
   it('keeps naming a chosen space when the results come back empty', () => {

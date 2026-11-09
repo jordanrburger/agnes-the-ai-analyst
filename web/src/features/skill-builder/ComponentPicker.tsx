@@ -35,6 +35,7 @@ export function ComponentPicker({ builder }: { builder: SkillBuilder }) {
             ? `A plugin can hold at most ${MAX_COMPONENTS} items.`
             : null
       }
+      held={(item) => picked.has(item.id)}
       empty={
         pool.isError
           ? 'Could not load the Library right now — try reloading the page.'

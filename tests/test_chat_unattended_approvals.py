@@ -98,7 +98,13 @@ async def _pump_one_frame(mgr: ChatManager, live, frame: dict, *, expect_decisio
     pending is not yet the end of the resolution)."""
     pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
     live.handle.emit(frame)
-    await _wait_until(lambda: bool(live.pending_approvals) or bool(live.pending_questions))
+    await _wait_until(
+        lambda: (
+            bool(live.pending_approvals)
+            or bool(live.pending_questions)
+            or bool(_approval_decisions_written(live.handle))
+        )
+    )
     if expect_decision:
         await _wait_until(
             lambda: bool(_approval_decisions_written(live.handle) or _question_answers_written(live.handle))
@@ -449,5 +455,172 @@ def test_the_kai_engine_refuses_an_unapproved_tool(manager, approvals):
         finally:
             gate.set()
             await handle.kill()
+
+    asyncio.run(_run())
+
+
+@pytest.fixture
+def levels(monkeypatch):
+    from app.chat import approval_level
+
+    state = {"level": "ask", "human": True, "owner": True}
+    monkeypatch.setattr(approval_level, "enabled", lambda: True)
+    monkeypatch.setattr(approval_level, "effective_level", lambda email, agent_id: state["level"])
+    monkeypatch.setattr(approval_level, "is_human_turn", lambda email, session_id, agent_id: state["human"])
+    monkeypatch.setattr(approval_level, "owns_agent", lambda email, agent_id: state["owner"])
+    monkeypatch.setattr(approval_level, "_everyone_names", lambda: {"everyone", "g_everyone"})
+    return state
+
+
+async def _web_live(manager: ChatManager):
+    from tests.chat_fakes import FakeWS
+
+    s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+    live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+    live.agent_id = "ag_1"
+    return live
+
+
+_ALLOWED = [{"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}]
+_SHARE_EVERYONE = {"arguments": {"slug": "sales", "everyone": True}}
+
+
+@pytest.mark.parametrize(
+    "by_person,decision,permits,delivered",
+    [(False, "allow", None, "allow"), (True, "allow_session", "1", "allow")],
+    ids=["an-agent-credential-cannot-approve-its-own-critical-card", "a-person-allows-one-critical-call-only"],
+)
+def test_only_a_persons_allow_on_a_critical_card_lets_the_server_through(
+    manager, approvals, levels, by_person, decision, permits, delivered
+):
+    from app.coordination.factory import coordination
+
+    levels.update(level="everything")
+
+    async def _run():
+        live = await _web_live(manager)
+        frame = _mcp_approval_frame(tool="mcp__agnes__data_app_share", **_SHARE_EVERYONE)
+        await _pump_one_frame(manager, live, frame, expect_decision=False)
+        assert live.pending_approvals["appr-1"]["allow_session"] is False
+        await manager.deliver_approval_decision(live.chat_id, "appr-1", decision, by_person=by_person)
+        assert coordination().kv_get(f"chat:critical_ok:{live.chat_id}:{live.turn_id}") == permits
+        assert [d["decision"] for d in _approval_decisions_written(live.handle)] == [delivered]
+
+    asyncio.run(_run())
+
+
+def test_a_shell_command_never_gets_allow_for_this_chat(manager, approvals):
+    async def _run():
+        live = await _web_live(manager)
+        frame = _mcp_approval_frame(tool="Bash", command="rm -rf data/")
+        await _pump_one_frame(manager, live, frame, expect_decision=False)
+        assert live.pending_approvals["appr-1"]["allow_session"] is False
+        await manager.deliver_approval_decision(live.chat_id, "appr-1", "allow_session", by_person=True)
+        assert [d["decision"] for d in _approval_decisions_written(live.handle)] == ["allow"]
+
+    asyncio.run(_run())
+
+
+def test_approval_levels_never_offer_or_honour_allow_for_this_chat(manager, approvals, levels):
+    levels.update(owner=False)
+
+    async def _run():
+        live = await _web_live(manager)
+        await _pump_one_frame(manager, live, _mcp_approval_frame(), expect_decision=False)
+        assert live.pending_approvals["appr-1"]["allow_session"] is False
+        await manager.deliver_approval_decision(live.chat_id, "appr-1", "allow_session", by_person=True)
+        assert [d["decision"] for d in _approval_decisions_written(live.handle)] == ["allow"]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    "level,human,owner,frame,allowed",
+    [
+        ("except_critical", True, False, {}, True),
+        ("except_critical", False, True, {}, False),
+        ("everything", False, False, {}, True),
+        ("everything", True, True, {"tool": "mcp__agnes__data_app_share", **_SHARE_EVERYONE}, False),
+        ("ask", True, True, {}, True),
+        ("ask", True, False, {}, False),
+    ],
+    ids=[
+        "except-critical-on-a-human-turn",
+        "except-critical-never-covers-the-agents-own-turn",
+        "everything-covers-a-turn-nobody-typed",
+        "sharing-with-everyone-always-asks",
+        "the-owners-pre-approval-skips-the-card-in-their-own-chat",
+        "on-a-shared-agent-the-owners-pre-approval-does-not-count",
+    ],
+)
+def test_the_approval_level_decides_whether_a_live_chat_card_asks(
+    manager, approvals, levels, level, human, owner, frame, allowed
+):
+    levels.update(level=level, human=human, owner=owner)
+
+    async def _run():
+        live = await _web_live(manager)
+        await _pump_one_frame(manager, live, _mcp_approval_frame(**frame), expect_decision=allowed)
+        assert _approval_decisions_written(live.handle) == (_ALLOWED if allowed else [])
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    "level,owner,keys,decision",
+    [
+        ("everything", False, set(), "allow"),
+        ("except_critical", True, set(), "unattended"),
+        ("ask", False, {"tool:t_gh_pr"}, "unattended"),
+        ("ask", True, {"tool:t_gh_pr"}, "allow"),
+    ],
+    ids=["everything", "except-critical-asks", "shared-agent-ignores-owner-pre-approval", "owner-pre-approval"],
+)
+def test_only_everything_or_the_owners_pre_approval_answers_an_unattended_card(
+    manager, approvals, levels, level, owner, keys, decision
+):
+    approvals["keys"] = keys
+    levels.update(level=level, owner=owner, human=False)
+
+    async def _run():
+        live = await _api_live(manager)
+        await _pump_one_frame(manager, live, _mcp_approval_frame())
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": decision}
+        ]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    "switch,human,tool,arguments,allowed",
+    [
+        (True, True, "artifact_share", {"users": ["pavel.d@x.com"], "level": "manage"}, True),
+        (True, True, "artifact_unshare", {"group_id": "g_sales"}, True),
+        (True, False, "artifact_share", {"users": ["pavel.d@x.com"]}, False),
+        (True, True, "artifact_share", {"group_id": "Everyone"}, False),
+        (False, True, "artifact_share", {"users": ["pavel.d@x.com"]}, False),
+    ],
+    ids=[
+        "a-share-in-the-persons-live-turn",
+        "an-unshare-in-the-persons-live-turn",
+        "a-turn-nobody-typed-asks",
+        "sharing-with-everyone-asks",
+        "switch-off-asks",
+    ],
+)
+def test_a_share_in_the_persons_live_turn_skips_the_card(
+    manager, approvals, levels, monkeypatch, switch, human, tool, arguments, allowed
+):
+    from app.chat import share_request
+
+    levels.update(human=human)
+    monkeypatch.setattr(share_request, "enabled", lambda: switch)
+    frame = {"tool": f"mcp__agnes__{tool}", "arguments": {"artifact_id": "a1", **arguments}}
+
+    async def _run():
+        live = await _web_live(manager)
+        await _pump_one_frame(manager, live, _mcp_approval_frame(**frame), expect_decision=allowed)
+        assert _approval_decisions_written(live.handle) == (_ALLOWED if allowed else [])
 
     asyncio.run(_run())

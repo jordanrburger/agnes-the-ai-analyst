@@ -3,6 +3,7 @@ import { plainDescription } from '../data-apps-index/columns'
 import type { DataAppRow } from '../data-apps-index/types'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
+import type { TagCount } from './TagsField'
 
 export const PAGE = 'Artifact'
 export const SPACE = 'Space'
@@ -87,6 +88,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     opens_unique: app.opens_unique ?? null,
     cover_url: app.cover_url ?? null,
     access_label: app.visibility ? ACCESS[app.visibility] : null,
+    my_tags: app.my_labels ?? null,
     capabilities: { share: app.can_edit, edit: false, public_links: false, ask_agnes: false },
     app,
   }
@@ -134,7 +136,11 @@ export function mergeRows(
     ]
   }
   const time = (row: ArtifactRowData) =>
-    Date.parse((sort === 'created' ? row.created_at : row.updated_at) ?? '') || 0
+    Date.parse(
+      (sort === 'created'
+        ? (row.effective_created_at ?? row.created_at)
+        : (row.effective_updated_at ?? row.updated_at)) ?? '',
+    ) || 0
   const by =
     sort === 'title'
       ? (a: ArtifactRowData, b: ArtifactRowData) => (a.title ?? '').localeCompare(b.title ?? '')
@@ -142,4 +148,20 @@ export function mergeRows(
         ? (a: ArtifactRowData, b: ArtifactRowData) => (b.opens_total ?? -1) - (a.opens_total ?? -1)
         : (a: ArtifactRowData, b: ArtifactRowData) => time(b) - time(a)
   return [...pages, ...apps].sort(by)
+}
+
+export function mergeTagCounts(
+  pageTags: readonly TagCount[],
+  apps: readonly Pick<DataAppRow, 'my_labels'>[],
+): TagCount[] {
+  const counts = new Map<string, number>(pageTags.map((t) => [t.tag, t.count]))
+  for (const app of apps)
+    for (const tag of app.my_labels ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  return [...counts]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => a.tag.localeCompare(b.tag))
+}
+
+export function appLabelsOn(apps: readonly Pick<DataAppRow, 'my_labels'>[]): boolean {
+  return apps.some((app) => app.my_labels != null)
 }

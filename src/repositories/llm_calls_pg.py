@@ -72,6 +72,7 @@ _COLUMNS: Sequence[str] = (
     "stream_complete",
     "response_truncated",
     "error_reason",
+    "route_hop",
 )
 
 #: Rows per INSERT statement — see ``usage_turns_pg.py``'s identical comment
@@ -82,6 +83,48 @@ _CHUNK_ROWS = 500
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
 _FORMAT_FAILURE_TYPES = ("LLMFormatError", "LLMTruncatedError", "LLMRefusalError")
+
+
+def _routed_turns_calls(
+    conn: Connection, turns: Sequence[tuple[str, str]]
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    from src.routed_usage import MAX_ROUTED_CALLS
+
+    if not turns:
+        return {}
+    requested = [{"session_id": session, "turn_id": turn} for session, turn in dict.fromkeys(turns)]
+    rows = conn.execute(
+        sa.text(
+            "SELECT r.session_id, r.turn_id, scoped.* FROM jsonb_to_recordset(CAST(:turns AS jsonb)) "
+            "AS r(session_id text, turn_id text) JOIN chat_sessions s ON s.id=r.session_id "
+            "CROSS JOIN LATERAL (WITH intents AS ("
+            "SELECT call_id FROM llm_call_intents WHERE session_id=r.session_id AND turn_id=r.turn_id "
+            "UNION SELECT DISTINCT a.params->>'call_id' FROM audit_log a "
+            "WHERE a.action='copilot.model_selected' AND a.resource='chat:' || r.session_id "
+            "AND a.params->>'schema_version'='1' AND a.params->>'session_id'=r.session_id "
+            "AND a.params->>'turn_id'=r.turn_id AND a.params->>'policy_source' IN ('auto','fixed') "
+            "AND COALESCE(a.params->>'call_id','') <> '') "
+            "SELECT intents.call_id,c.id,c.model_requested,c.model_response, "
+            "c.input_tokens,c.output_tokens,c.cache_read_tokens,c.cache_creation_tokens, "
+            "c.cost_usd,c.latency_ms,c.status,c.stream_complete,c.response_truncated "
+            "FROM intents FULL OUTER JOIN (SELECT * FROM llm_calls "
+            "WHERE session_id=r.session_id AND turn_id=r.turn_id) c ON c.id=intents.call_id "
+            "WHERE EXISTS (SELECT 1 FROM intents) "
+            "ORDER BY COALESCE(intents.call_id,c.id) LIMIT :limit) scoped"
+        ),
+        {"turns": json.dumps(requested), "limit": MAX_ROUTED_CALLS + 1},
+    ).mappings()
+    result: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        item = dict(row)
+        key = (item.pop("session_id"), item.pop("turn_id"))
+        result.setdefault(key, []).append(item)
+    return result
+
+
+def _routed_turn_calls(conn: Connection, session_id: str, turn_id: str) -> list[dict[str, Any]]:
+    return _routed_turns_calls(conn, [(session_id, turn_id)]).get((session_id, turn_id), [])
+
 
 #: ``by`` -> the SQL group-by expression. A fixed lookup table, never a
 #: user-supplied string spliced into SQL: an unknown ``by`` raises
@@ -185,6 +228,94 @@ class LlmCallsPgRepository:
         return inserted
 
     # ------------------------------------------------------------------- read
+
+    def record_intent(self, call_id: str, session_id: str, turn_id: str, policy_source: str) -> None:
+        if policy_source not in {"auto", "fixed"} or any(
+            not isinstance(value, str) or not 1 <= len(value) <= 128 for value in (call_id, session_id, turn_id)
+        ):
+            raise ValueError("Invalid LLM call intent")
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "INSERT INTO llm_call_intents (call_id, session_id, turn_id, policy_source) "
+                    "VALUES (:call, :session, :turn, :policy) ON CONFLICT (call_id) DO UPDATE "
+                    "SET call_id = EXCLUDED.call_id WHERE llm_call_intents.session_id = EXCLUDED.session_id "
+                    "AND llm_call_intents.turn_id = EXCLUDED.turn_id "
+                    "AND llm_call_intents.policy_source = EXCLUDED.policy_source RETURNING call_id"
+                ),
+                {"call": call_id, "session": session_id, "turn": turn_id, "policy": policy_source},
+            ).first()
+            if row is None:
+                raise ValueError("Conflicting LLM call intent")
+
+    def routed_turn_ids(self, session_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT turn_id FROM llm_call_intents WHERE session_id = :session "
+                        "UNION SELECT a.params->>'turn_id' FROM audit_log a "
+                        "JOIN chat_sessions s ON s.id = :session WHERE a.action = 'copilot.model_selected' "
+                        "AND a.resource = 'chat:' || :session AND a.params->>'schema_version' = '1' "
+                        "AND a.params->>'session_id' = :session AND a.params->>'policy_source' IN ('auto', 'fixed') "
+                        "AND COALESCE(a.params->>'call_id', '') <> '' AND COALESCE(a.params->>'turn_id', '') <> '' "
+                        "ORDER BY turn_id"
+                    ),
+                    {"session": session_id},
+                )
+                .scalars()
+                .all()
+            )
+        return list(rows)
+
+    def routed_turn_calls(self, session_id: str, turn_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _routed_turn_calls(conn, session_id, turn_id)
+
+    def routed_session_calls(self, session_id: str) -> dict[str, list[dict[str, Any]]]:
+        turns = self.routed_turn_ids(session_id)
+        with self._engine.connect() as conn:
+            result = _routed_turns_calls(conn, [(session_id, turn) for turn in turns])
+        return {turn: calls for (_, turn), calls in result.items()}
+
+    def routed_run_calls(self, run_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+        from src.routed_usage import MAX_ROUTED_CALLS
+
+        if not run_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id AS run_id, scoped.* FROM agent_runs r "
+                        "JOIN chat_sessions s ON s.id = r.session_id "
+                        "CROSS JOIN LATERAL (WITH intents AS ("
+                        "SELECT call_id FROM llm_call_intents WHERE session_id = r.session_id AND turn_id = r.turn_id "
+                        "UNION SELECT DISTINCT a.params->>'call_id' AS call_id FROM audit_log a "
+                        "WHERE a.action = 'copilot.model_selected' AND a.resource = 'chat:' || r.session_id "
+                        "AND a.params->>'schema_version' = '1' AND a.params->>'session_id' = r.session_id "
+                        "AND a.params->>'turn_id' = r.turn_id "
+                        "AND a.params->>'policy_source' IN ('auto', 'fixed') "
+                        "AND COALESCE(a.params->>'call_id', '') <> '') "
+                        "SELECT intents.call_id, c.id, c.model_requested, c.model_response, "
+                        "c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens, "
+                        "c.cost_usd, c.latency_ms, c.status, c.stream_complete, c.response_truncated "
+                        "FROM intents FULL OUTER JOIN (SELECT * FROM llm_calls "
+                        "WHERE session_id = r.session_id AND turn_id = r.turn_id "
+                        "AND job_id IS NOT DISTINCT FROM r.job_id AND agent_id = r.agent_id) c "
+                        "ON c.id = intents.call_id WHERE EXISTS (SELECT 1 FROM intents) "
+                        "ORDER BY COALESCE(intents.call_id, c.id) LIMIT :limit) scoped "
+                        "WHERE r.id = ANY(:run_ids) AND r.turn_id IS NOT NULL"
+                    ),
+                    {"run_ids": list(dict.fromkeys(run_ids)), "limit": MAX_ROUTED_CALLS + 1},
+                )
+                .mappings()
+                .all()
+            )
+        result: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            result.setdefault(str(row["run_id"]), []).append(dict(row))
+        return result
 
     def turn_usage(self, turn_id: str) -> dict[str, Any]:
         with self._engine.connect() as conn:
@@ -346,7 +477,9 @@ class LlmCallsPgRepository:
             "COALESCE(model_response, model_requested) AS model, "
             "COUNT(*) AS calls, "
             "COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
+            "COUNT(*) FILTER (WHERE status = 'ok' AND route_hop = 'fallback') AS ok_fallback_calls, "
             "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+            "COALESCE(SUM(cost_usd) FILTER (WHERE route_hop = 'fallback'), 0) AS fallback_cost_usd, "
             "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
             "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
             "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
@@ -373,7 +506,9 @@ class LlmCallsPgRepository:
                     "purpose": r["purpose"],
                     "calls": 0,
                     "ok_calls": 0,
+                    "fallbacks": 0,
                     "cost_usd": 0.0,
+                    "fallback_cost_usd": 0.0,
                     "max_input_tokens": 0,
                     "format_failures": 0,
                     "models": [],
@@ -382,7 +517,9 @@ class LlmCallsPgRepository:
             )
             entry["calls"] += int(r["calls"])
             entry["ok_calls"] += int(r["ok_calls"])
+            entry["fallbacks"] += int(r["ok_fallback_calls"])
             entry["cost_usd"] += float(r["cost_usd"])
+            entry["fallback_cost_usd"] += float(r["fallback_cost_usd"])
             entry["max_input_tokens"] = max(entry["max_input_tokens"], int(r["max_input_tokens"]))
             entry["format_failures"] += int(r["format_failures"])
             if r["model"] is not None and r["model"] not in entry["models"]:
@@ -394,6 +531,7 @@ class LlmCallsPgRepository:
                     {
                         "model": requested,
                         "ok_calls": 0,
+                        "ok_fallback_calls": 0,
                         "input_tokens": 0,
                         "output_tokens": 0,
                         "cache_read_tokens": 0,
@@ -403,9 +541,11 @@ class LlmCallsPgRepository:
                         "ok_cache_read_tokens": 0,
                         "ok_cache_creation_tokens": 0,
                         "cost_usd": 0.0,
+                        "fallback_cost_usd": 0.0,
                     },
                 )
                 bucket["ok_calls"] += int(r["ok_calls"])
+                bucket["ok_fallback_calls"] += int(r["ok_fallback_calls"])
                 bucket["input_tokens"] += int(r["input_tokens"])
                 bucket["output_tokens"] += int(r["output_tokens"])
                 bucket["cache_read_tokens"] += int(r["cache_read_tokens"])
@@ -413,6 +553,7 @@ class LlmCallsPgRepository:
                 for kind in ("input", "output", "cache_read", "cache_creation"):
                     bucket[f"ok_{kind}_tokens"] += int(r[f"ok_{kind}_tokens"])
                 bucket["cost_usd"] += float(r["cost_usd"])
+                bucket["fallback_cost_usd"] += float(r["fallback_cost_usd"])
         for entry in folded.values():
             entry["models"].sort()
             entry["by_model"] = list(entry.pop("_by_model").values())
@@ -539,6 +680,27 @@ class LlmCallsPgRepository:
         with self._engine.connect() as own:
             value = own.execute(stmt, params).scalar()
         return float(value or 0)
+
+    def run_totals(self, *, workload: str, purpose: str, run_id: str, since: datetime) -> dict[str, Any]:
+        stmt = sa.text(
+            "SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost_usd FROM llm_calls "
+            "WHERE workload = :workload AND created_at >= :since AND purpose = :purpose AND job_id = :run_id"
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"workload": workload, "purpose": purpose, "run_id": run_id, "since": since}).one()
+        return {"calls": int(row.calls), "cost_usd": float(row.cost_usd)}
+
+    def mean_cost_usd_per_subject_since(
+        self, *, workload: str, purposes: Sequence[str], since: datetime
+    ) -> float | None:
+        stmt = sa.text(
+            "SELECT SUM(cost_usd) / NULLIF(COUNT(DISTINCT subject_id), 0) FROM llm_calls "
+            "WHERE workload = :workload AND purpose = ANY(:purposes) AND created_at >= :since "
+            "AND subject_id IS NOT NULL"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt, {"workload": workload, "purposes": list(purposes), "since": since}).scalar()
+        return float(value) if value is not None else None
 
     def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:
         stmt = sa.text(

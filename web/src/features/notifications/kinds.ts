@@ -34,6 +34,8 @@ const KINDS: Record<string, KindStyle> = {
   admin_queue: { label: 'Admin queue', glyph: 'fallback', tone: 'neutral' },
   artifact_access_request: { label: 'Access request', glyph: 'doc', tone: 'library' },
   artifact_access_request_declined: { label: 'Access request', glyph: 'doc', tone: 'library' },
+  connection_access_request: { label: 'Connection access', glyph: 'connection', tone: 'neutral' },
+  connection_access_decision: { label: 'Connection access', glyph: 'connection', tone: 'neutral' },
   artifact_expiry: { label: 'Expiry', glyph: 'doc', tone: 'library' },
   artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
   artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },
@@ -46,6 +48,7 @@ const KINDS: Record<string, KindStyle> = {
   sharepoint_crawl_overdue: { label: 'SharePoint crawl', glyph: 'library', tone: 'library' },
   issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
   issue_participant: { label: 'Participant', glyph: 'flag', tone: 'neutral' },
+  issue_awaiting_reply: { label: 'Waiting for your reply', glyph: 'flag', tone: 'neutral' },
   issue_responder: { label: 'Assigned to your team', glyph: 'flag', tone: 'neutral' },
   data_request_resolved: { label: 'Your data request', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
@@ -60,6 +63,39 @@ const KINDS: Record<string, KindStyle> = {
   memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
   memory_curator: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
   memory_curator_role: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
+  memory_sensitive_archive: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
+  decision_confirmation_requested: {
+    label: 'Decision waiting for your confirmation',
+    glyph: 'flag',
+    tone: 'neutral',
+  },
+  decision_rejected: { label: 'Decision not confirmed', glyph: 'flag', tone: 'neutral' },
+  decision_retired: { label: 'Decision retired', glyph: 'flag', tone: 'neutral' },
+  decision_linked: { label: 'Your decision answers a request', glyph: 'flag', tone: 'neutral' },
+  decision_request_routed: {
+    label: 'Decision request in your area',
+    glyph: 'question',
+    tone: 'neutral',
+  },
+  decision_request_draft: {
+    label: 'Your agent drafted a request',
+    glyph: 'question',
+    tone: 'neutral',
+  },
+  decision_request_resolved: {
+    label: 'Decision request answered',
+    glyph: 'question',
+    tone: 'neutral',
+  },
+  metric_owner: { label: 'Metric needs your attention', glyph: 'metric', tone: 'neutral' },
+  certification_request_resolved: {
+    label: 'Your certification request',
+    glyph: 'metric',
+    tone: 'neutral',
+  },
+  semantic_sync_prune_skipped: { label: 'Semantic layer sync', glyph: 'metric', tone: 'neutral' },
+  knowledge_report: { label: 'Reported in Brain', glyph: 'flag', tone: 'neutral' },
+  knowledge_report_resolved: { label: 'Your report was resolved', glyph: 'flag', tone: 'neutral' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {

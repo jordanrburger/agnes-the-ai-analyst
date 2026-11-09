@@ -250,6 +250,7 @@ def test_declared_keys_are_accepted_by_the_save_validator() -> None:
         "limits": admin._ARTIFACTS_EDITABLE_LIMITS_KEYS,
         "reports": admin._ARTIFACTS_EDITABLE_REPORTS_KEYS,
         "follows": admin._ARTIFACTS_EDITABLE_FOLLOWS_KEYS,
+        "engagement": admin._ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS,
     }
     missing = []
     for path in _declared_paths():

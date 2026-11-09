@@ -105,7 +105,6 @@ def _authorize_params() -> dict[str, str]:
     return {
         "scope": " ".join((*SIGN_IN_SCOPES, DATA_SCOPE)),
         "access_type": "offline",
-        "include_granted_scopes": "true",
     }
 
 

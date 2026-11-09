@@ -557,6 +557,23 @@ export function FacetFilter<T>({
             )
             if (options.length === 0) return null
             const catOpen = openCat === f.key
+            if (f.toggle) {
+              return (
+                <Label className="fbar-cat fbar-cat__toggle" data-cat={f.key} key={f.key}>
+                  <Checkbox
+                    checked={picked.length > 0}
+                    onCheckedChange={() =>
+                      onChange(
+                        picked.length > 0
+                          ? without(selection, f.key)
+                          : { ...selection, [f.key]: [options[0]!] },
+                      )
+                    }
+                  />
+                  <span className="fbar-cat__label">{f.label}</span>
+                </Label>
+              )
+            }
             return (
               <div
                 className={single && catOpen ? 'fbar-cat is-single' : 'fbar-cat'}
@@ -674,7 +691,7 @@ export function FacetChips<T>({
           facetDisplay(f, [...(f.options ?? []), ...Object.keys(f.counts ?? {}), ...picked]),
         )
         const label = chipLabel(f, vals.length)
-        const full = `${label}: ${vals.join(', ')}`
+        const full = f.toggle ? label : `${label}: ${vals.join(', ')}`
         return (
           <span className="fbar-chip" data-chip={f.key} key={f.key}>
             <ButtonInline
@@ -685,8 +702,8 @@ export function FacetChips<T>({
               aria-label={`Edit filter — ${full}`}
               onClick={() => onEdit?.(f.key)}
             >
-              <span className="fbar-chip__label">{label}:</span>
-              <span className="fbar-chip__vals">{chipValues(vals)}</span>
+              <span className="fbar-chip__label">{f.toggle ? label : `${label}:`}</span>
+              {f.toggle ? null : <span className="fbar-chip__vals">{chipValues(vals)}</span>}
             </ButtonInline>
             <ButtonInline
               variant="custom"

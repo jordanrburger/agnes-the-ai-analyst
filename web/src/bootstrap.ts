@@ -181,6 +181,7 @@ export const BootstrapSchema = z.object({
     .object({
       web_editor: z.boolean().optional(),
       space_reader_enabled: z.boolean().optional(),
+      confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),
@@ -200,11 +201,7 @@ export const BootstrapSchema = z.object({
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
   home: z
-    .object({
-      artifacts: z.boolean(),
-      agents: z.boolean(),
-      credential_connection_link: z.boolean().optional(),
-    })
+    .object({ artifacts: z.boolean(), agents: z.boolean(), guided_add: z.boolean().optional() })
     .optional(),
   settings: z
     .object({
@@ -224,6 +221,7 @@ export const BootstrapSchema = z.object({
       curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
+      data_requests: z.boolean().optional(),
       skill_proposals: z.boolean().optional(),
       skill_apply: z.boolean().optional(),
       questions: z.boolean().optional(),
@@ -238,21 +236,35 @@ export const BootstrapSchema = z.object({
   review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
   issue_triage: z.boolean().optional(),
-  feature_off: FeatureOffSchema.optional(),
   error: PageErrorSchema.optional(),
   web_journey_metrics: z.boolean().optional(),
   switches: z
     .object({
       plugins_destination: z.boolean(),
+      knowledge: z.boolean().optional(),
+      company_decisions: z.boolean().optional(),
+      metric_governance: z.boolean().optional(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
+      mutation_success_toast: z.boolean().optional(),
+      copilot_conversation_prewarm: z.boolean().optional(),
+      copilot_conversation_background_runs: z.boolean().optional(),
+      admin_apps_status_marks: z.boolean().optional(),
+      watch_channel_edit: z.boolean().optional(),
+      inline_agent_output: z.boolean().optional(),
+      agent_first_prompts: z.boolean().optional(),
+      simple_agents_list: z.boolean().optional(),
+      compact_agent_panel: z.boolean().optional(),
+      mcp_display_names: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
   chat_stream_block_sealing: z.boolean().optional(),
+  chat_merge_follow_ups: z.boolean().optional(),
+  chat_quick_choices: z.boolean().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({
@@ -262,7 +274,6 @@ export const BootstrapSchema = z.object({
       auto_noted: z.array(z.object({ id: z.string(), content: z.string() })),
     })
     .optional(),
-  client_navigation: z.boolean().optional(),
   not_found: z.boolean().optional(),
   nav: NavSchema.optional(),
 })

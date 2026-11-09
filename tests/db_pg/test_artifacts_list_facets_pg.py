@@ -187,6 +187,8 @@ def test_facets_empty_instance(repos):
         "topics": [],
         "owners": [],
         "agents": [],
+        "origins": [],
+        "spaces": [],
         "made_by_my_agents": 0,
         "my_labels": [],
         "total": 0,

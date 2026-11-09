@@ -127,7 +127,7 @@ def test_turn_span_wraps_tool_spans_and_stamps_every_frame(manager: ChatManager,
             [
                 {"type": "tool_call", "tool": "Bash", "tool_use_id": "tu1", "args": {"cmd": "ls /secret"}},
                 {"type": "tool_result", "tool_use_id": "tu1", "result": "ok", "is_error": False},
-                dict(_ASSISTANT),
+                {**_ASSISTANT, "cost_complete": True, "cost_usd": 0.0},
             ],
         )
 

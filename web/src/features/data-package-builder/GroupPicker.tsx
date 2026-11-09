@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Checkbox, Label } from '@keboola/design'
 import { useId, useState } from 'react'
 import { ListSearch, StateView, TIER_LABEL, matchesAllTerms } from '../../patterns'
@@ -32,7 +33,7 @@ export function GroupPicker({
       <StateView
         state="empty"
         message={`No groups yet. Make one in Access, then share ${subject} with it.`}
-        action={<a href="/admin/groups">Open Access</a>}
+        action={<AppLink href="/admin/groups">Open Access</AppLink>}
       />
     )
   const visible = term.trim()

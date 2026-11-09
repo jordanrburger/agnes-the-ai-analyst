@@ -225,6 +225,7 @@ web/storybook-static/
 
 .bench-data/
 .bench-runs/
+tests/fixtures/eval/outfitters_wide/generated/
 .eval-cache/
 
 /desktop-dist/

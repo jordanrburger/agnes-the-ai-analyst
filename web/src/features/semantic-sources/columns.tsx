@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
 import { RowActions, StatusMark, Timestamp, type Column } from '../../patterns'
 import type { SemanticSource } from './types'
@@ -70,12 +71,12 @@ function fmtOwnedModels(s: SemanticSource) {
   if (n > 0) {
     const ref = s.owned_model_source_ref || s.id
     return (
-      <a
+      <AppLink
         href={`/semantic-layer?tab=models&source_ref=${encodeURIComponent(ref)}`}
         title="See the imported models."
       >
         {label}
-      </a>
+      </AppLink>
     )
   }
   return (

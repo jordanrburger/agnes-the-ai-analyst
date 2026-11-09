@@ -2,13 +2,13 @@ import { Button } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { StateView } from '../../patterns'
-import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useLookNext } from '../../patterns/look'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { TopicItem } from '../agent-conversation/model'
 import type { AgentIndexRow } from './model'
 import {
   AGENT_CONTEXT_MESSAGE,
+  AGENT_CREATED_MESSAGE,
   DELETE_MESSAGE,
   DUPLICATE_MESSAGE,
   HEADER_SHOWN_MESSAGE,
@@ -18,6 +18,11 @@ import {
   SCHEDULES_CHANGED_MESSAGE,
   LOOK_MESSAGE,
   SESSION_MESSAGE,
+  ARTIFACTS_MESSAGE,
+  FILE_ACTION_MESSAGE,
+  panelConversationOf,
+  type PanelConversation,
+  type PanelFileAction,
   SHARE_MESSAGE,
   SHOW_RUN_MESSAGE,
 } from '../agent-conversation/model'
@@ -51,12 +56,15 @@ export function ConversationPane({
   show = null,
   onRunDetails,
   onSession,
+  onArtifacts,
+  fileAction = null,
   onSaveTemplate,
   onChangeLook,
   onShare,
   onDuplicate,
   onDelete,
   onSchedulesChanged,
+  onAgentCreated,
 }: {
   agentId: string
   agentName: string
@@ -75,12 +83,15 @@ export function ConversationPane({
   show?: { id: string; n: number } | null
   onRunDetails?: (runId: string, inChat: boolean) => void
   onSession?: (sessionId: string | null, pinned: boolean) => void
+  onArtifacts?: (conversation: PanelConversation) => void
+  fileAction?: { n: number; request: PanelFileAction } | null
   onSaveTemplate?: () => void
   onChangeLook?: () => void
   onShare?: () => void
   onDuplicate?: () => void
   onDelete?: () => void
   onSchedulesChanged?: () => void
+  onAgentCreated?: () => void
 }) {
   const [unavailable, setUnavailable] = useState(false)
   const [frame, setFrame] = useState(() => ({
@@ -193,6 +204,12 @@ export function ConversationPane({
     frame?.postMessage({ type: SHOW_RUN_MESSAGE, runId: id }, window.location.origin)
   }, [])
   useEffect(() => {
+    if (!fileAction) return
+    const frame =
+      (frameWindow.current as Window | null) ?? root.current?.querySelector('iframe')?.contentWindow
+    frame?.postMessage({ type: FILE_ACTION_MESSAGE, ...fileAction.request }, window.location.origin)
+  }, [fileAction])
+  useEffect(() => {
     showRef.current = show
     if (show) showRun(frameWindow.current, show.id)
   }, [show, showRun])
@@ -218,6 +235,8 @@ export function ConversationPane({
           if (onSession) onSession(reported, pinned)
           else missedSession.current = { sessionId: reported, pinned }
         }
+      } else if (message.type === ARTIFACTS_MESSAGE) {
+        if (message.agentId === agentId) onArtifacts?.(panelConversationOf(message))
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
         if (message.agentId === agentId) onSaveTemplate?.()
       } else if (message.type === LOOK_MESSAGE) {
@@ -230,6 +249,8 @@ export function ConversationPane({
         if (message.agentId === agentId) onDelete?.()
       } else if (message.type === SCHEDULES_CHANGED_MESSAGE) {
         if (message.agentId === agentId) onSchedulesChanged?.()
+      } else if (message.type === AGENT_CREATED_MESSAGE) {
+        onAgentCreated?.()
       } else if (message.type === PANEL_MESSAGE) {
         const open = message.open
         if (open === 'toggle' || typeof open === 'boolean') onPanel(open)
@@ -241,10 +262,12 @@ export function ConversationPane({
       onDuplicate,
       onPanel,
       onSchedulesChanged,
+      onAgentCreated,
       onRunDetails,
       onSaveTemplate,
       onChangeLook,
       onSession,
+      onArtifacts,
       onShare,
       panelOpen,
       sendContext,
@@ -254,8 +277,7 @@ export function ConversationPane({
   )
 
   const lookNext = useLookNext()
-  const coverAgent = context?.agent
-  const cover = !headerShown && coverAgent && !coverAgent.is_default ? coverAgent : null
+  const covered = !headerShown && context?.agent !== undefined && !context.agent.is_default
 
   return (
     <div ref={root} className="agent-detail agents-conversation" data-pane="conversation">
@@ -290,24 +312,7 @@ export function ConversationPane({
             onUnavailable={() => setUnavailable(true)}
             onMessage={onMessage}
           />
-          {cover ? (
-            <div className="agents-conversation__cover" aria-hidden>
-              <div className="agents-conversation__cover-head">
-                <AgentAvatar
-                  seed={cover.id}
-                  kind="named"
-                  size={40}
-                  look={cover.avatar}
-                  flat={cover.status === 'draft'}
-                  outline={cover.status === 'draft'}
-                />
-                <p className="agents-conversation__cover-name">{agentName}</p>
-              </div>
-              <div className="agents-conversation__cover-body">
-                <StateView state="loading" message="Opening the conversation" />
-              </div>
-            </div>
-          ) : null}
+          {covered ? <div className="agents-conversation__cover" aria-hidden /> : null}
         </div>
       )}
     </div>

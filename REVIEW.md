@@ -215,8 +215,9 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
 
 **Rule.** A new feature (as `CLAUDE.md` defines it: something a user, admin or
 agent can newly see or use, or a changed behaviour of an existing capability;
-not a bug or security fix, copy, refactor, tooling, test or docs change) is
-gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
+not a bug or security fix, copy, refactor, tooling, test or docs change, nor
+an additive low-risk improvement whose PR description says why it needs no
+switch) is gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
 `default=False`, an `issue` and an `introduced` date, and its code path is
 unreachable while the switch is off. When in doubt, it is a feature.
 Full text: [`CONTRIBUTING.md` → "New features ship behind a rollout switch"](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch).

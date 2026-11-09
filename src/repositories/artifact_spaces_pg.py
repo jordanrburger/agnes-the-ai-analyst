@@ -185,7 +185,7 @@ class ArtifactSpacesPgRepository:
                     sa.text(
                         "SELECT m.* FROM artifact_space_members m JOIN artifacts a ON a.id = m.member_artifact_id "
                         "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
-                        "WHERE m.space_artifact_id = :id AND a.status <> 'trashed' AND v.state = 'live' "
+                        "WHERE m.space_artifact_id = :id AND a.status <> 'trashed' AND a.import_state IS NULL AND v.state = 'live' "
                         "ORDER BY m.position, m.created_at, m.member_artifact_id LIMIT :limit OFFSET :offset"
                     ),
                     {"id": artifact_id, "limit": limit + 1, "offset": offset},
@@ -205,7 +205,7 @@ class ArtifactSpacesPgRepository:
                     sa.text(
                         "SELECT m.* FROM artifact_space_members m JOIN artifacts a ON a.id = m.space_artifact_id "
                         "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
-                        "WHERE m.member_artifact_id = :id AND a.status <> 'trashed' AND v.state = 'live' "
+                        "WHERE m.member_artifact_id = :id AND a.status <> 'trashed' AND a.import_state IS NULL AND v.state = 'live' "
                         "ORDER BY m.created_at, m.space_artifact_id LIMIT :limit OFFSET :offset"
                     ),
                     {"id": member_artifact_id, "limit": limit + 1, "offset": offset},
@@ -273,9 +273,7 @@ class ArtifactSpacesPgRepository:
             self.bump_revision(space_artifact_id, conn=conn)
         return dict(row)
 
-    def remove_member(
-        self, space_artifact_id: str, member_artifact_id: str, *, conn: Connection | None = None
-    ) -> bool:
+    def remove_member(self, space_artifact_id: str, member_artifact_id: str, *, conn: Connection | None = None) -> bool:
         if conn is None:
             with self._engine.begin() as opened:
                 return self.remove_member(space_artifact_id, member_artifact_id, conn=opened)
@@ -287,8 +285,7 @@ class ArtifactSpacesPgRepository:
         )
         result = conn.execute(
             sa.text(
-                "DELETE FROM artifact_space_members "
-                "WHERE space_artifact_id = :space AND member_artifact_id = :member"
+                "DELETE FROM artifact_space_members WHERE space_artifact_id = :space AND member_artifact_id = :member"
             ),
             {"space": space_artifact_id, "member": member_artifact_id},
         )

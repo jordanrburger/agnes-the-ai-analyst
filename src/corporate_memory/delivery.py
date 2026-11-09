@@ -11,10 +11,15 @@ from src.corporate_memory.allocation import greedy
 from src.corporate_memory.candidates import CANDIDATE_ID_PREFIX
 from src.corporate_memory.overlay import CandidateOverlay, CheckDelivery, apply_overlay
 from src.corporate_memory.scope import ALL, MemoryReader
+from src.corporate_memory.source_gaps import defined_term_guard_on
 from src.memory_rules import item_identity, one_line
 from src.repositories import use_pg
 
 AUDIENCE_ALL = ALL
+DEFINITIONS_COME_FIRST = (
+    "These items add to the agreed metric definitions and do not replace them. When an item differs from a "
+    "definition, use the definition and say that this team's rule differs."
+)
 GROUP_PREFIX = "group:"
 CHARS_PER_TOKEN = 4
 RECENT_USE_DAYS = 30
@@ -116,6 +121,8 @@ def render_domain_bundle(domain: Mapping, items: Sequence[Mapping]) -> str:
     if not ordered:
         lines.append("_No items in this domain yet._")
         return "\n".join(lines).rstrip() + "\n"
+    if defined_term_guard_on():
+        lines += [DEFINITIONS_COME_FIRST, ""]
     lines += ["## Approved", ""]
     for item in ordered:
         lines += [

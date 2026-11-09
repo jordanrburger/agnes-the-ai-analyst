@@ -9,6 +9,7 @@ import {
   REPORT,
   STATIC_DATA,
   YOU,
+  originLabel,
   type FacetKey,
   type Place,
 } from './state'
@@ -40,6 +41,7 @@ const COMMENTS = ['Has open comments', 'No open comments'] as const
 export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
 
 export const PAGE_ONLY_FACETS: ReadonlySet<FacetKey> = new Set([
+  'origin',
   'tags',
   'data',
   'topic',
@@ -89,7 +91,7 @@ export function rowFacets(
         })
       },
       display: (id) => spaceTitles.get(id) ?? id,
-      multi: true,
+      single: true,
     },
     {
       key: 'hosting',
@@ -140,6 +142,13 @@ export function rowFacets(
       values: (row) => (row.created_by_agent_name ? [row.created_by_agent_name] : []),
     },
     {
+      key: 'origin',
+      label: 'Origin',
+      values: (row) => [row.origin ?? 'person'],
+      display: originLabel,
+      single: true,
+    },
+    {
       key: 'topic',
       label: 'Tags',
       values: (row) => row.all_topics ?? [],
@@ -161,7 +170,7 @@ export function rowFacets(
     {
       key: 'edited',
       label: 'Edited',
-      values: (row) => editedBuckets(row.updated_at, now),
+      values: (row) => editedBuckets(row.effective_updated_at ?? row.updated_at, now),
       order: EDITED,
       options: EDITED,
       single: true,

@@ -1,11 +1,11 @@
-import { defaultStringifySearch } from '@tanstack/react-router'
 import { applyFacets, type Facet } from '../../patterns/facets'
 import type { ImprovementApi } from './api'
-import type { ListSearch } from './listState'
+import type { ListSearch } from '../../patterns/listState'
 import { IMPROVEMENT_PATH, proposalPath, type ReviewRoles } from './paths'
 import { PROPOSAL_VIEWS, type ProposalView } from './proposal-columns'
 import { fetchKind, type Kind, queueOrder, type QueuePosition, reviewKinds } from './proposalList'
 import type { ProposalSummary } from './types'
+import { stringifySearch } from '../../searchParams'
 
 export interface ReviewDisplaySearch {
   order?: 'newest'
@@ -26,10 +26,10 @@ export const viewSearch = (
 }
 
 export const reviewListHref = (search: ReviewSearch): string =>
-  IMPROVEMENT_PATH + defaultStringifySearch(search)
+  IMPROVEMENT_PATH + stringifySearch(search)
 
 export const queuedProposalHref = (id: string, search: ReviewSearch): string =>
-  proposalPath(id) + defaultStringifySearch(search)
+  proposalPath(id) + stringifySearch(search)
 
 export interface QueueFilter {
   search: ReviewSearch

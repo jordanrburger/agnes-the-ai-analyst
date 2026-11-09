@@ -1,0 +1,2 @@
+### Fixed
+- **A long answer now ends with its first line in view.** When a chat answer taller than the screen finishes, the chat scrolls back to where the answer starts instead of staying on its last line, and the "Latest" button still jumps to the bottom. Following the text while it is being written is unchanged, and nothing moves if you had scrolled away or the answer fits the screen (TEAG-1043).

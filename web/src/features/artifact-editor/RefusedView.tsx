@@ -7,7 +7,12 @@ import { downloadMarkdown } from './download'
 
 const MAX_PROMPT_TITLE = 120
 
-export function editChatPath(template: string, title: string, artifactId: string): string {
+export function editChatPath(
+  template: string,
+  title: string,
+  artifactId: string,
+  pageId?: string | null,
+): string {
   const cleaned = Array.from(
     title
       .replace(/\s+/g, ' ')
@@ -16,7 +21,8 @@ export function editChatPath(template: string, title: string, artifactId: string
   )
     .slice(0, MAX_PROMPT_TITLE)
     .join('')
-  const url = `${window.location.origin}/artifacts/${encodeURIComponent(artifactId)}`
+  const base = `${window.location.origin}/artifacts/${encodeURIComponent(artifactId)}`
+  const url = pageId ? `${base}?page=${encodeURIComponent(pageId)}` : base
   const prompt = template.replace(/\{(title|url)\}/g, (_, key: string) =>
     key === 'title' ? cleaned : url,
   )
@@ -28,7 +34,9 @@ export function RefusedView({ copy, reason }: { copy: WorkingCopy; reason: strin
   const brand = bootstrap.instance.brand_short || 'Agnes'
   const template = bootstrap.artifacts?.edit_prompt
   const ask =
-    copy.artifact_id && template ? editChatPath(template, copy.title, copy.artifact_id) : null
+    copy.artifact_id && template
+      ? editChatPath(template, copy.title, copy.artifact_id, copy.page_id)
+      : null
   return (
     <div style={{ maxWidth: 640, margin: '48px auto', padding: '0 16px' }}>
       <StateView

@@ -20,7 +20,7 @@ mount or absorb them.
 - [x] Agent badge naming who answers (default agent: neutral glyph and instance name; own agent: accent and monogram) — `#chat-thread-agent`, `_syncAgentIdentity` (default agent shows the instance name)
 - [x] Artifact-bound conversation badge "About this artifact", tooltip "This conversation answers from the artifact's own instructions" — `_syncAgentIdentity`, `ARTIFACT_BOUND_AGENT_LABEL`
 - [x] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine` (React: the line links "N tools aren't available to you" to the agent's About page from `GET /api/v1/agents/{id}` `tools_unavailable`; audit row U19)
-- [x] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (React: the ⋯ menu holds them at every width except Session files, which is the header Files button; Agent settings and Agent panel link to `/me/personal-agent` and `/agents?open=`, the fallback the Jinja page uses without its panel island)
+- [x] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (React: the ⋯ menu holds them at every width except Session files, which is the header Files button, and Agent panel, which is the panel toggle last on the right; Agent settings links to `/me/personal-agent`)
 - [x] Toast region (polite live region, auto-dismiss, kinds ok/info/warn/error) — `#chat-toasts`, `showToast` (shell Toaster via `patterns/toast`)
 - [x] Status line, empty while connected (no "Connected" pill) — `#chat-status`, `setStatus`
 - [x] Web journey timings (chat_load, chat_new, chat_open, chat_first_token) posted to `/api/telemetry/web-journeys` when enabled — `_journeyStart`, `_journeyFlush`, `data-web-journey-metrics` (React: `journeys.ts`; enabled by the `web_journey_metrics` bootstrap flag)
@@ -62,15 +62,16 @@ mount or absorb them.
 - [x] Diagram toolbar: Expand (lightbox, Close, Escape), Copy source ("Copied"), SVG download — `_buildMermaidFigure`, `openMermaidLightbox`, `downloadMermaidSvg` (decided: design-system diagram toolbar — Fullscreen with Escape, Copy code, Download SVG)
 - [x] Undrawable diagram: "This diagram could not be drawn; its source is below." — `renderMermaidBlocks` (decided: the design system shows the source with "Try again")
 - [x] ` ```svg ` fence holding one SVG document renders as the chart — `svgFenceDocument`
-- [x] Inline SVG charts sized responsively — `makeResponsiveSvg` (design system)
+- [x] A raw inline SVG document (an XML prolog, doctype or comments may lead) standing alone in its block of an answer renders as the chart, sanitized and sized responsively like a ` ```svg ` fence; one still streaming or sharing its block with prose stays as text, and plans, tool output and user messages never draw it — marked HTML passthrough + `AgnesMarkdown.render`, `makeResponsiveSvg` (React: `fenceRawSvg` turns it into an `svg` fence before parsing; ported, TEAG-1358)
 - [x] Flint fences: Jinja has no renderer and shows them as code — none (decided: React renders flint through the design system, D13)
 - [x] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
 - [x] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
 - [x] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions` (React: design-system `AnswerActions` copies; "Message copied" from `onCopy` once the copy succeeded, "Couldn't copy to clipboard" from `onCopyError`, design 17.1.0, TEAG-1078)
 - [x] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant`
-- [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`)
+- [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`). With `quick_choices` the React chat opens the "What was wrong?" card instead (`QuickFeedbackCard`: reasons, comment, report to the admins, Send and fix the answer); the classic look keeps the comment box
 - [x] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
 - [x] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered — send again", "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (React: history notes, plus the outcome copy from `turn_state` frames and the turn watcher)
+- [x] An answer stopped so a message sent meanwhile is answered with it (`turn_merged`, switch `chat_merge_follow_ups`) disappears before the merged answer streams — `_dropUnfinishedAnswer` (React: `turn_merged` in `transcriptReducer.ts`)
 - [x] Rewritten user message offers "Show original text" — `_originalTextDisclosure` (React: `userBlocks.ts` parses the attached-artifact, run, upload and selection blocks into chips, a quote and the question)
 
 ### Tool steps
@@ -306,14 +307,14 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Artifacts strip and result cards
 
-- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow` (decided: in the new look the strip is gone and the same rows are the Artifacts section of the header's "Artifacts and files" popover; the current look keeps the strip)
+- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow` (decided: in the new look the strip is gone and the same rows are the Artifacts section of the Files side panel (on the Agents page, of the agent panel's Files tab); the current look keeps the strip)
 - [x] Artifact result card: title, audience, version, lazy preview frame, open link — `_buildArtifactResultCard`, `_loadArtifactResultFrame`, island `transcript-items/ArtifactResult.tsx` (decided: absorbed into `ArtifactCard.tsx`; the island stays for the Jinja head until the flip; audience words come from the shared sharing vocabulary, D46: Private, Public link)
 - [x] Undo (move to trash) and Restore, "Versions" link, "No longer available", "Moved to the trash" — `_undoArtifactCreate`, `_markArtifactResultGone`
 - [x] Trash and restore errors — `_undoArtifactCreate`
 
 ### Session files
 
-- [x] "Files" header button with count badge (hidden at zero; React new look: "Artifacts and files", counting artifacts and files) — `#chat-session-files`, `#chat-files-count` (decided: the header button replaces the ⋯ menu's Session files item, and the Files button sits in the thread header at every width)
+- [x] "Files" header button with count badge (hidden at zero; React new look: a Files toggle last on the right, counting artifacts and files, opens the Files side panel, `#chat-files-panel-open`; on the Agents page the agent panel's Files tab holds them instead) — `#chat-session-files`, `#chat-files-count` (decided: the header button replaces the ⋯ menu's Session files item, and the Files button sits in the thread header at every width)
 - [x] Drawer "Session files" with description, Refresh, Close, Escape — `#chat-files-drawer` (React new look, decided: a popover from the header button instead of a drawer, since the side pane is for details only; filter past six entries; an Artifacts section above Files, each section hidden when empty and one line when both are, no Files section when the engine cannot list files; a file row keeps Download in its ⋮ menu only; Refresh becomes Retry on a failed load, since files reload after every answer; picking a file closes it and opens the preview; Escape closes it)
 - [x] "Open a conversation first" toast — files drawer open (decided: the thread header, and so the button, exists only inside a conversation, so the case cannot occur)
 - [x] Rows deliverables first; name opens preview; Download; "⋮" with Preview, Download, Open in Library, "Publish as artifact…" — files drawer row
@@ -331,7 +332,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Sources and citations
 
-- [x] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle; the artifact chip's version, query and data-as-of ride its label after " · "; sources arrive on the assistant frame and in history, a turn with a figure but no sources shows "none declared")
+- [x] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle; the artifact chip's version, query and data-as-of ride its label after " · "; sources arrive on the assistant frame and in history; the row shows only when the answer names a source or an assumption, so an answer without sources shows no "none declared")
 - [x] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip` (decided: a collapsed row with the count and "N on own judgment" on the toggle, each assumption a bordered row with an origin badge)
 - [x] "Answered from N documents in M collections you can access." — `renderFactsScopeLine` (decided: tallied from the answer's own graph_claims results, so history shows it too)
 - [x] Artifact names in the answer linked — `_linkArtifactIds` (decided: the inline code span becomes a markdown link before rendering, outside fenced code)
@@ -353,7 +354,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Agent panel, agent conversation, runs
 
-- [x] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton` (header button opens and toggles the docked agent pane)
+- [x] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton` (header button opens and toggles the docked agent pane; shown only while `agent_panel` is on, as the island gate did, from the bootstrap `flags.guards.agent_panel`)
 - [x] Title and agent badge open the panel — `_syncTitleOpener`, `_paintAgentPanelOpener` (decided: the agent badge opens the pane; the title is not a button because the PageHeader pattern takes a plain string, and the header button and the ⋯ menu entry cover it)
 - [x] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel` (the island body, reused as the `agent` side pane kind; "Agent settings" for a personal agent stays the Jinja link)
 - [x] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation` (the thread header already carries the agent, topic menu and Files; the runs are placed in the transcript by time; decided: no History/topic switcher or Share here yet, they stay on /agents)
@@ -481,7 +482,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 
 - [x] Answer footer as one quiet row under a hairline: Sources · How I got this · Assumptions N "N on own judgment", each opening below the row (React: `ChatAnswerFoot`, `ChatFootToggle`, `ChatFootPanel` from `patterns/ChatThread`; AIKit `AnswerSources` stays the sources row)
 - [x] Suggested actions as outlined buttons under the action row (React: `ChatAnswerWithAfter` + `ChatSuggestions`)
-- [x] Compact thread header: title, agent chip, quiet Files and Copy transcript that fold to icons in a narrow pane (React: `ChatThreadHeader`, `ChatAgentChip`)
+- [x] Compact thread header: title, agent chip, quiet icon actions, the ⋯ menu (Copy transcript lives there), then the agent panel toggle last on the right (React: `ChatThreadHeader`, `ChatAgentChip`)
 - [x] User message without avatar or a copy row; its time is the bubble's tooltip (React: AIKit `MessageBubble` defaults)
 - [x] New chat: the composer under the headline, starter questions as centred chips under it; while setup is pending only the setup heading, lede and action show (React: `ChatLanding` `composer` slot, `ChatStarterChips`)
 - [x] One-line composer: + and the attach icon left, send right (React: AIKit `PromptInput` `variant="inline"`, tools in `prefix`)
@@ -517,7 +518,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 - [x] "About:" chip on the echoed bubble and after a reload: issue key, title, meeting start time, a link only for `https://` — `_dayContextChip`, `splitDayContext` (React: `dayContext.ts` `dayChip` read by `userBlocks.ts` and by `UserMessage` for the echo, drawn as the `ResourceChip` in `SentAttachments`; decided: a timed meeting shows date and time through `formatTimestamp`, not the clock alone)
 - [x] Home tool hand-off: `agnes.home.tool` read once for a new chat without `?q=`, draft prefilled when the box is empty, then the + menu dialog opens — `_takeHomeTool` (React: `takeHomeTool`, `useBootHandoffs.ts`, `ChatPage` owns the dialog the `Composer` shows)
 - [x] `?q=` seeded question: prefilled above any draft, never sent, then `q` is removed from the address — boot `_seededQ`, `_withLinkedQuestion` (React: `useBootHandoffs.ts`, `linkedQuestion.ts`, `onClearQuestion` in `routes/chat.tsx`)
-- [x] `?agent=<slug>` outside the embedded pane with agent conversations on: `GET /api/v1/agents/{ref}/conversation` and open the returned session in this chat (replace); 409 `agent_conversations_disabled` falls back to a new chat with that agent; 404 `conversation_not_found` creates the conversation with the `POST` of the same path (decided: the Jinja agent landing is not ported, its start is `openMainConversation(ref, {create:true})`, so the click opens the conversation directly) — `_takeAgentSlugFromUrl`, `openMainConversation` (React: `useAgentLink.ts` `openMainConversation`, `chatApi.mainConversation` and `ensureMainConversation`)
+- [x] `?agent=<slug>` outside the embedded pane with agent conversations on: `GET /api/v1/agent-conversations` with the agent picker list: the ref is resolved to an agent id (a slug only among the caller's own agents, as the server resolves it) and the list row with that id gives the session; open that session in this chat (replace); the embedded pane looks up its main conversation the same way (`findMainConversation`), so an agent without one sends no request that answers 404; 409 `agent_conversations_disabled` falls back to a new chat with that agent; an agent the list does not show gets its conversation created with the `POST` of the same path (decided: the Jinja agent landing is not ported, its start is `openMainConversation(ref, {create:true})`, so the click opens the conversation directly) — `_takeAgentSlugFromUrl`, `openMainConversation` (React: `useAgentLink.ts` `findMainConversation` and `openMainConversation`, `chatApi.rail`, `agents` and `ensureMainConversation`)
 - [x] `?agent=<slug>` with agent conversations off: an unknown agent is picked for the first session, a named non-default agent opens its page, `agent` is removed from the address — `_takeAgentSlugFromUrl` (React: `useAgentLink.ts` `agentLinkOutcome`)
 
 ## Pin to Home and Discuss in Agnes (TEAG-944)
@@ -530,7 +531,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 
 ## Not ported (decided)
 
-- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions)
+- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions). Back behind `quick_choices` as "… and don't ask again in this chat" (TEAG-1523), offered only when the request frame allows it (`allow_session !== false`, never on a plan)
 - [ ] Approval expiry countdown (decided: deferred)
 - [ ] Separate Stop button (decided: replaced by the design system's single send/stop button)
 - [ ] IME Enter guard (decided: dropped)

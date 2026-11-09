@@ -190,6 +190,7 @@ def _print_source_table(rows: list[dict]) -> None:
     table = Table(title=f"MCP sources ({len(rows)})")
     table.add_column("ID", style="cyan", no_wrap=True)
     table.add_column("NAME", style="bold")
+    table.add_column("DISPLAY NAME")
     table.add_column("TRANSPORT")
     table.add_column("ENDPOINT")
     table.add_column("AUTH")
@@ -218,6 +219,7 @@ def _print_source_table(rows: list[dict]) -> None:
             *terminal_row(
                 row.get("id"),
                 row.get("name"),
+                row.get("display_name") or "",
                 row.get("transport"),
                 endpoint,
                 auth,
@@ -329,9 +331,17 @@ def _print_proposals(rows: list[dict]) -> None:
 
 @source_app.command("add", rich_help_panel=_SECTION_SOURCES)
 def source_add(
-    name: str = typer.Argument(
-        ...,
-        help="Source name: letters, digits and underscores, not starting with a digit, max 64 chars (e.g. 'crm_internal')",
+    name: Optional[str] = typer.Argument(
+        None,
+        help=(
+            "Source technical name: letters, digits and underscores, not starting with a digit, max 64 chars "
+            "(e.g. 'crm_internal'). Optional with --display-name: the server makes it from the display name."
+        ),
+    ),
+    display_name: Optional[str] = typer.Option(
+        None,
+        "--display-name",
+        help="Name people see, free text up to 120 characters (e.g. 'Keboola CRM')",
     ),
     transport: str = typer.Option(
         ...,
@@ -384,7 +394,10 @@ def source_add(
     verbatim to the server. The actual secret value never leaves the agnes
     box — the CLI only passes the env-var name to dereference.
     """
-    if not is_safe_identifier(name.strip()):
+    if name is None and not (display_name or "").strip():
+        typer.echo("give the source identifier or --display-name", err=True)
+        raise typer.Exit(2)
+    if name is not None and not is_safe_identifier(name.strip()):
         typer.echo(
             "source name must be a safe SQL identifier — letters, digits and underscores, "
             "not starting with a digit, max 64 chars (the sync engine refuses to attach "
@@ -414,7 +427,11 @@ def source_add(
         typer.echo("--url is only valid for --transport=sse|http", err=True)
         raise typer.Exit(2)
 
-    payload: dict = {"name": name, "transport": transport}
+    payload: dict = {"transport": transport}
+    if name is not None:
+        payload["name"] = name
+    if display_name:
+        payload["display_name"] = display_name
     if command:
         payload["command"] = command
     if args:
@@ -436,7 +453,7 @@ def source_add(
         _fail(resp)
     body = resp.json() or {}
     src_id = body.get("id") or body.get("source_id") or "?"
-    typer.echo(f"Registered MCP source: {name} (id={src_id})")
+    typer.echo(f"Registered MCP source: {body.get('name') or name} (id={src_id})")
 
 
 @source_app.command("list", rich_help_panel=_SECTION_SOURCES)
@@ -474,6 +491,7 @@ def source_show(
         return
     typer.echo(f"MCP source: {body.get('name', '?')} (id={body.get('id', src_id)})")
     for key in (
+        "display_name",
         "transport",
         "command",
         "args",
@@ -1133,6 +1151,14 @@ def source_register_suggested(
     typer.echo(f"Registered {registered} tool(s) on source {name_or_id}.")
 
 
+def _materialize_problems(body: dict) -> list[str]:
+    problems = [body["note"]] if body.get("note") else []
+    for entry in body.get("errors") or []:
+        if isinstance(entry, dict) and entry.get("code") != "empty_upstream":
+            problems.append(f"{entry.get('tool', '?')}: {entry.get('error') or entry.get('code')}")
+    return problems
+
+
 @source_app.command("materialize", rich_help_panel=_SECTION_TOOLS)
 def source_materialize(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
@@ -1158,8 +1184,16 @@ def source_materialize(
     if resp.status_code not in (200, 202):
         _fail(resp)
     body = resp.json() or {}
+    problems = _materialize_problems(body)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
+    elif problems:
+        typer.echo(f"Materialize did not complete for {name_or_id}:", err=True)
+        for problem in problems:
+            typer.echo(f"  {problem}", err=True)
+    if problems:
+        raise typer.Exit(1)
+    if as_json:
         return
     typer.echo(f"Materialize triggered for {name_or_id}{f' (tool {tool_id})' if tool_id else ''}.")
     for key, val in body.items():

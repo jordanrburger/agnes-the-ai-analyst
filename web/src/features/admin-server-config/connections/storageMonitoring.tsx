@@ -113,7 +113,10 @@ function StoreConnection({ api }: { api: ApiClient }) {
       />
     )
   const c = creds.data
-  if (!c) return <Loading failed={creds.isError} what="file storage" />
+  if (!c)
+    return (
+      <Loading failed={creds.isError} what="file storage" onRetry={() => void creds.refetch()} />
+    )
   const store = health.data?.store ?? null
   const source = c.source
   const configured = source !== 'not_configured'
@@ -256,7 +259,7 @@ function OtlpConnection({ api }: { api: ApiClient }) {
     queryFn: () => unwrap(api.GET('/api/admin/observability/otlp-status')),
   })
   const s = q.data
-  if (!s) return <Loading failed={q.isError} what="trace export" />
+  if (!s) return <Loading failed={q.isError} what="trace export" onRetry={() => void q.refetch()} />
   const refresh = () => void queryClient.invalidateQueries({ queryKey: OTLP_KEY })
   const hasCollector = s.source === 'instance'
   const unreadable = s.headers_set && !s.headers_valid
@@ -387,7 +390,8 @@ function UsageConnection({ api }: { api: ApiClient }) {
         note={<p>{POSTGRES_ONLY}</p>}
       />
     )
-  if (!q.data) return <Loading failed={q.isError} what="usage reporting" />
+  if (!q.data)
+    return <Loading failed={q.isError} what="usage reporting" onRetry={() => void q.refetch()} />
   const { status: s, headers } = q.data
   const refresh = () => void queryClient.invalidateQueries({ queryKey: USAGE_KEY })
   const hasCollector = !!s.endpoint_host

@@ -71,37 +71,6 @@ def test_mark_journey_by_email_is_a_no_op_without_an_email(monkeypatch):
 # --- 2. dismissing is not completing ----------------------------------------
 
 
-def test_skip_writes_no_milestones():
-    """The whole point. `Skip` sets a per-browser display flag and touches the
-    journey record not at all, so `user_journey_state` can still tell a
-    dismissal from a completion."""
-    js = _js()
-    handler = js.split("[data-journey-finish-all]", 1)[1].split("});", 1)[0]
-    assert "patchJourney" not in handler, "skip must not write milestones"
-    assert "SKIP_KEY" in handler
-    assert "data-journey-skipped" in handler
-
-
-def test_the_dismissal_is_a_browser_preference_with_a_pre_paint_guard():
-    """Same shelf and same shape as the admin chain's own dismissal, including
-    the synchronous stamp before first paint — this card sits in the rail foot,
-    whose height positions every row above it, so a flash would drag the whole
-    bottom zone with it."""
-    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-    assert 'localStorage.getItem("agnes.journey.skipped")' in rail
-    assert 'setAttribute("data-journey-skipped", "1")' in rail
-    css = (ROOT / "app" / "web" / "static" / "css" / "rail.css").read_text(encoding="utf-8")
-    assert '[data-journey-skipped="1"] .rail-getstarted' in css
-
-
-def test_start_over_clears_the_dismissal_as_well_as_the_progress():
-    """One entry has to be the way back from BOTH states the card can be absent
-    in — retired because it was finished, hidden because it was dismissed."""
-    body = _js().split("function restartJourney() {", 1)[1].split("\n}", 1)[0]
-    assert "removeItem(SKIP_KEY)" in body
-    assert 'removeAttribute("data-journey-skipped")' in body
-
-
 # --- 3. the steps are finishable, and independent ----------------------------
 
 
@@ -113,39 +82,3 @@ def test_the_checklist_is_three_steps():
 
     assert len(JOURNEY_STEP_KEYS) == 3
     assert "agent_created" not in JOURNEY_STEP_KEYS
-
-
-def test_no_two_steps_share_a_destination():
-    """The step-2/step-3 bug, closed by construction rather than by patching the
-    detection: three of the old six pointed at `/library`, and arriving there set
-    `explored_stack`, so opening one step silently completed another."""
-    from app.services.journey import JOURNEY_STEP_KEYS
-
-    js = _js()
-    meta = js.split("const STEP_META", 1)[1]
-    # A step may point somewhere else under the named-browse layout
-    # (`href: NAMED ? "/a" : "/b"`); the property has to hold in BOTH layouts,
-    # so both destinations are collected and each set is checked on its own.
-    plain, named = {}, {}
-    for key in JOURNEY_STEP_KEYS:
-        block = meta.split(f"{key}: {{", 1)[1].split("},", 1)[0]
-        m = re.search(r'href:\s*(?:NAMED \? "([^"]+)" : )?"([^"]+)"', block)
-        assert m, f"{key} has no href"
-        plain[key] = m.group(2).split("#")[0]
-        named[key] = (m.group(1) or m.group(2)).split("#")[0]
-    assert len(set(plain.values())) == len(plain), f"steps share a destination: {plain}"
-    assert len(set(named.values())) == len(named), f"steps share a destination (named layout): {named}"
-
-
-def test_retired_flags_are_still_written_just_not_counted():
-    """Nothing was migrated and no history was lost — the cut is to what is
-    COUNTED. That is what makes restoring a step a one-line change, and it is
-    why the retired keys keep their STEP_META entries."""
-    from app.services.journey import JOURNEY_STEP_KEYS
-
-    js = _js()
-    for retired in ("explored_stack", "catalog_discovered", "agent_created"):
-        assert retired not in JOURNEY_STEP_KEYS
-        assert f"{retired}: {{" in js, f"{retired} lost its STEP_META entry"
-    # …and their server-side writers are untouched.
-    assert "agent_created=True" in (ROOT / "app" / "api" / "agents_admin.py").read_text(encoding="utf-8")

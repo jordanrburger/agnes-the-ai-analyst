@@ -102,7 +102,7 @@ class _StderrTail:
 
     def cause(self) -> str:
         text = " ".join(self._last.split())
-        return text if len(text) <= _CAUSE_MAX_CHARS else text[: _CAUSE_MAX_CHARS - 3] + "..."
+        return text if len(text) <= _CAUSE_MAX_CHARS else "..." + text[-(_CAUSE_MAX_CHARS - 3) :]
 
 
 @contextlib.contextmanager
@@ -800,6 +800,36 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         report.append({"stage": "marketplace", "status": "error", "detail": _with_cause(f"check exit={rc}", cause)})
 
 
+def _step_grok_bot_skills(*, report: list[dict]) -> None:
+    from cli.lib import grok_bot_skills
+    from cli.lib.marketplace import clone_dir
+    from cli.lib.server_features import GROK_BOT_SKILLS, cached_server_features
+    from cli.profile import DEFAULT_PROFILE, active_profile
+
+    library = grok_bot_skills.library_dir()
+    if library is None or not grok_bot_skills.opted_in() or GROK_BOT_SKILLS not in cached_server_features():
+        return
+    profile = active_profile()
+    if profile != DEFAULT_PROFILE:
+        detail = f"profile {profile} is not the default profile"
+        report.append({"stage": "grok-bot-skills", "status": "skipped", "detail": detail})
+        return
+    market = clone_dir()
+    marketplace_failed = any(row["stage"] == "marketplace" and row["status"] == "error" for row in report)
+    if marketplace_failed or not (market / ".git").is_dir():
+        return
+    result = grok_bot_skills.sync_skills(market, library)
+    detail = f"{len(result.written)} written, {len(result.removed)} removed in {library}"
+    if result.skipped:
+        detail += f"; {len(result.skipped)} kept because the name is taken by another skill"
+    if result.failed:
+        detail += f"; could not remove {', '.join(result.failed)}"
+    status = "error" if result.failed else "updated" if result.written or result.removed else "ok"
+    if status == "ok" and not any(market.glob(grok_bot_skills.SKILL_GLOB)):
+        detail = "no skills: turn a plugin on for your agents in the Library"
+    report.append({"stage": "grok-bot-skills", "status": status, "detail": detail})
+
+
 # --------------------------------------------------------------------------- #
 # Step 4a½ — user-scope (all-repositories) layer convergence
 # --------------------------------------------------------------------------- #
@@ -857,11 +887,12 @@ def _enable_required_telemetry(report: list[dict], *, force: bool = False) -> No
 def _step_telemetry(*, report: list[dict]) -> None:
     from cli.config import resolve_server_url, save_config
     from cli.lib import telemetry_setup, telemetry_token
-    from cli.lib.telemetry_policy import required_by_server
+    from cli.lib.telemetry_policy import required_in, server_policy
     from cli.profile import is_default
 
     cfg = load_config()
-    required = required_by_server()
+    policy = server_policy()
+    required = required_in(policy)
     if not cfg.get("telemetry_enabled"):
         if required is True:
             _enable_required_telemetry(report)
@@ -869,7 +900,10 @@ def _step_telemetry(*, report: list[dict]) -> None:
         detail = "telemetry not enabled"
         if required is None:
             detail += " (whether the server requires it could not be checked)"
-        report.append({"stage": "telemetry", "status": "skipped", "detail": detail})
+        step = {"stage": "telemetry", "status": "skipped", "detail": detail}
+        if required is False and policy.get("off_notice") is True:
+            step["off_notice"] = True
+        report.append(step)
         return
     granted = cfg.get("telemetry_grant")
     grants = dict(granted) if isinstance(granted, dict) else {}
@@ -1198,6 +1232,7 @@ def update(
                     _run_step("agnes-owned", lambda: _step_agnes_owned(workspace, report=report), report)
                     _run_step("launcher", lambda: _step_launcher(workspace, report=report), report)
                     _run_step("marketplace", lambda: _step_marketplace(report=report, quiet=step_quiet), report)
+                    _run_step("grok-bot-skills", lambda: _step_grok_bot_skills(report=report), report)
                     _run_step("content-export", lambda: _step_content_export_policy(workspace, report=report), report)
                     _run_step("private-removal", lambda: _step_private_removal(workspace, report=report), report)
                     _run_step(

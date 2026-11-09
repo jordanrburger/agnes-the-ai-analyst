@@ -1,6 +1,5 @@
 import { Button, Link } from '@keboola/design'
 import { AppLink } from '../../patterns/AppLink'
-import { ExternalLink } from '@keboola/design/icons'
 import { useCallback, useState } from 'react'
 import { ArtifactPreviewFrame } from './ArtifactPreviewFrame'
 import {
@@ -69,8 +68,7 @@ export const ArtifactCard = ({
         <div className="tw:flex tw:items-center tw:gap-2">
           {live && (
             <Button asChild variant="secondary" size="small">
-              <AppLink href={artifact.url} target="_blank" rel="noopener">
-                <ExternalLink aria-hidden size={16} />
+              <AppLink href={artifact.url} external>
                 Open
               </AppLink>
             </Button>
@@ -88,11 +86,7 @@ export const ArtifactCard = ({
           )}
           {live && !artifact.created && (
             <Button asChild variant="invisible" size="small">
-              <AppLink
-                href={`/artifacts/${encodeURIComponent(artifact.id)}#pd-versions`}
-                target="_blank"
-                rel="noopener"
-              >
+              <AppLink href={`/artifacts/${encodeURIComponent(artifact.id)}#pd-versions`} external>
                 Versions
               </AppLink>
             </Button>

@@ -1,12 +1,14 @@
 ### Added
 - **Spaces in the Artifacts list (with Spaces on).** A space shows as its own kind with a stacked mark and how
   many documents it holds; a document says which spaces it sits in ("In Finance handbook"). The Kind filter
-  offers Artifact, Space and App, and a new "In space" filter narrows to one space's documents. "Add to space…"
+  offers Artifact, Space and App, and a new "In space" filter, next to Origin, narrows to one space's documents
+  across the whole list (not only the loaded rows) and counts each space you can read. "Add to space…"
   in a row's ⋯ and in the bulk bar adds artifacts to any space you can edit (several at once; a selected
   space can take the other selected artifacts). Two spaces with the same title stay separate in the filter. The list API,
   `agnes artifact list` / `agnes artifact facets` and the `artifact_list` / `artifact_facets` tools take
   `space` (one space's documents) and `is_space` (`--space` / `--spaces` on the CLI); each row adds `is_space`, `space_member_count` and `spaces` (the readable spaces it
-  sits in, `{id, title}`).
+  sits in, `{id, title}`). The facets response adds `spaces` (`{space, title, count}` per readable space,
+  ignoring the `space` filter, like `origins`).
 
 ### Changed
 - The Artifacts list calls its things artifacts: the kind "Page" is now "Artifact" (old `kind=Page` links keep

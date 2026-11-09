@@ -190,6 +190,13 @@ def test_copy_pg_to_pg_idempotent_same_url(tmp_path, pg_engine):
         conn.execute(sa.text(
             "INSERT INTO users (id, email, name) VALUES ('u1', 'a@x', 'A')"
         ))
+        conn.execute(sa.text(
+            "INSERT INTO chat_sessions (id, user_email, surface) VALUES ('intent-chat', 'a@x', 'web')"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO llm_call_intents (call_id, session_id, turn_id, policy_source) "
+            "VALUES ('intent-call', 'intent-chat', 'intent-turn', 'fixed')"
+        ))
 
     summary = copy_pg_to_pg(url, url)
     assert summary["tables_migrated"] > 0
@@ -200,6 +207,11 @@ def test_copy_pg_to_pg_idempotent_same_url(tmp_path, pg_engine):
     # Verification reports no diffs.
     diffs = verify_pg_row_counts(url, url)
     assert diffs == []
+    with pg_engine.connect() as conn:
+        intent = conn.execute(sa.text(
+            "SELECT call_id, session_id, turn_id, policy_source FROM llm_call_intents"
+        )).one()
+    assert tuple(intent) == ("intent-call", "intent-chat", "intent-turn", "fixed")
 
 
 def test_main_to_cloud_requires_source_url(tmp_path, monkeypatch):

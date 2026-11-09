@@ -157,9 +157,31 @@ The section shows only what you are allowed to see. If a file was shared with yo
 
 Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
 
+### Exact numbers from the knowledge graph
+
+If an admin has turned on **Exact answers from the graph**, your agent and `agnes graph aggregate` can give an exact count, sum, average, median, minimum or maximum over one type of thing or one type of relationship. For example, how many clients use a tool, or the median price of projects above a size:
+
+```bash
+agnes graph aggregate count --edge-type uses_technology --of src --dst <tool-id>
+agnes graph aggregate median --type engagement --attribute price_usd --filter "price_usd>=50000"
+agnes graph aggregate avg --type client --attribute spend --divided-by revenue --period fiscal_year=2023
+```
+
+The number covers only what you can read, so someone with more access can get a different one. It's never the company's total unless you can read everything.
+
+It takes one value per thing per period. A value stated in two documents counts once. These are left out and counted next to the number, never guessed at:
+
+- **conflicted**: two different values for one thing, or several periods when you didn't name one. Name a period with `--period` to clear this.
+- **unparsed**: the value isn't a plain number, such as `$90,000`.
+- **no value**: there's no value for that attribute in that period.
+
+A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
+
 ### The knowledge map
 
 Where an admin has turned it on, the [Library](/library) opens with a card named after what your agents know, such as **What Agnes knows**: a map of the entities found in the documents you can read and how they connect, coloured by type. The legend shows how many of each type there are; click a type to hide it or show it again. Pick an entity to open it, or use **Explore** for the full-screen map with search.
+
+If the map can't be loaded, the card says so instead of disappearing: reload the page to try again. An admin viewing as someone else sees a note that the map isn't available in that mode. It says nothing about what that person can read, and their own map isn't affected.
 
 The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in and more names appear, and drag to pan. Use the **2D | 3D** switch beside **Explore**, or above the zoom buttons in the full-screen map, to view it in **3D**, where the map turns slowly and you drag to rotate it. Both views show the same entities. The Library remembers your choice in this browser. The switch does not appear when your system asks for reduced motion or your browser cannot draw 3D, and the map then stays in 2D.
 

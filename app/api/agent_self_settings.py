@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import exc as sa_exc
 
@@ -19,6 +20,7 @@ from app.api.agent_schedules import (
     _validate_schedule,
     require_live_chat,
 )
+from app.api.agent_settings_change_out import AgentSettingsChangeOut
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_agent_profiles_enabled
 from src.audit_helpers import log_safe
@@ -341,6 +343,22 @@ class OwnSettingsOut(BaseModel):
     restored: bool | None = None
 
 
+def _proposal(
+    session_id: str,
+    agent: dict[str, Any],
+    owner_id: str,
+    fields: dict[str, Any],
+    schedules: list[dict[str, Any]] | None,
+) -> JSONResponse | None:
+    from app.api.agent_settings_changes import own_setup_proposal
+
+    values = {"instructions" if key == "system_prompt" else key: value for key, value in fields.items()}
+    if schedules is not None:
+        values["schedules"] = schedules
+    view = own_setup_proposal(session_id, agent, owner_id, values)
+    return None if view is None else JSONResponse(status_code=202, content=view)
+
+
 @router.get("", response_model=OwnSettingsOut)
 def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
     """The setup of the agent the calling session belongs to, for the agent itself: instructions, tone, priorities, schedules (stored UTC cadence plus `schedule_local` in the owner's time zone), connections with the account each runs with (`mode`), the owner's standing instructions and whether a `previous_version` exists for undo. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`); `404 agent_self_setup_disabled` while the switch is off."""
@@ -348,11 +366,10 @@ def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_s
     return settings_view(agent, owner_id)
 
 
-@router.patch("", response_model=OwnSettingsOut)
+@router.patch("", response_model=OwnSettingsOut, responses={202: {"model": AgentSettingsChangeOut}})
 def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment)."""
+    """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`)."""
     agent, owner_id = _own_agent(principal)
-    require_live_chat(principal[0])
     now = datetime.now(UTC)
     fields: dict[str, Any] = {}
     instructions = _text_field(payload.instructions, name="instructions", limit=INSTRUCTIONS_MAX, required=True)
@@ -370,6 +387,10 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
     schedules = _validated_schedules(payload, owner_id, now)
     if not fields and schedules is None:
         raise _err(400, "nothing_to_change", "give at least one of instructions, tone, priorities or schedules")
+    proposal = _proposal(principal[0], agent, owner_id, fields, schedules)
+    if proposal is not None:
+        return proposal
+    require_live_chat(principal[0])
     _apply_keeping_undo(agent, owner_id, fields, schedules, now, reason="update")
     changed = sorted(
         {"instructions" if k == "system_prompt" else k for k in fields}

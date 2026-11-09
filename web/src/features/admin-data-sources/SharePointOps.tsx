@@ -18,6 +18,8 @@ import {
   DialogShell,
   FactList,
   Note,
+  byUrgency,
+  type NoteItem,
   SidePanelSection,
   StateView,
   StatusMark,
@@ -65,6 +67,7 @@ import {
 } from './spOps'
 import type { DataSource } from './types'
 import { formatNumber, formatUsd } from '../../patterns/numberFormat'
+import { pluralWord } from '../../patterns/pluralize'
 
 function message(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
@@ -134,6 +137,10 @@ export function SharePointOps({ source, client, api }: Props) {
   const [formError, setFormError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [confirmError, setConfirmError] = useState<string | null>(null)
+  const [reread, setReread] = useState<{
+    documents: number
+    estimatedCostUsd: number | null
+  } | null>(null)
   const [busy, setBusy] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [completenessOpen, setCompletenessOpen] = useState(false)
@@ -242,6 +249,33 @@ export function SharePointOps({ source, client, api }: Props) {
         await refresh()
       })
       .catch((e: unknown) => setConfirmError(`Cancel failed: ${message(e, 'unknown error')}`))
+      .finally(() => setBusy(false))
+  }
+
+  const previewReread = () => {
+    setBusy(true)
+    client
+      .spFactsRereadPreview(id)
+      .then((preview) => {
+        if (preview.documents > 0) setReread(preview)
+        else toast.success('Nothing to re-read: every document is on the current version.')
+      })
+      .catch((e: unknown) => toast.error(message(e, 'Could not work out the re-read.')))
+      .finally(() => setBusy(false))
+  }
+
+  const startReread = () => {
+    if (!reread) return
+    setBusy(true)
+    client
+      .spFactsReread(id, reread.documents)
+      .then(async () => {
+        setReread(null)
+        setConfirmError(null)
+        toast.success('Re-read queued.')
+        await refresh()
+      })
+      .catch((e: unknown) => setConfirmError(message(e, 'Could not start the re-read.')))
       .finally(() => setBusy(false))
   }
 
@@ -423,6 +457,30 @@ export function SharePointOps({ source, client, api }: Props) {
   ]
   const rows = notIndexedRows(data)
   const factsBusy = claimExtractionBusy(data)
+  const olderVersion = data.facts_older_version_documents ?? 0
+  const factsNotes: NoteItem[] = factsLines(data)
+    .filter((line) => line.warn)
+    .map((line) => ({
+      id: line.text,
+      tone: 'warn',
+      title: line.text,
+      ...(line.settings
+        ? { action: { label: 'Open Instance settings', href: '/admin/server-config' } }
+        : {}),
+    }))
+  if (olderVersion > 0) {
+    factsNotes.push({
+      id: 'older-version',
+      tone: 'neutral',
+      title: `${formatNumber(olderVersion)} ${pluralWord(olderVersion, 'document')} extracted under an older model, prompt or ontology`,
+      detail: factsBusy
+        ? 'They change only when you start a re-read. You can start one once the current pass finishes.'
+        : 'They change only when you start a re-read.',
+      ...(factsBusy || busy
+        ? {}
+        : { action: { label: 'Re-read documents', onClick: previewReread } }),
+    })
+  }
 
   return (
     <>
@@ -500,13 +558,7 @@ export function SharePointOps({ source, client, api }: Props) {
           </Tooltip>
         }
       >
-        {factsLines(data)
-          .filter((line) => line.warn)
-          .map((line) => (
-            <Note key={line.text} tone="warn">
-              {line.text}
-            </Note>
-          ))}
+        {factsNotes.length > 0 && <Note items={byUrgency(factsNotes)} />}
         <RejectedClaims lastRun={source.file_source?.last_run ?? null} />
         {facts.data ? (
           <FactList
@@ -654,6 +706,25 @@ export function SharePointOps({ source, client, api }: Props) {
           setConfirmError(null)
         }}
         onConfirm={cancelNow}
+      />
+      <ConfirmAction
+        open={reread !== null}
+        title={`Re-read ${formatNumber(reread?.documents ?? 0)} ${pluralWord(reread?.documents ?? 0, 'document')}?`}
+        body={
+          reread?.estimatedCostUsd !== null && reread?.estimatedCostUsd !== undefined
+            ? `Each one goes to the model again, about ${formatUsd(reread.estimatedCostUsd)} in total, estimated from this instance's recent extraction costs.`
+            : 'Each one goes to the model again. There is no cost history on this instance yet, so no estimate is available.'
+        }
+        confirmLabel="Re-read"
+        busyLabel="Starting…"
+        tone="primary"
+        busy={busy}
+        error={confirmError ?? undefined}
+        onCancel={() => {
+          setReread(null)
+          setConfirmError(null)
+        }}
+        onConfirm={startReread}
       />
       {shardsOpen && (
         <ShardPreviewDialog

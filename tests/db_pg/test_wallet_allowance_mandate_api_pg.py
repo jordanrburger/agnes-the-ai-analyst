@@ -194,6 +194,16 @@ def test_allowance_set_returns_before_after_exposure_and_audits(env):
     assert latest["resource"] == "user:owner1"
 
 
+def test_mandate_list_has_no_usage_keys_while_compact_agent_panel_is_off(env):
+    _allow(env)
+    _mandate(env)
+    for params in ({}, {"usage": "true"}):
+        r = env["client"].get(f"{API}/mandates", headers=env["owner"], params=params)
+        assert r.status_code == 200, r.text
+        [row] = r.json()
+        assert not {"settled_usd", "pending_usd", "remaining_usd"} & row.keys()
+
+
 def test_finance_mandates_monthly_window(env):
     _allow(env)
     mandate = _mandate(env)

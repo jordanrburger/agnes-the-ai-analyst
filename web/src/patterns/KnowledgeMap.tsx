@@ -9,6 +9,7 @@ import {
   type ComponentType,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
 } from 'react'
@@ -28,7 +29,6 @@ import { foldText, matchesAllTerms } from './quickFilter'
 import { Segmented } from './Segmented'
 import { StateView } from './StateView'
 import './KnowledgeMap.css'
-import { pluralize } from './pluralize'
 
 export interface KnowledgeMapNode {
   id: string
@@ -76,6 +76,7 @@ export interface KnowledgeMapProps extends MapData, MapViewChoice {
   bare?: boolean
   loading?: boolean
   failed?: string
+  blocked?: string
   collapsed?: boolean
   onCollapsedChange?: (collapsed: boolean) => void
   onExplore?: () => void
@@ -108,6 +109,9 @@ export interface KnowledgeMapExplorerProps extends MapData, MapViewChoice {
   results?: readonly KnowledgeMapNode[]
   resultsNote?: string
   onAsk?: (question: string) => void
+  searchPlaceholder?: string
+  failed?: string
+  blocked?: string
 }
 
 const GROUP_PALETTE: readonly IdentityName[] = [
@@ -507,6 +511,7 @@ function useHiddenGroups(groups: readonly KnowledgeMapGroup[]) {
       const next = new Set(previous)
       if (next.has(key)) next.delete(key)
       else if (next.size < groups.length - 1) next.add(key)
+      else next.clear()
       return next
     })
   const only = (key: string) =>
@@ -521,6 +526,7 @@ interface CanvasProps extends MapData {
   inset?: number
   loading?: boolean
   failed?: string
+  blocked?: string
   spotlight?: ReadonlySet<string> | null
   command?: KnowledgeMapCommand | null
   rings?: boolean
@@ -540,6 +546,7 @@ function MapCanvas({
   inset = 0,
   loading = false,
   failed,
+  blocked,
   spotlight = null,
   command = null,
   rings = false,
@@ -814,6 +821,7 @@ function MapCanvas({
   )
 
   const ready = width > 0 && shownHeight > 0
+  const notice = failed ?? blocked
   const top = ranked.slice(0, 24)
   return (
     <>
@@ -822,13 +830,16 @@ function MapCanvas({
         className="knowledge-map__canvas"
         data-variant={variant}
         data-space={space || stage ? '' : undefined}
-        style={height === 'fill' ? undefined : { height: shownHeight }}
-        role="img"
-        aria-label={label}
+        data-notice={notice ? '' : undefined}
+        style={height === 'fill' || notice ? undefined : { height: shownHeight }}
+        role={notice ? undefined : 'img'}
+        aria-label={notice ? undefined : label}
         data-pointer={hover ? 'node' : undefined}
       >
         {failed ? (
           <StateView state="failed" message={failed} />
+        ) : blocked ? (
+          <StateView state="blocked" message={blocked} />
         ) : loading ? (
           <StateView state="loading" message={label} />
         ) : ready && space ? (
@@ -877,6 +888,7 @@ function MapCanvas({
               cooldownTicks={still ? 0 : 80}
               d3VelocityDecay={0.32}
               enableNodeDrag={false}
+              enableZoomInteraction={variant !== 'card'}
               onNodeHover={(node) => setHover(node ? String(node.id) : null)}
               onNodeClick={(node) => onSelect?.(String(node.id))}
               onBackgroundClick={() => onSelect?.(null)}
@@ -908,6 +920,9 @@ function MapCanvas({
   )
 }
 
+const DOUBLE_CLICK_MS = 220
+const LONG_PRESS_MS = 500
+
 function Legend({
   groups,
   palette = groups,
@@ -926,7 +941,55 @@ function Legend({
   floating?: boolean
 }) {
   const env = useMotionEnv()
+  const pending = useRef<number | null>(null)
+  const holding = useRef<number | null>(null)
+  const held = useRef(false)
+  useEffect(
+    () => () => {
+      if (pending.current !== null) window.clearTimeout(pending.current)
+      if (holding.current !== null) window.clearTimeout(holding.current)
+    },
+    [],
+  )
   if (groups.length === 0) return null
+  const isolating = Boolean(onOnly) && groups.length > 1
+  const release = () => {
+    if (holding.current !== null) window.clearTimeout(holding.current)
+    holding.current = null
+  }
+  const press = (key: string) => {
+    if (held.current) {
+      held.current = false
+      return
+    }
+    if (!isolating) return onToggle(key)
+    if (pending.current !== null) window.clearTimeout(pending.current)
+    pending.current = window.setTimeout(() => {
+      pending.current = null
+      onToggle(key)
+    }, DOUBLE_CLICK_MS)
+  }
+  const isolate = (key: string) => {
+    if (pending.current !== null) window.clearTimeout(pending.current)
+    pending.current = null
+    onOnly?.(key)
+  }
+  const hold = (event: ReactPointerEvent<HTMLButtonElement>, key: string) => {
+    held.current = false
+    if (!isolating || event.pointerType === 'mouse') return
+    release()
+    holding.current = window.setTimeout(() => {
+      holding.current = null
+      held.current = true
+      isolate(key)
+    }, LONG_PRESS_MS)
+  }
+  const shortcut = (event: ReactKeyboardEvent<HTMLButtonElement>, key: string) => {
+    held.current = false
+    if (!isolating || event.key !== 'Enter' || !event.shiftKey) return
+    event.preventDefault()
+    isolate(key)
+  }
   return (
     <ul
       className="knowledge-map__legend"
@@ -942,7 +1005,22 @@ function Legend({
               variant="invisible"
               size="small"
               aria-pressed={!off}
-              onClick={() => onToggle(group.key)}
+              title={
+                isolating
+                  ? `${off ? 'Show' : 'Hide'} ${group.label.toLowerCase()}. To show only them, double-click, press Shift+Enter or press and hold.`
+                  : undefined
+              }
+              aria-keyshortcuts={isolating ? 'Shift+Enter' : undefined}
+              onClick={() => press(group.key)}
+              onDoubleClick={isolating ? () => isolate(group.key) : undefined}
+              onKeyDown={(event) => shortcut(event, group.key)}
+              onPointerDown={(event) => hold(event, group.key)}
+              onPointerUp={release}
+              onPointerLeave={release}
+              onPointerCancel={release}
+              onContextMenu={(event) => {
+                if (held.current || holding.current !== null) event.preventDefault()
+              }}
             >
               <span className="knowledge-map__key" data-off={off ? '' : undefined}>
                 <span
@@ -960,24 +1038,11 @@ function Legend({
                 {group.label}
               </span>
             </Button>
-            {onOnly && groups.length > 1 && (
-              <Button
-                type="button"
-                variant="inline"
-                size="small"
-                className="knowledge-map__only"
-                aria-label={`Show only ${group.label.toLowerCase()}`}
-                onClick={() => onOnly(group.key)}
-              >
-                Only
-              </Button>
-            )}
           </li>
         )
       })}
       {hidden.size > 0 && (
         <li className="knowledge-map__hidden">
-          <span>{pluralize(hidden.size, 'type')} hidden</span>
           <Button type="button" variant="inline" size="small" onClick={onReset}>
             Show all
           </Button>
@@ -1001,6 +1066,7 @@ export function KnowledgeMap({
   bare = false,
   loading = false,
   failed,
+  blocked,
   collapsed = false,
   onCollapsedChange,
   onExplore,
@@ -1026,6 +1092,7 @@ export function KnowledgeMap({
       hidden={legend.hidden}
       loading={loading}
       failed={failed}
+      blocked={blocked}
       rings={rings}
       view={view}
     />
@@ -1060,7 +1127,7 @@ export function KnowledgeMap({
         </div>
         <div className="knowledge-map__actions">
           {actions}
-          {onViewChange && spaceOffered && !collapsed && (
+          {onViewChange && spaceOffered && !collapsed && !failed && !blocked && (
             <MapViewSwitch view={view} onChange={onViewChange} />
           )}
           {onExplore && !collapsed && (
@@ -1134,6 +1201,9 @@ export function KnowledgeMapExplorer({
   onAsk,
   view = '2d',
   onViewChange,
+  searchPlaceholder = 'Find a client, person, project… or ask',
+  failed,
+  blocked,
 }: KnowledgeMapExplorerProps) {
   const legend = useHiddenGroups(groups)
   const spaceOffered = useSpaceOffered()
@@ -1210,6 +1280,8 @@ export function KnowledgeMapExplorer({
             inset={inset}
             spotlight={spotlight}
             command={command}
+            failed={failed}
+            blocked={blocked}
             view={view}
           />
         </div>
@@ -1224,7 +1296,7 @@ export function KnowledgeMapExplorer({
               onValueChange={setQuery}
               allowClear
               disableDebounce
-              placeholder="Find a client, person, project… or ask"
+              placeholder={searchPlaceholder}
               aria-label="Find on the map"
               aria-controls="knowledge-explorer-results"
               aria-activedescendant={term ? `knowledge-result-${active}` : undefined}
@@ -1307,35 +1379,37 @@ export function KnowledgeMapExplorer({
           onReset={legend.reset}
           floating
         />
-        <div className="knowledge-explorer__controls">
-          {onViewChange && spaceOffered && <MapViewSwitch view={view} onChange={onViewChange} />}
-          <div className="knowledge-explorer__zoom" role="group" aria-label="Zoom">
-            <IconButton
-              variant="invisible"
-              size="icon-sm"
-              label="Zoom in"
-              onClick={() => zoom('in')}
-            >
-              <Plus />
-            </IconButton>
-            <IconButton
-              variant="invisible"
-              size="icon-sm"
-              label="Zoom out"
-              onClick={() => zoom('out')}
-            >
-              <Minus />
-            </IconButton>
-            <IconButton
-              variant="invisible"
-              size="icon-sm"
-              label="Fit to view"
-              onClick={() => zoom('fit')}
-            >
-              <Scan />
-            </IconButton>
+        {!failed && !blocked && (
+          <div className="knowledge-explorer__controls">
+            {onViewChange && spaceOffered && <MapViewSwitch view={view} onChange={onViewChange} />}
+            <div className="knowledge-explorer__zoom" role="group" aria-label="Zoom">
+              <IconButton
+                variant="invisible"
+                size="icon-sm"
+                label="Zoom in"
+                onClick={() => zoom('in')}
+              >
+                <Plus />
+              </IconButton>
+              <IconButton
+                variant="invisible"
+                size="icon-sm"
+                label="Zoom out"
+                onClick={() => zoom('out')}
+              >
+                <Minus />
+              </IconButton>
+              <IconButton
+                variant="invisible"
+                size="icon-sm"
+                label="Fit to view"
+                onClick={() => zoom('fit')}
+              >
+                <Scan />
+              </IconButton>
+            </div>
           </div>
-        </div>
+        )}
         {panels.length > 0 && (
           <div className="knowledge-explorer__panels" data-count={panels.length}>
             {panels.map((panel) => (

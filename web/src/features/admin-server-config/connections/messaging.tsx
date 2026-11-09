@@ -6,7 +6,7 @@ import { ApiError, unwrap } from '../../../api/errors'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
 import { copyText } from '../../../patterns/useCopy'
-import { Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { Loading, TrackedConnectionCard, valueOf, type ConnectionModule } from './shared'
 
 interface SecretRow {
   name: string
@@ -20,6 +20,7 @@ interface ServiceState {
   minLength?: number
   settings?: { name: string; source: string }[]
   manifests?: { http: string; socket: string }
+  endpoint?: string
 }
 
 interface SecretSpec {
@@ -38,6 +39,7 @@ interface ServiceSpec {
   intro: ReactNode
   envName: (name: string) => string
   envLocks: boolean
+  settingFields?: { section: string; labels: Record<string, string> }
   load: () => Promise<ServiceState>
   put: (name: string, value: string) => Promise<string>
   remove: (name: string) => Promise<void>
@@ -103,7 +105,7 @@ function serviceStatus(
   return { tone: 'off', text: 'Key saved, not tested' }
 }
 
-function CopyManifest({ label, text }: { label: string; text: string }) {
+function CopyButton({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState<boolean | null>(null)
   return (
     <Button
@@ -128,8 +130,18 @@ function ServiceCards({ service }: { service: ServiceSpec }) {
         {service.what} are available on servers that use the Postgres database.
       </p>
     )
-  if (!state.data) return <Loading failed={state.isError} what={service.what.toLowerCase()} />
-  const { secrets, minLength, settings, manifests } = state.data
+  if (!state.data)
+    return (
+      <Loading
+        failed={state.isError}
+        what={service.what.toLowerCase()}
+        onRetry={() => void state.refetch()}
+      />
+    )
+  const { secrets, minLength, settings, manifests, endpoint } = state.data
+  const fields = service.settingFields
+  const settingLabel = (name: string) =>
+    fields?.labels[name] ?? `${service.title} ${name.replace(/_/g, ' ')}`
   const refresh = () => queryClient.invalidateQueries({ queryKey })
   const rowOf = (spec: SecretSpec): SecretRow =>
     secrets.find((r) => r.name === spec.name) ?? {
@@ -141,8 +153,14 @@ function ServiceCards({ service }: { service: ServiceSpec }) {
   if (manifests)
     notes.push(
       <span className="tw:flex tw:flex-wrap tw:gap-2">
-        <CopyManifest label="Copy manifest (public address)" text={manifests.http} />
-        <CopyManifest label="Copy manifest (Socket Mode)" text={manifests.socket} />
+        <CopyButton label="Copy manifest (public address)" text={manifests.http} />
+        <CopyButton label="Copy manifest (Socket Mode)" text={manifests.socket} />
+      </span>,
+    )
+  if (endpoint)
+    notes.push(
+      <span className="tw:flex tw:flex-wrap tw:gap-2">
+        <CopyButton label="Copy messaging endpoint" text={endpoint} />
       </span>,
     )
   if (!service.envLocks && service.secrets.some((s) => rowOf(s).source === 'env'))
@@ -161,15 +179,15 @@ function ServiceCards({ service }: { service: ServiceSpec }) {
         <p key={i}>{n}</p>
       ))}
       facts={
-        settings?.length
+        fields && settings?.length
           ? settings.map((s) => ({
-              label: JIRA_FIELD[s.name] ?? `Jira ${s.name.replace(/_/g, ' ')}`,
+              label: settingLabel(s.name),
               value: (
                 <>
                   {SOURCE_WORDS[s.source] ?? s.source} ·{' '}
                   <AppLink
-                    href={`/admin/server-config/integrations#${settingAnchor(`jira.${s.name}`)}`}
-                    aria-label={`Change ${JIRA_FIELD[s.name] ?? s.name.replace(/_/g, ' ')}`}
+                    href={`/admin/server-config/integrations#${settingAnchor(`${fields.section}.${s.name}`)}`}
+                    aria-label={`Change ${settingLabel(s.name)}`}
                   >
                     Change
                   </AppLink>
@@ -286,6 +304,7 @@ function jiraService(api: ApiClient): ServiceSpec {
     what: 'Jira settings',
     envLocks: false,
     envName: (name) => names[name] ?? name,
+    settingFields: { section: 'jira', labels: JIRA_FIELD },
     intro:
       'A key saved here wins over the older server settings, which are only read while nothing is saved here. The list below shows where each Jira setting comes from.',
     secrets: [
@@ -312,6 +331,47 @@ function jiraService(api: ApiClient): ServiceSpec {
     },
     remove: async (name) => {
       await unwrap(api.DELETE('/api/admin/jira-secrets/{name}', { params: { path: { name } } }))
+    },
+  }
+}
+
+const TEAMS_FIELD: Record<string, string> = {
+  app_id: 'Teams app ID',
+  tenant_id: 'Teams tenant ID',
+}
+
+function teamsService(api: ApiClient): ServiceSpec {
+  return {
+    cardId: 'teams-secrets-section',
+    title: 'Microsoft Teams bot',
+    about:
+      'Connects your Microsoft Teams bot to Agnes. The bot answers only with a link for linking a Teams account; it does not chat yet.',
+    queryKey: 'teams-secrets',
+    what: 'Teams settings',
+    envLocks: false,
+    envName: (name) => name,
+    settingFields: { section: 'teams', labels: TEAMS_FIELD },
+    intro:
+      "In the Azure portal, create an Azure Bot in your Microsoft tenant and set its messaging endpoint to this server's address below. Save the bot's client secret here as the app password, and fill in the app ID, tenant ID and app type in the settings.",
+    secrets: [
+      {
+        name: 'app_password',
+        label: 'App password',
+        required: true,
+      },
+    ],
+    load: async () => {
+      const r = await unwrap(api.GET('/api/admin/teams-secrets'))
+      return { secrets: r.secrets, settings: r.settings, endpoint: r.messaging_endpoint }
+    },
+    put: async (name, value) => {
+      await unwrap(
+        api.PUT('/api/admin/teams-secrets/{name}', { params: { path: { name } }, body: { value } }),
+      )
+      return SAVED
+    },
+    remove: async (name) => {
+      await unwrap(api.DELETE('/api/admin/teams-secrets/{name}', { params: { path: { name } } }))
     },
   }
 }
@@ -365,6 +425,12 @@ export const messagingModules: ConnectionModule[] = [
     area: 'integrations',
     replaces: ['slack-secrets-section'],
     render: ({ api }) => <ServiceCards service={slackService(api)} />,
+  },
+  {
+    area: 'integrations',
+    replaces: [],
+    render: ({ api, data }) =>
+      valueOf(data, 'teams.enabled') === true ? <ServiceCards service={teamsService(api)} /> : null,
   },
   {
     area: 'integrations',

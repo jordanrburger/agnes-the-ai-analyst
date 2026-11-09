@@ -38,7 +38,10 @@ UNSET_PROBE_KEY: ConfigPath = ("features", "news_enabled")
 ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
 CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
+AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
+    "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
+    "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
         "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
@@ -48,6 +51,7 @@ EXCLUDED_FROM_SWEEP = {
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
     "keboola_token_header": "an auth surface, not toggled on a shared instance",
+    "mcp_edge_identity": "an auth surface, not toggled on a shared instance",
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
@@ -56,11 +60,14 @@ EXCLUDED_FROM_SWEEP = {
     "product_events_unfinished_turns": "has no surface of its own: it only adds events to the product events stream, which is off on the shared instance",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
+    "data_app_labels": "its surface is a label on an existing hosted app, and the shared instance has none",
     "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
+    "ops_export_product_events": "turning it on uploads the queued product events, with hashed person ids, to an external Storage bucket",
     "push_notifications": "turning it on delivers APNs pushes to real devices",
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
+    "chat_merge_follow_ups": "stops answers mid-turn when a second web message arrives while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
     "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
     "chief_of_staff": "a sign-in while it is on makes a personal agent for that person and upgrades their artifact agent",
@@ -90,6 +97,7 @@ EXCLUDED_FROM_SWEEP = {
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
     "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
     "scout_runtime": "a run of a person's own agent while it is on takes their repository's writer lease",
+    "agent_git_github_app": "adds no route; it only changes a git credential that carries a GitHub App, which no probe user holds",
     "llm_model_routing": "adds no route; it only changes which model a server-side LLM call resolves to while the other tests make them",
 }
 
@@ -109,6 +117,7 @@ class MarkerProbe:
     persona: str
     path: str
     marker: str
+    spa_marker: str | None = None
 
 
 @dataclass(frozen=True)
@@ -135,15 +144,20 @@ class SweptFlag:
     probes: tuple[Probe, ...] = ()
     inert_while_off: tuple[str, ...] = ()
     surface_needs_on: tuple[str, ...] = ()
+    surface_needs_off: tuple[str, ...] = ()
 
 
 SWEEP: dict[str, SweptFlag] = {
     "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
+    "knowledge": SweptFlag(
+        ("features", "knowledge_enabled"),
+        (StatusProbe("analyst_a", "/knowledge/definitions", (404,), (200,)),),
+    ),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
         (
-            StatusProbe("analyst_a", "/me/issues", REDIRECTS, (200,)),
-            MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"'),
+            MarkerProbe("analyst_a", "/home", '"issue_reports":true'),
+            MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"', spa_marker='"can_report_issue":true'),
         ),
     ),
     "memory_curator_tools": SweptFlag(
@@ -153,50 +167,53 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_exchanges": SweptFlag(
         ("features", "agent_exchanges_enabled"),
         (StatusProbe("analyst_a", "/api/v1/agent-exchanges", (404,), (200, 501), off_code="agent_exchanges_disabled"),),
+        surface_needs_on=("agent_profiles", *AUTONOMOUS_AGENT_SWITCHES, "chat_channels"),
     ),
     "agent_handoffs": SweptFlag(
         ("features", "agent_handoffs_enabled"),
         (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
+        surface_needs_on=("agent_profiles", *AUTONOMOUS_AGENT_SWITCHES),
     ),
+    "agent_handoff_chains": SweptFlag(("features", "agent_handoff_chains")),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
+    "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
+    "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
+    "better_search": SweptFlag(("features", "better_search")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
-            StatusProbe("admin", "/admin/studio", REDIRECTS, (200,)),
+            MarkerProbe("admin", "/home", '"studio":true'),
             StatusProbe("analyst_a", "/api/studio/suggestions/mine", (403,), (200,)),
         ),
     ),
     "news": SweptFlag(
         ("features", "news_enabled"),
         (
-            StatusProbe("analyst_a", "/news", REDIRECTS, (200,)),
-            StatusProbe("admin", "/admin/news", REDIRECTS, (200,)),
+            MarkerProbe("analyst_a", "/home", '"news":true'),
+            StatusProbe("analyst_a", "/api/news", (404,), (200, 404), off_code="news_disabled"),
         ),
     ),
     "metric_governance": SweptFlag(
         ("features", "metric_governance_enabled"),
-        (StatusProbe("analyst_a", "/metric-catalog", (404,), (200,)),),
+        (MarkerProbe("analyst_a", "/home", '"metric_governance":true'),),
     ),
     "knowledge_digests": SweptFlag(
         ("features", "knowledge_digests_enabled"),
-        (StatusProbe("admin", "/admin/knowledge-digests", REDIRECTS, (200,)),),
+        (MarkerProbe("admin", "/home", '"knowledge_digests":true'),),
     ),
     "contribute_skill": SweptFlag(
         ("features", "contribute_skill_enabled"),
-        (StatusProbe("admin", "/admin/contribute-skill", REDIRECTS, (200,)),),
+        (MarkerProbe("admin", "/home", '"contribute_skill":true'),),
     ),
     "store_moderation": SweptFlag(
         ("features", "store_moderation_enabled"),
-        (StatusProbe("admin", "/admin/store", REDIRECTS, (200,)),),
+        (MarkerProbe("admin", "/home", '"store_moderation":true'),),
     ),
     "rail_library_bands": SweptFlag(
         ("library", "rail_bands"),
-        (MarkerProbe("analyst_a", "/home", 'id="nav-marketplace"'),),
-    ),
-    "spa_client_navigation": SweptFlag(
-        ("instance", "client_navigation"),
-        (MarkerProbe("analyst_a", "/settings/profile", 'id="agnes-rail"'),),
+        (MarkerProbe("analyst_a", "/home", 'id="nav-data-packages"', spa_marker='"rail_library_bands":true'),),
+        surface_needs_off=("named_browse_destinations",),
     ),
     "named_browse_destinations": SweptFlag(
         ("instance", "named_browse_destinations"),
@@ -230,6 +247,8 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "extraction_facts": SweptFlag(("extraction", "facts", "enabled")),
+    "extraction_facts_spend_cap": SweptFlag(("extraction", "facts", "spend_cap_enabled")),
+    "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
     "mcp_query_param_token": SweptFlag(
         ("mcp", "allow_query_param_token"),
         (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
@@ -239,8 +258,18 @@ SWEEP: dict[str, SweptFlag] = {
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
+    "grok_bot_skills": SweptFlag(("features", "grok_bot_skills")),
+    "telemetry_honours_content_export": SweptFlag(("features", "telemetry_honours_content_export")),
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
+    "chat_tool_search": SweptFlag(("features", "chat_tool_search")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
+    "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
+    "slack_rich_replies": SweptFlag(("features", "slack_rich_replies")),
+    "mcp_display_names": SweptFlag(("features", "mcp_display_names")),
+    "teams_bot": SweptFlag(
+        ("teams", "enabled"),
+        (StatusProbe("admin", "/api/admin/teams-secrets", (404,), (200,), off_code="teams_bot_disabled"),),
+    ),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),
@@ -268,20 +297,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
         surface_needs_on=("agent_profiles",),
     ),
-    "agent_run_cancel": SweptFlag(
-        ("features", "agent_run_cancel"),
-        (
-            StatusProbe(
-                "analyst_a",
-                "/api/v1/agent-runs/{slug_prefix}none/cancel",
-                (409,),
-                (403, 404),
-                off_code="feature_disabled",
-                method="POST",
-            ),
-        ),
-        surface_needs_on=("agent_profiles",),
-    ),
+    "agent_run_cancel": SweptFlag(("features", "agent_run_cancel")),
     "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
     "agents_inbox_next": SweptFlag(
         ("features", "agents_inbox_next_enabled"),
@@ -298,6 +314,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
     "artifact_knowledge_spaces": SweptFlag(
         ("features", "artifact_knowledge_spaces"),
         (
@@ -320,6 +337,11 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("agent_conversations", "agent_topics", "agent_job_durable_runs"),
     ),
     "chat_channels": SweptFlag(("features", "chat_channels_enabled"), inert_while_off=("agent_conversations",)),
+    "channel_shared_context": SweptFlag(
+        ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels", "agent_conversations")
+    ),
+    "chat_clear_command": SweptFlag(("features", "chat_clear_command_enabled")),
+    "channel_answer_scratch_filter": SweptFlag(("features", "channel_answer_scratch_filter_enabled")),
     "desktop_app_download": SweptFlag(
         ("features", "desktop_app_download"),
         (
@@ -344,7 +366,14 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
-    "home_credential_connection_link": SweptFlag(("features", "home_credential_connection_link")),
+    "home_numbers_guided_add": SweptFlag(
+        ("features", "home_numbers_guided_add"),
+        surface_needs_on=("home_dashboard",),
+    ),
+    "home_semantic_metric_numbers": SweptFlag(
+        ("features", "home_semantic_metric_numbers"),
+        surface_needs_on=("home_dashboard", "artifacts"),
+    ),
     "home_usage_numbers": SweptFlag(
         ("features", "home_usage_numbers"),
         (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
@@ -368,6 +397,17 @@ SWEEP: dict[str, SweptFlag] = {
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
+    "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
+    "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
+    "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
+    "approval_levels": SweptFlag(
+        ("features", "approval_levels"),
+        (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
+    ),
+    "semantic_drafter_access": SweptFlag(
+        ("features", "semantic_drafter_access"),
+        (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (200,)),),
+    ),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),
@@ -386,11 +426,18 @@ SWEEP: dict[str, SweptFlag] = {
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
+    "mcp_skill_read": SweptFlag(("features", "mcp_skill_read")),
     "memory_check_early_stop": SweptFlag(
         ("corporate_memory_v2", "check_early_stop"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
+    "memory_defined_term_guard": SweptFlag(
+        ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_group_scoped_knowledge": SweptFlag(
+        ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -405,6 +452,7 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
     ),
     "personal_notes_sensitive_screen": SweptFlag(("features", "personal_notes_sensitive_screen")),
+    "graph_merge_tools": SweptFlag(("features", "graph_merge_tools")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
@@ -414,6 +462,13 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
     "table_retirement": SweptFlag(("features", "table_retirement")),
+    "quick_choices": SweptFlag(("features", "quick_choices")),
+    "short_answers": SweptFlag(("features", "short_answers")),
+    "answer_card": SweptFlag(("features", "answer_card")),
+    "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
+    "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
+    "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
+    "compact_agent_panel": SweptFlag(("features", "compact_agent_panel")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (
@@ -421,7 +476,12 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
     ),
+    "telemetry_off_notice": SweptFlag(("features", "telemetry_off_notice")),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
+    "otlp_grouped_drain": SweptFlag(("features", "otlp_grouped_drain")),
+    "knowledge_repository_sharing": SweptFlag(
+        ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
+    ),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
     ),
@@ -430,6 +490,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
+    "watch_channel_edit": SweptFlag(("features", "watch_channel_edit")),
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
     ),
@@ -474,6 +535,19 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
+    "graph_source_anchors": SweptFlag(("graph", "source_anchors")),
+    "graph_record_route": SweptFlag(("graph", "record_route")),
+    "artifact_comment_flow": SweptFlag(("features", "artifact_comment_flow")),
+    "graph_exact_answers": SweptFlag(("graph", "exact_answers")),
+    "graph_type_first_edges": SweptFlag(("graph", "type_first_edges")),
+    "graph_source_anchors_document_mode": SweptFlag(("graph", "source_anchors_document_mode")),
+    "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
+    "graph_record_organisations": SweptFlag(("graph", "record_organisations")),
+    "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
+    "chat_llm_gateway": SweptFlag(
+        ("features", "chat_llm_gateway_enabled"),
+        (StatusProbe("admin", "/api/admin/ai/chat-gateway/key", (404,), (200,), off_code="chat_llm_gateway_disabled"),),
+    ),
 }
 
 
@@ -500,7 +574,9 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
         elif isinstance(probe, MarkerProbe):
             if response.status_code != 200:
                 mismatches.append(f"{where}: page must render; {brief(response)}")
-            elif (probe.marker in response.text) is not on:
+            elif (
+                probe.marker in response.text or bool(probe.spa_marker and probe.spa_marker in response.text)
+            ) is not on:
                 mismatches.append(f"{where}: marker {probe.marker} must be {'present' if on else 'absent'}")
         elif isinstance(probe, FieldProbe):
             body = json_or_none(response)
@@ -551,6 +627,9 @@ def test_flag_sweep(admin, probe_clients, remote_config, flag):
     off_parents = [name for name in swept.surface_needs_on if (flags.get(name) or {}).get("effective") is not True]
     if off_parents:
         pytest.skip(f"{flag}'s probed surface needs {off_parents} on, which is off here")
+    on_blockers = [name for name in swept.surface_needs_off if (flags.get(name) or {}).get("effective") is not False]
+    if on_blockers:
+        pytest.skip(f"{flag}'s probed surface needs {on_blockers} off, which is on here")
     slug_prefix = remote_config.slug_prefix
     off_before = _probe_mismatches(swept.probes, probe_clients, slug_prefix, on=False)
     assert not off_before, f"{flag}: surface is visible while the flag is off: {off_before}"

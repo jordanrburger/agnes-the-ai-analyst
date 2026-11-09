@@ -9,6 +9,7 @@ import {
   SHARING_LABEL,
   matchesAllTerms,
   ResourceName,
+  TIER_HELP,
   TIER_LABEL,
   selectColumn,
   type Column,
@@ -107,7 +108,7 @@ export function ResourceHolders({
     columns.push(
       selectColumn<Holder, GrantTier>({
         id: 'tier',
-        header: 'Tier',
+        header: <abbr title={TIER_HELP}>How they get it</abbr>,
         options: TIERS,
         value: (holder) => holder.tier,
         label: (holder) => `Tier for ${holder.name}`,

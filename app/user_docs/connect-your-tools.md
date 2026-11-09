@@ -86,7 +86,10 @@ turned on. The main groups:
   [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)).
 - **Knowledge:** search corporate memory and the files in your Library.
 - **Skills:** the skills and plugins available to you, including the full
-  instructions for each one.
+  instructions for each one. When skill reading is turned on, your assistant
+  can read one skill's full instructions, in parts, and is told to load the
+  matching skill before it starts a task. Only a skill's instructions come
+  through, not its other files.
 - **Your stack:** browse and add items to your stack, the same as in the
   [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant
@@ -96,6 +99,11 @@ turned on. The main groups:
 
 Your admin may also have connected outside services to {{ brand }}. Their
 tools show up as extra tools, but only if you've been granted access. If an outside tool returns a short summary and separate structured records, your assistant receives both, including in chat and through the local CLI connector. When personal-data redaction is configured and the tool returns structured records, the assistant receives those redacted records in both channels instead of the original prose summary.
+
+A cloud agent that your admin connects through an identity-aware edge proxy
+(for example Cloudflare Access) works as you, but with a smaller toolset: only
+the read-only tools your admin allows for that connection, and none of the
+outside services' tools.
 
 To see exactly what your account can reach, ask your assistant to list its
 {{ brand }} tools once it is connected. The skills you have are in your
@@ -119,12 +127,39 @@ Google account, connect yours once. See
 - **Never share a token.** A token lets anyone act as you, with all your
   access. Don't paste it into a chat, a ticket or a shared document. If
   someone needs access, an admin can give them their own account.
-- **Manage your tokens in your settings.** Open [API settings](/settings/api)
+- **Manage your tokens in your settings.** Open [API & CLI](/settings/api)
   (it's also in the account menu) and look under **Personal access
   tokens**. You can see every token you've created, when each was last used
   and when it expires. You can also revoke any token you no longer need.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
+- **A Cowork setup bundle** is exchanged for a token named
+  "Agnes Cowork (bundle a1b2c3d4)" when Cowork setup reaches {{ brand }},
+  where `a1b2c3d4` is the prefix of the bundle's "Agnes Cowork Setup
+  (auto-generated)" token. When setup cannot reach {{ brand }}, it uses the
+  "Agnes Cowork Setup (auto-generated)" token instead, and the bundle can
+  still be exchanged by anyone who holds it until it expires, 24 hours after
+  it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
+  under **Personal access tokens** stops neither the exchange nor the
+  "Agnes Cowork (bundle a1b2c3d4)" token. If a bundle leaked:
+  1. Stop the bundle: with one of your tokens, call
+     `GET /api/user/setup-tokens`, take the `id` that starts with `a1b2c3d4`
+     once its dashes are removed, and call
+     `DELETE /api/user/setup-tokens/<id>`. This also revokes the "Agnes
+     Cowork Setup (auto-generated)" token. If the bundle is not in the list,
+     it was already exchanged or has expired, which does not mean its tokens
+     are revoked.
+  2. Under **Personal access tokens**, revoke the "Agnes Cowork Setup
+     (auto-generated)" token and the "Agnes Cowork (bundle a1b2c3d4)"
+     token, if there is one.
+  3. A minute later, check the list again and revoke an "Agnes Cowork
+     (bundle a1b2c3d4)" token that appeared since: an exchange that started
+     before you stopped the bundle, or before it expired, can still finish.
+
+  A bundle used before this naming was introduced created a token named
+  "Agnes Cowork (auto-generated)" instead; if such a bundle leaked, revoke
+  every token with that name, then set up Cowork again on your other
+  computers, because their tokens have the same name.
 - **Removing a connector** from your AI tool disconnects that tool. When the
   tool signed in through Agnes and revokes its sign-in as it disconnects,
   every credential Agnes gave that tool for your account stops working at

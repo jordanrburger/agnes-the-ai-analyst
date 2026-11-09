@@ -288,7 +288,7 @@ def test_restricted_principals_unchanged(env, principal):
         with pytest.raises(HTTPException) as exc:
             dependency(slug="no-such-agent", request=MagicMock(), user=principal, conn=None)
         assert exc.value.status_code == 403
-        assert exc.value.detail == {"code": "agent_runtime_requires_owner_credential"}
+        assert exc.value.detail["code"] == "agent_runtime_requires_owner_credential"
 
 
 def test_creation_dependency_reraises_other_errors_unchanged(env, monkeypatch):

@@ -405,3 +405,75 @@ class TestAnchorableText:
         start = time.perf_counter()
         anchorable_text_of_html(html)
         assert time.perf_counter() - start < 2
+
+
+class TestLocate:
+    def test_one_occurrence_is_found_and_none_is_missing(self):
+        from src.artifacts.selectors import Selector, locate
+
+        assert locate(Selector(exact="bravo"), "alpha bravo charlie") == "found"
+        assert locate(Selector(exact="zulu"), "alpha bravo charlie") == "missing"
+        assert locate(Selector(exact="  "), "alpha") == "missing"
+
+    def test_a_repeated_quote_is_narrowed_by_its_context(self):
+        from src.artifacts.selectors import Selector, locate
+
+        text = "red apple pie. green apple tart."
+        assert locate(Selector(exact="apple", prefix="green "), text) == "found"
+        assert locate(Selector(exact="apple", suffix=" pie."), text) == "found"
+
+    def test_a_repeated_quote_with_the_same_context_is_ambiguous(self):
+        from src.artifacts.selectors import Selector, locate
+
+        text = "one apple here. one apple there."
+        assert locate(Selector(exact="apple", prefix="one "), text) == "ambiguous"
+        assert locate(Selector(exact="apple"), text) == "ambiguous"
+
+    def test_a_long_repeated_quote_stops_at_the_occurrence_cap(self):
+        from src.artifacts.selectors import MAX_LOCATE_OCCURRENCES, Selector, locate
+
+        text = "a" * (MAX_LOCATE_OCCURRENCES * 100)
+        assert locate(Selector(exact="a", prefix="aa"), text) == "ambiguous"
+        assert locate(Selector(exact="a"), text) == "ambiguous"
+
+    def test_context_picks_one_of_many_repeats(self):
+        from src.artifacts.selectors import Selector, locate
+
+        text = "one apple. " * 5 + "two apple. " + "one apple. " * 5
+        assert locate(Selector(exact="apple", prefix="two "), text) == "found"
+
+    def test_the_occurrence_cap_is_exact(self):
+        from src.artifacts.selectors import MAX_LOCATE_OCCURRENCES, Selector, locate
+
+        def text(count):
+            return " z ".join(["apple"] * (count - 1) + ["green apple"])
+
+        selector = Selector(exact="apple", prefix="green ")
+        assert locate(selector, text(MAX_LOCATE_OCCURRENCES)) == "found"
+        assert locate(selector, text(MAX_LOCATE_OCCURRENCES + 1)) == "ambiguous"
+
+    def test_visible_text_follows_the_rendered_body(self):
+        from src.artifacts.selectors import Selector, locate, visible_text_of_html
+
+        page = (
+            "<html><head><title>bravo</title><style>.bravo{}</style></head><body>"
+            "<noscript>bravo</noscript><template><p>bravo</p></template>"
+            "<script>var a = 'bravo';</script><p>bravo</p></body></html>"
+        )
+        assert locate(Selector(exact="bravo"), visible_text_of_html(page)) == "found"
+        assert visible_text_of_html(page) == "bravo"
+
+    def test_a_quoted_angle_bracket_in_an_attribute_is_not_text(self):
+        from src.artifacts.selectors import Selector, locate, visible_text_of_html
+
+        page = '<p data-note="x > bravo">bravo</p>'
+        assert visible_text_of_html(page) == "bravo"
+        assert locate(Selector(exact="bravo"), visible_text_of_html(page)) == "found"
+
+    def test_a_head_without_a_body_tag_ends_at_the_first_body_content(self):
+        from src.artifacts.selectors import visible_text_of_html
+
+        assert visible_text_of_html("<html><head><title>Report</title><p>Revenue grew</p></html>") == "Revenue grew"
+        assert visible_text_of_html("<html><head><title>Report</title></head>Revenue grew") == "Revenue grew"
+        assert visible_text_of_html("<title>Report</title><p>Revenue grew</p>") == "Revenue grew"
+        assert visible_text_of_html("Revenue <b>grew</b>") == "Revenue grew"

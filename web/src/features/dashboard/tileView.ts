@@ -1,7 +1,7 @@
 import type { components } from '../../api/schema'
 import type { MetricChange, MetricTileState } from '../../patterns/MetricTile'
 import { pluralize } from '../../patterns/pluralize'
-import { formatNumber, formatPercent } from '../../patterns/numberFormat'
+import { formatMoney, formatNumber, formatPercent } from '../../patterns/numberFormat'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -62,19 +62,17 @@ function valueOf(row: Row): number | null {
 
 export function formatValue(value: number, unit: string | null): string {
   const upper = unit?.toUpperCase() ?? ''
-  if (CURRENCIES.has(upper))
-    return new Intl.NumberFormat('en', {
-      style: 'currency',
-      currency: upper,
-      notation: Math.abs(value) >= 10_000 ? 'compact' : 'standard',
-      maximumFractionDigits: Math.abs(value) >= 10_000 ? 2 : 0,
-    }).format(value)
+  if (CURRENCIES.has(upper)) {
+    const large = Math.abs(value) >= 10_000
+    return formatMoney(value, upper, { digits: large ? 2 : 0, minDigits: 0, compact: large })
+  }
   if (unit === '%')
     return formatPercent(value / 100, { digits: Number.isInteger(value) ? 0 : 1, fixed: true })
-  return new Intl.NumberFormat('en', {
-    notation: Math.abs(value) >= 100_000 ? 'compact' : 'standard',
-    maximumFractionDigits: Math.abs(value) >= 100_000 ? 2 : Number.isInteger(value) ? 0 : 1,
-  }).format(value)
+  const large = Math.abs(value) >= 100_000
+  return formatNumber(value, {
+    digits: large ? 2 : Number.isInteger(value) ? 0 : 1,
+    compact: large,
+  })
 }
 
 const percentSize = (value: number, base: number) => ({
@@ -214,11 +212,55 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
   }
 }
 
+const ACRONYMS = new Set([
+  'aov',
+  'api',
+  'arr',
+  'cac',
+  'cpa',
+  'cpc',
+  'crm',
+  'csat',
+  'ctr',
+  'dau',
+  'gmv',
+  'kpi',
+  'ltv',
+  'mau',
+  'mrr',
+  'mtd',
+  'nps',
+  'qoq',
+  'roi',
+  'sla',
+  'wau',
+  'yoy',
+  'ytd',
+])
+
+const readableWord = (word: string) =>
+  ACRONYMS.has(word.toLowerCase()) ? word.toUpperCase() : word
+
 export function tileLabel(queryName: string, description: string | null | undefined): string {
   const short = description?.trim()
   if (short && short.length <= TITLE_MAX) return short
-  const words = queryName.replace(/_/g, ' ').trim()
+  const words = queryName
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .map(readableWord)
+    .join(' ')
   return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+export function givesOneNumber(result: QueryResult): boolean {
+  if (result.error) return false
+  const rows = rowsOf(result)
+  const periods = new Set(rows.map((row) => String(row.period)))
+  const series =
+    rows.length > 1 && rows.every((row) => 'period' in row) && periods.size === rows.length
+  return (rows.length === 1 || series) && tileView(result).state.kind === 'ready'
 }
 
 export interface TileBlocked {

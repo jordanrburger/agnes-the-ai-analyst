@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import type { homeDashboardApi } from './api'
+import { NEEDS_CHAT } from './NoNumbersYet'
 import { Tiles, packed } from './Tiles'
 
 type Client = ReturnType<typeof homeDashboardApi>
@@ -119,7 +120,7 @@ describe('Add a number', () => {
       },
     ]
     const onTrack = renderTiles(vi.fn(), client(pinned))
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask Agnes to build one' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Agnes' }))
     expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks ')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -232,9 +233,8 @@ describe('a pinned number that fails', () => {
     available: true,
   }
 
-  const failingWith = (value: object, linked = true) => {
+  const failingWith = (value: object) => {
     const api = client([pin])
-    api.features.credential_connection_link = linked
     api.tileData = vi.fn().mockResolvedValue({ columns: [], rows: [], ...value })
     return api
   }
@@ -250,18 +250,6 @@ describe('a pinned number that fails', () => {
     const link = await screen.findByRole('link', { name: 'Connect your account' })
     expect(link.getAttribute('href')).toContain(encodeURIComponent('credential:bigquery'))
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
-  })
-
-  it.each([
-    ['viewer', notConnected],
-    ['shared', { mode: 'shared', error: 'credential_missing: connect BigQuery' }],
-  ])('offers Retry for a %s-mode credential failure while the switch is off', async (_, value) => {
-    renderTiles(vi.fn(), failingWith(value, false))
-    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Connect your account' })).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('link', { name: 'Change its technical account' }),
-    ).not.toBeInTheDocument()
   })
 
   it('still offers Retry when the data source did not answer', async () => {
@@ -289,5 +277,100 @@ describe('the Add numbers gallery layout', () => {
       ['pipeline', 2],
       ['support', 2],
     ])
+  })
+})
+
+describe('guided number suggestions', () => {
+  const offers = [
+    { artifact_id: 'a1', artifact_title: 'Ops', query_name: 'kpi_summary', pinned: false },
+    { artifact_id: 'a1', artifact_title: 'Ops', query_name: 'storage_lines', pinned: false },
+    { artifact_id: 'a1', artifact_title: 'Ops', query_name: 'open_tickets', pinned: false },
+    { artifact_id: 'a1', artifact_title: 'Ops', query_name: 'late_orders', pinned: false },
+    { artifact_id: 'a2', artifact_title: 'Sales', query_name: 'mrr', pinned: false },
+  ]
+  const guided = (canChat: boolean, list = offers) => {
+    const api = {
+      ...client(),
+      features: { artifacts: true, agents: true, guidedAdd: true },
+      candidates: vi.fn().mockResolvedValue({ candidates: list, usage: [] }),
+      tileData: vi.fn().mockImplementation((_id: string, name: string) =>
+        Promise.resolve({
+          columns: ['day', 'value'],
+          rows:
+            name === 'storage_lines'
+              ? [
+                  ['mon', 1],
+                  ['tue', 2],
+                ]
+              : [['mon', 42]],
+          refreshed_at: new Date().toISOString(),
+        }),
+      ),
+    } as unknown as Client
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <Tiles client={api} brand="Agnes" onTrack={canChat ? vi.fn() : undefined} />
+      </QueryClientProvider>,
+    )
+  }
+
+  it('leads with readable numbers and their values, at most two from one artifact', async () => {
+    guided(true)
+    expect(await screen.findByText('KPI summary')).toBeInTheDocument()
+    expect(screen.getByText('MRR')).toBeInTheDocument()
+    expect(screen.getByText('Open tickets')).toBeInTheDocument()
+    expect(screen.queryByText('Storage lines')).not.toBeInTheDocument()
+    expect(screen.queryByText('Late orders')).not.toBeInTheDocument()
+    expect(screen.getAllByText('42')).toHaveLength(3)
+    expect(screen.queryByText('No numbers pinned yet')).not.toBeInTheDocument()
+  })
+
+  it('tells a person without chat why they cannot ask for a new number', async () => {
+    guided(false, [])
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    expect(await screen.findAllByText(new RegExp(NEEDS_CHAT))).not.toHaveLength(0)
+    expect(screen.queryByRole('button', { name: /Ask Agnes to track/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('guided suggestions past the first batch', () => {
+  it('keeps checking until it finds a number behind lists from other artifacts', async () => {
+    const lists = Array.from({ length: 9 }, (_, i) => ({
+      artifact_id: `l${i}`,
+      artifact_title: `List ${i}`,
+      query_name: `rows_${i}`,
+      pinned: false,
+    }))
+    const candidates = [
+      lists[0],
+      { artifact_id: 'l0', artifact_title: 'List 0', query_name: 'late_orders', pinned: false },
+      ...lists.slice(1),
+    ]
+    const api = {
+      ...client(),
+      features: { artifacts: true, agents: true, guidedAdd: true },
+      candidates: vi.fn().mockResolvedValue({ candidates, usage: [] }),
+      tileData: vi.fn().mockImplementation((_id: string, name: string) =>
+        Promise.resolve({
+          columns: ['bucket', 'value'],
+          rows:
+            name === 'late_orders'
+              ? [['all', 9]]
+              : [
+                  ['a', 1],
+                  ['b', 2],
+                ],
+          refreshed_at: new Date().toISOString(),
+        }),
+      ),
+    } as unknown as Client
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <Tiles client={api} brand="Agnes" onTrack={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Late orders')).toBeInTheDocument()
   })
 })

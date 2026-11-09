@@ -24,11 +24,11 @@ OWNER = "artreader-owner"
 def service(pg_engine):
     from app.instance_config import artifacts_limits
     from src.artifacts.service import ArtifactsService
+    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
     from src.repositories.artifact_reads_pg import ArtifactReadsPgRepository
     from src.repositories.artifact_webhooks_pg import ArtifactWebhooksPgRepository
-    from src.repositories.design_systems_pg import DesignSystemsPgRepository
-    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
     from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
 
     _upgrade(pg_engine)
     with pg_engine.begin() as conn:
@@ -182,6 +182,103 @@ def test_submitting_a_version_notifies_a_subscribed_webhook(service, artifact, m
     with pg_engine.connect() as conn:
         count = conn.execute(sa.text("SELECT count(*) FROM jobs WHERE kind = 'artifact-webhook-deliver'")).scalar()
     assert count == 1
+
+
+@pytest.mark.parametrize("redesign_enabled", [False, True])
+def test_final_webhook_requires_committed_transition_and_explicit_subscription(
+    service, artifact, monkeypatch, pg_engine, redesign_enabled
+):
+    from app import switches
+    from src.artifacts.errors import InvalidContent, InvalidState, StorageFailed
+    from src.repositories.jobs_pg import JobsPgRepository
+
+    original = switches.switch_value
+    state = {"enabled": True}
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, **kwargs: state["enabled"] if name == "artifact_settings_redesign" else original(name, **kwargs),
+    )
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: JobsPgRepository(pg_engine))
+    monkeypatch.setattr(type(service), "_webhook_url_validator", staticmethod(lambda: lambda url: "203.0.113.1"))
+    webhook = service.create_webhook(
+        actor={"id": OWNER}, artifact_id=artifact["id"], url="https://example.com/final", events=["final"]
+    )
+    service.create_webhook(actor={"id": OWNER}, artifact_id=artifact["id"], url="https://example.com/default")
+    service.store.fail_put = True
+    with pytest.raises(StorageFailed):
+        service.create(
+            actor={"id": OWNER},
+            title="Unfinished upload",
+            content={"markdown": "# Unfinished upload"},
+            visibility="instance",
+            instance_audience="everyone",
+            reader_menu=True,
+            password=None,
+            design_system_ref=None,
+        )
+    service.store.fail_put = False
+    shell = next(row for row in service.repo.list_all() if row["id"] != artifact["id"])
+    assert shell["head_version"] is None
+    service.create_webhook(
+        actor={"id": OWNER}, artifact_id=shell["id"], url="https://example.com/unfinished", events=["final"]
+    )
+    state["enabled"] = redesign_enabled
+    if redesign_enabled:
+        with pytest.raises(InvalidState) as refusal:
+            service.update_settings(actor={"id": OWNER}, artifact_id=shell["id"], status="final")
+        assert (refusal.value.status, refusal.value.code) == (409, "invalid_state")
+        assert service.repo.get(shell["id"])["status"] == "draft"
+    else:
+        assert (
+            service.update_settings(actor={"id": OWNER}, artifact_id=shell["id"], status="final")["status"] == "final"
+        )
+        service.update_settings(actor={"id": OWNER}, artifact_id=shell["id"], status="draft")
+    if not redesign_enabled:
+        with pytest.raises(InvalidContent):
+            service.create_webhook(
+                actor={"id": OWNER}, artifact_id=artifact["id"], url="https://example.com/disabled", events=["final"]
+            )
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE artifacts ADD CONSTRAINT test_refuse_final CHECK (status <> 'final')"))
+    with pytest.raises(sa.exc.IntegrityError):
+        service.update_settings(actor={"id": OWNER}, artifact_id=artifact["id"], status="final")
+    with pg_engine.begin() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM jobs WHERE kind = 'artifact-webhook-deliver'")).scalar() == 0
+        conn.execute(sa.text("ALTER TABLE artifacts DROP CONSTRAINT test_refuse_final"))
+    assert service.repo.get(artifact["id"])["status"] == "draft"
+    service.update_settings(actor={"id": OWNER}, artifact_id=artifact["id"], status="final")
+    service.update_settings(actor={"id": OWNER}, artifact_id=artifact["id"], status="final")
+    if redesign_enabled:
+        service.submit_version(
+            actor={"id": OWNER},
+            artifact_id=artifact["id"],
+            content={"markdown": "# Report\n\nUpdated final content."},
+            note=None,
+            base_version=1,
+            title=None,
+            design_system_ref=None,
+        )
+        assert service.repo.get(artifact["id"])["status"] == "final"
+    with pg_engine.connect() as conn:
+        payloads = (
+            conn.execute(
+                sa.text("SELECT CAST(payload_json AS jsonb) FROM jobs WHERE kind = 'artifact-webhook-deliver'"),
+            )
+            .scalars()
+            .all()
+        )
+    final_payloads = [payload for payload in payloads if payload["body"]["kinds"] == ["final"]]
+    assert len(final_payloads) == int(redesign_enabled)
+    if redesign_enabled:
+        assert final_payloads[0]["webhook_id"] == webhook["id"]
+        body = final_payloads[0]["body"]
+        assert (body["event"], body["kinds"], body["status"], body["version_number"]) == (
+            "artifact.changed",
+            ["final"],
+            "final",
+            1,
+        )
 
 
 def test_create_webhook_caps_at_five(service, artifact, monkeypatch):

@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { StateView, type QueryLike } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import type { WalletOverview } from '../api/overview'
@@ -48,7 +49,9 @@ export function OverviewState({ overview }: { overview: QueryLike<WalletOverview
           An administrator creates it by generating its operating key with{' '}
           <code>agnes admin wallet key generate</code>; the wallet then appears here.
         </p>
-        <a href={`${DOCUMENTATION_PATH}#for-finance-and-admins`}>How to set up the Agent Wallet</a>
+        <AppLink href={`${DOCUMENTATION_PATH}#for-finance-and-admins`}>
+          How to set up the Agent Wallet
+        </AppLink>
       </div>
     )
   return (
@@ -125,7 +128,9 @@ function Metrics({ overview }: { overview: WalletOverview }) {
           <MetricLabel id="signed_pending" />
           <span>{money(current.signed_pending_usd)}</span>
           <span>{purchasesText(current.signed_count)}</span>
-          <a href={SIGNED_HREF}>View signed purchases</a>
+          <AppLink href={SIGNED_HREF} className="tw:inline-flex tw:min-h-6 tw:items-center">
+            View signed purchases
+          </AppLink>
         </div>
       </MetricCard>
       <MetricCard

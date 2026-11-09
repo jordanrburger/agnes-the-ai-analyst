@@ -639,6 +639,13 @@ def test_link_refuses_a_workspace_file_the_agent_did_not_produce(env):
         headers=_auth(env["owner_token"]),
     )
     assert refused.status_code == 404
+    missing = env["client"].post(
+        f"/api/v1/sessions/{session_id}/files/link",
+        json={"path": "outputs/missing.txt"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert refused.json()["detail"]["code"] == missing.json()["detail"]["code"] == "file_not_found"
+    assert refused.json()["detail"]["hint"] != missing.json()["detail"]["hint"]
 
 
 def test_mcp_large_workspace_file_outside_outputs_gets_an_authenticated_path_not_an_error(env):

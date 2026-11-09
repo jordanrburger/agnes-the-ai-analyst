@@ -1,0 +1,43 @@
+import type { ConnectionCard } from './api'
+
+const agentName = (card: ConnectionCard) => card.agent_name ?? 'This agent'
+
+export const cardTitle = (card: ConnectionCard): string => {
+  switch (card.kind) {
+    case 'connect':
+      return `Connect ${card.name}`
+    case 'attach':
+    case 'ready':
+    case 'not_in_agent':
+      return `${card.name} is connected`
+    case 'request_access':
+      return `${card.name} needs an admin’s OK`
+    case 'requested':
+      return `Access to ${card.name} requested`
+    case 'not_registered':
+      return `${card.name} isn’t set up in Agnes`
+  }
+}
+
+export const cardDetail = (card: ConnectionCard): string => {
+  switch (card.kind) {
+    case 'connect':
+      return card.attach
+        ? `Sign in with your own account. ${agentName(card)} then uses it right away.`
+        : 'Sign in with your own account, then come back to this chat.'
+    case 'attach':
+      return `${agentName(card)} doesn’t use it yet.`
+    case 'ready':
+      return card.owner ? `${agentName(card)} can use it.` : 'Your account is connected.'
+    case 'not_in_agent':
+      return `${agentName(card)} doesn’t use it. Only its owner can add it.`
+    case 'request_access':
+      return 'An admin limited it to other groups.'
+    case 'requested':
+      return 'An admin decides in their Inbox. You get a notice when they do.'
+    case 'not_registered':
+      return card.admin
+        ? 'Add it in MCP sources, then come back to this chat.'
+        : 'Only an admin can add a new connection.'
+  }
+}

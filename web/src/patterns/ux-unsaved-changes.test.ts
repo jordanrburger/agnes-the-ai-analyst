@@ -1,23 +1,15 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { SCANNED, PRINCIPLE, unguardedForms } from './ux-detectors/unsaved-changes'
 
 const SRC = join(__dirname, '..')
-const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const SCANNED = ['routes', 'features']
-const PRINCIPLE = 'unsaved-changes'
-const KINDS = ['debt', 'hosted', 'not-a-draft']
-const DEBT_CEILING = 5
 
-const GUARDED_HOSTS = new Set([
-  'DialogShell',
-  'ConfirmAction',
-  'SidePanel',
-  'PanelSteps',
-  'FormPage',
-  'BuilderShell',
-])
+const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
+
+const KINDS = ['debt', 'not-a-draft']
+
+const DEBT_CEILING = 0
 
 interface Exemption {
   kind: string
@@ -31,57 +23,6 @@ function sourceFiles(dir: string): string[] {
     if (statSync(full).isDirectory()) return sourceFiles(full)
     return name.endsWith('.tsx') && !/\.(test|stories)\.tsx$/.test(name) ? [full] : []
   })
-}
-
-function tagOf(node: ts.Node): string | null {
-  if (ts.isJsxElement(node)) return node.openingElement.tagName.getText()
-  if (ts.isJsxSelfClosingElement(node)) return node.tagName.getText()
-  return null
-}
-
-function hasOnSubmit(attrs: ts.JsxAttributes): boolean {
-  return attrs.properties.some(
-    (attr) => ts.isJsxAttribute(attr) && attr.name.getText() === 'onSubmit',
-  )
-}
-
-export function unguardedForms(source: string): number[] {
-  const sf = ts.createSourceFile(
-    'file.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  )
-  let guarded: boolean
-  let forms: number[] = []
-  const visit = (node: ts.Node, hosted: boolean): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      (node.expression.text === 'useBlocker' || node.expression.text === 'useFormSections')
-    )
-      guarded = true
-    const tag = tagOf(node)
-    if (tag === 'LeaveGuard') guarded = true
-    const head = ts.isJsxElement(node)
-      ? node.openingElement
-      : ts.isJsxSelfClosingElement(node)
-        ? node
-        : null
-    if (tag === 'form' && head && hasOnSubmit(head.attributes) && !hosted)
-      forms.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
-    const inside = hosted || (tag !== null && GUARDED_HOSTS.has(tag))
-    ts.forEachChild(node, (child) => visit(child, inside))
-  }
-  const unguarded: number[] = []
-  for (const statement of sf.statements) {
-    guarded = false
-    forms = []
-    visit(statement, false)
-    if (!guarded) unguarded.push(...forms)
-  }
-  return unguarded
 }
 
 let scanned: Map<string, number[]> | null = null
@@ -126,6 +67,15 @@ describe('unsaved-changes: detector', () => {
     ).toEqual([])
   })
 
+  it('accepts a file marked as hosted in a guarded pattern', () => {
+    expect(
+      unguardedForms("hostedIn('SidePanel')\nexport const A = () => <form onSubmit={save} />\n"),
+    ).toEqual([])
+    expect(
+      unguardedForms("hostedIn('Popover')\nexport const A = () => <form onSubmit={save} />\n"),
+    ).toEqual([2])
+  })
+
   it('accepts a file that renders LeaveGuard or blocks navigation itself', () => {
     expect(
       unguardedForms(
@@ -160,7 +110,7 @@ describe('unsaved-changes: web/src routes and features', () => {
       file in listed
         ? []
         : [
-            `${file}: <form onSubmit> at line ${lines.join(', ')} can lose what a person typed. Build it on FormPage, BuilderShell, DialogShell, SidePanel or PanelSteps, or render <LeaveGuard dirty={…} /> — see docs/ux-principles/${PRINCIPLE}.md. A form that is rendered inside one of those patterns from another file may be added to web/ux-exemptions.json as kind "hosted", a search or filter form as "not-a-draft".`,
+            `${file}: <form onSubmit> at line ${lines.join(', ')} can lose what a person typed. Build it on FormPage, BuilderShell, DialogShell, SidePanel or PanelSteps, or render <LeaveGuard dirty={…} /> — see docs/ux-principles/${PRINCIPLE}.md. A form rendered inside one of those patterns from another file says so with hostedIn('SidePanel') at the top of its file; a search or filter form goes in web/ux-exemptions.json as "not-a-draft".`,
           ],
     )
     expect(missing).toEqual([])

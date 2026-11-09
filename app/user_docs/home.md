@@ -41,26 +41,34 @@ Your arrangement is kept with your account, so it follows you to another browser
 A pinned number is one named query of an [artifact](/documentation/artifacts) that has live data. You can pin up to eight. The **Add a number** tile after your numbers offers two ways to get one:
 
 - **Pick one** lists every such query you can read; pick one and it becomes a tile.
-- **Ask {{ brand }} to build one** puts "Build a live number for my Home that tracks …" in the box on Home for you to finish and send.
+- **Ask {{ brand }}** puts "Build a live number for my Home that tracks …" in the box on Home for you to finish and send.
 
-Without chat, the tile only opens the list. Before you pin your first number, **Start here** offers **Add a number** too; it leaves once a number is on Home.
+With guided number adding turned on, both ways to ask open the list with a field where you type what you want to follow, such as weekly sales by region; **Ask {{ brand }}** then opens a new chat with the full request already sent, so you see {{ brand }} start on it. Without chat, the tile only opens the list. Before you pin your first number, **Start here** offers **Add a number** too; it leaves once a number is on Home. When your admin has turned on guided number adding, Home keeps **Your numbers** with its **Add a number** button in view before your first number instead, and **Start here** doesn't repeat it. With guided number adding, **Your numbers** also leads with up to three suggestions from artifacts you can open, before your first number: each shows its current value and change, and **Pin** puts it on Home. Only queries that give one number, or one number per period, are suggested, with at most two from the same artifact.
 
 **Add a number** is also in the bar at the bottom of the page while you **Customize** Home. A number whose query fails right now is shown greyed out with the reason and can't be pinned until its query works again. The card offers the way out that fits the failure:
 
 - **The data source didn't answer**: **Try again** runs the number once more.
 - **The query is broken** and you can edit the artifact: **Fix with {{ brand }}** puts a request to fix that query, with its error, in the box on Home; **Open artifact** takes you to it. If you can't edit the artifact, the card names its owner, who can fix it.
-- **Your account isn't connected to its data source**: **Connect your account** opens [Connections](/settings/connections), where you connect the source the number reads (or reconnect it when the connection expired). Where your admin has turned it on, it opens that one connection directly.
+- **Your account isn't connected to its data source**: **Connect your account** opens the connection for the source the number reads in [Connections](/settings/connections), where you connect it (or reconnect it when the connection expired).
 - **The account that fetches its data isn't connected to the source**: if you can edit the artifact, **Change its technical account** opens its Data settings; otherwise the card names its owner, who can connect that account or pick another one.
 - **The artifact used up today's refreshes**: it works again tomorrow.
 - **Show details** shows the error exactly as the data source returned it.
 
-When there is nothing to pick, or the number you want doesn't exist yet, choose **Ask {{ brand }} to track a number…** at the top of the list: it puts a request in the box on Home for you to finish and send, and {{ brand }} builds an artifact with live data you can then pin. An artifact you can already open shows up here once its owner, or someone who can edit it, turns its live data on in the artifact's Data panel (see [Live data](/documentation/artifacts#live-data)).
+When there is nothing to pick, or the number you want doesn't exist yet, choose **Ask {{ brand }} to track a number…** at the top of the list: it puts a request in the box on Home for you to finish and send, and {{ brand }} builds an artifact with live data you can then pin. An artifact you can already open shows up here once its owner, or someone who can edit it, turns its live data on in the artifact's Data panel (see [Live data](/documentation/artifacts#live-data)). With guided number adding turned on, a list with nothing to pick says so in plain words and points you to telling {{ brand }} what you want to follow, such as weekly sales or open support tickets. If you can't use chat, **Ask {{ brand }} to track a number…** stays in the list but can't be chosen, and says that building a new number needs chat, which your admin can give you.
 
 - A tile shows the value the artifact last stored for you, with your own access. It never shows more than you could see by opening the artifact.
 - **Open** goes to the artifact, and **Ask why** starts a chat about the number.
 - If you can no longer read the artifact, or the query was removed, the tile says so in plain words instead of a number. A number waiting for an admin to approve its live data says that too.
-- A pinned number that fails offers **Retry**. Where your admin has turned it on, a pinned number that fails because your account, or the account that fetches its data, isn't connected to the source offers the same way out as the list above instead: **Connect your account**, **Change its technical account**, or its owner's name.
+- A pinned number that fails offers **Retry**. One that fails because your account, or the account that fetches its data, isn't connected to the source offers the same way out as the list above instead: **Connect your account**, **Change its technical account**, or its owner's name.
 - Drag tiles to reorder them, and remove one from its menu (with **Undo**).
+
+## Metrics
+
+When your admin has turned metrics on Home on, **Add a number** also has a **Metrics** group: the metrics your organization has defined, such as revenue or active customers, limited to those whose data you can read. Pick one and it shows on Home as a live number, computed from the metric's own definition with your access, so it never shows rows you couldn't query yourself.
+
+- A metric that gives one number per period (per month, for example) shows the latest period, the change against the period before, and a small trend line.
+- A metric that can't be a number on Home, such as one broken down by plan, one that takes too long or one that reads data you can't query, moves out of the group into one line under it, "N metrics can't be numbers on Home". Open that line to see each one with a short reason. It comes back as a card once the metric works again.
+- A metric's value is worked out again each time Home loads it. If the metric is deleted, metrics on Home are turned off, or you lose access to its data, the tile says so instead of a number.
 
 ## Usage numbers
 

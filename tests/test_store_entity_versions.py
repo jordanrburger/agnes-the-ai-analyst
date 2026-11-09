@@ -27,7 +27,7 @@ from app.utils import get_store_dir
 from src.db import close_system_db, get_system_db
 from src.repositories.store_entities import StoreEntitiesRepository
 from src.repositories.users import UserRepository
-
+from tests._page_refusal import refused_with
 
 # Strong default description that clears the content guardrail's
 # per-component bar (30 chars + 4 distinct words, no placeholder
@@ -210,6 +210,66 @@ class TestEditFeature:
 
 
 class TestRestoreVersion:
+    @pytest.mark.parametrize("baked_name_length", [65, 64])
+    def test_restore_checks_historical_plugin_name(self, web_client, baked_name_length):
+        from src.repositories import store_entities_repo, store_submissions_repo
+
+        _, cookies = _create_user(web_client, "legacyowner@x.com")
+        bundles = []
+        for body in ("Original plugin instructions. " * 20, "Updated plugin instructions. " * 20):
+            buf = io.BytesIO(_make_skill_zip("dummy", body=body))
+            with zipfile.ZipFile(buf, "a") as zf:
+                zf.writestr(
+                    ".claude-plugin/plugin.json",
+                    json.dumps({"name": "short", "description": _OK_DESC, "version": "0.1"}),
+                )
+            bundles.append(buf.getvalue())
+        response = web_client.post(
+            "/api/store/entities",
+            files={"file": ("plugin.zip", bundles[0], "application/zip")},
+            data={"type": "plugin", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert response.status_code == 201, response.text
+        eid = response.json()["id"]
+        response = web_client.put(
+            f"/api/store/entities/{eid}",
+            files={"file": ("plugin.zip", bundles[1], "application/zip")},
+            cookies=cookies,
+        )
+        assert response.status_code == 200, response.text
+
+        root = Path(get_store_dir()) / eid
+        source = root / "versions" / "v1" / "plugin"
+        manifest = source / ".claude-plugin" / "plugin.json"
+        data = json.loads(manifest.read_text())
+        baked_name = "x" * (baked_name_length - len("-by-legacyowner")) + "-by-legacyowner"
+        data["name"] = baked_name
+        manifest.write_text(json.dumps(data))
+        before_tree = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        before_entity = store_entities_repo().get(eid)
+        before_submission = store_submissions_repo().latest_for_entity(eid)
+        assert before_entity["synthetic_name"] == "short-by-legacyowner"
+
+        response = web_client.post(f"/api/store/entities/{eid}/versions/1/restore", cookies=cookies)
+        after_entity = store_entities_repo().get(eid)
+        after_submission = store_submissions_repo().latest_for_entity(eid)
+        if baked_name_length > 64:
+            assert response.status_code == 400, response.text
+            assert response.json()["detail"]["code"] == "plugin_name_too_long"
+            assert response.json()["detail"]["message"]
+            assert after_entity == before_entity
+            assert after_submission == before_submission
+            assert not (root / "versions" / "v3").exists()
+            assert {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before_tree
+        else:
+            assert response.status_code == 200, response.text
+            assert after_entity["version_no"] == 3
+            source_tree = {str(p.relative_to(source)): p.read_bytes() for p in source.rglob("*") if p.is_file()}
+            for restored in (root / "plugin", root / "versions" / "v3" / "plugin"):
+                assert {str(p.relative_to(restored)): p.read_bytes() for p in restored.rglob("*") if p.is_file()} == source_tree
+                assert json.loads((restored / ".claude-plugin" / "plugin.json").read_text())["name"] == baked_name
+
     def test_restore_creates_new_version_with_old_bundle(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "restoreowner@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="restoreme")
@@ -461,12 +521,12 @@ class TestEditPage:
         owner_id, owner_cookies = _create_user(web_client, "owneredit@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="snoopedit")
         _, snoop_cookies = _create_user(web_client, "snoopedit@x.com")
-        assert web_client.get(f"/marketplace/flea/{eid}/edit", cookies=snoop_cookies).status_code == 404
+        assert refused_with(web_client, f"/marketplace/flea/{eid}/edit", cookies=snoop_cookies) == 404
         assert web_client.get(f"/api/marketplace/flea/{eid}/edit", cookies=snoop_cookies).status_code == 404
 
     def test_edit_page_404_for_missing_entity(self, web_client):
         _, cookies = _create_user(web_client, "missingedit@x.com")
-        assert web_client.get("/marketplace/flea/does-not-exist/edit", cookies=cookies).status_code == 404
+        assert refused_with(web_client, "/marketplace/flea/does-not-exist/edit", cookies=cookies) == 404
 
     def test_versions_card_renders_for_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "vowner@x.com")
@@ -627,9 +687,9 @@ class TestInstallerAlwaysGetsLatestApproved:
         assert r.status_code == 200, r.text
 
         # Find the just-created submission + run runner against it.
+        from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        from app.utils import get_store_dir
 
         conn = get_system_db()
         sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
@@ -1066,10 +1126,10 @@ class TestPRReviewFixes:
         the visibility-flip return value to gate the audit; under
         deferred promotion v2+ never flips visibility (already
         'approved'), so the wrong audit was emitted."""
+        from app.utils import get_store_dir
         from src.repositories.audit import AuditRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        from app.utils import get_store_dir
 
         owner_id, owner_cookies = _create_user(web_client, "auditv2@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="auditv2")
@@ -1138,11 +1198,11 @@ class TestPRReviewFixes:
     ):
         """Negative: when admin DOES archive mid-review, the runner
         correctly logs bg_verdict_skipped (not approved)."""
-        from src.repositories.audit import AuditRepository
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-        from src.repositories.store_entities import StoreEntitiesRepository
-        from src.store_guardrails.runner import run_llm_review
         from app.utils import get_store_dir
+        from src.repositories.audit import AuditRepository
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.store_guardrails.runner import run_llm_review
 
         owner_id, owner_cookies = _create_user(web_client, "archmid@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="archmid")
@@ -1631,6 +1691,7 @@ class TestConcurrentPutSerialization:
 
     def test_per_entity_lock_serializes(self):
         import asyncio
+
         from app.api.store import _hold_entity_write_lock
 
         seq: list = []
@@ -1668,6 +1729,7 @@ class TestConcurrentPutSerialization:
         """Different entity_ids get independent locks so unrelated
         writes don't block each other."""
         import asyncio
+
         from app.api.store import _hold_entity_write_lock
 
         seq: list = []
@@ -1792,10 +1854,10 @@ class TestBgTaskIdempotency:
              return value and ran the downstream cascade including
              the misleading audit write.
         """
+        from app.utils import get_store_dir
         from src.repositories.audit import AuditRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        from app.utils import get_store_dir
 
         owner_id, owner_cookies = _create_user(web_client, "lateverdict@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="lateverdict")
@@ -1977,6 +2039,7 @@ class TestPromoteLookupByByteIdenticalBundles:
         monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2075,6 +2138,7 @@ class TestPromoteLookupByByteIdenticalBundles:
         most-recent approved). With current=2 and target=3 the
         forward-only guard fires correctly only if target_n=3."""
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2182,6 +2246,7 @@ class TestRescanPromotesNonCurrent:
         monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2280,6 +2345,7 @@ class TestRestoreReusesApprovedVerdict:
         monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2404,6 +2470,7 @@ class TestRestoreReusesApprovedVerdict:
         NOT eligible for reuse. Restoring v1 must schedule a real
         LLM review under guardrails-on."""
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2552,6 +2619,7 @@ class TestFullLifecycleFromInstaller:
     @staticmethod
     def _drive_llm(monkeypatch, eid, sub_id, version_no, mock):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.store_guardrails.runner import run_llm_review
 

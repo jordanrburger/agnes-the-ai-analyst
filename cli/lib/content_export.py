@@ -50,6 +50,17 @@ def read_policy(workspace: Path) -> ExportPolicy:
     return ExportPolicy(enabled=enabled, source=RECORDED)
 
 
+def governing_workspace(folder: Path) -> Path | None:
+    from cli.lib.workspace_resolve import workspace_containing
+
+    folder = Path(folder)
+    return folder if policy_path(folder).exists() else workspace_containing(folder)
+
+
+def withholds_content(policy: ExportPolicy) -> bool:
+    return not policy.enabled and policy.source in (RECORDED, UNREADABLE)
+
+
 def write_policy(workspace: Path, *, enabled: bool, recorded_by: str) -> None:
     target = policy_path(workspace)
     target.parent.mkdir(parents=True, exist_ok=True)

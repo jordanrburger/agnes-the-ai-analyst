@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { DetailPage, StateView } from '../../../patterns'
 import { semanticObjectApi } from '../../../features/semantic-object-detail/api'
 import { objectHeader } from '../../../features/semantic-object-detail/header'
@@ -41,6 +42,7 @@ function SemanticObjectDetailRoute() {
   return (
     <DetailPage<SemanticObjectDetail>
       query={query}
+      nav={knowledgeNav(api, bootstrap)}
       header={(detail) => objectHeader(detail, bootstrap.user.is_admin, search.model_id)}
       sections={mainSections(search.model_id)}
       aside={asideSections}

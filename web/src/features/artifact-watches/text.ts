@@ -7,6 +7,7 @@ const EVENT_LABELS: Record<string, string> = {
   comment: 'Comment',
   read: 'Read',
   expiry: 'Expiry',
+  final: 'Marked as final',
 }
 
 const RUN_LABELS: Record<string, string> = {

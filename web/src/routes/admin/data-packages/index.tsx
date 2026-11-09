@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -209,6 +210,7 @@ function DataPackagesIndexRoute() {
             rows: q.data?.packages,
             isPending: q.isPending,
             isError: q.isError,
+            refetch: q.refetch,
             toFlat: flatPackage,
             facets: PACKAGE_FACETS,
             searchText: packageSearchText,
@@ -220,6 +222,7 @@ function DataPackagesIndexRoute() {
             rows: q.data?.domains,
             isPending: q.isPending,
             isError: q.isError,
+            refetch: q.refetch,
             toFlat: flatDomain,
             facets: DOMAIN_FACETS,
             searchText: domainSearchText,
@@ -261,7 +264,7 @@ function DataPackagesIndexRoute() {
                 message={
                   <>
                     No memory domains yet. Create one in{' '}
-                    <a href="/admin/corporate-memory">Corporate memory</a>.
+                    <AppLink href="/admin/corporate-memory">Corporate memory</AppLink>.
                   </>
                 }
               />

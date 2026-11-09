@@ -1,4 +1,5 @@
 import json as _json
+from datetime import UTC, datetime
 from typing import Optional
 
 import typer
@@ -6,7 +7,7 @@ import typer
 from cli.client import api_get, api_post
 
 session_analysis_app = typer.Typer(
-    help="Session analysis: the Conversation Taxonomy (admin only).", no_args_is_help=True
+    help="Session analysis: its status and the Conversation Taxonomy (admin only).", no_args_is_help=True
 )
 
 taxonomy_app = typer.Typer(
@@ -72,6 +73,53 @@ def _label(node: dict) -> str:
 
 def _rate(value: float | None) -> str:
     return "—" if value is None else f"{value:.0%}"
+
+
+def _waiting_since(stamp: str) -> str:
+    waited = datetime.now(UTC) - datetime.fromisoformat(stamp)
+    hours = int(waited.total_seconds() // 3600)
+    if hours >= 48:
+        return f"{hours // 24} days"
+    if hours >= 1:
+        return f"{hours} h"
+    return f"{max(int(waited.total_seconds() // 60), 0)} min"
+
+
+@session_analysis_app.command("status")
+def status(as_json: bool = typer.Option(False, "--json")):
+    """Show whether session analysis runs, its schedule and how many sessions wait.
+
+    Waiting counts sessions in the session store that have been quiet for 30
+    minutes and are not yet analysed at their latest revision. Server-only:
+    the schedule, the analysed rows and the queue live on the server, so there
+    is no local copy and no --scope. Text output ends with `source: server`.
+    """
+    resp = api_get("/api/admin/session-analysis/status")
+    if resp.status_code != 200:
+        _fail(resp, "read the session analysis status")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    if not data.get("enabled"):
+        typer.echo("Session analysis is off.")
+    else:
+        typer.echo(f"Corpora: {', '.join(data.get('corpora') or []) or '-'}")
+        typer.echo(f"Model: {_plain(data.get('model'))}")
+        typer.echo(
+            f"Runs every {_plain(data.get('interval_label') or '-')}, up to "
+            f"{data.get('max_conversations_per_run') or '-'} conversations per run"
+        )
+        typer.echo(f"Analysed: {data.get('analyzed_count', 0)}")
+        waiting = data.get("waiting_count")
+        if waiting is None:
+            typer.echo("Waiting: unknown")
+        elif waiting and data.get("oldest_waiting_at"):
+            typer.echo(f"Waiting: {waiting}, the oldest for {_waiting_since(data['oldest_waiting_at'])}")
+        else:
+            typer.echo(f"Waiting: {waiting}")
+        typer.echo(f"Last run: {_plain(data.get('last_analyst_run') or 'never')}")
+    typer.echo("source: server")
 
 
 @taxonomy_app.command("list")

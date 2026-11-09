@@ -95,7 +95,7 @@ class _Comments:
             if t["artifact_id"] == artifact_id and author_user_id in (None, t["author_user_id"])
         ]
 
-    def counts(self, artifact_id, *, author_user_id=None):
+    def counts(self, artifact_id, *, author_user_id=None, **kw):
         n = len(self.list_threads(artifact_id, author_user_id=author_user_id))
         return {"open": n, "addressed": 0, "dismissed": 0}
 

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import dataclasses
 from urllib.parse import unquote
 
 import pytest
 
-from app.web.spa import build_spa_router, load_spa_routes
+from app.web.spa import load_spa_routes
 from tests.conftest import _seed_users_and_mint_tokens
 
 _ROUTES = load_spa_routes()
@@ -25,9 +24,6 @@ def _forced_spa_app(tmp_path_factory):
     mp.setenv("DATA_DIR", str(data_dir))
     mp.setenv("SESSION_DATA_DIR", str(data_dir / "user_sessions"))
     mp.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-
-    forced_routes = [dataclasses.replace(route, spa=True) for route in _ROUTES]
-    mp.setattr(main_module, "spa_router", build_spa_router(forced_routes))
 
     app = main_module.create_app()
     seeded = _seed_users_and_mint_tokens(app)

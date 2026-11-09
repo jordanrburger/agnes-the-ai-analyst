@@ -257,6 +257,19 @@ class TestTablesWithoutSemanticCoverage:
         assert "raw_orders" not in ids
 
 
+def test_internal_usage_tables_are_never_uncovered(system_db):
+    from connectors.internal.access import INTERNAL_TABLES
+
+    internal = INTERNAL_TABLES[0].registry_id
+    _register(internal, internal)
+    _register("lonely", "lonely")
+
+    ids = {r["id"] for r in tables_without_semantic_coverage()}
+
+    assert "lonely" in ids
+    assert not ids & {table.registry_id for table in INTERNAL_TABLES}
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 

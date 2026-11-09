@@ -817,6 +817,8 @@ def _corpus_file_blocks(scope: ReadScope | None = None) -> list[Block]:
 
     cf_repo = corpus_files_repo()
     cols = file_corpora_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if scope is not None and not scope.reads_all_collections:
+        cols = [c for c in cols if scope.can_read_corpus(c["id"])]
     if not cols:
         return []
     owners = _owner_emails(c.get("created_by") for c in cols)
@@ -1055,7 +1057,7 @@ def _collection_blocks(scope: ReadScope | None = None) -> list[Block]:
     except Exception:  # pragma: no cover - a corpus_files read failure
         logger.exception("file-count projection failed; listing collections without counts")
         counts = None
-    if scope is not None and scope.sp_active:
+    if scope is not None and not scope.reads_all_collections:
         rows = [r for r in rows if scope.can_read_corpus(r["id"])]
     return [
         {
@@ -1158,6 +1160,7 @@ def _mcp_source_blocks() -> list[Block]:
     source is still a legitimate action); ``resource_id`` is
     ``mcp_sources.id``.
     """
+    from src.mcp_catalog import own_display_name
     from src.repositories import mcp_sources_repo
     from src.wallet.access_classify import without_purchased
 
@@ -1171,7 +1174,7 @@ def _mcp_source_blocks() -> list[Block]:
             "items": [
                 {
                     "resource_id": r["id"],
-                    "name": r["name"],
+                    "name": own_display_name(r) or r["name"],
                     "category": "mcp_source",
                     "description": r.get("connect_hint"),
                     "transport": r.get("transport"),
@@ -1623,6 +1626,6 @@ def list_resource_types() -> list[dict[str, str]]:
 
 def list_blocks_for(spec: ResourceTypeSpec, scope: ReadScope | None) -> list[Block]:
     scoped = {ResourceType.CORPUS_FILE: _corpus_file_blocks, ResourceType.COLLECTION: _collection_blocks}.get(spec.key)
-    if scoped is None or scope is None or not scope.sp_active:
+    if scoped is None or scope is None or scope.reads_all_collections:
         return spec.list_blocks()
     return scoped(scope)

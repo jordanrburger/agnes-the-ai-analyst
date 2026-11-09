@@ -11,6 +11,7 @@ export type TokenItem = components['schemas']['TokenListItem']
 export type PhoneCall = components['schemas']['PhoneCall']
 export type PhoneNumber = components['schemas']['PhoneNumber']
 export type PhonePin = components['schemas']['PhonePin']
+export type ApprovalLevel = components['schemas']['ApprovalLevel']['level']
 
 export interface RefetchResult {
   soft_failed: boolean
@@ -113,6 +114,8 @@ export function meProfileApi(api: ApiClient) {
           body: { artifact_comment_emails: value },
         }),
       ),
+    setApprovalLevel: (level: ApprovalLevel) =>
+      unwrap(api.PUT('/api/me/preferences/approval-level', { body: { level } })),
     setPin: (pin: string) => unwrap(api.PUT('/api/me/phone-pin', { body: { pin } })),
     removePin: async () => {
       const { error, response } = await api.DELETE('/api/me/phone-pin')

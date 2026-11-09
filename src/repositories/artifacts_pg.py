@@ -21,6 +21,7 @@ public for exactly that reason.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -30,10 +31,12 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.artifacts import ids
+from src.artifacts import ids, original_dates
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
+from src.artifacts.properties import as_map
+from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
 
 _PUB_COLS = (
@@ -44,8 +47,23 @@ _PUB_COLS = (
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, cover_key, cover_sha256, cover_updated_at, "
-    "created_at, updated_at"
+    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, created_at, updated_at"
 )
+
+_REFERENCED_KEYS_SQL = (
+    "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
+    "UNION SELECT cover_key AS k FROM artifacts WHERE cover_key IS NOT NULL "
+    "UNION SELECT html_key AS k FROM artifact_versions "
+    "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
+    "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
+    "UNION SELECT imported_queries_key AS k FROM artifact_versions WHERE imported_queries_key IS NOT NULL "
+    "UNION SELECT html_key AS k FROM artifact_page_versions "
+    "UNION SELECT source_key AS k FROM artifact_page_versions "
+    "UNION SELECT object_key AS k FROM artifact_data_snapshots "
+    "UNION SELECT object_key AS k FROM artifact_assets WHERE state IN ('pending', 'ready')"
+)
+
+_IMPORT_COLS = f"{_PUB_COLS}, import_state, import_digest, import_lease_until, import_error, import_progress"
 
 #: The data settings that decide WHICH authority produces an artifact's live
 #: rows. A write that changes any of them moves ``data_generation``, which
@@ -123,13 +141,19 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS.split(","))
 #: Sort keys of :meth:`ArtifactsPgRepository.list_view`. ``opens`` sorts on
 #: the VISIBLE count, so an artifact whose readership the caller may not see
 #: sorts last rather than leaking its rank.
-_LIST_SORTS = {
-    "updated": "p.updated_at DESC",
-    "created": "p.created_at DESC",
-    "title": "lower(p.title) ASC",
-    "opens": "opens_total DESC NULLS LAST, p.updated_at DESC",
-    "relevance": "search_rank DESC, p.updated_at DESC",
-}
+_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance")
+
+
+def _list_sort(sort: str) -> str:
+    updated = original_dates.updated_sql()
+    return {
+        "updated": f"{updated} DESC",
+        "created": f"{original_dates.created_sql()} DESC",
+        "title": "lower(p.title) ASC",
+        "opens": f"opens_total DESC NULLS LAST, {updated} DESC",
+        "relevance": f"search_rank DESC, {updated} DESC",
+    }[sort]
+
 
 #: The caller is an Editor of the row: admin, owner, a ``manage`` group
 #: grant, or a direct ``manage`` grant (``artifact_user_grants``, spec §1) —
@@ -222,6 +246,19 @@ _VERIFIABLE_NUMBERS_SQL = (
     "(CASE WHEN hv.state = 'live' THEN COALESCE(jsonb_array_length(hv.queries_metrics), 0) ELSE 0 END)"
 )
 
+
+def _search_tsquery(param: str) -> str:
+    base = f"websearch_to_tsquery('simple', :{param})"
+    from app.switches import switch_value
+
+    if not switch_value("better_search"):
+        return base
+    return (
+        f"(CASE WHEN {base}::text = '' OR position('!' in {base}::text) > 0 THEN {base} "
+        f"ELSE to_tsquery('simple', replace({base}::text, ' & ', ' | ')) END)"
+    )
+
+
 _SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
 
 _ACCESS_LABEL_SIGNED_IN_BRANCHES = """WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
@@ -274,10 +311,162 @@ def _row(mapping: Any) -> dict[str, Any] | None:
         row["created_by_context"] = json.loads(ctx)
     if "reader_menu_hidden" in row:
         row["reader_menu_hidden"] = _keywords(row["reader_menu_hidden"])
+    imported = row.get("imported_from")
+    if isinstance(imported, str):
+        row["imported_from"] = json.loads(imported)
+    import_progress = row.get("import_progress")
+    if isinstance(import_progress, str):
+        row["import_progress"] = json.loads(import_progress)
     questions = row.get("chat_suggested_questions")
     if isinstance(questions, str):
         row["chat_suggested_questions"] = json.loads(questions)
     return row
+
+
+_ANN_MAX_SECTIONS = 1000
+
+
+_MEMORY_SIMS = (
+    "unnest(CAST(:v_artifact AS varchar[]), CAST(:v_page AS varchar[]), CAST(:v_ordinal AS bigint[]), "
+    "CAST(:v_version AS bigint[]), CAST(:v_generation AS bigint[]), CAST(:v_sim AS float8[]), "
+    "CAST(:v_near AS boolean[])) AS v(artifact_id, page_id, ordinal, version_number, generation, sim, near)"
+)
+
+
+def _page_rows_sql(pages: bool) -> str:
+    return (
+        "(s.page_id = '' OR (ap.id IS NOT NULL AND ap.trashed_at IS NULL AND ap.head_version = s.page_version))"
+        if pages
+        else "s.page_id = ''"
+    )
+
+
+def _memory_candidates_sql(where: str, *, pages: bool) -> str:
+    return f"""
+        WITH v AS MATERIALIZED (
+          SELECT * FROM {_MEMORY_SIMS}
+        ), allowed AS MATERIALIZED (
+          SELECT p.id, p.title, p.head_version
+            FROM (SELECT DISTINCT artifact_id FROM v) c
+            JOIN artifacts p ON p.id = c.artifact_id
+            LEFT JOIN users u ON u.id = p.owner_user_id
+            {_HEAD_VERSION_JOIN}
+           WHERE {where}
+             AND p.status <> 'trashed'
+        ), scored AS (
+          SELECT s.artifact_id, allowed.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
+                 s.version_number, v.sim, v.near
+            FROM v
+            JOIN allowed ON allowed.id = v.artifact_id
+            JOIN artifact_search_sections s
+              ON s.artifact_id = v.artifact_id AND s.page_id = v.page_id AND s.ordinal = v.ordinal
+             AND s.version_number = v.version_number AND s.generation = v.generation
+            LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
+           WHERE {_page_rows_sql(pages)}
+             AND s.version_number = allowed.head_version
+             AND s.model_fingerprint = :fp
+             AND s.embedding IS NOT NULL
+        ), ranked AS MATERIALIZED (
+          SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, page_id, ordinal) AS rn
+            FROM scored
+        ), top AS (
+          SELECT artifact_id FROM ranked WHERE rn = 1 AND near ORDER BY sim DESC, artifact_id LIMIT :limit
+        ), counted AS (
+          SELECT artifact_id, max(rn) AS found FROM ranked GROUP BY artifact_id
+        ), short AS (
+          SELECT 1
+            FROM unnest(CAST(:v_truncated AS varchar[])) AS t(artifact_id)
+            JOIN allowed ON allowed.id = t.artifact_id
+            LEFT JOIN counted ON counted.artifact_id = t.artifact_id
+           WHERE COALESCE(counted.found, 0) < 2
+        )
+        SELECT r.artifact_id, r.title, r.page_id, r.page_title, r.heading_path, r.text, r.version_number, r.sim, r.rn,
+               r.in_top, f.incomplete
+          FROM (SELECT EXISTS (SELECT 1 FROM short) AS incomplete) f
+          LEFT JOIN (
+            SELECT ranked.*, ranked.artifact_id IN (SELECT artifact_id FROM top) AS in_top
+              FROM ranked
+             WHERE ranked.rn <= 2
+               AND (ranked.artifact_id IN (SELECT artifact_id FROM top) OR ranked.artifact_id = ANY(:include_ids))
+          ) r ON TRUE
+         ORDER BY r.artifact_id, r.rn
+    """
+
+
+def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True) -> str:
+    page_rows = _page_rows_sql(pages)
+    sim = "1 - (s.embedding <=> CAST(:qv AS vector))"
+    if dims is None:
+        pool = ""
+        near = "TRUE"
+    else:
+        pool = f"""ann AS MATERIALIZED (
+              SELECT s.artifact_id
+                FROM artifact_search_sections s
+               WHERE vector_dims(s.embedding) = {dims}
+               ORDER BY s.embedding::vector({dims}) <=> CAST(:qv AS vector({dims}))
+               LIMIT :ann
+            ), pool AS (
+              SELECT artifact_id FROM ann
+              UNION
+              SELECT unnest(CAST(:include_ids AS varchar[]))
+            ), """
+        near = "s.artifact_id IN (SELECT artifact_id FROM ann)"
+    in_pool = "" if dims is None else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+    return f"""
+        WITH {pool}scored AS (
+          SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
+                 s.version_number, {sim} AS sim, {near} AS near
+            FROM artifact_search_sections s
+            JOIN artifacts p ON p.id = s.artifact_id
+            LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
+            LEFT JOIN users u ON u.id = p.owner_user_id
+            {_HEAD_VERSION_JOIN}
+           WHERE {where}
+             {in_pool}
+             AND {page_rows}
+             AND p.status <> 'trashed'
+             AND s.version_number = p.head_version
+             AND s.model_fingerprint = :fp
+             AND s.embedding IS NOT NULL
+        ), ranked AS (
+          SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, page_id, ordinal) AS rn
+            FROM scored
+        ), top AS (
+          SELECT artifact_id FROM ranked WHERE rn = 1 AND near ORDER BY sim DESC, artifact_id LIMIT :limit
+        )
+        SELECT r.artifact_id, r.title, r.page_id, r.page_title, r.heading_path, r.text, r.version_number, r.sim, r.rn,
+               r.artifact_id IN (SELECT artifact_id FROM top) AS in_top
+          FROM ranked r
+         WHERE r.rn <= 2
+           AND (r.artifact_id IN (SELECT artifact_id FROM top) OR r.artifact_id = ANY(:include_ids))
+         ORDER BY r.artifact_id, r.rn
+    """
+
+
+def _semantic_entries(rows: Any) -> list[dict[str, Any]]:
+    by_id: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        entry = by_id.setdefault(
+            r["artifact_id"],
+            {
+                "id": r["artifact_id"],
+                "title": r["title"] or "",
+                "version_number": int(r["version_number"]),
+                "similarity": float(r["sim"]),
+                "sections": [],
+            },
+        )
+        entry["sections"].append(
+            {
+                "heading": r["heading_path"] or "",
+                "text": r["text"],
+                "similarity": float(r["sim"]),
+                "page_id": r["page_id"] or "",
+                "page_title": r["page_title"] or "",
+            }
+        )
+    return sorted(by_id.values(), key=lambda e: (-e["similarity"], e["id"]))
 
 
 class ArtifactsPgRepository:
@@ -332,6 +521,7 @@ class ArtifactsPgRepository:
         design_system_ref: str | None = None,
         content_system_ref: str | None = None,
         writing_style_ref: str | None = None,
+        origin: str = "person",
     ) -> dict[str, Any]:
         """Create one artifact. ``share_id`` starts life equal to ``id``.
 
@@ -347,10 +537,10 @@ class ArtifactsPgRepository:
                     INSERT INTO artifacts
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
                        visibility, instance_audience, comments_open, comments_visible, reader_menu,
-                       reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref)
+                       reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref, origin)
                     VALUES
                       (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm,
-                       CAST(:rmh AS jsonb), :ds, :cs, :ws)
+                       CAST(:rmh AS jsonb), :ds, :cs, :ws, :origin)
                     """
                 ),
                 {
@@ -368,6 +558,7 @@ class ArtifactsPgRepository:
                     "ds": design_system_ref,
                     "cs": content_system_ref,
                     "ws": writing_style_ref,
+                    "origin": origin,
                 },
             )
         return self.get(pub_id)  # type: ignore[return-value]
@@ -380,7 +571,8 @@ class ArtifactsPgRepository:
             return {}
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = ANY(:ids)"), {"ids": list(artifact_ids)}
+                sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = ANY(:ids) AND import_state IS NULL"),
+                {"ids": list(artifact_ids)},
             ).mappings()
             return {r["id"]: _row(r) for r in rows}
 
@@ -395,7 +587,7 @@ class ArtifactsPgRepository:
                     "SELECT a.*, h.state AS index_head_state, h.summary AS index_summary, "
                     "h.cover_key AS index_head_cover_key FROM artifacts a "
                     "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
-                    "WHERE a.id = ANY(:ids)"
+                    "WHERE a.id = ANY(:ids) AND a.import_state IS NULL"
                 ),
                 {"ids": artifact_ids},
             ).mappings()
@@ -431,7 +623,15 @@ class ArtifactsPgRepository:
                     levels[key] = level
             return levels
 
-    def get_in(self, conn: Connection, artifact_id: str, *, for_update: bool = False) -> dict[str, Any] | None:
+    def get_in(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        *,
+        for_update: bool = False,
+        for_share: bool = False,
+        include_import: bool = False,
+    ) -> dict[str, Any] | None:
         """:meth:`get`, in the caller's transaction.
 
         The live-data refresh needs it: its fencing check ("is this still the
@@ -445,13 +645,433 @@ class ArtifactsPgRepository:
         change are serialized: the change either lands first and the fence
         sees it, or waits for the snapshots and then retires them.
         """
-        lock = " FOR UPDATE" if for_update else ""
+        lock = " FOR UPDATE" if for_update else " FOR SHARE" if for_share else ""
+        barrier = "" if include_import else " AND import_state IS NULL"
+        columns = f"{_PUB_COLS}, import_state" if include_import else _PUB_COLS
         row = (
-            conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = :v{lock}"), {"v": artifact_id})
+            conn.execute(sa.text(f"SELECT {columns} FROM artifacts WHERE id = :v{barrier}{lock}"), {"v": artifact_id})
             .mappings()
             .first()
         )
         return _row(row)
+
+    def get_import_operation(self, artifact_id: str, owner_user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_PUB_COLS}, import_state, import_digest, import_lease_until, import_error, "
+                        "import_progress FROM artifacts "
+                        "WHERE id = :id AND owner_user_id = :owner "
+                        "AND (import_state IS NOT NULL OR imported_from IS NOT NULL)"
+                    ),
+                    {"id": artifact_id, "owner": owner_user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def list_import_operations_to_recover(self, now: datetime, *, limit: int = 100) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, owner_user_id, import_state, import_digest, import_lease_until, import_error "
+                        "FROM artifacts WHERE import_state = 'failed' OR "
+                        "(import_state = 'importing' AND (import_lease_until IS NULL OR import_lease_until < :now)) "
+                        "ORDER BY created_at, id LIMIT :limit"
+                    ),
+                    {"now": now, "limit": max(1, min(int(limit), 1000))},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def import_accept_lock(self, conn: Connection) -> None:
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact-import-accept'))"))
+
+    def create_import_operation(
+        self,
+        conn: Connection,
+        *,
+        artifact_id: str,
+        owner_user_id: str,
+        title: str,
+        visibility: str,
+        instance_audience: str,
+        reader_menu: bool,
+        digest: str | None,
+        lease_seconds: int,
+        progress: dict[str, Any],
+        imported_from: dict[str, Any] | None,
+        origin: str = "person",
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, visibility, instance_audience, "
+                "reader_menu, import_state, import_digest, import_lease_until, import_progress, imported_from, origin) "
+                "VALUES (:id, :id, :owner, :title, :vis, :aud, :rm, 'importing', :digest, "
+                "now() + (:lease * interval '1 second'), CAST(:progress AS jsonb), CAST(:origin AS jsonb), :kind)"
+            ),
+            {
+                "id": artifact_id,
+                "owner": owner_user_id,
+                "title": title,
+                "vis": visibility,
+                "aud": instance_audience,
+                "rm": reader_menu,
+                "digest": digest,
+                "lease": lease_seconds,
+                "progress": json.dumps(progress),
+                "origin": _json(imported_from),
+                "kind": origin,
+            },
+        )
+
+    def find_import(
+        self,
+        conn: Connection,
+        *,
+        owner_user_id: str,
+        digest: str | None = None,
+        key: str | None = None,
+        export_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        if digest is not None:
+            where = "import_digest = :v AND (import_state IS NULL OR import_state = 'importing')"
+            value = digest
+        elif key is not None:
+            where = "import_progress ->> 'idempotency_key' = :v AND import_state IS DISTINCT FROM 'failed'"
+            value = key
+        elif export_id is not None:
+            where = "import_progress ->> 'export_id' = :v AND import_state IS DISTINCT FROM 'failed'"
+            value = export_id
+        else:
+            raise ValueError("find_import needs a digest, a key or an export id")
+        row = (
+            conn.execute(
+                sa.text(
+                    f"SELECT {_IMPORT_COLS} FROM artifacts WHERE owner_user_id = :owner AND {where} "
+                    "ORDER BY created_at, id LIMIT 1"
+                ),
+                {"owner": owner_user_id, "v": value},
+            )
+            .mappings()
+            .first()
+        )
+        return _row(row)
+
+    def count_importing(self, conn: Connection, *, owner_user_id: str | None = None) -> int:
+        where = "import_state = 'importing' AND import_lease_until > now()"
+        params: dict[str, Any] = {}
+        if owner_user_id is not None:
+            where += " AND owner_user_id = :owner"
+            params["owner"] = owner_user_id
+        return int(conn.execute(sa.text(f"SELECT count(*) FROM artifacts WHERE {where}"), params).scalar_one())
+
+    def get_import_row(self, artifact_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_IMPORT_COLS} FROM artifacts WHERE id = :id AND import_state IS NOT NULL"),
+                    {"id": artifact_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def take_import_lease(self, artifact_id: str, token: str, ttl_seconds: int) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifacts SET import_progress = jsonb_set(coalesce(import_progress, '{}'::jsonb), "
+                        "'{lease}', to_jsonb(CAST(:token AS text))), "
+                        "import_lease_until = now() + (:ttl * interval '1 second') "
+                        "WHERE id = :id AND import_state = 'importing' "
+                        "AND (import_progress ->> 'lease' IS NULL OR import_lease_until < now()) "
+                        f"RETURNING {_IMPORT_COLS}"
+                    ),
+                    {"id": artifact_id, "token": token, "ttl": ttl_seconds},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def fence_import(
+        self, conn: Connection, artifact_id: str, owner_user_id: str, token: str, ttl_seconds: int
+    ) -> str | None:
+        renewed = conn.execute(
+            sa.text(
+                "UPDATE artifacts a SET import_lease_until = now() + (:ttl * interval '1 second') "
+                "WHERE a.id = :id AND a.import_state = 'importing' AND a.owner_user_id = :owner "
+                "AND a.import_progress ->> 'lease' = :token AND a.import_lease_until > now() "
+                "AND EXISTS (SELECT 1 FROM users u WHERE u.id = a.owner_user_id AND u.active IS NOT FALSE) "
+                "RETURNING a.id"
+            ),
+            {"id": artifact_id, "owner": owner_user_id, "token": token, "ttl": ttl_seconds},
+        ).first()
+        if renewed is not None:
+            return None
+        state = (
+            conn.execute(
+                sa.text(
+                    "SELECT import_state, import_progress ->> 'lease' AS lease, import_lease_until > now() AS live "
+                    "FROM artifacts WHERE id = :id"
+                ),
+                {"id": artifact_id},
+            )
+            .mappings()
+            .first()
+        )
+        if state is None:
+            return "gone"
+        if state["import_state"] != "importing":
+            return "not_importing"
+        if state["lease"] != token or not state["live"]:
+            return "lease_lost"
+        return "owner_inactive"
+
+    def record_import_progress(self, conn: Connection, artifact_id: str, path: list[str], value: Any) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET import_progress = jsonb_set(coalesce(import_progress, '{}'::jsonb), "
+                "CAST(:path AS text[]), CAST(:value AS jsonb), true) WHERE id = :id AND import_state = 'importing'"
+            ),
+            {"id": artifact_id, "path": path, "value": json.dumps(value)},
+        )
+
+    def fail_import(self, artifact_id: str, token: str, error: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET import_state = 'failed', import_error = :error, "
+                    "import_lease_until = now() "
+                    "WHERE id = :id AND import_state = 'importing' AND import_progress ->> 'lease' = :token"
+                ),
+                {"id": artifact_id, "token": token, "error": error[:1000]},
+            )
+        return bool(result.rowcount)
+
+    def fail_unleased_in(self, conn: Connection, artifact_id: str, error: str) -> bool:
+        result = conn.execute(
+            sa.text(
+                "UPDATE artifacts SET import_state = 'failed', import_error = :error, "
+                "import_lease_until = now() WHERE id = :id AND import_state = 'importing' "
+                "AND import_progress ->> 'lease' IS NULL"
+            ),
+            {"id": artifact_id, "error": error[:1000]},
+        )
+        return bool(result.rowcount)
+
+    def fail_unleased_import(self, artifact_id: str, error: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET import_state = 'failed', import_error = :error, "
+                    "import_lease_until = now() WHERE id = :id AND import_state = 'importing' "
+                    "AND import_progress ->> 'lease' IS NULL"
+                ),
+                {"id": artifact_id, "error": error[:1000]},
+            )
+        return bool(result.rowcount)
+
+    def reset_import_allocator(self, conn: Connection, artifact_id: str) -> list[str]:
+        keys: list[str] = []
+        reserved = conn.execute(
+            sa.text(
+                "DELETE FROM artifact_versions WHERE artifact_id = :id AND state = 'reserved' "
+                "RETURNING html_key, source_key, queries_key, imported_queries_key, cover_key"
+            ),
+            {"id": artifact_id},
+        ).all()
+        pages = conn.execute(
+            sa.text(
+                "DELETE FROM artifact_page_versions v USING artifact_pages p WHERE v.page_id = p.id "
+                "AND p.artifact_id = :id AND v.state = 'reserved' RETURNING v.html_key, v.source_key"
+            ),
+            {"id": artifact_id},
+        ).all()
+        for row in (*reserved, *pages):
+            keys.extend(k for k in row if k)
+        return keys
+
+    def delete_reserved_version(self, conn: Connection, artifact_id: str, number: int) -> bool:
+        result = conn.execute(
+            sa.text("DELETE FROM artifact_versions WHERE artifact_id = :id AND number = :n AND state = 'reserved'"),
+            {"id": artifact_id, "n": number},
+        )
+        return bool(result.rowcount)
+
+    def referenced_among(self, keys: list[str]) -> set[str]:
+        if not keys:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT k FROM ({_REFERENCED_KEYS_SQL}) refs WHERE k = ANY(:keys)"), {"keys": list(keys)}
+            ).scalars()
+            return {k for k in rows if k}
+
+    def set_version_import_meta(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        number: int,
+        *,
+        author_name: str | None,
+        created_at: datetime | None,
+        original_id: str,
+        queries_key: str | None,
+        summary_source: str | None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET imported_author_name = :author, imported_created_at = :created, "
+                "imported_original_id = :original, imported_queries_key = :queries, "
+                "summary_source = CASE WHEN summary IS NULL THEN summary_source "
+                "ELSE coalesce(:summary_source, summary_source) END "
+                "WHERE artifact_id = :id AND number = :n"
+            ),
+            {
+                "id": artifact_id,
+                "n": number,
+                "author": author_name,
+                "created": created_at,
+                "original": original_id,
+                "queries": queries_key,
+                "summary_source": summary_source,
+            },
+        )
+
+    def set_import_cover(self, conn: Connection, artifact_id: str, key: str, sha256: str) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET cover_key = :key, cover_sha256 = :sha, cover_updated_at = current_timestamp "
+                "WHERE id = :id"
+            ),
+            {"id": artifact_id, "key": key, "sha": sha256},
+        )
+
+    def set_import_dates(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        *,
+        original_created_at: datetime | None,
+        original_updated_at: datetime | None,
+        last_edited_at: datetime | None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET original_created_at = :created, original_updated_at = :updated, "
+                "last_edited_at = :edited WHERE id = :id AND import_state = 'importing'"
+            ),
+            {
+                "id": artifact_id,
+                "created": original_created_at,
+                "updated": original_updated_at,
+                "edited": last_edited_at if original_updated_at is not None else None,
+            },
+        )
+
+    def stamp_edited(self, conn: Connection, artifact_id: str) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET last_edited_at = current_timestamp "
+                "WHERE id = :id AND original_updated_at IS NOT NULL AND import_state IS NULL"
+            ),
+            {"id": artifact_id},
+        )
+
+    def finish_import_pages(self, conn: Connection, artifact_id: str, pages: list[dict[str, Any]]) -> None:
+        for page in pages:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_pages SET title = :title, position = :position, head_version = :head, "
+                    "parent_page_id = :parent, tree_position = :tree_position, "
+                    "original_created_at = :original_created, original_updated_at = :original_updated, "
+                    "last_edited_at = :last_edited, "
+                    "trashed_at = :trashed_at, updated_at = current_timestamp "
+                    "WHERE id = :page AND artifact_id = :id AND kind = 'page'"
+                ),
+                {
+                    "id": artifact_id,
+                    "page": page["id"],
+                    "title": page["title"],
+                    "position": page["position"],
+                    "parent": page.get("parent_page_id"),
+                    "tree_position": page.get("tree_position"),
+                    "original_created": page.get("original_created_at"),
+                    "original_updated": page.get("original_updated_at"),
+                    "last_edited": page.get("last_edited_at") if page.get("original_updated_at") is not None else None,
+                    "head": page["head_version"],
+                    "trashed_at": page["trashed_at"],
+                },
+            )
+
+    def finish_import(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        progress: dict[str, Any],
+        *,
+        audit: dict[str, Any],
+        finalizer_kind: str,
+    ) -> bool:
+        from src.repositories.audit_pg import insert_audit_row
+        from src.repositories.jobs_pg import insert_job_row
+
+        result = conn.execute(
+            sa.text(
+                "UPDATE artifacts SET import_state = NULL, import_lease_until = NULL, import_error = NULL, "
+                "import_progress = CAST(:progress AS jsonb), updated_at = current_timestamp "
+                "WHERE id = :id AND import_state = 'importing'"
+            ),
+            {"id": artifact_id, "progress": json.dumps(progress)},
+        )
+        if not result.rowcount:
+            return False
+        insert_audit_row(conn, resource=artifact_id, **audit)
+        insert_job_row(
+            conn,
+            kind=finalizer_kind,
+            payload={"artifact_id": artifact_id},
+            priority=0,
+            run_after=None,
+            max_attempts=5,
+            idempotency_key=f"{finalizer_kind}:{artifact_id}",
+            created_at=datetime.now(UTC),
+        )
+        return True
+
+    def list_import_recovery(self, now: datetime, failed_before: datetime, *, limit: int = 100) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM artifacts WHERE (import_state = 'failed' AND import_lease_until < :failed) "
+                        "OR (import_state = 'importing' AND (import_lease_until IS NULL OR import_lease_until < :now)) "
+                        "ORDER BY created_at, id LIMIT :limit"
+                    ),
+                    {"now": now, "failed": failed_before, "limit": max(1, min(int(limit), 1000))},
+                ).scalars()
+            )
+
+    def lock_purgeable_import(self, conn: Connection, artifact_id: str, now: datetime, failed_before: datetime) -> bool:
+        row = conn.execute(
+            sa.text(
+                "SELECT id FROM artifacts WHERE id = :id AND import_state IS NOT NULL "
+                "AND ((import_state = 'failed' AND import_lease_until < :failed) "
+                "OR (import_state = 'importing' AND (import_lease_until IS NULL OR import_lease_until < :now))) "
+                "FOR UPDATE"
+            ),
+            {"id": artifact_id, "now": now, "failed": failed_before},
+        ).first()
+        return row is not None
 
     def get_by_share_id(self, share_id: str) -> dict[str, Any] | None:
         return self._one("share_id = :v", share_id)
@@ -471,12 +1091,23 @@ class ArtifactsPgRepository:
 
     def reachable_ids_for_user(self, user_id: str, group_ids: list[str], include_everyone: bool = True) -> list[str]:
         sql = (
-            "SELECT p.id FROM artifacts p WHERE p.status <> 'trashed' AND (p.owner_user_id = :uid OR "
+            "SELECT p.id FROM artifacts p WHERE p.status <> 'trashed' AND p.import_state IS NULL AND (p.owner_user_id = :uid OR "
             f"{self._reachable_sql(include_everyone)})"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), {"uid": user_id, "groups": list(group_ids)}).all()
         return [r[0] for r in rows]
+
+    def live_ids_for_principal(
+        self, artifact_ids: list[str], agent_id: str | None, owner_user_id: str | None
+    ) -> list[str]:
+        own = "OR (p.created_by_agent_id = :agent AND p.owner_user_id = :uid)" if agent_id else ""
+        sql = f"SELECT p.id FROM artifacts p WHERE p.status <> 'trashed' AND (p.id = ANY(:ids) {own})"
+        params: dict[str, Any] = {"ids": list(artifact_ids)}
+        if agent_id:
+            params.update(agent=agent_id, uid=owner_user_id)
+        with self._engine.connect() as conn:
+            return [r[0] for r in conn.execute(sa.text(sql), params).all()]
 
     def list_view(
         self,
@@ -505,6 +1136,8 @@ class ArtifactsPgRepository:
         opens_for_all: bool = False,
         space: str | None = None,
         is_space: bool | None = None,
+        artifact_ids: Collection[str] | None = None,
+        origin: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -547,7 +1180,7 @@ class ArtifactsPgRepository:
         see, only narrows it, exactly like ``view``/``status``/``tag``.
         Returns ``(rows, total)``.
         """
-        if sort not in _LIST_SORTS:
+        if sort not in _LIST_SORT_KEYS:
             raise ValueError(f"unknown sort: {sort!r}")
         where, params, personal = self._list_view_where(
             user_id,
@@ -570,6 +1203,8 @@ class ArtifactsPgRepository:
             report=report,
             space=space,
             is_space=is_space,
+            artifact_ids=artifact_ids,
+            origin=origin,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -581,7 +1216,7 @@ class ArtifactsPgRepository:
         if searching:
             search_join = _SEARCH_JOIN
             rank_col = (
-                "COALESCE(ts_rank(si.tsv, websearch_to_tsquery('simple', :qraw)), 0) "
+                f"COALESCE(ts_rank(si.tsv, {_search_tsquery('qraw')}), 0) "
                 f"+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
             )
         sql = f"""
@@ -649,13 +1284,14 @@ class ArtifactsPgRepository:
                   FROM artifact_reads r WHERE r.artifact_id = p.id AND (:opens_for_all OR r.named)
               ) rd ON TRUE
              WHERE {where}
-             ORDER BY {_LIST_SORTS[sort]}, p.id
+             ORDER BY {_list_sort(sort)}, p.id
              LIMIT :limit OFFSET :offset
         """
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), {**params, "opens_for_all": bool(opens_for_all)}).mappings().all()
         out: list[dict[str, Any]] = []
         total = 0
+        dates_on = original_dates.enabled()
         for r in rows:
             row = _row(r) or {}
             total = int(row.pop("total_count") or 0)
@@ -673,7 +1309,7 @@ class ArtifactsPgRepository:
             row["my_tags"] = list(row["my_tags"] or [])
             row["head_keywords"] = _keywords(row["head_keywords"])
             row.pop("search_rank", None)
-            out.append(row)
+            out.append(original_dates.with_effective(row, dates_on))
         if searching and out:
             snippets = self.search_snippets([r["id"] for r in out], q.strip())  # type: ignore[union-attr]
             for row in out:
@@ -692,6 +1328,113 @@ class ArtifactsPgRepository:
                     ).scalar_one()
                 )
         return out, total
+
+    @staticmethod
+    def _candidate_scope(filters: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "group_ids": [],
+            "view": "all",
+            "is_admin": False,
+            "tag": None,
+            "keyword": None,
+            "status": None,
+            "include_trashed": True,
+            "has_live_data": None,
+            "watching": False,
+            "principal_ids": None,
+            "principal_agent_id": None,
+            **{k: v for k, v in filters.items() if k != "opens_for_all"},
+        }
+
+    def lexical_candidates(self, user_id: str, *, q: str, limit: int = 100, **filters: Any) -> list[dict[str, Any]]:
+        if not q.strip():
+            return []
+        where, params, _personal = self._list_view_where(user_id, q=q, **self._candidate_scope(filters))
+        sql = f"""
+            SELECT p.id, p.title, hv.summary AS head_summary
+              FROM artifacts p
+              LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
+              {_SEARCH_JOIN}
+             WHERE {where}
+             ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
+                      + CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
+                      {original_dates.updated_sql()} DESC, p.id
+             LIMIT :limit
+        """
+        params["limit"] = max(1, min(int(limit), 1000))
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [{"id": r["id"], "title": r["title"] or "", "head_summary": r["head_summary"]} for r in rows]
+
+    def semantic_candidates(
+        self,
+        user_id: str,
+        *,
+        query_vector: str,
+        fingerprint: str,
+        limit: int = 100,
+        include_ids: Collection[str] = (),
+        dimensions: int | None = None,
+        ann_sections: int = 400,
+        include_pages: bool = True,
+        memory: Callable[[int, bool], dict[str, Any]] | None = None,
+        memory_deadline: float | None = None,
+        **filters: Any,
+    ) -> list[dict[str, Any]]:
+        from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
+
+        where, params, _personal = self._list_view_where(user_id, q=None, **self._candidate_scope(filters))
+        params.update(
+            {
+                "qv": query_vector,
+                "fp": fingerprint,
+                "limit": max(1, int(limit)),
+                "include_ids": list(include_ids),
+            }
+        )
+        dims = int(dimensions or 0)
+        if memory is not None:
+            sql = sa.text(_memory_candidates_sql(where, pages=include_pages))
+            with self._engine.connect() as conn:
+                pool = max(1, int(ann_sections))
+                full = False
+                while True:
+                    sims = memory(pool, full)
+                    exhausted = sims.pop("exhausted")
+                    next_best = sims.pop("next_best")
+                    rows = conn.execute(sql, {**params, **sims}).mappings().all()
+                    if rows[0]["incomplete"]:
+                        full = True
+                        continue
+                    rows = [r for r in rows if r["artifact_id"] is not None]
+                    accepted = sorted((float(r["sim"]) for r in rows if r["in_top"] and r["rn"] == 1), reverse=True)
+                    if exhausted or (len(accepted) >= params["limit"] and accepted[params["limit"] - 1] > next_best):
+                        break
+                    if memory_deadline is not None and time.monotonic() >= memory_deadline:
+                        break
+                    pool *= 4
+            return _semantic_entries(rows)
+        with self._engine.connect() as conn:
+            if 0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True:
+                first = max(1, min(int(ann_sections), _ANN_MAX_SECTIONS))
+                for ann in dict.fromkeys((first, _ANN_MAX_SECTIONS)):
+                    conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, ann))})
+                    rows = (
+                        conn.execute(
+                            sa.text(_semantic_candidates_sql(where, dims, pages=include_pages)), {**params, "ann": ann}
+                        )
+                        .mappings()
+                        .all()
+                    )
+                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                        return _semantic_entries(rows)
+            rows = (
+                conn.execute(sa.text(_semantic_candidates_sql(where, None, pages=include_pages)), params)
+                .mappings()
+                .all()
+            )
+        return _semantic_entries(rows)
 
     def list_view_facets(
         self,
@@ -715,6 +1458,7 @@ class ArtifactsPgRepository:
         report: bool = False,
         space: str | None = None,
         is_space: bool | None = None,
+        origin: str | None = None,
     ) -> dict[str, Any]:
         """Counts for the list's sidebar, over exactly the rows :meth:`list_view` would page.
 
@@ -741,13 +1485,20 @@ class ArtifactsPgRepository:
             "report": report,
             "principal_ids": principal_ids,
             "principal_agent_id": principal_agent_id,
-            "space": space,
             "is_space": is_space,
         }
         where, params, personal = self._list_view_where(
-            user_id, status=status, include_trashed=include_trashed, **common
+            user_id, status=status, include_trashed=include_trashed, origin=origin, space=space, **common
         )
-        status_where, status_params, _ = self._list_view_where(user_id, status=None, include_trashed=True, **common)
+        status_where, status_params, _ = self._list_view_where(
+            user_id, status=None, include_trashed=True, origin=origin, space=space, **common
+        )
+        origin_where, origin_params, _ = self._list_view_where(
+            user_id, status=status, include_trashed=include_trashed, origin=None, space=space, **common
+        )
+        space_where, space_params, _ = self._list_view_where(
+            user_id, status=status, include_trashed=include_trashed, origin=origin, space=None, **common
+        )
         joins = f"""
               FROM artifacts p
               LEFT JOIN users u ON u.id = p.owner_user_id
@@ -760,6 +1511,18 @@ class ArtifactsPgRepository:
                 status_params,
             ).all()
             total = int(conn.execute(sa.text(f"SELECT COUNT(*) {joins} WHERE {where}"), params).scalar_one())
+            origin_rows = conn.execute(
+                sa.text(f"SELECT p.origin AS k, COUNT(*) AS n {joins} WHERE {origin_where} GROUP BY p.origin"),
+                origin_params,
+            ).all()
+            space_rows = conn.execute(
+                sa.text(
+                    f"SELECT sm.space_artifact_id AS k, COUNT(DISTINCT p.id) AS n {joins} "
+                    "JOIN artifact_space_members sm ON sm.member_artifact_id = p.id "
+                    f"WHERE {space_where} GROUP BY sm.space_artifact_id"
+                ),
+                space_params,
+            ).all()
             keyword_rows = conn.execute(
                 sa.text(
                     f"SELECT p.id AS pid, kw.k AS k {joins} "
@@ -809,6 +1572,7 @@ class ArtifactsPgRepository:
                 ).all()
                 labels = [{"tag": r.tag, "count": int(r.n)} for r in label_rows]
         by_status = {r.k: int(r.n) for r in status_rows}
+        by_origin = {r.k: int(r.n) for r in origin_rows}
         seen: dict[str, set[str]] = {}
         for r in keyword_rows:
             topic = normalize_topic(r.k)
@@ -823,6 +1587,8 @@ class ArtifactsPgRepository:
             "owners": [{"user_id": r.user_id, "name": r.name, "count": int(r.n)} for r in owner_rows],
             "agents": [{"agent_id": r.agent_id, "name": r.name, "count": int(r.n)} for r in agent_rows],
             "made_by_my_agents": made,
+            "origins": [{"origin": k, "count": n} for k, n in sorted(by_origin.items(), key=lambda x: (-x[1], x[0]))],
+            "spaces": [{"space": r.k, "count": int(r.n)} for r in space_rows],
             "my_labels": labels,
             "total": total,
         }
@@ -843,6 +1609,7 @@ class ArtifactsPgRepository:
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
         limit: int = 500,
+        origin: str | None = None,
     ) -> tuple[list[dict[str, Any]], bool]:
         """The distinct owners of the rows :meth:`list_view` would show.
 
@@ -870,6 +1637,7 @@ class ArtifactsPgRepository:
             watching=watching,
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
+            origin=origin,
         )
         cap = max(1, min(int(limit), 1000))
         params["limit"] = cap + 1
@@ -928,6 +1696,8 @@ class ArtifactsPgRepository:
         report: bool = False,
         space: str | None = None,
         is_space: bool | None = None,
+        artifact_ids: Collection[str] | None = None,
+        origin: str | None = None,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -956,6 +1726,7 @@ class ArtifactsPgRepository:
             "all": f"({own} OR {reachable})",
             "instance": "TRUE",
         }[view]
+        where += " AND p.import_state IS NULL"
         if principal_ids is not None:
             # A restricted principal: never wider than its live intersection,
             # plus the artifacts that very agent published for this user.
@@ -1020,9 +1791,15 @@ class ArtifactsPgRepository:
         if is_space is not None:
             exists = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
             where += f" AND {exists}" if is_space else f" AND NOT {exists}"
+        if artifact_ids is not None:
+            where += " AND p.id = ANY(:artifact_ids)"
+            params["artifact_ids"] = list(artifact_ids)
         if agent:
             where += " AND p.created_by_agent_id = :agent"
             params["agent"] = agent
+        if origin:
+            where += " AND p.origin = :origin"
+            params["origin"] = origin
         if made_by_agents:
             where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
         if report:
@@ -1040,11 +1817,22 @@ class ArtifactsPgRepository:
                 "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
                 "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
                 "WHERE kw.k ILIKE :q ESCAPE '\\') "
-                "OR si.tsv @@ websearch_to_tsquery('simple', :qraw))"
+                f"OR si.tsv @@ {_search_tsquery('qraw')})"
             )
             params["q"] = f"%{_escape_like(q.strip())}%"
             params["qraw"] = q.strip()
         return where, params, personal
+
+    def graph_record_rows(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id, a.title, a.status, a.head_version, a.updated_at, v.queries_key "
+                    "FROM artifacts a LEFT JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version"
+                )
+            )
+            return [dict(row) for row in rows.mappings().all()]
 
     def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
         return self._list("TRUE", {}, status=status, q=q, limit=limit)
@@ -1270,7 +2058,7 @@ class ArtifactsPgRepository:
                 "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
                 "CROSS JOIN LATERAL jsonb_to_recordset(v.queries_metrics) "
                 "AS m(query_name text, metric_id text, approval_id text) "
-                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
+                "WHERE a.id = :id AND a.import_state IS NULL AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
                 "AND m.metric_id IS NOT NULL"
             ),
             {"id": artifact_id},
@@ -1285,7 +2073,7 @@ class ArtifactsPgRepository:
                 "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
                 "CROSS JOIN LATERAL jsonb_to_recordset(v.queries_metrics) "
                 "AS m(query_name text, certified_query_id text, certification_id text) "
-                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
+                "WHERE a.id = :id AND a.import_state IS NULL AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
                 "AND m.certified_query_id IS NOT NULL"
             ),
             {"id": artifact_id},
@@ -1331,6 +2119,11 @@ class ArtifactsPgRepository:
             ).scalars()
             if k
         ]
+        keys += list(
+            conn.execute(
+                sa.text("SELECT object_key FROM artifact_assets WHERE artifact_id = :id"), {"id": artifact_id}
+            ).scalars()
+        )
         conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
         return keys
 
@@ -1391,6 +2184,7 @@ class ArtifactsPgRepository:
         writing_style_digest: str | None = None,
         publish_token: str | None = None,
         inherit_keywords: bool = False,
+        properties: dict[str, Any] | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -1409,6 +2203,16 @@ class ArtifactsPgRepository:
             ).first()
             if served is not None and served[0]:
                 keywords = list(served[0])
+        if properties is None:
+            inherited = (
+                conn.execute(
+                    sa.text("SELECT properties FROM artifact_versions WHERE artifact_id = :id AND number = :base"),
+                    {"id": artifact_id, "base": base_version},
+                ).scalar()
+                if base_version
+                else None
+            )
+            properties = as_map(inherited)
         conn.execute(
             sa.text(
                 """
@@ -1416,13 +2220,14 @@ class ArtifactsPgRepository:
                   (artifact_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
                    design_system_ref_state, content_system_ref, content_system_digest, writing_style_ref, writing_style_digest,
-                   summary, keywords, summary_source, publish_token)
+                   summary, keywords, summary_source, publish_token, properties)
                 VALUES
                   (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
-                   :ds_state, :cs, :cs_digest, :ws, :ws_digest, :summary, CAST(:keywords AS jsonb), :ssource, :ptoken)
+                   :ds_state, :cs, :cs_digest, :ws, :ws_digest, :summary, CAST(:keywords AS jsonb), :ssource, :ptoken, CAST(:properties AS jsonb))
                 """
             ),
             {
+                "properties": json.dumps(properties),
                 "summary": summary,
                 "keywords": _json(keywords),
                 "ssource": "author" if summary else None,
@@ -1803,10 +2608,31 @@ class ArtifactsPgRepository:
 
     def delete_version(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any]:
         """Delete one version, RETURNING the row so the caller keeps its keys."""
+        from src.artifacts.asset_refs import assets_repo
+        from src.artifacts.pages import home_page_id
+
+        assets = assets_repo()
+        if assets is not None:
+            assets.release_holder(conn, artifact_id, "revision", home_page_id(artifact_id), number)
         conn.execute(
             sa.text(
                 "UPDATE artifact_decisions SET version_number = NULL, updated_at = current_timestamp "
-                "WHERE artifact_id = :pid AND version_number = :n"
+                "WHERE artifact_id = :pid AND version_number = :n "
+                "AND (page_id IS NULL OR page_id = 'ap_' || md5('home:' || artifact_id))"
+            ),
+            {"pid": artifact_id, "n": number},
+        )
+        conn.execute(
+            sa.text(
+                "DELETE FROM artifact_revision_link_scans "
+                "WHERE artifact_id = :pid AND page_id = 'ap_' || md5('home:' || :pid) AND revision = :n"
+            ),
+            {"pid": artifact_id, "n": number},
+        )
+        conn.execute(
+            sa.text(
+                "DELETE FROM artifact_revision_outlines "
+                "WHERE artifact_id = :pid AND page_id = 'ap_' || md5('home:' || :pid) AND revision = :n"
             ),
             {"pid": artifact_id, "n": number},
         )
@@ -1911,7 +2737,10 @@ class ArtifactsPgRepository:
                 dict(r)
                 for r in conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_versions WHERE state = 'reserved' AND reserved_at < :cutoff RETURNING *"
+                        "DELETE FROM artifact_versions WHERE state = 'reserved' AND reserved_at < :cutoff "
+                        "AND NOT EXISTS "
+                        "(SELECT 1 FROM artifacts ia WHERE ia.id = artifact_versions.artifact_id "
+                        "AND ia.import_state IS NOT NULL) RETURNING *"
                     ),
                     {"cutoff": older_than},
                 )
@@ -1921,7 +2750,10 @@ class ArtifactsPgRepository:
             page_rows = (
                 conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_page_versions v USING artifact_pages p WHERE v.page_id = p.id AND v.state = 'reserved' AND v.reserved_at < :cutoff RETURNING v.*, p.artifact_id"
+                        "DELETE FROM artifact_page_versions v USING artifact_pages p WHERE v.page_id = p.id AND v.state = 'reserved' AND v.reserved_at < :cutoff "
+                        "AND NOT EXISTS (SELECT 1 FROM artifacts ia WHERE ia.id = p.artifact_id "
+                        "AND ia.import_state IS NOT NULL) "
+                        "RETURNING v.*, p.artifact_id"
                     ),
                     {"cutoff": older_than},
                 )
@@ -1930,13 +2762,20 @@ class ArtifactsPgRepository:
             )
             rows.extend(dict(row) for row in page_rows)
             for row in rows:
-                keys = [row.get("html_key"), row.get("source_key"), row.get("queries_key")]
+                keys = [
+                    row.get("html_key"),
+                    row.get("source_key"),
+                    row.get("queries_key"),
+                    row.get("imported_queries_key"),
+                ]
                 self.enqueue_blob_deletions(conn, row["artifact_id"], [k for k in keys if k])
         with self._engine.begin() as conn:
             pending_pages = (
                 conn.execute(
                     sa.text(
-                        "SELECT id FROM artifact_pages WHERE head_version IS NULL AND created_at < :cutoff "
+                        "SELECT id FROM artifact_pages WHERE kind = 'page' AND head_version IS NULL AND created_at < :cutoff "
+                        "AND NOT EXISTS (SELECT 1 FROM artifacts ia WHERE ia.id = artifact_pages.artifact_id "
+                        "AND ia.import_state IS NOT NULL) "
                         "FOR UPDATE SKIP LOCKED"
                     ),
                     {"cutoff": older_than},
@@ -1947,7 +2786,7 @@ class ArtifactsPgRepository:
             for page_id in pending_pages:
                 conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_pages WHERE id = :page AND head_version IS NULL "
+                        "DELETE FROM artifact_pages WHERE id = :page AND kind = 'page' AND head_version IS NULL "
                         "AND NOT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page)"
                     ),
                     {"page": page_id},
@@ -1976,29 +2815,22 @@ class ArtifactsPgRepository:
             )
         return int(result.rowcount or 0)
 
+    def hidden_import_artifact_ids(self) -> set[str]:
+        with self._engine.connect() as conn:
+            return set(conn.execute(sa.text("SELECT id FROM artifacts WHERE import_state IS NOT NULL")).scalars().all())
+
+    def ready_asset_keys(self) -> set[str]:
+        with self._engine.connect() as conn:
+            return {
+                str(k)
+                for k in conn.execute(sa.text("SELECT object_key FROM artifact_assets WHERE state = 'ready'")).scalars()
+            }
+
     def all_referenced_keys(self) -> set[str]:
         """Every object key a live row still points at — the reconcile pass's
         "keep" set, against which an orphan in the bucket is anything else."""
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    # The keep set has to be GLOBAL, not per-table: anything
-                    # the reconcile pass does not see here it treats as an
-                    # orphan and deletes. So the wave-2 blobs — each version's
-                    # queries.json and each stored live-data snapshot — are
-                    # unioned in even though another repository owns the last
-                    # table, because leaving them out would have the GC delete
-                    # live data.
-                    "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
-                    "UNION SELECT cover_key AS k FROM artifacts WHERE cover_key IS NOT NULL "
-                    "UNION SELECT html_key AS k FROM artifact_versions "
-                    "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
-                    "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
-                    "UNION SELECT html_key AS k FROM artifact_page_versions "
-                    "UNION SELECT source_key AS k FROM artifact_page_versions "
-                    "UNION SELECT object_key AS k FROM artifact_data_snapshots"
-                )
-            ).scalars()
+            rows = conn.execute(sa.text(_REFERENCED_KEYS_SQL)).scalars()
             return {k for k in rows if k}
 
     def card_inputs(self) -> list[dict[str, Any]]:
@@ -2008,7 +2840,7 @@ class ArtifactsPgRepository:
                     "SELECT p.id, p.title, v.summary AS head_summary, COALESCE(u.name, u.email) AS owner_name "
                     "FROM artifacts p "
                     "LEFT JOIN artifact_versions v ON v.artifact_id = p.id AND v.number = p.head_version "
-                    "LEFT JOIN users u ON u.id = p.owner_user_id"
+                    "LEFT JOIN users u ON u.id = p.owner_user_id WHERE p.import_state IS NULL"
                 )
             ).mappings()
             return [dict(r) for r in rows]
@@ -2040,7 +2872,7 @@ class ArtifactsPgRepository:
                             SELECT p.artifact_id, v.html_bytes, v.source_bytes
                               FROM artifact_pages p
                               JOIN artifact_page_versions v ON v.page_id = p.id
-                             WHERE v.state = 'live'
+                             WHERE v.state = 'live' AND p.kind = 'page'
                         )
                         SELECT p.owner_user_id,
                                COUNT(DISTINCT p.id) AS artifacts,
@@ -2197,7 +3029,7 @@ class ArtifactsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_PUB_COLS} FROM artifacts WHERE owner_user_id = :owner AND status <> 'trashed' "
+                        f"SELECT {_PUB_COLS} FROM artifacts WHERE owner_user_id = :owner AND status <> 'trashed' AND import_state IS NULL "
                         "AND created_by_context->>'source' = 'chat_pin' AND created_by_context->>'query_key' = :key "
                         "ORDER BY created_at DESC LIMIT 1"
                     ),
@@ -2518,7 +3350,7 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT a.id, a.expires_at, a.expiry_revision, a.expiry_reminder_days FROM artifacts a "
-                        "WHERE a.status = 'final' AND a.expires_at IS NOT NULL AND a.expires_at <= :horizon "
+                        "WHERE a.status = 'final' AND a.import_state IS NULL AND a.expires_at IS NOT NULL AND a.expires_at <= :horizon "
                         f"{off}"
                         "AND NOT EXISTS (SELECT 1 FROM artifact_expiry_notices n WHERE n.artifact_id = a.id "
                         "AND n.expiry_revision = a.expiry_revision AND n.phase = 'expired') "
@@ -3091,7 +3923,9 @@ class ArtifactsPgRepository:
     def _one(self, where: str, value: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
-                conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE {where}"), {"v": value})
+                conn.execute(
+                    sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE {where} AND import_state IS NULL"), {"v": value}
+                )
                 .mappings()
                 .first()
             )
@@ -3116,8 +3950,8 @@ class ArtifactsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_PUB_COLS} FROM artifacts p WHERE {where} "
-                        "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
+                        f"SELECT {_PUB_COLS} FROM artifacts p WHERE ({where}) AND p.import_state IS NULL "
+                        f"ORDER BY {original_dates.updated_sql()} DESC, p.id LIMIT :limit"
                     ),
                     {**params, "limit": max(1, min(int(limit), 1000))},
                 )
@@ -3156,7 +3990,7 @@ class ArtifactsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT p.id FROM artifacts p LEFT JOIN artifact_search_index s ON s.artifact_id = p.id "
-                    f"WHERE {self._STALE_INDEX_WHERE} AND p.id <> ALL(:exclude) "
+                    f"WHERE {self._STALE_INDEX_WHERE} AND p.import_state IS NULL AND p.id <> ALL(:exclude) "
                     "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
                 ),
                 {"limit": int(limit), "exclude": list(exclude)},
@@ -3169,19 +4003,31 @@ class ArtifactsPgRepository:
     def search_snippets(self, artifact_ids: list[str], query: str) -> dict[str, str]:
         if not artifact_ids:
             return {}
+        tsq = _search_tsquery("q")
+        from app.switches import switch_value
+
+        head_join = (
+            "JOIN artifacts p ON p.id = si.artifact_id AND si.version_number = p.head_version "
+            if switch_value("better_search")
+            else ""
+        )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT artifact_id, ts_headline('simple', body, websearch_to_tsquery('simple', :q), "
+                    f"SELECT si.artifact_id, ts_headline('simple', regexp_replace(si.body, '<!--.*?-->', '', 'g'), {tsq}, "
                     "'StartSel=' || :start || ', StopSel=' || :stop || "
                     "', MaxFragments=1, MaxWords=14, MinWords=5, ShortWord=2') "
-                    "FROM artifact_search_index "
-                    "WHERE artifact_id = ANY(:ids) "
-                    "AND to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"
+                    "FROM artifact_search_index si "
+                    f"{head_join}"
+                    "WHERE si.artifact_id = ANY(:ids) "
+                    f"AND to_tsvector('simple', si.body) @@ {tsq}"
                 ),
                 {"ids": list(artifact_ids), "q": query, "start": SNIPPET_START, "stop": SNIPPET_STOP},
             ).all()
-        return {r[0]: r[1] for r in rows}
+        if not head_join:
+            return {r[0]: r[1] for r in rows}
+        cleaned = {r[0]: plain_markdown(r[1]) for r in rows}
+        return {artifact_id: text for artifact_id, text in cleaned.items() if text}
 
     def replace_reference_links(self, source_id: str, source_version: int | None, target_ids: list[str]) -> None:
         with self._engine.begin() as conn:
@@ -3194,7 +4040,7 @@ class ArtifactsPgRepository:
                     sa.text(
                         "INSERT INTO artifact_links (id, source_artifact_id, target_artifact_id, kind, source_version) "
                         "SELECT CAST(:id AS varchar), CAST(:s AS varchar), a.id, 'reference', CAST(:v AS integer) "
-                        "FROM artifacts a WHERE a.id = :t AND a.id <> CAST(:s AS varchar) "
+                        "FROM artifacts a WHERE a.id = :t AND a.import_state IS NULL AND a.id <> CAST(:s AS varchar) "
                         "ON CONFLICT DO NOTHING"
                     ),
                     {"id": prefixed("alk"), "s": source_id, "t": target, "v": source_version},
@@ -3276,13 +4122,14 @@ class ArtifactsPgRepository:
     def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
         rows = conn.execute(
             sa.text(
-                "SELECT html_key, source_key, queries_key, cover_key FROM artifact_versions WHERE artifact_id = :id"
+                "SELECT html_key, source_key, queries_key, cover_key, imported_queries_key "
+                "FROM artifact_versions WHERE artifact_id = :id"
             ),
             {"id": artifact_id},
         ).all()
         keys: list[str] = []
-        for html_key, source_key, queries_key, cover_key in rows:
-            for key in (html_key, source_key, queries_key, cover_key):
+        for html_key, source_key, queries_key, cover_key, imported_queries_key in rows:
+            for key in (html_key, source_key, queries_key, cover_key, imported_queries_key):
                 if key:
                     keys.append(key)
         artifact_cover = conn.execute(

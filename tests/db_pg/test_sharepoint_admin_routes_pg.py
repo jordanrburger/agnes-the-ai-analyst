@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import uuid
 from types import SimpleNamespace
 
@@ -191,7 +190,7 @@ def test_admin_content_routes_filter_sharepoint_for_a_stack_admin(world, reader)
     assert ("upcanary-client" in put_body) is sees_sharepoint
 
 
-def test_collection_mode_answers_are_unchanged(world):
+def test_collection_mode_answers_follow_the_credential_surface(world):
     from app.auth.jwt import create_access_token
     from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
@@ -202,12 +201,14 @@ def test_collection_mode_answers_are_unchanged(world):
     world.tokens["analyst"] = create_access_token("analyst1", "analyst@test.com")
 
     for reader in ("stack_admin", "session_admin"):
+        full_surface = reader == "session_admin"
         status, corrections = _get(world, reader, "/api/graph/corrections")
         assert status == 200
         assert world.sp_subject.lower() in corrections
-        assert "spcanary-alias" in corrections
+        assert ("spcanary-alias" in corrections) is full_surface
         status, runs = _get(world, reader, "/api/graph/ingest-runs")
-        assert "spcanary-doc" in runs and "emptyrun-doc" in runs
+        assert "spcanary-doc" in runs
+        assert ("emptyrun-doc" in runs) is full_surface
         status, overview = _get(world, reader, "/api/admin/access-overview")
         assert "spcanary library" in overview and "spcanary-report.md" in overview
         status, search = _get(world, reader, "/api/admin/access/resources/collection/search?q=spcanary")
@@ -225,4 +226,4 @@ def test_collection_mode_answers_are_unchanged(world):
         {"verdict": "wrong", "reason": "r"},
     )
     assert status == 200
-    assert "spcanary-client" in put_body
+    assert "spcanary-client" not in put_body

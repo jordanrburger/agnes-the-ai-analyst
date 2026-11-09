@@ -1190,6 +1190,55 @@ class TestDocumentsCollectionsInventory:
         assert "### Your collections" not in out
         assert f"(`{cid}`)" not in out
 
+    def test_a_scoped_agents_inventory_holds_only_its_scope(self, conn, monkeypatch):
+        from app.auth.session_principal import AgentPrincipal
+        from app.resource_types import ResourceType
+
+        _make_admin(conn)
+        in_scope = _seed_collection("In scope")
+        out_of_scope = _seed_collection("Out of scope")
+        agent = AgentPrincipal(
+            session_id="s1",
+            agent_id="a1",
+            owner_user_id="u1",
+            owner_email="alice@example.com",
+            intersection={
+                ResourceType.COLLECTION.value: frozenset({in_scope}),
+                ResourceType.MARKETPLACE_PLUGIN.value: frozenset({"m-in/p1"}),
+            },
+        )
+        _seed_table(conn, table_id="t-bq", name="events", source_type="bigquery")
+        caller = _user(is_admin=True)
+        from types import SimpleNamespace
+
+        import src.marketplace_filter as mf
+
+        def _served(slug, name):
+            return {"marketplace_id": slug, "marketplace_slug": slug, "original_name": name}
+
+        owner_served = [_served("m-in", "p1"), _served("m-out", "p2")]
+        monkeypatch.setattr(mf, "resolve_allowed_plugins", lambda _c, _u: [dict(e) for e in owner_served])
+        monkeypatch.setattr(mf, "required_plugin_keys", lambda _c, _u: {("m-in", "p1"), ("m-out", "p2")})
+        monkeypatch.setattr(
+            mf, "user_curated_subscriptions_repo", lambda: SimpleNamespace(subscribed_set=lambda _u: set())
+        )
+        monkeypatch.setattr(mf, "user_store_installs_repo", lambda: SimpleNamespace(list_for_user=lambda *_a, **_k: []))
+
+        whole = build_claude_md_context(conn, user=caller, server_url="https://example.com")
+        assert {c["id"] for c in whole["collections"]["entries"]} == {in_scope, out_of_scope}
+        assert [t["name"] for t in whole["tables"]] == ["events"]
+        assert {m["slug"] for m in whole["marketplaces"]} == {"m-in", "m-out"}
+
+        scoped = build_claude_md_context(conn, user=caller, server_url="https://example.com", access_reader=agent)
+        assert {c["id"] for c in scoped["collections"]["entries"]} == {in_scope}
+        assert scoped["collections"]["total"] == 1
+        assert scoped["tables"] == []
+        assert {m["slug"] for m in scoped["marketplaces"]} == {"m-in"}
+
+        rendered = render_claude_md(conn, user=caller, server_url="https://example.com", access_reader=agent)
+        assert f"(`{in_scope}`)" in rendered
+        assert f"(`{out_of_scope}`)" not in rendered
+
     def test_inventory_is_capped_and_says_so(self, conn):
         from src.claude_md import PROMPT_COLLECTIONS_LIMIT
 

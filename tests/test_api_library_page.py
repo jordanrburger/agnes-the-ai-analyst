@@ -115,6 +115,7 @@ def test_envelope_keys(seeded):
         "destination",
         "folder_peek",
         "knowledge_map",
+        "knowledge",
         "is_admin",
         "user_id",
     }
@@ -227,6 +228,45 @@ def test_destination_is_refused_when_unknown_or_switched_off(seeded, monkeypatch
     assert get("data_packages").status_code == 404
     monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: True)
     assert get("agents").status_code == 422
+
+
+def test_knowledge_flag_is_false_by_default(seeded):
+    assert _page(seeded)["knowledge"] is False
+
+
+def test_knowledge_drops_memory_from_the_plain_page_only(seeded, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_knowledge_enabled", lambda: True)
+    body = _page(seeded, "admin_token")
+    assert body["knowledge"] is True
+    assert "memory_domain" not in {s["key"] for s in body["sections"]}
+    r = seeded["client"].get(
+        "/api/library/page", params={"destination": "memory"}, headers=_auth(seeded["admin_token"])
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["destination"]["key"] == "memory"
+    r = seeded["client"].get(
+        "/api/library/page", params={"destination": "data_packages"}, headers=_auth(seeded["admin_token"])
+    )
+    assert r.status_code == 404
+
+
+def test_knowledge_makes_tabs_counts_and_definitions_consistent(seeded, monkeypatch):
+    before = _page(seeded, "admin_token")
+    monkeypatch.setattr("app.instance_config.get_knowledge_enabled", lambda: True)
+    body = _page(seeded, "admin_token")
+    memory = sum(s["count"] for s in before["sections"] if s["key"] == "memory_domain")
+    by_key = {t["key"]: t["count"] for t in before["tabs"]}
+    assert {t["key"]: t["count"] for t in body["tabs"]}["knowledge"] == by_key["knowledge"] - memory
+    assert body["counts"]["knowledge"] == before["counts"]["knowledge"] - memory
+    assert body["definitions"] is None
+
+
+def test_knowledge_keeps_the_narrowed_library_when_named_destinations_are_on(seeded, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_knowledge_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: True)
+    body = _page(seeded, "admin_token")
+    assert body["narrowed"] is True and body["knowledge"] is True
+    assert {s["key"] for s in body["sections"]} <= {"files", "data_app"}
 
 
 @pytest.mark.parametrize(

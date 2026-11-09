@@ -1,3 +1,4 @@
+import { AppLink } from '../../../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -163,8 +164,8 @@ function MCPToolGrantsRoute() {
               loading: 'Loading groups…',
               empty: (
                 <>
-                  No user groups defined. Create one on <a href="/admin/access">/admin/access</a>{' '}
-                  first.
+                  No user groups defined. Create one on{' '}
+                  <AppLink href="/admin/access">/admin/access</AppLink> first.
                 </>
               ),
               nothingFound: `No groups matching "${filter}".`,

@@ -36,6 +36,13 @@ class AgentPost:
 
 
 @dataclass(frozen=True)
+class MainSummary:
+    last_role: str | None
+    last_text: str | None
+    last_inbound_at: datetime | None
+
+
+@dataclass(frozen=True)
 class ThreadPostResult:
     session_id: str
     message_id: str
@@ -53,6 +60,14 @@ class TopicLimitReached(Exception):
 
 
 class TopicClosed(Exception):
+    pass
+
+
+class ScheduledResultNotEligible(Exception):
+    pass
+
+
+class ScheduledResultPaused(Exception):
     pass
 
 
@@ -204,6 +219,54 @@ class AgentConversationPgRepository:
             ).first()
         return int(row[0]) if row else 0
 
+    def mark_unread(self, session_id: str) -> int:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET thread_read_seq = "
+                    "LEAST(thread_read_seq, thread_agent_post_seq - 1) "
+                    "WHERE id = :id AND agent_thread IS NOT NULL RETURNING thread_read_seq"
+                ),
+                {"id": session_id},
+            ).first()
+        return int(row[0]) if row else 0
+
+    def main_summaries_for_user(self, user_email: str) -> dict[str, MainSummary]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT s.id, latest.role, latest.content, inbound.created_at AS inbound_at "
+                        "FROM chat_sessions s "
+                        "LEFT JOIN LATERAL (SELECT m.role, m.content FROM chat_messages m "
+                        "WHERE m.session_id = s.id AND m.role IN ('user', 'assistant') "
+                        "AND btrim(COALESCE(m.content, '')) <> '' "
+                        "ORDER BY m.created_at DESC, m.id DESC LIMIT 1) latest ON true "
+                        "LEFT JOIN LATERAL (SELECT m.created_at FROM chat_messages m "
+                        "WHERE m.session_id = s.id AND (m.role = 'user' "
+                        "OR starts_with(m.client_msg_id, :prefix_main) "
+                        "OR starts_with(m.client_msg_id, :prefix_topic)) "
+                        "ORDER BY m.created_at DESC, m.id DESC LIMIT 1) inbound ON true "
+                        "WHERE s.user_email = :user_email AND s.agent_thread = 'main'"
+                    ),
+                    {
+                        "user_email": user_email,
+                        "prefix_main": POST_KEY_PREFIXES[0],
+                        "prefix_topic": POST_KEY_PREFIXES[1],
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            r["id"]: MainSummary(
+                last_role=r["role"],
+                last_text=r["content"],
+                last_inbound_at=r["inbound_at"],
+            )
+            for r in rows
+        }
+
     def advance_agent_post_seq(self, conn: Connection, session_id: str) -> int:
         row = conn.execute(
             sa.text(
@@ -307,7 +370,7 @@ class AgentConversationPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_MESSAGE_COLUMNS} FROM chat_messages m WHERE m.session_id = :id "
+                        f"SELECT {_MESSAGE_COLUMNS} FROM chat_messages m WHERE m.session_id = :id AND m.role = 'assistant' "
                         "AND (starts_with(m.client_msg_id, :prefix_main) OR starts_with(m.client_msg_id, :prefix_topic)) "
                         "AND (m.created_at, m.id) > ("
                         "SELECT COALESCE(thread_posts_consumed_at, '-infinity'::timestamptz), "
@@ -676,6 +739,207 @@ class AgentConversationPgRepository:
             )
         return [_row_to_session(r) for r in rows]
 
+    def post_scheduled_result_on(
+        self,
+        conn: Connection,
+        *,
+        run_id: str,
+        content: str,
+        fingerprint: str,
+        new_session_id: str,
+    ) -> ThreadPostResult:
+        from src.repositories.agent_pauses_pg import is_paused_on, lock_agent_shared_on
+
+        legacy = conn.execute(
+            sa.text(
+                "SELECT 1 FROM jobs WHERE kind='agent-schedule-result-post' AND idempotency_key=:key "
+                "AND CAST(payload_json AS jsonb)=CAST(:payload AS jsonb)"
+            ),
+            {"key": "agent-schedule-result-post:" + run_id, "payload": json.dumps({"run_id": run_id})},
+        ).first()
+        if legacy is None:
+            raise ScheduledResultNotEligible("scheduled_result_legacy_job_missing")
+        agent_id = conn.execute(sa.text("SELECT agent_id FROM agent_runs WHERE id = :id"), {"id": run_id}).scalar()
+        if not agent_id:
+            raise ScheduledResultNotEligible("scheduled_result_run_missing")
+        lock_agent_shared_on(conn, agent_id)
+        if is_paused_on(conn, agent_id):
+            raise ScheduledResultPaused("agent_paused")
+        run = (
+            conn.execute(
+                sa.text(
+                    "SELECT r.*, a.owner_user_id AS current_owner, a.deleted_at AS agent_deleted_at, "
+                    "u.email AS owner_email, u.active AS owner_active FROM agent_runs r "
+                    "JOIN agents a ON a.id = r.agent_id JOIN users u ON u.id = r.owner_user_id "
+                    "WHERE r.id = :id FOR UPDATE OF r, a, u"
+                ),
+                {"id": run_id},
+            )
+            .mappings()
+            .first()
+        )
+        if (
+            run is None
+            or run["status"] != "succeeded"
+            or run["trigger_kind"] != "schedule"
+            or run["current_owner"] != run["owner_user_id"]
+            or run["agent_deleted_at"] is not None
+            or not run["owner_active"]
+            or run["cancel_requested_at"] is not None
+            or run["triggered_by_user_id"] not in (None, run["owner_user_id"])
+        ):
+            raise ScheduledResultNotEligible("scheduled_result_run_not_eligible")
+        bound = conn.execute(sa.text("SELECT 1 FROM agent_task_runs WHERE run_id = :id"), {"id": run_id}).first()
+        source_row = (
+            conn.execute(sa.text("SELECT * FROM chat_sessions WHERE id = :id FOR UPDATE"), {"id": run["session_id"]})
+            .mappings()
+            .first()
+        )
+        source = _row_to_session(source_row) if source_row is not None else None
+        if (
+            bound is not None
+            or source is None
+            or source.agent_id != agent_id
+            or source.user_email.lower() != run["owner_email"].lower()
+            or source.is_co_session
+            or source.channel_thread_id is not None
+        ):
+            raise ScheduledResultNotEligible("scheduled_result_source_not_eligible")
+        producer_id = f"run:{run_id}"
+        operation_key = "schedule-result-v1"
+        producer_key = f"{producer_id}:{operation_key}"
+        self._lock_pair(conn, run["owner_email"], agent_id)
+        receipt = self._post_receipt_on(conn, producer_key, fingerprint, operation_key)
+        if receipt is not None:
+            return receipt
+        destination = self._ensure_main_on(conn, new_session_id, run["owner_email"], agent_id)
+        if destination.id == source.id or destination.archived or destination.thread_closed_at is not None:
+            raise ScheduledResultNotEligible("scheduled_result_destination_not_eligible")
+        if source.private_since is not None or source.knowledge_repository_touched_at is not None:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET private_since = COALESCE(private_since, :private_since), "
+                    "knowledge_repository_touched_at = COALESCE(knowledge_repository_touched_at, :repository_at) "
+                    "WHERE id = :id"
+                ),
+                {
+                    "id": destination.id,
+                    "private_since": source.private_since or datetime.now(UTC),
+                    "repository_at": source.knowledge_repository_touched_at,
+                },
+            )
+        existing = (
+            conn.execute(
+                sa.text(
+                    "SELECT m.id, m.parts, p.seq FROM agent_thread_post_receipts p "
+                    "JOIN chat_messages m ON m.id = p.message_id AND m.session_id = p.session_id "
+                    "WHERE p.producer_id = :producer AND p.session_id = :session AND m.role = 'assistant' "
+                    "AND m.content = :content ORDER BY p.created_at, p.producer_key LIMIT 1 FOR UPDATE OF m"
+                ),
+                {"producer": producer_id, "session": destination.id, "content": content},
+            )
+            .mappings()
+            .first()
+        )
+        marker = {"v": 1, "run_id": run_id}
+        if existing is not None:
+            stored_parts = _decode_json_column(existing["parts"])
+            if stored_parts is not None and not isinstance(stored_parts, list):
+                raise ScheduledResultNotEligible("scheduled_result_message_parts_invalid")
+            parts = list(stored_parts or [])
+            for index, part in enumerate(parts):
+                if isinstance(part, dict) and part.get("type") == "text":
+                    parts[index] = {**part, "scheduled_run_result": marker}
+                    break
+            else:
+                parts.append({"type": "text", "text": content, "scheduled_run_result": marker})
+            conn.execute(
+                sa.text("UPDATE chat_messages SET parts = CAST(:parts AS JSONB) WHERE id = :id"),
+                {"id": existing["id"], "parts": json.dumps(parts)},
+            )
+            message_id, seq = existing["id"], int(existing["seq"])
+        else:
+            post = self.append_agent_post(
+                conn,
+                session_id=destination.id,
+                content=content,
+                client_msg_id=f"{AGENT_POST_KEY_PREFIX}{producer_key}",
+                parts=[{"type": "text", "text": content, "scheduled_run_result": marker}],
+            )
+            message_id, seq = post.message.id, post.seq
+        thread = self._fetch_session(conn, destination.id)
+        assert thread is not None
+        result = ThreadPostResult(
+            session_id=destination.id,
+            message_id=message_id,
+            seq=seq,
+            replayed=False,
+            topic_created=False,
+            thread=thread,
+            title=thread.title,
+        )
+        self._record_post_receipt_on(conn, producer_id, operation_key, fingerprint, result)
+        return result
+
+    def _post_receipt_on(
+        self, conn: Connection, producer_key: str, fingerprint: str, operation_key: str
+    ) -> ThreadPostResult | None:
+        receipt = (
+            conn.execute(
+                sa.text("SELECT fingerprint, response FROM agent_thread_post_receipts WHERE producer_key = :key"),
+                {"key": producer_key},
+            )
+            .mappings()
+            .first()
+        )
+        if receipt is None:
+            return None
+        if receipt["fingerprint"] != fingerprint:
+            raise OperationKeyConflict(operation_key)
+        stored = json.loads(receipt["response"])
+        thread = self._fetch_session(conn, stored["session_id"])
+        if thread is None:
+            raise TopicNotFound(stored["session_id"])
+        return ThreadPostResult(
+            session_id=stored["session_id"],
+            message_id=stored["message_id"],
+            seq=int(stored["seq"]),
+            replayed=True,
+            topic_created=bool(stored["topic_created"]),
+            thread=thread,
+            title=stored["title"],
+        )
+
+    @staticmethod
+    def _record_post_receipt_on(
+        conn: Connection, producer_id: str, operation_key: str, fingerprint: str, result: ThreadPostResult
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_thread_post_receipts "
+                "(producer_key, producer_id, session_id, fingerprint, message_id, seq, response, created_at) "
+                "VALUES (:key, :pid, :sid, :fp, :mid, :seq, :response, :now)"
+            ),
+            {
+                "key": f"{producer_id}:{operation_key}",
+                "pid": producer_id,
+                "sid": result.session_id,
+                "fp": fingerprint,
+                "mid": result.message_id,
+                "seq": result.seq,
+                "response": json.dumps(
+                    {
+                        "session_id": result.session_id,
+                        "message_id": result.message_id,
+                        "seq": result.seq,
+                        "topic_created": result.topic_created,
+                        "title": result.title,
+                    }
+                ),
+                "now": datetime.now(UTC),
+            },
+        )
+
     def post_to_thread(
         self,
         *,
@@ -731,33 +995,9 @@ class AgentConversationPgRepository:
     ) -> ThreadPostResult:
         producer_key = f"{producer_id}:{operation_key}"
         self._lock_pair(conn, user_email, agent_id)
-        receipt = (
-            conn.execute(
-                sa.text(
-                    "SELECT session_id, fingerprint, message_id, seq, response FROM agent_thread_post_receipts "
-                    "WHERE producer_key = :key"
-                ),
-                {"key": producer_key},
-            )
-            .mappings()
-            .first()
-        )
+        receipt = self._post_receipt_on(conn, producer_key, fingerprint, operation_key)
         if receipt is not None:
-            if receipt["fingerprint"] != fingerprint:
-                raise OperationKeyConflict(operation_key)
-            thread = self._fetch_session(conn, receipt["session_id"])
-            if thread is None:
-                raise TopicNotFound(receipt["session_id"])
-            stored = json.loads(receipt["response"])
-            return ThreadPostResult(
-                session_id=stored["session_id"],
-                message_id=stored["message_id"],
-                seq=int(stored["seq"]),
-                replayed=True,
-                topic_created=bool(stored["topic_created"]),
-                thread=thread,
-                title=stored["title"],
-            )
+            return receipt
         posted = int(
             conn.execute(
                 sa.text("SELECT COUNT(*) FROM agent_thread_post_receipts WHERE producer_id = :pid"),
@@ -799,34 +1039,9 @@ class AgentConversationPgRepository:
             content=content,
             client_msg_id=f"{AGENT_POST_KEY_PREFIX}{producer_key}",
         )
-        conn.execute(
-            sa.text(
-                "INSERT INTO agent_thread_post_receipts "
-                "(producer_key, producer_id, session_id, fingerprint, message_id, seq, response, created_at) "
-                "VALUES (:key, :pid, :sid, :fp, :mid, :seq, :response, :now)"
-            ),
-            {
-                "key": producer_key,
-                "pid": producer_id,
-                "sid": destination.id,
-                "fp": fingerprint,
-                "mid": post.message.id,
-                "seq": post.seq,
-                "response": json.dumps(
-                    {
-                        "session_id": destination.id,
-                        "message_id": post.message.id,
-                        "seq": post.seq,
-                        "topic_created": topic_created,
-                        "title": destination.title,
-                    }
-                ),
-                "now": datetime.now(UTC),
-            },
-        )
         thread = self._fetch_session(conn, destination.id)
         assert thread is not None
-        return ThreadPostResult(
+        result = ThreadPostResult(
             session_id=destination.id,
             message_id=post.message.id,
             seq=post.seq,
@@ -835,3 +1050,5 @@ class AgentConversationPgRepository:
             thread=thread,
             title=destination.title,
         )
+        self._record_post_receipt_on(conn, producer_id, operation_key, fingerprint, result)
+        return result

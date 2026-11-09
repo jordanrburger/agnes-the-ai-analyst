@@ -1,4 +1,4 @@
-import { ButtonInline, MessageBubble } from '@keboola/design'
+import { ButtonInline, ChatNotice, MessageBubble } from '@keboola/design'
 import type { ChatApi } from './api'
 import { dayChip } from './dayContext'
 import type { ChatMessage } from './model'
@@ -6,6 +6,7 @@ import { OriginalText } from './OriginalText'
 import { messageText } from './segments'
 import { SentAttachments } from './SentAttachments'
 import { userBlocks } from './userBlocks'
+import { steeringCopy } from './steering'
 
 const COLLAPSE_AFTER_PX = 320
 
@@ -30,7 +31,7 @@ export const UserMessage = ({
   chatId: string | null
 }) => {
   const clientMsgId = message.clientMsgId
-  const failed = message.status === 'failed' && clientMsgId !== undefined
+  const failed = !message.steering && message.status === 'failed' && clientMsgId !== undefined
   const fromSomeoneElse = message.senderEmail !== undefined && message.senderEmail !== viewer.email
   const text = messageText(message.parts)
   const parsed = userBlocks(text)
@@ -51,7 +52,7 @@ export const UserMessage = ({
     <MessageBubble
       variant="user"
       createdAt={message.createdAt}
-      status={message.status}
+      status={message.steering ? undefined : message.status}
       onRetry={failed ? () => onRetry(clientMsgId) : undefined}
       author={fromSomeoneElse ? message.senderEmail : undefined}
       collapseAfterPx={COLLAPSE_AFTER_PX}
@@ -75,7 +76,19 @@ export const UserMessage = ({
           />
         )}
         {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
+        {message.stopConfirmed && !message.steering && <ChatNotice tone="info">Stopped</ChatNotice>}
         {blocks.rewritten && <OriginalText text={text} />}
+        {message.steering && (
+          <ChatNotice
+            tone={
+              message.steering.status === 'rejected' || message.steering.status === 'unconfirmed'
+                ? 'warn'
+                : 'info'
+            }
+          >
+            {steeringCopy(message.steering)}
+          </ChatNotice>
+        )}
       </div>
     </MessageBubble>
   )

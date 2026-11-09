@@ -54,7 +54,6 @@ from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import (
-    granted_store_entity_ids,
     is_user_admin,
     require_admin,
     required_store_entity_ids,
@@ -75,6 +74,7 @@ from app.instance_config import (
 )
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
+from app.store_audience import admin_listing_scope, store_audience
 from app.utils import get_store_dir
 from connectors.llm.routing import route_model
 from src import skill_pitch
@@ -1859,7 +1859,9 @@ async def list_owners(
     # JOIN (which was empty on a Postgres instance).
     from src.repositories import store_entities_repo, users_repo
 
-    visibility, own = admin_listing_scope(user) if is_user_admin(user["id"]) else (["approved"], None)
+    from app.auth.elevation import admin_reach
+
+    visibility, own = admin_listing_scope(user) if admin_reach(user) else (["approved"], None)
     items, _ = store_entities_repo().list(visibility_status=visibility, include_owner_id=own, limit=100_000)
 
     counts: dict[str, int] = {}
@@ -1921,34 +1923,8 @@ async def list_entities(
     if verification and verification not in _VERIFICATION_FACETS:
         raise HTTPException(status_code=400, detail="invalid_verification")
     repo = store_entities_repo()
-    # Visibility filter: hide pending/blocked from the public flea browse.
-    # An owner viewing their own uploads (`owner=<self_id>`) sees their
-    # whole catalogue regardless of guardrail status — same goes for
-    # admins via the existing /admin path. Anyone else only sees approved.
-    visibility_filter: list[str] | None
-    include_owner_id: str | None = None
-    include_granted: list[str] = []
     is_admin = is_user_admin(user["id"], conn)
-    is_self_owner = bool(owner and owner == user["id"])
-    if is_self_owner:
-        visibility_filter = None
-    elif is_admin:
-        visibility_filter, include_owner_id = admin_listing_scope(user, conn)
-    else:
-        visibility_filter = ["approved"]
-        # ...and so does a group the entity was granted to: an admin who
-        # shares a private skill with Finance expects Finance to find it.
-        include_granted = sorted(
-            eid
-            for eid in granted_store_entity_ids(user["id"], conn)
-            if granted_entity_readable(store_entities_repo().get(eid))
-        )
-        # Owner sees their own non-approved entries in the listing too
-        # so they spot what they uploaded that's still under review or
-        # quarantined. The card template renders a status badge for
-        # those rows; without this an upload silently disappears from
-        # the grid the moment it's quarantined.
-        include_owner_id = user["id"]
+    audience = store_audience(user, conn, owner=owner)
     # Publisher facet → repo filters. 'me' narrows to the caller's own
     # user-published rows; 'other_users' excludes them. Both keep
     # publisher_kind='user' so an organization-published item never lands in
@@ -1976,9 +1952,9 @@ async def list_entities(
         category=category,
         search=search,
         owner_user_id=facet_owner,
-        visibility_status=visibility_filter,
-        include_owner_id=include_owner_id,
-        include_ids=include_granted,
+        visibility_status=audience.statuses,
+        include_owner_id=audience.owner_id,
+        include_ids=list(audience.granted_ids),
         publisher_kind=publisher_kind,
         exclude_owner_user_id=exclude_owner_user_id,
         verification_state=verification_states,
@@ -2040,17 +2016,6 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
     if _is_granted(str(entity.get("id") or ""), user, conn) and granted_entity_readable(entity):
         return
     raise HTTPException(status_code=404, detail="entity_not_found")
-
-
-NOT_PRIVATE_STATUSES = ["approved"]
-
-
-def admin_listing_scope(user: dict, conn: Any = None) -> tuple[list[str] | None, str | None]:
-    from app.auth.super_admin import user_reaches_private_content
-
-    if user_reaches_private_content(user["id"], conn):
-        return None, None
-    return NOT_PRIVATE_STATUSES, user["id"]
 
 
 def admin_reads_entity(entity: dict, user: dict, conn: Any = None) -> bool:
@@ -4270,6 +4235,7 @@ async def _update_entity_locked(
             access_plugin_dir,
             type_=entity["type"],
             description=entity.get("description"),
+            new_bundle=False,
         )
         _reject_inline_or_continue(
             conn=conn,
@@ -4814,6 +4780,23 @@ async def _restore_version_locked(
             },
         )
     _require_stable_content_kind(_entity_dir(entity_id) / "plugin", source_dir)
+    if entity["type"] == "plugin":
+        try:
+            manifest = json.loads((source_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = {}
+        baked_name = manifest.get("name") if isinstance(manifest, dict) else None
+        if isinstance(baked_name, str) and len(baked_name) > 64:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "plugin_name_too_long",
+                    "message": (
+                        "This stored version's plugin name exceeds the 64-character limit. "
+                        "Restore a different version or re-upload the bundle with a shorter plugin name."
+                    ),
+                },
+            )
 
     # Copy source → new version dir, run guardrails, swap live.
     # Derive from max(version_history.n) so deferred-promotion blocked
@@ -4833,6 +4816,7 @@ async def _restore_version_locked(
         target_plugin,
         type_=entity["type"],
         description=entity.get("description"),
+        new_bundle=False,
     )
     # Hard-reject on inline failure. Wipe the staged version dir
     # entirely — live tree untouched, no entity/submission row to

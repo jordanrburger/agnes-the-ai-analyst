@@ -108,14 +108,47 @@ before anything else happens:
     first, so a steady stream of new sessions cannot keep an older one
     waiting forever. Unowned sessions wait until an admin assigns their
     client identity.
+  - **Prompt logging off.** With prompt logging off, the client still sends
+    the prompt and reply events, with a placeholder for the text: Claude Code
+    (measured on 2.1.318) sends `<REDACTED>` for the prompt and the reply,
+    and Codex (0.166.0) sends `[REDACTED]` for the prompt. The store pass
+    treats either value as no text, so a session made only of placeholders
+    holds no conversation and costs no call.
+  - **Claimed owners feed no organization memory.** A session attributed on
+    the client's own word (`owner_source = 'client'`: a shared token and the
+    client's `user.email`) gets facets, but its knowledge signals are dropped
+    before the row is stored and no memory signal is captured from it.
+    Memory comes only from an owner a token, an upload, an admin assignment
+    or `agnes.user` vouches for. When such an owner later arrives, the
+    session's revision changes and the next pass captures its signals.
   - **Ledger.** `session_processor_state` under the processor name
     `facets-store`, keyed by `legacy_key`, with the fingerprint
     `r<revision>:<owner>` and the facets `version` inside it. Any write to
     the session bumps `revision` and re-offers it, and a prompt-version bump
-    re-offers every store session once. A re-offered revision is always
-    extracted again, even when `conversation_end` did not move: a late
-    event or a merged file can add an earlier turn without changing the
-    end, and the conversation cache alone would keep the old facets. Purge, file retraction and key
+    re-offers every store session once. A re-offered revision is rendered
+    again, even when `conversation_end` did not move: a late event or a
+    merged file can add an earlier turn without changing the end, and the
+    conversation cache alone would keep the old facets. After a store
+    session is analysed, its fingerprint also carries `#t<hash>`: a SHA-256
+    of the model, the session's `owner_source` and the exact prompt sent to
+    the model (the platform metadata and the clipped transcript). The owner
+    source is in it because it decides whether the extraction feeds
+    organization memory. A later revision is recorded at no cost, with no
+    call, when all of these hold:
+    - it renders the same prompt, for the same owner, owner source and model;
+    - it is at a current prompt version;
+    - it is not marked private, checked again just before the skip;
+    - its facet row is still there and belongs to the session's owner.
+    A merge that adds no text therefore costs nothing. An earlier turn, a new
+    tool error, a changed model, an owner who becomes verified or a new prompt
+    version still changes what is checked, and pays for a fresh call. A skipped revision still moves the
+    facet row's `conversation_start`, `conversation_end`, `total_tokens` and
+    `total_cost` to the new record's, unless the stored row ends later or was
+    re-extracted after the skip read it, so date windows place a merged
+    session where its file puts it.
+    `ledger_fingerprint` in `facets_store.py` is the one parser of these
+    values. A failed call records no
+    hash, so the next revision is extracted. Purge, file retraction and key
     adoption clear the row through the store's own `legacy_key` cleanup.
   - **One source per conversation.** When the store holds a session, the
     store wins: the file driver returns a free skip for an uploaded file
@@ -123,12 +156,17 @@ before anything else happens:
     telemetry and has that very file merged in (`has_file`, and the
     session's `legacy_key` is the file's key). A file the merge refused, for
     example because another person's verified telemetry holds the session
-    id, is analysed by the file driver as before. After a merge the store holds the union of both producers,
+    id, is analysed by the file driver under its own `<directory>/<file>`
+    key rather than the session id, so it cannot replace the facet row of the
+    person whose session the store holds. After a merge the store holds the union of both producers,
     with the file's full text. A file that lands after telemetry replaces the
     telemetry rows' timestamps, so `conversation_end` can move by a few
     seconds and the conversation is re-extracted once, on the merged
-    transcript. A file analysed before its telemetry arrived is likewise
+    transcript, unless the merged transcript renders the same prompt. A file analysed before its telemetry arrived is likewise
     re-extracted once by the store pass. Either way there is one row.
+  - **Stopping it.** `session_analysis_telemetry_sessions` stops this pass
+    from analysing telemetry: see
+    [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions).
   - **Budget.** Both producers run in the same `facets` tick. The store pass
     runs first with half the attempt cap (rounded up) and a deadline at half
     the time budget, measured from the start of the tick so its candidate
@@ -138,6 +176,23 @@ before anything else happens:
     default cap of 50 and 150 s, files keep at least 25 attempts and 75 s,
     and the store at most 25 and 75 s. Free returns (cache hits, empty
     records, system owners) cost no attempt in either pass.
+  - **Backlog.** `GET /api/admin/session-analysis/status` carries
+    `waiting_count` and `oldest_waiting_at`, which `agnes admin
+    session-analysis status` and the MCP tool `admin_session_analysis_status`
+    also show. `waiting_count` is the number of store sessions the next pass
+    would analyse. These are sessions with an owner, not marked private, quiet
+    for 30 minutes and with no ledger row at their current revision and prompt
+    version. While `session_analysis_telemetry_sessions` is off, the count
+    follows that pass too. It counts only sessions whose merged file is on disk
+    and readable. It leaves out a session an `upload-only:` pass already
+    covered at its revision, so it can be lower than the number of sessions
+    with unanalysed telemetry. `oldest_waiting_at` is the latest event time of the
+    session that has waited longest. Both are `null` while the analyst corpus
+    is off and on a DuckDB app-state instance. Files with no store session are
+    not counted. A `waiting_count` that grows from one run to the next means
+    the schedule does not keep up: shorten `interval`, or raise
+    `max_conversations_per_run` (the store pass gets half of it, and of the
+    time budget).
   - **Postgres only.** The store does not exist on a DuckDB app-state
     instance, so the store pass and the file skip are both off there.
   - **Purge.** Purging or retracting an uploaded transcript deletes the
@@ -163,6 +218,63 @@ shared.
 `source` is part of the row's primary key specifically so a chat thread id
 and an analyst session id can never collide with each other.
 
+### Stopping analysis of telemetry sessions
+
+`session_analysis.corpora` turns uploads and telemetry off together. The
+`session_analysis_telemetry_sessions` switch
+(`session_analysis.telemetry_sessions_enabled`, **Analyse telemetry sessions**
+in `/admin/server-config`, on by default) stops telemetry alone. It is read for
+each session in a pass, so turning it off takes effect on a running instance
+with no restart; a call already in flight finishes. It has no environment
+override.
+
+While it is off:
+
+| Session | What happens |
+|---|---|
+| Telemetry only | Not analysed: no AI call, no facets, no memory signals, no ledger row. It waits. |
+| Telemetry with a merged file (`has_telemetry` and `has_file`) | Analysed as an upload, from the file on disk alone, and its memory signals are captured. One call for each file that has not been analysed, even when `conversation_end` did not move, because a file can add an earlier turn. No call when this exact file was already analysed (its `facets` ledger row holds the file's hash with items extracted), so telemetry arriving later does not pay for the same file again; a pending memory capture is retried without a new extraction. No call either when the stored row ends later than the file, because the file's analysis could not replace it. |
+| The same, marked private by its owner | Not read, because a private mark erases stored events but leaves the uploaded file on disk. |
+| The same, with its file missing or retracted | Skipped with no ledger row, so it is retried. |
+| Uploaded file with no telemetry session, or a file the merge refused | Unchanged: the file driver analyses it. |
+| Chat conversation | Unchanged. |
+
+`POST /api/admin/session-analysis/facets/analyst/{thread_id}/reextract` answers
+`409` for any session with telemetry, with or without a merged file, because it
+reads the stored events. `GET /api/admin/session-analysis/status` carries
+`telemetry_sessions`, and `/admin/session-analysis` shows **Telemetry sessions:
+Not analysed**.
+
+**It stops new analysis and deletes nothing.** Facets, Conversation Topics,
+embeddings, findings and memory signals that already came from telemetry
+sessions stay, and later stages keep reading them. To erase a session, purge it
+or mark it private; both work as usual while the switch is off. Telemetry keeps
+arriving and is stored, its usage is counted, and admins can still read the
+transcripts. A memory signal capture pending for a telemetry session is not
+retried while the switch is off, and one for a merged session is retried from the
+file.
+
+**Turning it back on.** Waiting sessions are picked up by the next pass, oldest
+first, within the usual cap. A merged session already analysed from its file is
+not analysed again at the same revision. The exception is a session whose stored
+events hold a prompt or reply from telemetry that the file does not, such as one
+that arrived after the upload: its ledger value carries an `upload-only:` marker, so it is re-offered
+and analysed once from the store, and those turns are not lost. A file analysed
+while the switch was off whose session had not merged by the time it came back on is
+re-extracted once, the same as when the switch has always been on.
+
+**One extra call to expect.** A merged session the store pass analysed before the
+switch went off, and that receives more telemetry while it is off, can cost one more
+call, on its file text only, when the stored row does not end later than the file.
+The store pass does not record which file it read, so this pass cannot tell that the
+file is unchanged, and it prefers one call to missing a turn. It happens once for
+each such file.
+
+**Reading a session's extraction while off.** `GET
+/api/admin/session-analysis/facets/analyst/{thread_id}/extraction` rebuilds the
+transcript from the stored events, so for a session analysed from its file it can
+show telemetry turns the model did not see.
+
 ## Configuration
 
 All keys live under `session_analysis:` in `instance.yaml`:
@@ -175,6 +287,7 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `interval` | `1 hour` | How often each enabled corpus is swept, as a duration: `1 day`, `1 week`, `12h`, `90m`, `every 6 hours`, or a bare number meaning minutes. Clamped to `[5 minutes, 1 week]`. Wins over `interval_minutes` when both are set. A value this cannot read falls through to `interval_minutes` (and then to the default) with a logged warning rather than raising — same posture as every other knob here. `/admin/server-config` rejects an unreadable value at save time, which is the only moment a typo is visible to the operator who made it. |
 | `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
+| `telemetry_sessions_enabled` | `true` | The `session_analysis_telemetry_sessions` kill switch: see [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions). Read for each session in a pass, so a save applies with no restart. |
 | `quiet_minutes` | `5` | Honoured only while the `session_analysis_quiet_window` switch (`quiet_window_enabled`, off by default) is on; off, the walk uses the 5-minute floor whatever this says. Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
@@ -579,6 +692,76 @@ only to admins. If sending transcripts to your LLM provider is not
 acceptable for a given deployment, leave this feature off — there is no
 pseudonymized mode for it.
 
+Agnes tokens are removed before anything is stored or analysed. `agnes push`
+replaces every JWT-shaped string in a transcript with `[REDACTED-JWT]` on the
+laptop; the server does the same for live telemetry when it builds a session
+event (`make_event` in `src/session_telemetry/events.py`), in the event's
+content and its `command` attribute, so the token never reaches
+`client_session_events`, the transcript views or the LLM. Both use
+`src/secret_redact.py`. The raw request bodies in `telemetry_batches` are kept
+as received, token included, for their 7 days; no route reads them.
+
+## Workspace export policy and live telemetry
+
+`session_content_export: false` in a workspace's
+`.claude/agnes/content-export.json` always governed `agnes push`. With
+`features.telemetry_honours_content_export` on it also reaches telemetry, with no
+server pipeline of its own: the workspace's session-start hook runs the existing
+`agnes mark-private`, and the session is then treated as any private session.
+
+- **Content:** erased and kept out. **Usage:** kept. When a group requires telemetry
+  but the folder says `false`, the folder wins on content and the requirement wins
+  on usage: people still count and their words stay out.
+- **Analysis:** `analysis_candidates` skips a session its owner marked private, so
+  it costs no call, not even for a slash command, and leaves no facet row or memory
+  signal.
+
+A private mark always wins over analysis that is already under way, for uploads
+and telemetry alike:
+
+- **Before the call.** `FacetsProcessor.analyse` skips a conversation its owner
+  marked private, so an uploaded file of a marked session costs no call either.
+- **During the call.** The facet row and the memory signals are stored while
+  holding the session's private-mark lock, after checking the mark again. A mark
+  that lands during the facets call or the memory call leaves no facet row and no
+  signal; one that lands after the store is erased by the mark's own purge.
+- **Only the owner's mark counts.** A mark hides a conversation only when it was
+  made by the person the conversation is attributed to (its facet row's `user_id`,
+  else the session store's owner). A mark someone else made on a session id they
+  do not own hides nothing.
+- **The file on disk.** A private mark leaves an uploaded file on disk, so every
+  reader of one checks the mark first. The facets driver, the admin
+  re-extraction and the extraction view, `GET
+  /api/admin/sessions/{username}/{session_file}/transcript` and its `download`
+  answer `403 transcript_private`. The sessions search shows no snippet of a
+  marked file, and embeddings (`iter_text_facets`) leave the row out.
+- **How the CLI learns it:** the switch is advertised as the
+  `telemetry-honours-content-export` token of `X-Agnes-Accepts`, cached by
+  `agnes update`. Without the token (switch off, or an older server) no Claude Code
+  hook is written, the Codex hook does nothing, and `agnes telemetry status` says
+  nothing about it. The hook itself reads only the cache and never calls the server
+  in the foreground.
+- **Which session:** the id comes from the hook's stdin payload, which both clients
+  send (`session_id`, the same id OTLP carries as `session.id`). Codex does not set
+  `CODEX_THREAD_ID` in a hook, so the environment is only a fallback.
+- **Which folder:** Claude Code runs a workspace's project hooks only for a session
+  started in that folder itself, so a session started in a subfolder is not marked.
+  The Codex hook runs in every folder and looks for the workspace at the session's
+  folder and upward. Codex runs it only once the person has trusted it; the hook's
+  definition did not change, so a trust given earlier still holds.
+- **An unreadable policy file counts as off**, as it does for `agnes push`. A folder
+  with no policy is not a workspace and is never marked.
+
+**Limits, stated plainly.** Content sent before the mark lands is erased by it, not
+prevented: with Claude Code on a local server the first batch arrived about a second
+before the mark. If the mark cannot reach the server, the session stays on the private
+list and `agnes push` and `agnes update` retry it, and until then any content the server
+received stays and can be analysed once the session goes quiet. The mark applies to
+telemetry attributed to the account that made it, so it does not cover a session sent
+through a shared token under a claim that resolves to nobody. A session in a git worktree
+outside the workspace counts as another folder unless that worktree carries the policy
+file.
+
 ## Memory signals
 
 The legacy corporate memory this switch used to retire — the `CLAUDE.local.md`
@@ -739,7 +922,17 @@ the analyst driver cannot record, or whose state it cannot read, leaves the
 session unprocessed for the next tick; facets are always stored first, so a
 broken signal store never costs a facet row. See `src/corporate_memory/capture.py`.
 Deleting a chat or an account, and transcript retention, delete a
-conversation's signals and capture state together with its facets. Nothing
+conversation's signals and capture state together with its facets. So do
+session-store retention and account purge for a session received over
+telemetry, unless another session, usage summary or transcript file still
+holds its session id, and the daily `retention-prune` sweeps analysis whose
+source is already gone once it is 7 days old (trail
+`session_analysis_orphans`, `src/session_purge.py`). Both refuse to delete
+anything, and report `transcript_files` as failed, when a usage summary or the
+processor ledger records an uploaded transcript but a configured transcript
+folder cannot be read or holds no file, so a missing, empty or unmounted
+volume never reads as "no transcript holds this session". An
+instance that has only telemetry needs no transcript folder. Nothing
 here is delivered to agents yet; this is the capture stage only.
 
 ## Memory usage attribution

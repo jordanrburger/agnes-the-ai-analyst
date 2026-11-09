@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Truncated } from '@keboola/design'
 import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
 import {
@@ -101,9 +102,9 @@ function UrlCell({ m }: { m: Marketplace }) {
   return (
     <>
       {href ? (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="tw:block">
+        <AppLink href={href} external className="tw:block">
           {label}
-        </a>
+        </AppLink>
       ) : (
         label
       )}

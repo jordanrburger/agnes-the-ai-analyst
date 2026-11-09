@@ -17,8 +17,11 @@ export interface OverflowMenuItem {
 
 export interface OverflowMenuProps {
   label: string
+  tooltip?: string
   items: OverflowMenuItem[]
   variant?: 'secondary' | 'invisible'
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () => void }) {
@@ -59,15 +62,22 @@ function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () =
   )
 }
 
-export function OverflowMenu({ label, items, variant = 'secondary' }: OverflowMenuProps) {
+export function OverflowMenu({
+  label,
+  tooltip,
+  items,
+  variant = 'secondary',
+  open,
+  onOpenChange,
+}: OverflowMenuProps) {
   const keepFocus = useRef(false)
   if (items.length === 0) return null
   const safe = items.filter((item) => !item.danger)
   const danger = items.filter((item) => item.danger)
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
-        <IconButton variant={variant} size="icon" label={label}>
+        <IconButton variant={variant} size="icon" label={label} tooltip={tooltip}>
           <EllipsisIcon aria-hidden size={16} />
         </IconButton>
       </DropdownMenu.Trigger>

@@ -77,6 +77,10 @@ class CommentCreate(BaseModel):
         default=None,
         description="People to notify: user ids or emails of people who can read the new thread (422 mention_not_allowed otherwise).",
     )
+    page_id: str | None = Field(
+        default=None,
+        description="The page it is about: 'home' or a page id; omit for the home page. `version` then means a revision of that page.",
+    )
 
 
 class ReplyCreate(BaseModel):
@@ -101,10 +105,11 @@ def _with_mine(row: dict, user_id: str) -> dict:
 
 def _with_urls(row: dict, pub: dict, svc: Any) -> dict:
     thread_id = row["id"]
-    out = {**row, "url": svc.comment_url(pub, thread_id)}
+    page = row.get("page_id")
+    out = {**row, "url": svc.comment_url(pub, thread_id, page_id=page)}
     if row.get("replies") is not None:
         out["replies"] = [
-            {**reply, "url": svc.comment_url(pub, thread_id, reply["id"])} for reply in row["replies"]
+            {**reply, "url": svc.comment_url(pub, thread_id, reply["id"], page_id=page)} for reply in row["replies"]
         ]
     return out
 
@@ -132,16 +137,26 @@ def list_comments(
     status: Literal["open", "addressed", "dismissed"] | None = None,
     kind: Literal["passage", "document"] | None = None,
     origin: Literal["comment", "form"] | None = None,
+    page_id: str | None = Query(default=None, description="The page; the home page when omitted."),
+    all_pages: bool = Query(default=False, description="Every page the caller may open instead of one."),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
-    """The threads the caller may see (all of them, or only their own while
-    comments are not visible to everyone — ``scope``), per-status
-    ``counts``, and ``may_comment``."""
+    """The threads of one page the caller may see (all of them, or only their
+    own while comments are not visible to everyone — ``scope``), per-status
+    ``counts`` for that page, and ``may_comment``. ``page_id`` omitted means
+    the home page."""
     user, pub, level = ctx
     try:
         out = svc.list_comments(
-            actor=_actor(user, level=level), artifact_id=pub["id"], version_number=version, status=status, kind=kind, origin=origin
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            version_number=version,
+            status=status,
+            kind=kind,
+            origin=origin,
+            page_id=page_id,
+            all_pages=all_pages,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -186,6 +201,7 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
             version_number=body.version,
             title=body.title,
             mentions=body.mentions,
+            page_id=body.page_id,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -198,6 +214,7 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
         params={
             "thread_id": thread["id"],
             "kind": thread["kind"],
+            "page_id": thread["page_id"],
             "version": thread["version_number"],
             "bytes": len(body.body.encode("utf-8")),
             "mentions": len(thread.get("mentions") or []),
@@ -209,7 +226,7 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
     return {
         **_with_mine(thread, human_id(user)),
         "artifact_title": pub.get("title"),
-        "url": svc.comment_url(pub, thread["id"]),
+        "url": svc.comment_url(pub, thread["id"], page_id=thread.get("page_id")),
     }
 
 
@@ -257,7 +274,7 @@ def reply_to_thread(
     return {
         **reply,
         "artifact_title": pub.get("title"),
-        "url": svc.comment_url(pub, thread_id, reply["id"]),
+        "url": svc.comment_url(pub, thread_id, reply["id"], page_id=reply.get("page_id")),
     }
 
 
