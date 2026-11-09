@@ -90,15 +90,16 @@ describe('placeRuns', () => {
     expect(placed.get(END)?.map((e) => e.key)).toEqual(['9'])
   })
 
-  it('keeps a run still waiting on a handoff as the last line, after newer messages and checks', () => {
+  it('keeps a run still waiting on a handoff last, with only work running now after it', () => {
     const items = [message('a', '2026-10-02T00:00:00Z'), message('b', '2026-10-05T00:00:00Z')]
     const entries = groupRuns([
       run('3', { end_reason: TASK_WAITING_END }),
+      run('4', { live: true, status: 'running' }),
       run('6'),
       run('7'),
     ])
     const placed = placeRuns(entries, items)
     expect(placed.get(1)).toBeUndefined()
-    expect(placed.get(END)?.map((e) => e.type)).toEqual(['quiet', 'waiting'])
+    expect(placed.get(END)?.map((e) => e.type)).toEqual(['quiet', 'waiting', 'live'])
   })
 })

@@ -101,7 +101,9 @@ export const replyHeadline = (item: RunCardItem): string =>
 
 export const END = 'end'
 
-const isCurrent = (entry: RunEntry): boolean => entry.type === 'waiting'
+const CURRENT_ORDER: Partial<Record<RunCardType, number>> = { waiting: 1, live: 2 }
+
+const currentRank = (entry: RunEntry): number => CURRENT_ORDER[entry.type] ?? 0
 
 export const placeRuns = (
   entries: readonly RunEntry[],
@@ -109,7 +111,7 @@ export const placeRuns = (
 ): Map<number | typeof END, RunEntry[]> => {
   const placed = new Map<number | typeof END, RunEntry[]>()
   const sorted = [...entries].sort(
-    (a, b) => Number(isCurrent(a)) - Number(isCurrent(b)) || a.moment - b.moment,
+    (a, b) => currentRank(a) - currentRank(b) || a.moment - b.moment,
   )
   const stamps: number[] = []
   let carried = -Infinity
@@ -119,7 +121,7 @@ export const placeRuns = (
     stamps.push(carried)
   }
   for (const entry of sorted) {
-    const at = isCurrent(entry) ? -1 : stamps.findIndex((stamp) => stamp > entry.moment)
+    const at = currentRank(entry) > 0 ? -1 : stamps.findIndex((stamp) => stamp > entry.moment)
     const slot = at === -1 ? END : at
     placed.set(slot, [...(placed.get(slot) ?? []), entry])
   }
