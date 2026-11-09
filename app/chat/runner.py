@@ -1163,6 +1163,10 @@ def timeout_message(copy: _ApprovalCopy, reply: str) -> str:
     return f"{copy.timeout_retry} {ending}"
 
 
+def mcp_timeout_message(reply: str, seconds: int) -> str:
+    return timeout_message(_MCP_COPY, reply).format(prefix="", seconds=seconds)
+
+
 def _timeout_hook_output(message: str, reply: str) -> dict:
     out = _hook_output("deny", message)
     if reply == TIMEOUT_REPLY_CARD:

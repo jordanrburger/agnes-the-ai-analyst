@@ -151,8 +151,8 @@ _SSE_READ_TIMEOUT_SECONDS = 120.0
 _TOKEN_REFRESH_MARGIN_SECONDS = 15 * 60
 #: Fallback for the approval card's ``timeout_seconds`` label when the spawn
 #: env carries no ``AGNES_APPROVAL_TIMEOUT_SECONDS`` (the operator knob the
-#: manager threads to every provider); the engine enforces its own window
-#: server-side, this value only labels the card.
+#: manager threads to every provider). The engine enforces the window, capped
+#: at its own ``_ENGINE_APPROVAL_WINDOW_SECONDS``.
 _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
 _ENGINE_APPROVAL_WINDOW_SECONDS = 300.0
 #: Same, for the question card — its own knob (``AGNES_QUESTION_TIMEOUT_
@@ -547,8 +547,12 @@ class _TurnState:
         return "\n\n".join(p for p in ("".join(deltas).strip() for deltas in self.parts.values()) if p)
 
 
-def _engine_resolution(raised_at: float | None) -> str:
-    if raised_at is not None and time.monotonic() - raised_at >= _ENGINE_APPROVAL_WINDOW_SECONDS - 1:
+def _engine_window(configured_seconds: int) -> int:
+    return max(1, min(configured_seconds, int(_ENGINE_APPROVAL_WINDOW_SECONDS)))
+
+
+def _engine_resolution(raised_at: float | None, window_seconds: float = _ENGINE_APPROVAL_WINDOW_SECONDS) -> str:
+    if raised_at is not None and time.monotonic() - raised_at >= window_seconds - 1:
         return "timeout"
     return "cancelled"
 
@@ -603,6 +607,7 @@ class KaiEngineHandle:
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
         question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
         approvals_enabled: bool = True,
+        approval_timeout_reply: str = "",
         fail_reason: str | None = None,
         uploads_dir: Path | None = None,
         chat_config: ChatConfig | None = None,
@@ -618,7 +623,8 @@ class KaiEngineHandle:
         self._base_url = base_url.rstrip("/")
         self._mint = mint
         self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
-        self._approval_timeout_seconds = approval_timeout_seconds
+        self._approval_timeout_seconds = _engine_window(approval_timeout_seconds)
+        self._approval_timeout_reply = approval_timeout_reply
         self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
@@ -1374,6 +1380,13 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
             return False
 
+    def _approval_timeout_body(self) -> dict[str, Any]:
+        body: dict[str, Any] = {"seconds": self._approval_timeout_seconds}
+        if self._approval_timeout_reply:
+            body["message"] = runner.mcp_timeout_message(self._approval_timeout_reply, self._approval_timeout_seconds)
+            body["endTurn"] = self._approval_timeout_reply == runner.TIMEOUT_REPLY_CARD
+        return body
+
     def _approval_body(self, request_id: str, approved: bool, change: str) -> dict[str, Any]:
         state = self._turn_state
         plan = state is not None and state.tool_names.get(request_id, "") == _PLAN_EXIT_TOOL
@@ -1791,6 +1804,7 @@ class KaiEngineHandle:
                     # as an instant auto-deny per request (see _translate), the
                     # same deny-with-a-message the native gate produces.
                     "supportsApprovalRequestedEvent": True,
+                    "approvalTimeout": self._approval_timeout_body(),
                 }
                 async with self._client.stream(
                     "POST",
@@ -2358,7 +2372,9 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": tool_call_id,
-                        "decision": _engine_resolution(state.approval_raised_at.pop(tool_call_id, None)),
+                        "decision": _engine_resolution(
+                            state.approval_raised_at.pop(tool_call_id, None), self._approval_timeout_seconds
+                        ),
                         "reason": ENGINE_RESOLVED_APPROVAL_REASON,
                     }
                 )
@@ -2460,6 +2476,7 @@ class KaiEngineProvider:
             approval_timeout_seconds=timeout,
             question_timeout_seconds=question_timeout,
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
+            approval_timeout_reply=str(env.get(runner.TIMEOUT_REPLY_ENV, "")),
             fail_reason=fail_reason,
             uploads_dir=uploads_dir,
             chat_config=self._chat_config,

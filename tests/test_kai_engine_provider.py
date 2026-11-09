@@ -1857,7 +1857,7 @@ def test_resume_takes_owner_from_env_with_repo_fallback(monkeypatch):
         assert handle.sandbox_id == f"kai-engine:{chat_id}"
         assert handle._user_email == "owner@x"
         assert handle._approvals_enabled is False
-        assert handle._approval_timeout_seconds == 900
+        assert handle._approval_timeout_seconds == 300
         await handle.kill()
         fake_repo.get_session.assert_not_called()
         # Fallback: an env-less caller recovers the owner through the factory.
@@ -2192,7 +2192,7 @@ def test_approvals_kill_switch_auto_denies():
     asyncio.run(_run())
 
 
-def test_approval_card_timeout_label_follows_operator_config():
+def test_approval_card_timeout_label_is_the_window_the_engine_enforces():
     async def _run():
         engine = FakeEngine()
         engine.turns = [
@@ -2219,7 +2219,7 @@ def test_approval_card_timeout_label_follows_operator_config():
         frames = await _drain_until_done(handle)
         await handle.kill()
         card = next(f for f in frames if f["type"] == "approval_request")
-        assert card["timeout_seconds"] == 900
+        assert card["timeout_seconds"] == 300
 
     asyncio.run(_run())
 
