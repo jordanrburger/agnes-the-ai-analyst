@@ -56,6 +56,7 @@ from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
+from cli.commands.agent_connection import access_request_app
 from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
@@ -333,6 +334,12 @@ admin_app.add_typer(
     admin_connection_app,
     name="connection",
     help="Manage named source connections, such as several Keboola projects.",
+    rich_help_panel=_SECTION_DATA,
+)
+admin_app.add_typer(
+    access_request_app,
+    name="connection-access",
+    help="Decide people's requests for access to a connection.",
     rich_help_panel=_SECTION_DATA,
 )
 admin_app.add_typer(

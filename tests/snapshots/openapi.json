@@ -8696,6 +8696,22 @@
         "title": "AgentSchedulesOut",
         "type": "object"
       },
+      "AgentSettingsChangeListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSettingsChangeOut"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AgentSettingsChangeListOut",
+        "type": "object"
+      },
       "AgentSettingsChangeOut": {
         "properties": {
           "agent_id": {
@@ -232910,6 +232926,113 @@
       }
     },
     "/api/v1/agent-settings-changes": {
+      "get": {
+        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone or `expired`. Narrow to one agent with `agent_id` and to one `status`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run.",
+        "operationId": "list_settings_changes_api_v1_agent_settings_changes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "applied",
+                    "declined",
+                    "undone",
+                    "expired"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Settings Changes",
+        "tags": [
+          "agents"
+        ]
+      },
       "post": {
         "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
@@ -233128,7 +233251,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}": {
       "get": {
-        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`.",
+        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector.",
         "operationId": "get_settings_change_api_v1_agent_settings_changes__change_id__get",
         "parameters": [
           {
@@ -233193,7 +233316,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {
@@ -233258,7 +233381,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/decline": {
       "post": {
-        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session. `409 change_not_pending` once it was decided or expired.",
+        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired.",
         "operationId": "decline_settings_change_api_v1_agent_settings_changes__change_id__decline_post",
         "parameters": [
           {
@@ -233323,7 +233446,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/undo": {
       "post": {
-        "description": "Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete.",
+        "description": "Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete.",
         "operationId": "undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post",
         "parameters": [
           {
@@ -244203,7 +244326,7 @@
     },
     "/api/v1/chat-connections": {
       "get": {
-        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`).",
+        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
         "operationId": "list_chat_connections_api_v1_chat_connections_get",
         "parameters": [
           {
@@ -244220,6 +244343,22 @@
                 }
               ],
               "title": "Session"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
             }
           },
           {
@@ -244367,7 +244506,7 @@
     },
     "/api/v1/chat-connections/{source_id}/agent": {
       "delete": {
-        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`).",
+        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT.",
         "operationId": "detach_chat_connection_api_v1_chat_connections__source_id__agent_delete",
         "parameters": [
           {
@@ -244382,10 +244521,33 @@
           {
             "in": "query",
             "name": "session",
-            "required": true,
+            "required": false,
             "schema": {
-              "title": "Session",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
             }
           },
           {
@@ -244432,7 +244594,7 @@
         ]
       },
       "put": {
-        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path.",
+        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path. With `agent_surface_parity` on, `?agent=<agent id>` instead of `?session=`\nattaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection\nattach`); never a Claude connector or an agent run.",
         "operationId": "attach_chat_connection_api_v1_chat_connections__source_id__agent_put",
         "parameters": [
           {
@@ -244447,10 +244609,33 @@
           {
             "in": "query",
             "name": "session",
-            "required": true,
+            "required": false,
             "schema": {
-              "title": "Session",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
             }
           },
           {
@@ -245462,7 +245647,7 @@
     },
     "/api/v1/connection-access-requests": {
       "post": {
-        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it.",
+        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it. With `agent_surface_parity` on, also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
         "operationId": "create_connection_access_request_api_v1_connection_access_requests_post",
         "parameters": [
           {

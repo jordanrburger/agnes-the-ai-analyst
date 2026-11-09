@@ -30460,7 +30460,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Settings Changes
+         * @description Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone or `expired`. Narrow to one agent with `agent_id` and to one `status`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run.
+         */
+        get: operations["list_settings_changes_api_v1_agent_settings_changes_get"];
         put?: never;
         /**
          * Change Agent Settings
@@ -30522,7 +30526,7 @@ export interface paths {
         };
         /**
          * Get Settings Change
-         * @description One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`.
+         * @description One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector.
          */
         get: operations["get_settings_change_api_v1_agent_settings_changes__change_id__get"];
         put?: never;
@@ -30544,7 +30548,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm Settings Change
-         * @description Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.
+         * @description Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.
          */
         post: operations["confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post"];
         delete?: never;
@@ -30564,7 +30568,7 @@ export interface paths {
         put?: never;
         /**
          * Decline Settings Change
-         * @description Decline a proposed settings change; nothing changes. Only the owner's own browser session. `409 change_not_pending` once it was decided or expired.
+         * @description Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired.
          */
         post: operations["decline_settings_change_api_v1_agent_settings_changes__change_id__decline_post"];
         delete?: never;
@@ -30584,7 +30588,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Settings Change
-         * @description Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete.
+         * @description Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete.
          */
         post: operations["undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post"];
         delete?: never;
@@ -33136,7 +33140,8 @@ export interface paths {
          *     (registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).
          *     `attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat
          *     session's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`
-         *     switch (`404 agent_chat_setup_disabled`).
+         *     switch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one
+         *     agent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).
          */
         get: operations["list_chat_connections_api_v1_chat_connections_get"];
         put?: never;
@@ -33185,13 +33190,16 @@ export interface paths {
          * Attach Chat Connection
          * @description Let the chat's agent use a connection the person can use, at once. The person's click on the card in their
          *     own browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).
-         *     Undo with DELETE on the same path.
+         *     Undo with DELETE on the same path. With `agent_surface_parity` on, `?agent=<agent id>` instead of `?session=`
+         *     attaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection
+         *     attach`); never a Claude connector or an agent run.
          */
         put: operations["attach_chat_connection_api_v1_chat_connections__source_id__agent_put"];
         post?: never;
         /**
          * Detach Chat Connection
-         * @description Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`).
+         * @description Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes
+         *     `?agent=` like the PUT.
          */
         delete: operations["detach_chat_connection_api_v1_chat_connections__source_id__agent_delete"];
         options?: never;
@@ -33440,7 +33448,8 @@ export interface paths {
          * Create Connection Access Request
          * @description Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox
          *     item to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).
-         *     `409 already_granted` when the person can already use it.
+         *     `409 already_granted` when the person can already use it. With `agent_surface_parity` on, also with the
+         *     person's CLI login token or personal token (`agnes agent connection request-access`).
          */
         post: operations["create_connection_access_request_api_v1_connection_access_requests_post"];
         delete?: never;
@@ -41591,6 +41600,11 @@ export interface components {
             next_cursor?: string | null;
             /** Runs Available */
             runs_available: boolean;
+        };
+        /** AgentSettingsChangeListOut */
+        AgentSettingsChangeListOut: {
+            /** Data */
+            data: components["schemas"]["AgentSettingsChangeOut"][];
         };
         /** AgentSettingsChangeOut */
         AgentSettingsChangeOut: {
@@ -149490,6 +149504,55 @@ export interface operations {
             };
         };
     };
+    list_settings_changes_api_v1_agent_settings_changes_get: {
+        parameters: {
+            query?: {
+                agent_id?: string | null;
+                status?: ("pending" | "applied" | "declined" | "undone" | "expired") | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     change_agent_settings_api_v1_agent_settings_changes_post: {
         parameters: {
             query?: never;
@@ -157205,6 +157268,7 @@ export interface operations {
         parameters: {
             query?: {
                 session?: string | null;
+                agent?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -157299,8 +157363,9 @@ export interface operations {
     };
     attach_chat_connection_api_v1_chat_connections__source_id__agent_put: {
         parameters: {
-            query: {
-                session: string;
+            query?: {
+                session?: string | null;
+                agent?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -157348,8 +157413,9 @@ export interface operations {
     };
     detach_chat_connection_api_v1_chat_connections__source_id__agent_delete: {
         parameters: {
-            query: {
-                session: string;
+            query?: {
+                session?: string | null;
+                agent?: string | null;
             };
             header?: {
                 authorization?: string | null;

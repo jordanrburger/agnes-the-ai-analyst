@@ -174,6 +174,26 @@ class AgentSettingsChangesPgRepository:
             )
         return _decode(row, datetime.now(UTC))
 
+    def list_for_owner(
+        self, owner_user_id: str, *, agent_id: str | None = None, status: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        now = datetime.now(UTC)
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM agent_settings_changes WHERE owner_user_id = :owner "
+                        "AND (CAST(:agent AS TEXT) IS NULL OR agent_id = :agent) "
+                        "ORDER BY created_at DESC LIMIT :scan"
+                    ),
+                    {"owner": owner_user_id, "agent": agent_id, "scan": max(limit, 1) * 4},
+                )
+                .mappings()
+                .all()
+            )
+        decoded = [row for row in (_decode(row, now) for row in rows) if row is not None]
+        return [row for row in decoded if status is None or row["status"] == status][:limit]
+
     def transition(self, change_id: str, from_status: str, to_status: str, by_user_id: str) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:

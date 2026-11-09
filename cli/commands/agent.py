@@ -169,6 +169,14 @@ from cli.commands.agent_approval_level import approval_level_app  # noqa: E402
 
 agent_app.add_typer(approval_level_app, name="approval-level", rich_help_panel=_SECTION_ACCESS)
 
+from cli.commands.agent_settings_change import settings_change_app  # noqa: E402
+
+agent_app.add_typer(settings_change_app, name="settings-change", rich_help_panel=_SECTION_AGENTS)
+
+from cli.commands.agent_connection import connection_app  # noqa: E402
+
+agent_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_ACCESS)
+
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
 agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
 

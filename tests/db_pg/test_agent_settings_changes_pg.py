@@ -272,3 +272,43 @@ def test_allowed_actions_come_from_the_tools_the_agent_reaches_and_wait_for_the_
     body = asked.json()
     assert body["status"] == "pending" and body["changes"][0]["added"] == ["list_deals"]
     assert not agent_action_policy_repo().policy_for_agent(world.agent_id)
+
+
+def _person_token(world, surface: str) -> dict:
+    made = world.client.post(
+        "/auth/tokens",
+        headers=_auth(world.owner),
+        json={"name": f"cli-{surface}", "expires_in_days": 5, "surface": surface},
+    )
+    assert made.status_code in (200, 201), made.text
+    return _auth(made.json()["token"])
+
+
+def test_the_owner_reviews_proposals_from_a_terminal_but_only_a_full_token_confirms(settings_world):
+    from app.api.broker import _mint_identity_jwt
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    world = settings_world
+    world.flags["agent_surface_parity"] = True
+    run = _scheduled(world)
+    first = _chat(world, run, "post", PATH, json={"patch": {"instructions": "Chase late invoices."}}).json()
+    second = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
+    connector = _auth(mint_mcp_oauth_token("owner1", OWNER))
+    stack, full = _person_token(world, "stack"), _person_token(world, "all")
+
+    listed = world.client.get(PATH, headers=connector, params={"status": "pending"})
+    assert listed.status_code == 200, listed.text
+    assert {c["id"] for c in listed.json()["data"]} == {first["id"], second["id"]}
+    assert world.client.get(PATH, headers=_auth(_mint_identity_jwt(run.id))).status_code == 403
+    for weak in (connector, stack):
+        assert world.client.post(f"{PATH}/{first['id']}/confirm", headers=weak).status_code == 403
+    assert world.client.post(f"{PATH}/{second['id']}/decline", headers=stack).json()["status"] == "declined"
+    assert world.client.post(f"{PATH}/{first['id']}/confirm", headers=full).json()["status"] == "applied"
+    assert _agent(world)["system_prompt"] == "Chase late invoices."
+
+
+def test_without_the_parity_switch_a_personal_token_cannot_confirm(settings_world):
+    world = settings_world
+    proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
+
+    assert world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_person_token(world, "all")).status_code == 403

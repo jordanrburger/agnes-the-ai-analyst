@@ -71,3 +71,18 @@ once, yours, and gets no data, plugin or connection you cannot use yourself.
 You can copy an agent the same way (`agnes agent duplicate`). The budget, model,
 review, sign-in and action settings stay in the web app or need a full-surface
 token. An agent cannot create or change agents this way.
+
+Where your admin turned it on, the rest of what the chat cards do works from the
+command line too:
+
+- `agnes agent settings-change list --status pending` lists the changes your
+  agents proposed, `show <id>` shows one, and `confirm <id>`, `decline <id>` or
+  `undo <id>` decide it. Confirming and undoing need your own full-surface
+  personal token, because they can widen what an agent may do; declining works
+  with the token `agnes auth login` stores and from Claude.
+- `agnes agent connection list <agent>` shows every service with whether you can
+  use it and whether the agent does, `attach <agent> <service id>` and
+  `detach <agent> <service id>` change that, and `request-access <service id>`
+  asks the admins. Claude cannot attach a service to an agent.
+- Admins decide access requests with `agnes admin connection-access decide <id>
+  approve` (or `decline`).

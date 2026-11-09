@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import json
+from enum import StrEnum
+from urllib.parse import quote
+
+import typer
+
+from cli.client import api_get, api_post
+from cli.error_render import render_error
+
+settings_change_app = typer.Typer(help="Review, confirm, decline or undo settings changes your agents made from chat.")
+
+BASE = "/api/v1/agent-settings-changes"
+
+
+class StatusChoice(StrEnum):
+    pending = "pending"
+    applied = "applied"
+    declined = "declined"
+    undone = "undone"
+    expired = "expired"
+
+
+def _fail(resp) -> None:
+    try:
+        body = resp.json()
+    except ValueError:
+        body = resp.text
+    typer.echo(render_error(resp.status_code, body, web_path="/agents"), err=True)
+    raise typer.Exit(1)
+
+
+def _segment(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or cleaned in (".", ".."):
+        typer.echo(f"Invalid change id: {cleaned!r}.", err=True)
+        raise typer.Exit(2)
+    return quote(cleaned, safe="")
+
+
+def _echo_json(body: object) -> None:
+    typer.echo(json.dumps(body, indent=2, default=str, ensure_ascii=False))
+
+
+def _change_lines(change: dict) -> list[str]:
+    head = f"{change['id']}  {change['status']:<9} {change.get('agent_name') or change['agent_id']}"
+    rows = [f"    {item['label']}: {item['before']} -> {item['after']}" for item in change.get("changes") or []]
+    return [head, *rows]
+
+
+def _echo_change(change: dict, as_json: bool) -> None:
+    if as_json:
+        _echo_json(change)
+        return
+    typer.echo("\n".join(_change_lines(change)))
+    for item in change.get("revealed") or []:
+        typer.echo(f"    {item.get('label')}: {item.get('value')}")
+
+
+@settings_change_app.command("list")
+def list_changes(
+    agent: str = typer.Option("", "--agent", help="Only changes to this agent (slug or id)"),
+    status: StatusChoice | None = typer.Option(None, "--status", help="Only changes in this state"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List settings changes your agents made or proposed from chat, newest first."""
+    params: dict = {"limit": limit}
+    if agent.strip():
+        from cli.commands.agent import _resolve_agent
+
+        params["agent_id"] = _resolve_agent(agent.strip())["id"]
+    if status is not None:
+        params["status"] = status.value
+    resp = api_get(BASE, params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo("No settings changes from chat.")
+        return
+    for change in rows:
+        typer.echo("\n".join(_change_lines(change)))
+
+
+@settings_change_app.command("show")
+def show(change_id: str = typer.Argument(..., help="Change id"), as_json: bool = typer.Option(False, "--json")):
+    """Show one settings change: what changed, before and after, and where it stands."""
+    resp = api_get(f"{BASE}/{_segment(change_id)}")
+    if resp.status_code != 200:
+        _fail(resp)
+    _echo_change(resp.json(), as_json)
+
+
+def _act(change_id: str, action: str, as_json: bool) -> None:
+    resp = api_post(f"{BASE}/{_segment(change_id)}/{action}")
+    if resp.status_code != 200:
+        _fail(resp)
+    _echo_change(resp.json(), as_json)
+
+
+@settings_change_app.command("confirm")
+def confirm(
+    change_id: str = typer.Argument(..., help="Id of a pending change"), as_json: bool = typer.Option(False, "--json")
+):
+    """Apply a change an agent proposed.
+
+    Needs a full-surface personal token (`agnes auth import-token`): the token `agnes auth login` stores
+    cannot widen what an agent may do."""
+    _act(change_id, "confirm", as_json)
+
+
+@settings_change_app.command("decline")
+def decline(
+    change_id: str = typer.Argument(..., help="Id of a pending change"), as_json: bool = typer.Option(False, "--json")
+):
+    """Decline a change an agent proposed; nothing changes."""
+    _act(change_id, "decline", as_json)
+
+
+@settings_change_app.command("undo")
+def undo(
+    change_id: str = typer.Argument(..., help="Id of an applied change"), as_json: bool = typer.Option(False, "--json")
+):
+    """Undo an applied change: the changed settings go back to what they were.
+
+    Needs a full-surface personal token, since going back can widen what an agent may do."""
+    _act(change_id, "undo", as_json)
