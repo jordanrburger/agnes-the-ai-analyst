@@ -34,6 +34,7 @@ import os
 import shutil
 import threading
 from collections.abc import Iterable, Iterator
+from datetime import datetime, timezone
 from pathlib import Path
 
 import duckdb
@@ -207,19 +208,50 @@ def _collection_is_gone(source_dir: Path) -> bool:
     return collection is None or collection.get("deleted_at") is not None
 
 
-def _collection_was_deleted(source_dir: Path) -> bool:
+def _deleted_at(source_dir: Path) -> datetime | None:
     from src.repositories import file_corpora_repo
 
     corpus_id = source_dir.name.removeprefix("collection_")
     collection = file_corpora_repo().get(corpus_id, include_deleted=True)
-    return collection is not None and collection.get("deleted_at") is not None
+    return _as_utc(collection.get("deleted_at")) if collection else None
+
+
+def _as_utc(value: object) -> datetime | None:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _tables_kept_by_deleted(source_dir: Path, deleted_at: datetime, table_names: list[str]) -> set[str]:
+    from src.repositories import table_registry_repo
+
+    repo = table_registry_repo()
+    corpus_id = source_dir.name.removeprefix("collection_")
+    kept: set[str] = set()
+    for row in repo.get_many(table_names):
+        registered_at = _as_utc(row.get("registered_at"))
+        if row.get("bucket") == corpus_id and registered_at is not None and registered_at > deleted_at:
+            repo.unregister(str(row["id"]))
+            continue
+        kept.add(str(row["id"]))
+    return kept
+
+
+def _remove_unregistered_data(data_dir: Path, registered: set[str]) -> None:
+    if not data_dir.exists():
+        return
+    for entry in data_dir.iterdir():
+        if entry.name.removesuffix(".parquet") in registered:
+            continue
+        if entry.is_dir():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink(missing_ok=True)
 
 
 def _sweep_collection_extract(source_dir: Path) -> None:
-    if _collection_was_deleted(source_dir):
-        shutil.rmtree(source_dir)
-        logger.info("Removed the extract of deleted collection %s", source_dir.name)
-        return
     db_file = source_dir / "extract.duckdb"
     data_dir = source_dir / "data"
     conn = _open_duckdb(str(db_file), read_only=True)
@@ -227,10 +259,15 @@ def _sweep_collection_extract(source_dir: Path) -> None:
         rows = conn.execute("SELECT table_name, query_mode FROM _meta").fetchall()
     finally:
         conn.close()
+    deleted_at = _deleted_at(source_dir)
+    registered = _tables_kept_by_deleted(source_dir, deleted_at, [name for name, _ in rows]) if deleted_at else None
+    if registered is not None:
+        _remove_unregistered_data(data_dir, registered)
     stale = [
         name
         for name, query_mode in rows
-        if query_mode != "remote" and not (data_dir / f"{name}.parquet").exists() and not (data_dir / name).exists()
+        if (registered is not None and name not in registered)
+        or (query_mode != "remote" and not (data_dir / f"{name}.parquet").exists() and not (data_dir / name).exists())
     ]
     if stale:
         drop_extract_tables(db_file, stale)

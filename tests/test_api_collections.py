@@ -1877,7 +1877,7 @@ def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
     assert not source_dir.exists()
 
 
-def test_a_deleted_collection_gets_no_extract_back(seeded_app, tmp_path):
+def test_a_deleted_collection_gets_no_extract_back(seeded_app, tmp_path, monkeypatch):
     import io
     from pathlib import Path
 
@@ -1888,36 +1888,51 @@ def test_a_deleted_collection_gets_no_extract_back(seeded_app, tmp_path):
     from src.repositories import file_corpora_repo, table_registry_repo
 
     c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
     extracts = Path(seeded_app["env"]["data_dir"]) / "extracts"
+    late_member = tmp_path / "member.csv"
+    late_member.write_text("a,b\n3,4\n")
 
     def collection_with_a_table(name: str) -> str:
-        corpus_id = c.post(
-            "/api/collections", json={"name": name}, headers=_auth(seeded_app["analyst_token"])
-        ).json()["id"]
-        _seed_collection_grant(corpus_id, "analyst1")
-        up = c.post(
-            f"/api/collections/{corpus_id}/files",
-            files={"files": ("a.csv", io.BytesIO(b"a,b\n1,2"), "text/csv")},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
+        corpus_id = c.post("/api/collections", json={"name": name}, headers=admin).json()["id"]
+        up = _upload_csv(seeded_app, corpus_id, "a.csv", b"a,b\n1,2\n", token_key="admin_token")
         assert up.status_code == 201, up.text
         return corpus_id
 
+    def registered(corpus_id: str) -> list[str]:
+        return [r["id"] for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == corpus_id]
+
     deleted = collection_with_a_table("Deleted Mid Ingest")
-    resp = c.delete(f"/api/collections/{deleted}", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 204, resp.text
-    late_member = tmp_path / "member.csv"
-    late_member.write_text("a,b\n3,4\n")
+    assert c.delete(f"/api/collections/{deleted}", headers=admin).status_code == 204
     with pytest.raises(tabular.CollectionDeleted):
         tabular.ingest_tabular(deleted, "cf_late00000001", str(late_member), "csv", filename="member.csv")
     assert not (extracts / f"collection_{deleted}").exists()
-    assert not [r for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == deleted]
+    assert registered(deleted) == []
 
-    left_behind = collection_with_a_table("Deleted Before This Fix")
-    file_corpora_repo().soft_delete(left_behind)
-    assert (extracts / f"collection_{left_behind}" / "data").exists()
+    resurrected = collection_with_a_table("Resurrected Before This Fix")
+    assert c.delete(f"/api/collections/{resurrected}", headers=admin).status_code == 204
+    with monkeypatch.context() as m:
+        m.setattr(tabular, "_collection_is_deleted", lambda corpus_id: False)
+        tabular.ingest_tabular(
+            resurrected, "cf_late00000002", str(late_member), "csv", filename="member.csv", rebuild=False
+        )
+    assert registered(resurrected)
+
+    restorable = collection_with_a_table("Soft Deleted Then Restored")
+    restorable_table = registered(restorable)[0]
+    file_corpora_repo().soft_delete(restorable)
+
+    src_id, dst_id, file_id, moved_table, _ = _two_collections_with_csv(seeded_app)
+    assert _move(seeded_app, src_id, dst_id, file_id).status_code == 200
+    assert c.delete(f"/api/collections/{src_id}", headers=admin).status_code == 204
+
     SyncOrchestrator().rebuild()
-    assert not (extracts / f"collection_{left_behind}").exists()
+
+    assert not (extracts / f"collection_{resurrected}").exists()
+    assert registered(resurrected) == []
+    assert _count_rows(moved_table) == 2
+    file_corpora_repo().restore(restorable)
+    assert _count_rows(restorable_table) == 1
 
 
 def test_ingest_reingest_and_replace_succeed_while_a_reader_holds_the_extract(seeded_app):
