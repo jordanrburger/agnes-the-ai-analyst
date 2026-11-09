@@ -1,7 +1,7 @@
 ### Changed
-- **Run now on Session analysis asks first and says what it can cost.** The button used to start a
-  paid run on one click. It now opens a confirmation with the most the run can cost, or says so
-  when the cost can't be estimated.
+- **Run now on Session analysis asks first and estimates the cost.** The button used to start a
+  paid run on one click. It now opens a confirmation with an estimate of the analysis cost, or says
+  so when it can't be estimated. Drafting memory signals costs extra and isn't included.
 
 ### Added
 - **Session analysis shows how many sessions are waiting to be analyzed,** and how long the oldest
