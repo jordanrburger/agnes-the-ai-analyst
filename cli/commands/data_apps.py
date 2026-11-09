@@ -1258,7 +1258,10 @@ def restore_app(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Restore a data app from trash. It comes back stopped, with its code, settings, collaborators and sharing."""
+    """Restore a data app from trash.
+
+    It comes back stopped, with its code, settings, collaborators and sharing.
+    """
     resp = api_post(f"/api/data-apps/{slug}/restore")
     if resp.status_code == 404:
         _not_found(slug)
@@ -1284,7 +1287,9 @@ def delete_app(
     ),
     keep_tables: bool = typer.Option(False, "--keep-tables", hidden=True),
 ):
-    """Delete a data app permanently, live or in trash, with the code Agnes hosts for it and its sharing.
+    """Delete a data app permanently, live or in trash.
+
+    Removes the code Agnes hosts for it, its deployments, secrets, files and sharing.
 
     The tables the app collected stay in the catalog unless you pass --delete-tables.
 

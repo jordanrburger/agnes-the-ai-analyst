@@ -106,7 +106,10 @@ def gc(
     trash_days: int = typer.Option(0, "--trash-days", min=0, help="With --trash: days in trash instead of the setting"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Preview, or with --delete remove, apps nobody has used for a while, or with --trash apps that stayed in trash."""
+    """Preview or remove unused apps, or apps left in trash.
+
+    Without --delete it only previews. With --trash it works on apps that stayed in trash too long.
+    """
     scope = (
         {"trash": True, **({"trash_days": trash_days} if trash_days else {})} if trash else {"idle_days": unused_days}
     )
