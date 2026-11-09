@@ -217,7 +217,7 @@ export function InboxPage({
     api,
     isAdmin,
     { refetchInterval: REFRESH_MS, staleTime: inboxTiming.staleMs },
-    { agents: inboxNext && agentProfiles },
+    { agents: inboxNext, agentProfiles },
   )
   const focusOrder = useRef<string[]>([])
   const focusNext = useCallback((id: string) => {

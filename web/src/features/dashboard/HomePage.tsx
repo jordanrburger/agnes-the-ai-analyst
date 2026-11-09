@@ -83,7 +83,7 @@ const DAY_KEY = (kind: DayFeedKind) => ['home-dashboard', 'day', kind] as const
 export function useHomeSummary(api: ApiClient, client: Client, isAdmin = false) {
   const queryClient = useQueryClient()
   const [retries, setRetries] = useState<Partial<Record<DayFeedKind, number>>>({})
-  const needs = useNeedsYou(api, isAdmin, {}, { agents: client.features.agents })
+  const needs = useNeedsYou(api, isAdmin, {}, { agentProfiles: client.features.agents })
   const connections = useQuery({
     queryKey: ['home-dashboard', 'connections'],
     queryFn: client.connections,
