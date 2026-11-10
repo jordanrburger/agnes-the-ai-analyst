@@ -678,7 +678,7 @@ def vertex_background_env(llm_provider: str) -> dict[str, str]:
 def copilot_runner_policy(
     agent_id: str | None, *, surface: str = "web", session_id: str | None = None, config: Any = None
 ) -> dict[str, Any]:
-    from app.chat.copilot_policy import current_model_policy, current_routing_policy
+    from app.chat.copilot_policy import ANTHROPIC_WIRE, current_model_policy, current_routing_policy, purpose_for
     from src.repositories import agents_repo
 
     if session_id is not None and surface == Surface.API.value:
@@ -690,9 +690,9 @@ def copilot_runner_policy(
     repo = agents_repo()
     agent = repo.get_by_id(agent_id, include_managed=True) if agent_id else None
     pinned = agent.get("model") if agent and agent.get("deleted_at") is None else None
-    purpose = "work" if surface == Surface.API.value else "conversation"
-    policy: dict[str, Any] = current_model_policy(purpose=purpose, pinned_model=pinned, config=config).as_dict()
-    automatic = current_routing_policy(config) if not pinned else None
+    selected = current_model_policy(purpose=purpose_for(surface), pinned_model=pinned, config=config)
+    policy: dict[str, Any] = selected.as_dict()
+    automatic = current_routing_policy(config) if not pinned and selected.wire == ANTHROPIC_WIRE else None
     if automatic is not None:
         policy.update(automatic.tiers["light"].as_dict())
         policy["copilot_routing"] = {"max_changes": automatic.max_changes}
@@ -5953,6 +5953,7 @@ class ChatManager:
             current_routing_policy,
             fast_conversation_allowed,
         )
+        from app.chat.copilot_providers import default_model
         from app.chat.copilot_routing import current_ready
         from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
 
@@ -5983,7 +5984,7 @@ class ChatManager:
             and current_routing_policy(self._config) is not None
         ):
             agent = agents_repo().get_by_id(session.agent_id, include_managed=True) if session.agent_id else None
-            if agent is not None and agent.get("model"):
+            if (agent is not None and agent.get("model")) or default_model(session.surface) is not None:
                 return (session.relay_protocol_version or 0) >= RELAY_PROTOCOL_VERSION
             if session.relay_protocol_version != COPILOT_ROUTING_PROTOCOL_VERSION:
                 return False
@@ -9530,6 +9531,19 @@ class ChatManager:
             await self._respawn_native_runner_for_profile_change(live)
             live.native_exec_fingerprint = current
 
+    async def _leave_fast_conversation_for_fixed_model(self, live: LiveSession) -> None:
+        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+        from app.chat.copilot_providers import default_model
+
+        if live.expected_runner_protocol != FAST_CONVERSATION_PROTOCOL_VERSION or not live.agent_id:
+            return
+        agent = await asyncio.to_thread(agents_repo().get_by_id, live.agent_id, include_managed=True)
+        if not (agent and agent.get("model")) and await asyncio.to_thread(default_model, live.surface) is None:
+            return
+        logger.info("%s now runs on one fixed model; replacing its fast executor before this turn", live.chat_id)
+        async with live.native_profile_lock:
+            await self._respawn_native_runner_for_profile_change(live)
+
     async def _sync_native_uploads(self, live: LiveSession) -> None:
         if getattr(self._provider, "provides_own_credentials", False) is True or live.session_dir is None:
             return
@@ -9832,6 +9846,7 @@ class ChatManager:
         # runner (a pin edit, B7) — likewise outside `_stdin_lock` below.
         await self._require_current_session_plugins(live)
         await self._enforce_companion_turn(live, sender_email)
+        await self._leave_fast_conversation_for_fixed_model(live)
         await self._refresh_native_exec_profile(live)
         await self._sync_native_uploads(live)
         await self._refuse_cancelled_delivery(live, turn_id)

@@ -919,6 +919,17 @@ def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: 
     chat = prospective.get("chat")
     if not lost or not isinstance(chat, dict) or chat.get("harness") != "copilot":
         return
+    settings = chat.get("copilot")
+    for purpose in ("conversation", "work"):
+        configured = settings.get(purpose) if isinstance(settings, dict) else None
+        model = configured.get("model") if isinstance(configured, dict) else None
+        if isinstance(model, str) and model in lost:
+            raise _ai_routing_refusal(
+                "ai_provider_model_still_default",
+                f"ai.providers.{served_before[model].provider}",
+                f"chat.copilot.{purpose}.model is {model}, which only ai.providers.{served_before[model].provider} "
+                "serves to chat; change that setting first",
+            )
     for agent in agents_repo().list(include_managed=True):
         pin = agent.get("model")
         pin = pin.strip() if isinstance(pin, str) else ""
@@ -3849,7 +3860,8 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 
 def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
-    from app.chat.copilot_policy import select_model_policy, select_routing_policy
+    from app.chat.copilot_policy import ANTHROPIC_WIRE, select_model_policy, select_routing_policy
+    from app.chat.copilot_providers import SWITCH as PROVIDERS_SWITCH
     from app.chat.copilot_providers import provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
@@ -3861,6 +3873,14 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         features = config.get("features")
         features = features if isinstance(features, dict) else {}
         return {name: coerce_flag_value(features.get(name), get_switch(name).default) for name in names}
+
+    def providers_on(config: dict) -> bool:
+        features = config.get("features")
+        features = features if isinstance(features, dict) else {}
+        return all(
+            coerce_flag_value(features.get(get_switch(name).config_keys[-1]), get_switch(name).default)
+            for name in (PROVIDERS_SWITCH, "llm_model_routing")
+        )
 
     previous = before.get("chat")
     previous = previous if isinstance(previous, dict) else {}
@@ -3876,7 +3896,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     activation = (
         (not old_controls["copilot_conversations"] and new_controls["copilot_conversations"])
         or (new_controls["copilot_conversations"] and selected and selection != old_selection)
-        or (will_be_active and (not was_active or policy_changed))
+        or (will_be_active and (not was_active or policy_changed or providers_on(before) != providers_on(prospective)))
     )
     if not activation:
         return
@@ -3903,8 +3923,18 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     try:
         if not isinstance(settings, dict):
             raise TypeError("Copilot configuration must be an object")
+        served = provider_models(_ai_block(prospective))
         for purpose in ("conversation", "work"):
-            select_model_policy(settings, purpose=purpose)
+            if select_model_policy(settings, purpose=purpose, provider_models=served).wire == ANTHROPIC_WIRE:
+                continue
+            if not providers_on(prospective):
+                refuse(
+                    "copilot_model_providers_required",
+                    "chat.copilot." + purpose + ".model",
+                    "This model comes from a named provider, which Copilot chat uses only while "
+                    + PROVIDERS_SWITCH
+                    + " and llm_model_routing are on; turn them on in the same save or set a Claude model.",
+                )
         select_routing_policy(settings.get("routing", {}))
         budget = settings.get("background_run_budget_usd", 0.25)
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
@@ -3918,12 +3948,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         try:
             if not isinstance(pin, str):
                 raise TypeError("A pinned model must be a model id")
-            select_model_policy(
-                settings,
-                purpose="conversation",
-                pinned_model=pin,
-                provider_models=provider_models(_ai_block(prospective)),
-            )
+            select_model_policy(settings, purpose="conversation", pinned_model=pin, provider_models=served)
         except (TypeError, ValueError) as exc:
             refuse("copilot_agent_model_incompatible", "agents." + str(agent["id"]) + ".model", str(exc))
 

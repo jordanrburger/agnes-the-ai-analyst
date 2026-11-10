@@ -4266,7 +4266,16 @@ def test_broker_enforces_routing_transitions_and_rejects_ungoverned_batches(rout
     asyncio.run(run())
 
 
-def test_pinned_provider_model_runs_on_its_named_provider_with_its_own_key(routing_app, monkeypatch):
+@pytest.mark.parametrize(
+    ("fixed_by", "unattended_model"),
+    [
+        pytest.param("agent_pin", "qwen-3", id="agent-pin"),
+        pytest.param("conversation_default", "claude-haiku-5-5", id="TEAG-1747-conversation-default"),
+    ],
+)
+def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
+    routing_app, monkeypatch, fixed_by, unattended_model
+):
     from cryptography.fernet import Fernet
 
     from app.chat.manager import copilot_runner_policy
@@ -4290,7 +4299,10 @@ def test_pinned_provider_model_runs_on_its_named_provider_with_its_own_key(routi
         }
     }
     system_secrets_repo().upsert(provider_key_secret("local"), "provider-key-1")
-    agents_repo().update("route-agent", model="qwen-3")
+    if fixed_by == "agent_pin":
+        agents_repo().update("route-agent", model="qwen-3")
+    else:
+        settings["chat"]["copilot"] = {"conversation": {"model": "qwen-3"}}
     stream = (
         'data: {"model":"qwen-3","choices":[{"delta":{"content":"pong"},"finish_reason":null}]}\n\n'
         'data: {"model":"qwen-3","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
@@ -4313,6 +4325,8 @@ def test_pinned_provider_model_runs_on_its_named_provider_with_its_own_key(routi
             "copilot_wire": "openai_completions",
             "copilot_routing": None,
         }
+        unattended = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="api")
+        assert unattended["model"] == unattended_model
         headers = {"authorization": "Bearer " + ticket_repo().mint(session.id, "main")}
         body = {"model": "qwen-3", "stream": True, "messages": [{"role": "user", "content": "ping"}]}
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
@@ -4331,6 +4345,12 @@ def test_pinned_provider_model_runs_on_its_named_provider_with_its_own_key(routi
                     "/api/broker/openai/chat/completions", json={**body, "model": "qwen@3"}, headers=headers
                 )
                 assert (foreign.status_code, foreign.json()["detail"]["code"]) == (403, "model_not_allowed")
+                claude = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json={"model": "claude-haiku-5-5", "max_tokens": 8, "messages": body["messages"]},
+                    headers=headers,
+                )
+                assert (claude.status_code, claude.json()["detail"]["code"]) == (403, "model_not_allowed")
                 settings["features"]["copilot_model_providers"] = False
                 switched_off = await client.post("/api/broker/openai/chat/completions", json=body, headers=headers)
                 assert (switched_off.status_code, switched_off.json()["detail"]["code"]) == (
