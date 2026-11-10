@@ -1952,6 +1952,10 @@ succeeds but readers keep seeing the pinned one. `agnes artifact update` and
 show the new one (`agnes artifact head <id> latest`); the API and the `artifact_update`
 and `artifact_page_publish` tools return `head_version` and `head_pinned` for the same purpose.
 
+To publish a report from a nightly job or a CI pipeline, run it as a service
+account rather than with your own token, so it keeps working when you leave; see
+[Publishing an artifact on a schedule](/documentation/artifact-scheduled-publishing).
+
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,
 the bundled artifact publishing skills let your assistant create, update and
 comment on artifacts for you.
