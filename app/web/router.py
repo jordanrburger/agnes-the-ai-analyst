@@ -282,7 +282,7 @@ def _agent_avatar_looks_json(ctx) -> str:
 
         session = ctx.get("session")
         user = session.get("user") if session else None
-        if not user or not avatars_enabled():
+        if not user or not get_agent_profiles_enabled() or not avatars_enabled():
             return ""
         from app.auth.view_as import active_ticket
 

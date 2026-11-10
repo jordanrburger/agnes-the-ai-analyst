@@ -15,6 +15,12 @@ from app.chat.reply_cards import (
     Table,
     Text,
 )
+from app.chat.reply_text import (
+    chart_text,
+    table_text,
+)
+from app.chat.reply_text import plain_cell as _plain
+from app.chat.table_columns import column_values, delta_columns, numeric_columns, parse_number
 from services.slack_bot.blocks import ACTION_PROMPT, PROMPTS_BLOCK_ID, encode_value
 
 MAX_BLOCKS = 50
@@ -23,11 +29,6 @@ HEADER_MAX_CHARS = 150
 FIELD_MAX_CHARS = 2000
 FIELDS_PER_SECTION = 10
 TABLE_MAX_COLUMNS = 20
-TEXT_TABLE_MAX_ROWS = 30
-TEXT_TABLE_CELL_CHARS = 24
-CHART_MAX_CATEGORIES = 25
-CHART_BAR_WIDTH = 20
-SPARK_MAX_POINTS = 60
 BUTTON_LABEL_MAX_CHARS = 75
 FALLBACK_TEXT_MAX_CHARS = 3000
 IMAGE_TITLE_MAX_CHARS = 2000
@@ -48,20 +49,10 @@ TAG_MAX_CHARS = 16
 TAG_MAX_DISTINCT = 8
 TAG_COLOR = "indigo"
 
-_SPARK = "▁▂▃▄▅▆▇█"
-_EIGHTHS = " ▏▎▍▌▋▊▉"
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _AUTOLINK_RE = re.compile(r"<(https?://[^\s<>|]+)>")
 _SAFE_URL_RE = re.compile(r"^(https?://|mailto:)[^\s<>|]+$", re.IGNORECASE)
-_NUMBER_RE = re.compile(
-    r"^(?P<sign>[+\-\u2212]?)\s*(?:[$\u20ac\u00a3\u00a5])?\s*(?P<num>\d[\d\s\u00a0\u202f,.]*?)\s*"
-    r"(?P<unit>[KMBkmb]|%|pp|p\.b\.|K\u010d|CZK|USD|EUR)?$"
-)
-_DELTA_HEADER_RE = re.compile(
-    r"(?i)(\bchange\b|\bchg\b|\bdelta\b|\bdiff|\u0394|\bgrowth\b|\b[qmwy]o[qmwy]\b|\bvs\.?\b|zm\u011bna|rozd\u00edl|r\u016fst)"
-)
 _SIGNED_PCT_RE = re.compile(r"^(?P<sign>[+\-\u2212])\s?\d[\d\s,.]*\s?(%|pp|p\.b\.)$")
-_EMPTY_CELLS = frozenset({"", "-", "\u2013", "\u2014", "n/a", "N/A"})
 _CELL_TOKEN_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`|:([a-z0-9_+\-]+):")
 
 
@@ -110,11 +101,6 @@ def to_mrkdwn(markdown: str) -> str:
     return "\n".join(lines).strip("\n")
 
 
-def _plain(text: str, limit: int) -> str:
-    text = " ".join((text or "").split())
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
 def _chunks(text: str, limit: int) -> list[str]:
     out: list[str] = []
     rest = text
@@ -144,71 +130,6 @@ def _preformatted(body: str, *, title: str = "") -> list[dict[str, Any]]:
     safe = _escape(body.replace("```", "'''"))
     room = SECTION_MAX_CHARS - len(head) - 8
     return [_section(f"{head if i == 0 else ''}```{chunk}```") for i, chunk in enumerate(_chunks(safe, room))]
-
-
-def _fmt_number(value: float) -> str:
-    if float(value).is_integer():
-        return f"{value:,.0f}"
-    return f"{value:,.2f}".rstrip("0").rstrip(".")
-
-
-def _bar(value: float, top: float, width: int = CHART_BAR_WIDTH) -> str:
-    if top <= 0 or value <= 0:
-        return ""
-    eighths = round(value / top * width * 8)
-    full, part = divmod(eighths, 8)
-    return "█" * full + (_EIGHTHS[part] if part else "")
-
-
-def _spark(values: tuple[float, ...]) -> str:
-    vals = list(values)
-    if len(vals) > SPARK_MAX_POINTS:
-        step = len(vals) / SPARK_MAX_POINTS
-        vals = [vals[int(i * step)] for i in range(SPARK_MAX_POINTS)]
-    lo, hi = min(vals), max(vals)
-    span = hi - lo
-    return "".join(_SPARK[0 if span == 0 else round((v - lo) / span * (len(_SPARK) - 1))] for v in vals)
-
-
-def _label_width(labels: list[str]) -> int:
-    return min(max((len(lb) for lb in labels), default=0), TEXT_TABLE_CELL_CHARS)
-
-
-def chart_text(chart: Chart) -> str:
-    cats = [_plain(c, TEXT_TABLE_CELL_CHARS) for c in chart.categories]
-    more = max(0, len(cats) - CHART_MAX_CATEGORIES)
-    lines: list[str] = []
-    if chart.kind == "pie":
-        values = chart.series[0].values
-        total = sum(values) or 1.0
-        width = _label_width(cats)
-        for label, v in list(zip(cats, values))[:CHART_MAX_CATEGORIES]:
-            lines.append(f"{label.ljust(width)}  {_bar(v, total).ljust(CHART_BAR_WIDTH)}  {v / total:6.1%}")
-    elif chart.kind == "bar":
-        width = _label_width(cats)
-        multi = len(chart.series) > 1
-        top = max((max(s.values, default=0.0) for s in chart.series), default=0.0)
-        shown = [list(zip(cats, s.values))[:CHART_MAX_CATEGORIES] for s in chart.series]
-        num_width = max((len(_fmt_number(v)) for pairs in shown for _, v in pairs), default=0)
-        for s, pairs in zip(chart.series, shown):
-            if multi:
-                lines.append(_plain(s.name, 40))
-            for label, v in pairs:
-                bar = _bar(v, top).ljust(CHART_BAR_WIDTH)
-                lines.append(f"{'  ' if multi else ''}{label.ljust(width)}  {bar}  {_fmt_number(v).rjust(num_width)}")
-    else:
-        names = [_plain(s.name, TEXT_TABLE_CELL_CHARS) for s in chart.series]
-        width = _label_width(names)
-        for name, s in zip(names, chart.series):
-            lines.append(
-                f"{name.ljust(width)}  {_spark(s.values)}  {_fmt_number(min(s.values))} – {_fmt_number(max(s.values))}"
-            )
-        if cats:
-            lines.append(f"{''.ljust(width)}  {cats[0]} → {cats[-1]}")
-        more = 0
-    if more:
-        lines.append(f"… +{more} more")
-    return "\n".join(lines)
 
 
 def _chart_blocks(chart: Chart) -> list[dict[str, Any]]:
@@ -271,67 +192,10 @@ def viz_block(chart: Chart) -> dict[str, Any] | None:
     }
 
 
-def _number_parts(text: str) -> tuple[re.Match[str], str] | None:
-    m = _NUMBER_RE.match((text or "").strip())
-    if not m:
-        return None
-    return m, re.sub(r"[\s\u00a0\u202f]", "", m.group("num"))
-
-
-def _decimal_hint(digits: str) -> str | None:
-    if "," in digits and "." in digits:
-        return "," if digits.rfind(",") > digits.rfind(".") else "."
-    if re.fullmatch(r"\d{1,3}(\.\d{3}){2,}", digits):
-        return ","
-    if re.fullmatch(r"\d{1,3}(,\d{3}){2,}", digits):
-        return "."
-    if "," in digits and not re.fullmatch(r"\d{1,3}(,\d{3})+", digits):
-        return ","
-    if "." in digits and not re.fullmatch(r"\d{1,3}(\.\d{3})+", digits):
-        return "."
-    return None
-
-
-def parse_number(text: str, decimal: str | None = None) -> float | None:
-    parts = _number_parts(text)
-    if parts is None:
-        return None
-    m, digits = parts
-    mark = decimal or _decimal_hint(digits) or "."
-    group = "," if mark == "." else "."
-    whole, _, fraction = digits.partition(mark)
-    if mark in fraction or group in fraction:
-        return None
-    if group in whole and not re.fullmatch(rf"\d{{1,3}}(\{group}\d{{3}})+", whole):
-        return None
-    try:
-        value = float(whole.replace(group, "") + ("." + fraction if fraction else ""))
-    except ValueError:
-        return None
-    value *= {"k": 1e3, "m": 1e6, "b": 1e9}.get((m.group("unit") or "").lower(), 1)
-    return -value if m.group("sign") in ("-", "\u2212") else value
-
-
-def _column_values(table: Table, i: int) -> list[str]:
-    return [r[i].strip() for r in table.rows if i < len(r) and r[i].strip() not in _EMPTY_CELLS]
-
-
-def _numeric_columns(table: Table, cols: int) -> list[str | None]:
-    out: list[str | None] = []
-    for i in range(cols):
-        values = _column_values(table, i)
-        parts = [_number_parts(v) for v in values]
-        hints = {_decimal_hint(p[1]) for p in parts if p is not None} - {None}
-        mark = next(iter(hints)) if len(hints) == 1 else "." if not hints else None
-        numeric = bool(values) and mark is not None and all(parse_number(v, mark) is not None for v in values)
-        out.append(mark if numeric else None)
-    return out
-
-
 def _tag_columns(table: Table, cols: int, numeric: list[str | None]) -> list[bool]:
     out = []
     for i in range(cols):
-        values = _column_values(table, i)
+        values = column_values(table, i)
         distinct = set(values)
         out.append(
             i > 0
@@ -341,16 +205,6 @@ def _tag_columns(table: Table, cols: int, numeric: list[str | None]) -> list[boo
             and len(distinct) <= TAG_MAX_DISTINCT
             and all(len(v) <= TAG_MAX_CHARS for v in values)
         )
-    return out
-
-
-def _delta_columns(table: Table, cols: int, numeric: list[str | None]) -> list[bool]:
-    out = []
-    for i in range(cols):
-        values = _column_values(table, i)
-        header = table.headers[i] if i < len(table.headers) else ""
-        signed = bool(values) and all(v[:1] in "+-\u2212" for v in values) and any(v.startswith("+") for v in values)
-        out.append(numeric[i] is not None and (signed or bool(_DELTA_HEADER_RE.search(header))))
     return out
 
 
@@ -406,9 +260,9 @@ def _native_table(table: Table, *, caption: str = "", budget: int = DATA_TABLE_M
     cols = min(len(table.headers), TABLE_MAX_COLUMNS)
     if not table.rows:
         return _preformatted(table_text(table))
-    numeric = _numeric_columns(table, cols)
+    numeric = numeric_columns(table, cols)
     tags = _tag_columns(table, cols, numeric)
-    deltas = _delta_columns(table, cols, numeric)
+    deltas = delta_columns(table, cols, numeric)
     limit = min(DATA_TABLE_MAX_CHARS, budget)
     markdown_rows = table.markdown_rows or table.rows
     header = [_raw_cell(_plain(h, HEADER_MAX_CHARS)) for h in table.headers[:cols]]
@@ -450,26 +304,6 @@ def _native_table(table: Table, *, caption: str = "", budget: int = DATA_TABLE_M
     if notes:
         out.append(_context(f"+{' and '.join(notes)} in the web chat"))
     return out
-
-
-def table_text(table: Table) -> str:
-    rows = [table.headers] + list(table.rows[:TEXT_TABLE_MAX_ROWS])
-    cols = len(table.headers)
-    cells = [[_plain(r[i] if i < len(r) else "", TEXT_TABLE_CELL_CHARS) for i in range(cols)] for r in rows]
-    widths = [max(len(row[i]) for row in cells) for i in range(cols)]
-    lines = []
-    for n, row in enumerate(cells):
-        parts = [
-            row[i].rjust(widths[i]) if i < len(table.align) and table.align[i] == "right" else row[i].ljust(widths[i])
-            for i in range(cols)
-        ]
-        lines.append("  ".join(parts).rstrip())
-        if n == 0:
-            lines.append("  ".join("-" * w for w in widths))
-    hidden = len(table.rows) - (len(rows) - 1)
-    if hidden > 0:
-        lines.append(f"… +{hidden} more rows")
-    return "\n".join(lines)
 
 
 def _fields_blocks(fields: Fields) -> list[dict[str, Any]]:

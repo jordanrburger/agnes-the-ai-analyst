@@ -76,6 +76,7 @@ SUCCESS_SIGNAL_SOURCES = (
     "explicit_feedback",
     "external_outcome",
     "recorded_error",
+    "run_end",
     "abrupt_termination",
     "long_engaged",
     "llm_verdict",
@@ -123,6 +124,16 @@ def already_extracted(cached: tuple | None, conversation_end, version: int = PRO
 #: Error categories that mean the run could not continue, as opposed to a
 #: recoverable hiccup. Kept narrow on purpose.
 TERMINAL_ERROR_TYPES = frozenset({"rate_limited", "context_overflow", "auth_error"})
+
+STOPPED_RUN_TO_FAILURE = {
+    "timed_out": "abrupt_termination",
+    "budget_exhausted": "rate_limit_error",
+    "max_turns": "abrupt_termination",
+    "context_exhausted": "context_overflow",
+    "error": "technical_error",
+    "interrupted": "abrupt_termination",
+    "output_truncated": "abrupt_termination",
+}
 
 _SPEAKER_ROLES = frozenset({"user", "assistant"})
 
@@ -179,6 +190,9 @@ class ConversationRecord:
     user_id: str | None = None
     agent_id: str | None = None
     tool_error_count_by_name: dict[str, int] | None = None
+    unattended: bool = False
+    last_turn_tool_names: tuple[str, ...] = ()
+    run_end_reason: str | None = None
 
     @property
     def has_error(self) -> bool:
@@ -188,6 +202,10 @@ class ConversationRecord:
         see ``reconcile.py``.
         """
         return bool(self.error_types) or self.last_run_status == "error"
+
+    @property
+    def run_stopped(self) -> bool:
+        return self.run_end_reason in STOPPED_RUN_TO_FAILURE
 
     @property
     def has_conversation(self) -> bool:

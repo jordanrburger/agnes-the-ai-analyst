@@ -73,6 +73,7 @@ function ChatRoute() {
   const designer = useWorkflowSession(client, workflow)
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
+  const agentProfiles = bootstrap.flags?.guards.agent_profiles !== false
   const onThreadChange = useCallback(
     (id: string | null) => {
       if ((id ?? undefined) === thread) return
@@ -116,8 +117,8 @@ function ChatRoute() {
       landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={framed ? (agent ?? null) : null}
-      agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
-      agentConversations={bootstrap.agent_conversations === true}
+      agentProfiles={agentProfiles}
+      agentConversations={bootstrap.agent_conversations === true && agentProfiles}
       conversationPrewarm={bootstrap.switches?.copilot_conversation_prewarm === true}
       backgroundRuns={bootstrap.switches?.copilot_conversation_background_runs === true}
       link={search}

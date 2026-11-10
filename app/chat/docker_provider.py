@@ -678,11 +678,24 @@ class DockerSandboxProvider:
         capability = await self._client.status(name)
         if "container_id" not in capability:
             raise RuntimeError("Sandbox sidecar identity protocol is required before starting a runner")
+        if "metadata_guarded" not in capability:
+            raise RuntimeError("Sandbox sidecar metadata guard protocol is required before starting a runner")
         try:
             created = await self._client.up(name, spec)
         except SandboxRunnerError as exc:
             if exc.status_code == 503 and exc.detail == "sandbox_capacity_exceeded":
                 raise SandboxCapacityError("docker_max_total_sandboxes reached") from exc
+            if exc.status_code == 503 and exc.detail == "sandbox_metadata_reachable":
+                raise RuntimeError(
+                    "refusing to start a chat sandbox: the cloud metadata server stayed reachable from it "
+                    f"after the blackhole routes were installed; block it with scripts/ops/agnes-metadata-harden.sh "
+                    f"{self._network_name()} (docs/cloud-chat.md, Egress)"
+                ) from exc
+            if exc.status_code == 503 and exc.detail == "sandbox_metadata_guard_failed":
+                raise RuntimeError(
+                    "refusing to start a chat sandbox: apps-runner could not cut it off from the cloud metadata "
+                    "server (the guard needs python3 in the sandbox image and NET_ADMIN for its own helper container)"
+                ) from exc
             raise
         identity = created.get("container_id")
         if not isinstance(identity, str) or re.fullmatch(r"[0-9a-f]{64}", identity) is None:
@@ -754,6 +767,8 @@ class DockerSandboxProvider:
         state = status.get("container")
         if state not in ("paused", "running"):
             raise RuntimeError(f"docker sandbox {sandbox_id} is {state!r} — cannot resume")
+        if status.get("metadata_guarded") is not True:
+            raise RuntimeError(f"docker sandbox {sandbox_id} predates the metadata guard — respawning it")
         identity = status.get("container_id")
         if not isinstance(identity, str) or re.fullmatch(r"[0-9a-f]{64}", identity) is None:
             raise RuntimeError("Sandbox sidecar returned no immutable container identity")
@@ -764,6 +779,9 @@ class DockerSandboxProvider:
     async def keepalive(self, handle: DockerSandboxHandle, *, timeout_seconds: int) -> None:
         """No-op: a local container has no external timeout to extend."""
         return
+
+    async def destroy_exact(self, *, sandbox_id: str, container_id: str) -> None:
+        await self._client.rm(sandbox_id, expected_container_id=container_id)
 
     async def destroy(self, *, sandbox_id: str) -> None:
         """Remove a paused sandbox without resuming it (paused-TTL reaper)."""

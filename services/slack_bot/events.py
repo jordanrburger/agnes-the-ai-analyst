@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
 from app.chat import routing
+from app.chat.claim_retry import send_retrying_claim_busy
 from services.slack_bot.binding import (
     bind_prompt,
     is_channel_allowlisted,
@@ -122,40 +123,6 @@ def _slack_client_msg_id(event: dict[str, Any]) -> str:
     return f"slack:{event['channel']}:{event['ts']}"
 
 
-_CLAIM_BUSY_ATTEMPTS = 3
-_CLAIM_BUSY_WAIT_SECONDS = 10.0
-_CLAIM_BUSY_DELAY_SECONDS = 0.5
-
-
-async def _claim_holder_let_go(app, busy) -> bool:
-    from app.chat.manager import is_user_message_claimed
-
-    deadline = time.monotonic() + _CLAIM_BUSY_WAIT_SECONDS
-    while True:
-        if app.state.chat_repo.get_message_by_client_msg_id(busy.chat_id, busy.client_msg_id) is not None:
-            return False
-        if not await is_user_message_claimed(busy.chat_id, busy.client_msg_id):
-            return True
-        if time.monotonic() >= deadline:
-            raise busy
-        await asyncio.sleep(_CLAIM_BUSY_DELAY_SECONDS)
-
-
-async def _send_retrying_claim_busy(app, make_send) -> None:
-    from app.chat.manager import UserMessageClaimBusy
-
-    last_busy = None
-    for _ in range(_CLAIM_BUSY_ATTEMPTS):
-        try:
-            await make_send()
-            return
-        except UserMessageClaimBusy as busy:
-            last_busy = busy
-            if not await _claim_holder_let_go(app, busy):
-                return
-    raise last_busy
-
-
 async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: str) -> None:
     """Run one send coroutine; answer a known sender-limit refusal with an
     ephemeral instead of letting it vanish into the background-task log.
@@ -171,7 +138,7 @@ async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: st
     from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
 
     try:
-        await _send_retrying_claim_busy(app, make_send)
+        await send_retrying_claim_busy(app, make_send)
     except ConcurrencyCapHit:
         await send_ephemeral_to_user(channel, slack_user_id, _AT_CAPACITY_MESSAGE)
     except (InstructionAccessDenied, InstructionsUnavailable) as exc:
@@ -189,7 +156,7 @@ async def _send_dm_or_explain_migration(app, make_send, channel: str, thread_ts:
     from app.chat.manager import SessionRuntimeUnavailable
 
     try:
-        await _send_retrying_claim_busy(app, make_send)
+        await send_retrying_claim_busy(app, make_send)
     except SessionRuntimeUnavailable as exc:
         await send_thread_reply(channel, thread_ts, str(exc))
 

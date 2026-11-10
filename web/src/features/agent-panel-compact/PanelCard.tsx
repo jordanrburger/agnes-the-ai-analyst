@@ -22,6 +22,7 @@ export function PanelCard({
       title={title}
       meta={meta}
       actions={actions}
+      density="compact"
       collapsible={open ? 'open' : 'closed'}
       open={open}
       onOpenChange={(next) => {

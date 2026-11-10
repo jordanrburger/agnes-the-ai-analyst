@@ -143,13 +143,11 @@ the replacement is whatever the catalogue and rules say today.
     focus, disabled and radius tokens. Hover turning blue on a neutral control.
 14. **New global CSS or JS.** A new `.css` import in a route or feature, a new
     file under `app/web/static/css/` or `app/web/static/js/`, a new `stylesheets`
-    entry in `web/pages/`, inline `<style>` in a template outside its
-    `{% block head_extra %}` (where a Jinja page's own CSS belongs, per
-    `references/web-page.md`), spacing fixed in the
+    entry in `web/pages/`, an inline `<style>` added to a template, spacing fixed in the
     page (`tw:` margin or padding to undo a gap) instead of in the pattern.
-15. **New Jinja pages.** A new template under `app/web/templates/` for a new
-    page (D1). A change to a page that is still Jinja must extend
-    `base_page.html` or `base_ds.html`, never `base.html`.
+15. **New Jinja pages.** A new page template under `app/web/templates/`
+    (D1, D66): every page is React, and the templates there are only the SPA
+    document, its partials and the data-app waking page.
 16. **Empty, loading and failed states.** A list, panel or section whose query
     can be pending, empty or failed but renders only the success path. Loading
     is a skeleton through the archetype or the state view, never a spinner or

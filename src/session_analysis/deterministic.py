@@ -103,7 +103,9 @@ def _normalise_probe_text(text: str) -> str:
 def is_probe(record: ConversationRecord) -> bool:
     if record.tool_call_count or record.tool_names:
         return False
-    if record.has_error or record.explicit_feedback_rating is not None or record.external_outcome_rating is not None:
+    if record.run_stopped or record.has_error:
+        return False
+    if record.explicit_feedback_rating is not None or record.external_outcome_rating is not None:
         return False
     if any(m.role not in ("user", "assistant") for m in record.messages):
         return False
@@ -200,6 +202,21 @@ def _final_message_complete(content: str) -> bool:
     return last_word not in _INCOMPLETE_WORDS
 
 
+_TOOLS_WAITING_FOR_A_PERSON = frozenset({"AskUserQuestion"})
+
+
+def _ended_without_a_reply(record: ConversationRecord) -> bool:
+    last = record.messages[-1]
+    return (
+        record.source == "chat"
+        and not record.unattended
+        and last.role == "assistant"
+        and not last.content.strip()
+        and bool(record.last_turn_tool_names)
+        and record.last_turn_tool_names[-1] not in _TOOLS_WAITING_FOR_A_PERSON
+    )
+
+
 def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:
     """Every non-LLM facet for one conversation."""
     counts = Counter(record.tool_names)
@@ -212,7 +229,7 @@ def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:
         last_role = last.role
         # "Ended on a tool result with no assistant message after it" is the
         # signature of a run that died mid-flight.
-        responded_after_tool = last.role != "tool"
+        responded_after_tool = last.role != "tool" and not _ended_without_a_reply(record)
         if last.role == "assistant":
             final_complete = _final_message_complete(last.content)
 

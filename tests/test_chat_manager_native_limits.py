@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.chat.types import Surface
+from app.main import create_app  # noqa: F401
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 from tests.test_chat_manager import manager  # noqa: F401 — fixture
 

@@ -260,7 +260,7 @@ def read_content(
     level: str,
     *,
     version: int | None,
-    representation: Literal["agent", "source"] = "agent",
+    representation: Literal["agent", "source", "html"] = "agent",
     offset: int = 0,
     limit: int = 40000,
     client_key: str | None = None,
@@ -303,14 +303,21 @@ def read_content(
     if number is None:
         raise ArtifactError("not_found", 404, "this artifact has no published version")
 
-    if representation == "source":
-        if not at_least(level, "manage"):
-            raise ArtifactError(
-                "insufficient_level",
-                403,
-                "reading the retained source needs Editor access",
-                hint="ask the artifact's owner for Editor access, or read the agent representation instead",
-            )
+    if representation in ("source", "html") and not at_least(level, "manage"):
+        raise ArtifactError(
+            "insufficient_level",
+            403,
+            f"reading the {'stored HTML' if representation == 'html' else 'retained source'} needs Editor access",
+            hint="ask the artifact's owner for Editor access, or read the agent representation instead",
+        )
+
+    from src.artifacts.spaces import reader_enabled, require_reader_enabled
+
+    if representation == "html":
+        require_reader_enabled()
+        text = svc.read_built_html(artifact_id, number)
+        representation_name = "source_html"
+    elif representation == "source":
         result = svc.read_source(artifact_id, number)
         if result is None:
             raise ArtifactError("not_found", 404, "this version has no retained source")
@@ -327,6 +334,10 @@ def read_content(
     truncated = offset + limit < total_chars
     sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
     extra = {**page_link_fields(svc, artifact, text, representation_name, level), **asset_fields(artifact, text)}
+    if representation_name != "source_html" and at_least(level, "manage") and reader_enabled():
+        row = svc.repo.get_version(artifact_id, number)
+        if row and row.get("source_type") == "html":
+            extra["html_available"] = True
     return {
         "artifact_id": artifact_id,
         **artifact_identity(artifact),
