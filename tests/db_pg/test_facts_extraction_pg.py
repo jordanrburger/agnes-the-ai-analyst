@@ -2670,6 +2670,15 @@ def test_a_document_with_no_known_change_date_is_held_back_by_a_start_date():
     assert not modified_before(None, None)
 
 
+def test_a_start_date_must_be_written_in_full():
+    from connectors.sharepoint.facts_exclusions import normalize_extract_since
+
+    assert normalize_extract_since(" 2026-11-10 ") == "2026-11-10"
+    for bad in ("20261110", "2026-W46-1", "2026-02-30", "10 Nov"):
+        with pytest.raises(ValueError):
+            normalize_extract_since(bad)
+
+
 def test_prune_removes_excluded_evidence_and_sweeps_what_it_orphaned(pg_env, monkeypatch):
     _seed_two_documents_one_in_a_data_room()
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)

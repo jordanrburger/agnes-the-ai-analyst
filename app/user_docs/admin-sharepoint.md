@@ -204,6 +204,14 @@ them, while the browser pages still show an admin everything.
   limits one pass, whatever started it (1000 by default, 0 for no limit). Past
   it the pass stops and the source shows "N documents left, limit reached". The
   next pass picks up from there.
+- **A start date** keeps older documents out. With **Start fact extraction
+  from a date** on in Instance settings (off by default), `agnes admin
+  sharepoint facts-config <connection-id> --extract-since 2026-11-10` makes
+  that connection read only documents changed in SharePoint on or after the
+  date. Otherwise turning extraction on reads every document never read
+  before, oldest first. Older documents are not read and are not counted as
+  waiting. `--clear-extract-since` brings them back. A trial on named
+  documents still reads them.
 - **Daily spend cap** in Instance settings stops extraction for the rest of the
   UTC day once it has spent the amount you set, across every connection. Turn
   it on and set an amount: on with no amount caps nothing, and the source says

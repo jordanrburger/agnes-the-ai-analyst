@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import UTC, date, datetime, time
 from typing import Any
@@ -8,6 +9,7 @@ import sqlalchemy as sa
 
 MAX_EXCLUDE_PATTERNS = 200
 MAX_EXCLUDE_PATTERN_CHARS = 512
+_EXTRACT_SINCE_SYNTAX = re.compile(r"\d{4}-\d{2}-\d{2}")
 EXCLUDED_STATUS = "skipped-excluded"
 
 ExcludedSelection = dict[str, list[list[str]]]
@@ -89,6 +91,8 @@ def extract_since_enabled() -> bool:
 def normalize_extract_since(raw: Any) -> str:
     if not isinstance(raw, str):
         raise TypeError("extract_since must be a date written YYYY-MM-DD")
+    if not _EXTRACT_SINCE_SYNTAX.fullmatch(raw.strip()):
+        raise ValueError("extract_since must be a date written YYYY-MM-DD")
     try:
         return date.fromisoformat(raw.strip()).isoformat()
     except ValueError as exc:
@@ -178,21 +182,6 @@ def path_is_excluded(path: str | None, patterns: Sequence[str]) -> bool:
     return any(glob_match(path, pattern) for pattern in patterns)
 
 
-def _source_modified_at(corpus_ids: Iterable[str]) -> dict[str, Any]:
-    from src.db_pg import get_engine
-
-    with get_engine().connect() as conn:
-        rows = conn.execute(
-            sa.text(
-                "SELECT cfs.corpus_file_id, cfs.source_modified_at FROM corpus_file_sources cfs "
-                "JOIN corpus_files cf ON cf.id = cfs.corpus_file_id "
-                "WHERE cf.corpus_id = ANY(:corpus_ids) AND cfs.source_doc_id IS NOT NULL"
-            ),
-            {"corpus_ids": sorted(set(corpus_ids))},
-        ).all()
-    return {str(r[0]): r[1] for r in rows}
-
-
 def included_files(
     rows: Iterable[dict[str, Any]],
     connection: dict[str, Any],
@@ -210,8 +199,10 @@ def included_files(
     since = None if named else resolve_extract_since(connection)
     modified: dict[str, Any] = {}
     if since is not None:
+        from src.repositories import corpus_file_sources_repo
+
         rows = list(rows)
-        modified = _source_modified_at(str(row["corpus_id"]) for row in rows if row.get("corpus_id"))
+        modified = corpus_file_sources_repo().source_modified_at_for([str(row["id"]) for row in rows])
     for row in rows:
         file_id = str(row["id"])
         status = (docs_state.get(file_id) or {}).get("status")
