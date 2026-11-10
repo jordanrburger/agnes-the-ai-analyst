@@ -1342,10 +1342,16 @@ attached by link.
   counts: one of them counts only when it used exactly one tool. An error whose
   tool cannot be named (`unknown`) is not clustered. The model's
   `failure_detail` is never part of the key: it is free text worded
-  differently in every conversation and would split every cluster. A tool name
-  that is not a plain identifier (letters, digits, `_ . : -`, up to 80
-  characters) is not clustered, since it ends up in a report that can leave
-  the instance.
+  differently in every conversation and would split every cluster. Only tool
+  names Agnes itself knows reach a report: the chat runtime's built-in tools,
+  the foundation MCP tools and the tools in the tool registry
+  (`tool_registry.exposed_name`, as `mcp__agnes__…` or
+  `mcp__agnes-foundation__…`). Any other name, such as one an uploaded analyst
+  session recorded, is replaced by `unregistered_tool` before grouping: such
+  conversations still cluster, under `tool_error:unregistered_tool` or in a
+  code's tool list, but the name never leaves the instance. A name that is not
+  a plain identifier (letters, digits, `_ . : -`, up to 80 characters) is
+  still not clustered.
 - **One report per conversation.** A conversation attached to any open
   platform or tool-error report within the window is not attached to another,
   so a conversation whose tools errored in two places, or whose code changed

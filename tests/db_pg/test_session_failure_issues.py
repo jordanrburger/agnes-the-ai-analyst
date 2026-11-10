@@ -10,6 +10,7 @@ from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 MODEL_TEXT = "model-text-7f3e9a"
+KNOWN_TOOLS = frozenset({"run_query", "search", "search_docs", "mcp__agnes__crm_search", "unauthorized_tool"})
 CFG = {"min_conversations": 3, "min_users": 2, "window_days": 14, "max_sessions_per_update": 25}
 
 
@@ -22,6 +23,7 @@ def pg_app(pg_engine_at_head, monkeypatch):
     db_pg.get_engine()
     monkeypatch.setattr(job, "get_session_analysis_failure_issues_config", lambda: dict(CFG))
     monkeypatch.setattr(job, "get_public_url", lambda: "https://agnes.example.com")
+    monkeypatch.setattr(job, "known_tool_names", lambda: KNOWN_TOOLS.__contains__)
     return pg_engine_at_head
 
 
@@ -159,12 +161,23 @@ def test_a_conversation_already_in_an_open_report_is_not_attached_to_another(pg_
     assert issue_reports_repo().list_comments(tool_issue["id"]) == []
 
 
-def test_a_tool_name_that_is_not_an_identifier_is_never_filed(pg_app):
+def test_a_tool_name_agnes_does_not_know_never_reaches_a_report(pg_app):
     for i, user in enumerate(["u1", "u2", "u3"]):
-        _failure(f"t{i}", user, ended=NOW - timedelta(days=1), tool="acme customer list\n# hello")
+        _failure(f"t{i}", user, ended=NOW - timedelta(days=1), tool="acme_customer_list")
+        _failure(
+            f"p{i}",
+            user,
+            ended=NOW - timedelta(days=1),
+            tool="acme_customer_list",
+            signatures={"unpaired_tool_call": ["acme_customer_list"]},
+        )
 
-    assert job.run(now=NOW)["filed"] == 0
-    assert _issues() == []
+    assert job.run(now=NOW)["filed"] == 2
+
+    issues = _issues()
+    clusters = {issue["context_json"]["session_analysis_cluster"] for issue in issues}
+    assert clusters == {"tool_error:unregistered_tool", "platform:unpaired_tool_call"}
+    assert "acme_customer_list" not in json.dumps(issues, default=str)
 
 
 def test_a_second_overlapping_run_files_nothing(pg_app):
