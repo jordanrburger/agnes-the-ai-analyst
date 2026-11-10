@@ -6,7 +6,8 @@
     "0513_service_account_owner",
     "0514_token_scopes_expiry",
     "0515_data_app_criticality",
-    "0516_data_app_scaling_decisions"
+    "0516_data_app_scaling_decisions",
+    "0517_powerbi_sync_groups"
   ],
-  "stamp": "0517_data_app_trash"
+  "stamp": "0518_data_app_trash"
 }

@@ -11,7 +11,7 @@ import {
 import { StateView } from '../../patterns/StateView'
 import { adminUsersApi } from '../../features/admin-users/api'
 import { LinkDialog } from '../../features/admin-users/dialogs'
-import { refusalText } from '../../features/admin-users/refusals'
+import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
 import type { AdminUser, LinkResult } from '../../features/admin-users/types'
 import { adminUserDetailApi } from '../../features/admin-user-detail/api'
 import { HeaderAction } from '../../features/admin-user-detail/HeaderAction'
@@ -131,15 +131,23 @@ function AdminUserDetailRoute() {
     },
   })
 
+  const [syncGroupsMessage, setSyncGroupsMessage] = useState<string | null>(null)
   const remove = useMutation({
-    mutationFn: () => users.remove(user_id),
+    mutationFn: (withSyncGroups: boolean) => users.remove(user_id, withSyncGroups),
     onSuccess: () => {
       toast('Person deleted', 'success')
       setConfirm(null)
+      setSyncGroupsMessage(null)
       void queryClient.invalidateQueries({ queryKey: ['admin-users'] })
       return navigate({ to: '/admin/users' })
     },
-    onError: failed,
+    onError: (e: Error, withSyncGroups) => {
+      setConfirm(null)
+      setSyncGroupsMessage(null)
+      const syncGroups = withSyncGroups ? null : syncGroupsRefusal(e)
+      if (syncGroups) setSyncGroupsMessage(syncGroups)
+      else failed(e)
+    },
   })
 
   const rename = useMutation({
@@ -360,11 +368,21 @@ function AdminUserDetailRoute() {
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
           if (confirm?.kind === 'deactivate') setActive.mutate(false)
-          else if (confirm?.kind === 'delete') remove.mutate()
+          else if (confirm?.kind === 'delete') remove.mutate(false)
           else if (confirm?.kind === 'reset') resetPassword.mutate()
           else if (confirm?.kind === 'remove-group') removeGroup.mutate(confirm.membership)
           else if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
         }}
+      />
+      <ConfirmAction
+        open={syncGroupsMessage !== null}
+        title="Delete its Power BI sync groups too?"
+        body={syncGroupsMessage ?? undefined}
+        confirmLabel="Delete account and groups"
+        tone="danger"
+        busy={remove.isPending}
+        onCancel={() => setSyncGroupsMessage(null)}
+        onConfirm={() => remove.mutate(true)}
       />
     </DetailPage>
   )

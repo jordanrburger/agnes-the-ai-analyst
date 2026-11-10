@@ -1638,6 +1638,16 @@ class TestServiceAccountsSmoke:
         assert r.status_code == 200, r.text
         assert {"groups", "rights", "tokens"} <= set(r.json())
 
+    def test_sync_groups_refuse_a_person_per_backend(self, seeded_app_both):
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        assert client.get("/api/sync/groups", headers=headers).status_code == 403
+        body = {"read_at": "2026-11-10T10:00:00+00:00", "identity": "entra_oidc:x", "groups": []}
+        for phase in ("remove-members", "add-members"):
+            assert client.post(f"/api/sync/groups/{phase}", json=body, headers=headers).status_code == 403
+        delete = {"read_at": "2026-11-10T10:00:00+00:00", "names": []}
+        assert client.post("/api/sync/groups/delete", json=delete, headers=headers).status_code == 403
+
 
 # ---------------------------------------------------------------------------
 # RBAC (groups + grants + access-overview)

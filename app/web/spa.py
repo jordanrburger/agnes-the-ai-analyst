@@ -111,6 +111,7 @@ from app.web.router import _build_context
 from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
+from src.service_accounts import is_service_account, service_accounts_v2_enabled
 from src.request_memo import active as request_memo_active
 from src.request_memo import request_memo, request_memo_scope
 
@@ -330,6 +331,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
+    "service_accounts_v2": service_accounts_v2_enabled,
     "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
     "teams_bot": _teams_bot_enabled,
@@ -1107,6 +1109,12 @@ def _user_exists(user_id: str, user: dict[str, Any]) -> bool:
     return users_repo().get_by_id(user_id) is not None
 
 
+def _service_account_exists(service_account_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import users_repo
+
+    return is_service_account(users_repo().get_by_id(service_account_id))
+
+
 def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_apps_repo
 
@@ -1459,6 +1467,7 @@ ENTITIES: dict[str, EntityLookup] = {
     ),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
     "user": EntityLookup(exists=_user_exists, not_found="User not found"),
+    "service_account": EntityLookup(exists=_service_account_exists, not_found="Service account not found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
     "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
     "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
