@@ -65425,6 +65425,11 @@ export interface components {
              */
             merged_into?: string | null;
             /**
+             * Needs Person
+             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged (a failing re-check files these). Null while the memory_check_recovery switch is off.
+             */
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement") | null;
+            /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
              */
@@ -65574,6 +65579,11 @@ export interface components {
              * @description For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.
              */
             merged_into?: string | null;
+            /**
+             * Needs Person
+             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged (a failing re-check files these). Null while the memory_check_recovery switch is off.
+             */
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement") | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -69561,6 +69571,8 @@ export interface components {
              * @description Distinct memory proposals created in the window that are still open, each counted once.
              */
             proposals_open: number;
+            /** @description What is open for review and what waits on whom; null while the memory_check_recovery switch is off. */
+            review_work?: components["schemas"]["ReviewWorkOut"] | null;
             signals: components["schemas"]["SignalVolumeOut"];
             /** Stages */
             stages: components["schemas"]["StageOut"][];
@@ -72842,6 +72854,37 @@ export interface components {
             secret?: string | null;
             /** Url */
             url?: string | null;
+        };
+        /** ReviewBucketOut */
+        ReviewBucketOut: {
+            /** Count */
+            count: number;
+            /**
+             * Oldest At
+             * @description Since when the longest-waiting proposal in this group has waited.
+             */
+            oldest_at?: string | null;
+        };
+        /** ReviewWorkOut */
+        ReviewWorkOut: {
+            /**
+             * Open
+             * @description Every proposal still open for review, of any age: the number Review shows as Waiting.
+             */
+            open: number;
+            /**
+             * Open By Kind
+             * @description The same open proposals by target kind: memory, semantic_model and, when skill proposals are on, skill.
+             */
+            open_by_kind: {
+                [key: string]: number;
+            };
+            /** @description Memory proposals whose checks stopped because the daily check budget ran out. Age is since that run stopped. */
+            stuck_on_budget: components["schemas"]["ReviewBucketOut"];
+            /** @description Memory proposals with no checks and none queued. Age is since the proposal last changed. */
+            stuck_unchecked: components["schemas"]["ReviewBucketOut"];
+            /** @description Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise). Age is since the proposal last changed. */
+            waiting_on_person: components["schemas"]["ReviewBucketOut"];
         };
         /**
          * RevisionDetail

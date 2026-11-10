@@ -255,7 +255,7 @@ export function nextStep(
     | 'target_kind'
     | 'check_wait'
   > &
-    Partial<Pick<ProposalSummary, 'effects' | 'action'>>,
+    Partial<Pick<ProposalSummary, 'effects' | 'action' | 'needs_person'>>,
   domains: readonly Domain[],
   canOpenAccess = true,
 ): NextStep | null {
@@ -315,6 +315,13 @@ export function nextStep(
       secondaryAction: EDIT_STATEMENT,
     }
   if (check.kind === 'could_not_check') {
+    if (proposal.needs_person === 'revise_statement')
+      return {
+        label: 'Edit the statement, or reject',
+        detail: `${checkText(check)}. Write what the item should say now and approve it, or reject it to keep the item as it is.`,
+        action: { kind: 'reject', label: 'Reject' },
+        secondaryAction: EDIT_STATEMENT,
+      }
     if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
       return {
         label: 'Wait for the checks, or decide now',

@@ -385,6 +385,13 @@ class MemoryProposalSummaryOut(BaseModel):
     semantic: SemanticEditOut | None = None
     evaluation: MemoryEvaluationSummaryOut | None = None
     check_wait: MemoryCheckWaitOut | None = None
+    needs_person: Literal["budget_too_small", "checks_never_ran", "revise_statement"] | None = Field(
+        None,
+        description="Set when the checks cannot settle this proposal and a person decides: budget_too_small when "
+        "it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and "
+        "still got no checks, revise_statement when it proposes the item's current statement unchanged (a failing "
+        "re-check files these). Null while the memory_check_recovery switch is off.",
+    )
     retargeted_from: str | None = None
     promoted_from_source_gap: bool = False
     gap_kind: Literal["fix", "knowledge"] | None = Field(
@@ -1040,6 +1047,7 @@ def _summary(
         "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
         "evaluation": _evaluation(evaluation) if _checks_shown(row) else None,
         "check_wait": {**wait, "runs_at": _iso(wait["runs_at"])} if wait else None,
+        "needs_person": _needs_person(payload),
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
@@ -1305,6 +1313,14 @@ def _conversation_url(row: dict[str, Any], reviewer: _Reviewer, chats: Mapping[s
         viewer_reads_transcripts=reviewer.curated is None and can_read_transcripts(reviewer.id),
         chats=chats,
     )
+
+
+def _needs_person(payload: Mapping[str, Any]) -> str | None:
+    from src.corporate_memory.check_recovery import NEEDS_PERSON_REASONS, recovery_on
+    from src.repositories.improvement_proposals_pg import NEEDS_PERSON_KEY
+
+    reason = payload.get(NEEDS_PERSON_KEY)
+    return reason if reason in NEEDS_PERSON_REASONS and recovery_on() else None
 
 
 def _check_waits(proposal_ids: Sequence[str]) -> dict[str, dict]:
