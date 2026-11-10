@@ -4796,6 +4796,7 @@ async def _consume_turn(
     tool_calls_this_turn = 0
     budget_hit = False
     stream_abandoned = False
+    answered = False
     # Text streamed via StreamEvent deltas this turn. Non-empty ⇒ the
     # completed TextBlock repeats text the user has already seen, so its
     # whole-block token frame is suppressed (it still feeds collected_text
@@ -4945,6 +4946,12 @@ async def _consume_turn(
                     pending.cancel()
                     pending = None
             break
+        except Exception as exc:
+            pending = None
+            if not budget_hit:
+                raise
+            print(f"turn ended with exception after the tool-call budget interrupt: {exc}", file=sys.stderr, flush=True)
+            break
         if StreamEvent is not None and isinstance(msg, StreamEvent):
             # Token-level delta straight off the model stream. Only
             # top-level assistant text — subagent/tool-side streams
@@ -4967,10 +4974,7 @@ async def _consume_turn(
                     top_level = getattr(msg, "parent_tool_use_id", None) is None
                     if top_level and tool_calls_this_turn >= tool_calls_per_turn:
                         budget_hit = True
-                        try:
-                            await client.interrupt()
-                        except Exception as exc:  # noqa: BLE001
-                            print(f"tool-call budget interrupt failed: {exc}", file=sys.stderr, flush=True)
+                        await client.interrupt()
                         continue
                     # ``tool_use_id`` is the per-call pairing key —
                     # echoed back verbatim by ``ToolResultBlock`` so
@@ -5073,7 +5077,21 @@ async def _consume_turn(
                 _emit({**answer, **settled})
             elif merge is not None:
                 merge.suppressed = answer
+            answered = True
     if budget_hit and not stream_abandoned:
+        partial = "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces)
+        if not answered and partial:
+            _emit(
+                {
+                    "type": "assistant_message",
+                    "content": partial,
+                    "tokens_in": tokens_in,
+                    "tokens_out": tokens_out,
+                    "cache_read_tokens": cache_read_tokens,
+                    "cache_creation_tokens": cache_creation_tokens,
+                    "model": model,
+                }
+            )
         _emit(
             {
                 "type": "confirmation_required",

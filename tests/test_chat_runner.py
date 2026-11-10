@@ -714,6 +714,8 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
 
             async def _gen():
                 for m in script:
+                    if isinstance(m, BaseException):
+                        raise m
                     yield m
 
             return _gen()
@@ -832,11 +834,12 @@ def test_real_agent_loop_uses_query_not_connect_for_messages(monkeypatch):
     assert client.calls.count(("connect", None)) == 1
 
 
-def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch):
-    """Reaching the tool-call budget used to only stop reading the stream: the
-    CLI kept running the turn, and the user's "continue" was answered with the
-    abandoned turn's next 50 calls instead. The stop now interrupts the turn
-    and reads it to its end, and a subagent's calls do not spend the budget."""
+@pytest.mark.parametrize("stream_raises", [False, True])
+def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch, stream_raises):
+    """At the tool-call budget the turn is interrupted and read to its end,
+    whether the interrupted stream closes with a result or raises; the partial
+    answer is kept, the budget notice follows it, and a subagent's calls do
+    not spend the budget."""
     mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
 
     def _call(n, parent=None):
@@ -852,7 +855,7 @@ def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch)
         _call(5),
         mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t4", content="ok")]),
         mod.AssistantMessage(content=[mod.TextBlock(text="partial")]),
-        mod.ResultMessage(),
+        RuntimeError("interrupted by user") if stream_raises else mod.ResultMessage(),
     ]
     emitted, client = _run_real_agent_turn(
         monkeypatch, mod, script, [{"type": "user_msg", "text": "go"}], tool_calls_per_turn=2
@@ -863,6 +866,7 @@ def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch)
     assert any(f["type"] == "tool_result" and f.get("tool_use_id") == "t4" for f in emitted)
     types = [f["type"] for f in emitted]
     assert types.index("assistant_message") < types.index("confirmation_required") < types.index("done")
+    assert next(f for f in emitted if f["type"] == "assistant_message")["content"] == "partial"
     assert next(f for f in emitted if f["type"] == "confirmation_required")["budget"] == 2
 
 
