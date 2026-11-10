@@ -52360,9 +52360,10 @@ export interface components {
             criticality?: number | null;
             /**
              * Data Identity
+             * @description Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).
              * @enum {string}
              */
-            data_identity: "owner" | "viewer";
+            data_identity: "owner" | "viewer" | "service_account";
             /**
              * Data Package Ids
              * @default []
@@ -52450,6 +52451,8 @@ export interface components {
              * @default false
              */
             sent_to_me: boolean;
+            /** @description The service account the app runs as; null when it is not bound to one. */
+            service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             /** Size */
             size?: string | null;
             /** Sleep Mode */
@@ -52639,9 +52642,10 @@ export interface components {
             criticality?: number | null;
             /**
              * Data Identity
+             * @description Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).
              * @enum {string}
              */
-            data_identity: "owner" | "viewer";
+            data_identity: "owner" | "viewer" | "service_account";
             /**
              * Data Package Ids
              * @default []
@@ -52726,6 +52730,8 @@ export interface components {
              * @default false
              */
             sent_to_me: boolean;
+            /** @description The service account the app runs as; null when it is not bound to one. */
+            service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             /** Size */
             size?: string | null;
             /** Sleep Mode */
@@ -52772,9 +52778,10 @@ export interface components {
             criticality?: number | null;
             /**
              * Data Identity
+             * @description Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).
              * @enum {string}
              */
-            data_identity: "owner" | "viewer";
+            data_identity: "owner" | "viewer" | "service_account";
             /**
              * Data Package Ids
              * @default []
@@ -52847,6 +52854,8 @@ export interface components {
             resources?: components["schemas"]["DataAppResources"] | null;
             /** Runtime Tag */
             runtime_tag?: string | null;
+            /** @description The service account the app runs as; null when it is not bound to one. */
+            service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             /** Size */
             size?: string | null;
             /** Sleep Mode */
@@ -52892,7 +52901,7 @@ export interface components {
              * Data Identity
              * @enum {string}
              */
-            data_identity: "owner" | "viewer";
+            data_identity: "owner" | "viewer" | "service_account";
             /**
              * Period
              * @enum {string}
@@ -52979,6 +52988,18 @@ export interface components {
         DataAppSecretsListOut: {
             /** Secrets */
             secrets: components["schemas"]["DataAppSecretOut"][];
+        };
+        /** DataAppServiceAccountRef */
+        DataAppServiceAccountRef: {
+            /**
+             * Active
+             * @description Whether the account is active; while it is not, the app cannot read data.
+             */
+            active: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
         };
         /**
          * DataAppStopOut
@@ -69094,8 +69115,11 @@ export interface components {
             confirm_broad_share: boolean;
             /** Criticality */
             criticality?: number | null;
-            /** Data Identity */
-            data_identity?: ("owner" | "viewer") | null;
+            /**
+             * Data Identity
+             * @description `owner`, `viewer`, or `service_account:<id or slug>` to run the app as that service account (an admin only).
+             */
+            data_identity?: string | null;
             /** Data Package Ids */
             data_package_ids?: string[] | null;
             /** Description */
@@ -75886,10 +75910,29 @@ export interface components {
              */
             warnings: string[];
         };
+        /** ServiceAccountBoundApp */
+        ServiceAccountBoundApp: {
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** State */
+            state: string;
+            /**
+             * State Label
+             * @description The app's state in words, as its page shows it, such as `not deployed`.
+             */
+            state_label: string;
+        };
         /** ServiceAccountDetailResponse */
         ServiceAccountDetailResponse: {
             /** Active */
             active: boolean;
+            /**
+             * Bound Apps
+             * @description The hosted apps an admin bound to this account, which run as it.
+             */
+            bound_apps?: components["schemas"]["ServiceAccountBoundApp"][];
             /** Created At */
             created_at: string;
             /** Deactivated At */

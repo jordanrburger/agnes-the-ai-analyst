@@ -5358,6 +5358,15 @@ FIELDS: dict[str, _Field] = {
         "queries in one call, limited to what the person it works for may see.",
         "control": "toggle",
     },
+    "features.data_app_service_identity": {
+        "label": "Service apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "An admin can bind a hosted app to a service account; the app then reads with that account's grants "
+        "instead of its owner's.",
+        "control": "toggle",
+    },
     "features.service_accounts_v2": {
         "label": "Service accounts for automations",
         "area": "access",
