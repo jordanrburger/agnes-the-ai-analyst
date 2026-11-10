@@ -487,10 +487,6 @@ async def get_item_web_url(access_token: str, drive_id: str, item_id: Optional[s
 
 
 async def get_item_location(access_token: str, drive_id: str, item_id: str) -> Optional[Dict[str, Any]]:
-    """``webUrl`` plus the parent coordinates of one drive item in a single
-    call: ``{web_url, name, parent_id, parent_path, site_id, path}`` with
-    ``parent_path``/``path`` drive-relative (``""`` for the drive root).
-    Same never-raises contract as :func:`get_item_web_url`."""
     try:
         body = await _graph_get(
             access_token,

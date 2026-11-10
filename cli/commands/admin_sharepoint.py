@@ -1524,7 +1524,8 @@ def _print_completeness_table(body: Dict[str, Any]) -> None:
     )
     uncovered = body.get("uncovered_folders") or []
     if uncovered:
-        folders = Table(title=Text(f"Folders no scope covers ({len(uncovered)}) — never crawled"))
+        noun = "uncovered folder" if len(uncovered) == 1 else "uncovered folders"
+        folders = Table(title=Text(f"{len(uncovered):,} {noun} — no scope covers them, so they are never crawled"))
         folders.add_column("FOLDER", style="bold yellow")
         folders.add_column("SCOPED SIBLINGS", justify="right")
         folders.add_column("SCOPES INSIDE", justify="right")
@@ -1567,9 +1568,9 @@ def completeness_cmd(
     first. ``provisional`` in the title means a crawl is running right now;
     the numbers are still shown, just labeled as a snapshot mid-crawl.
 
-    A second table lists folders next to confirmed folder scopes that no
-    scope covers: a parent holding two or more folder scopes, and each of
-    its other child folders. Those folders are never crawled.
+    A second table lists uncovered folders: for a parent holding two or
+    more folder scopes, each of its other child folders. They are never
+    crawled.
     """
     params: Dict[str, Any] = {}
     if min_modified:

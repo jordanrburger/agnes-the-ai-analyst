@@ -6,6 +6,7 @@ import {
   IndexBody,
   IndexSection,
   Note,
+  pluralize,
   SidePanel,
   SidePanelSection,
   StateView,
@@ -137,11 +138,11 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
           />
           {data.uncovered_folders?.length ? (
             <SidePanelSection
-              title={`Folders no scope covers (${data.uncovered_folders.length})`}
-              description="These folders sit next to two or more confirmed folder scopes, but none covers them, so they are never crawled. Add the ones you want with Add folders on the source card."
+              title={pluralize(data.uncovered_folders.length, 'uncovered folder')}
+              description="These folders sit next to two or more confirmed folder scopes, but no scope covers them, so they are never crawled. Add the ones you want with Add folders on the source card."
             >
               <IndexSection
-                title="Folders no scope covers"
+                title="Uncovered folders"
                 headless
                 query={{
                   data: data.uncovered_folders,

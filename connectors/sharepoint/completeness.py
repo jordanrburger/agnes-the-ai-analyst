@@ -254,10 +254,6 @@ async def _uncovered_folders(
     locations: Dict[str, Dict[str, Any]],
     caveats: List[str],
 ) -> List[Dict[str, Any]]:
-    """Folders that sit next to confirmed folder scopes but are in no scope
-    themselves. A parent qualifies when it holds at least
-    :data:`_MIN_SCOPED_SIBLINGS` folder scopes and nothing above it is a
-    scope; each of its child folders that is not a scope is listed."""
     from connectors.sharepoint.drive_paths import scope_kind
     from connectors.sharepoint.graph_client import SharePointGraphError, list_item_children
 
@@ -320,10 +316,7 @@ async def _uncovered_folders(
             )
     found.sort(key=lambda f: (f["drive_id"], f["path"].casefold()))
     if len(found) > _MAX_UNCOVERED_FOLDERS:
-        caveats.append(
-            f"{len(found)} folders sit next to confirmed scopes without one of their own; "
-            f"only the first {_MAX_UNCOVERED_FOLDERS} are listed."
-        )
+        caveats.append(f"{len(found)} uncovered folders found; only the first {_MAX_UNCOVERED_FOLDERS} are listed.")
         found = found[:_MAX_UNCOVERED_FOLDERS]
     return found
 

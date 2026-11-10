@@ -1530,7 +1530,7 @@ snapshot mid-crawl, not a settled number. `agnes admin sharepoint
 completeness <connection_id> [--min-modified YYYY-MM-DD] [--refresh]
 [--json]` is the same check from a terminal.
 
-**Folders no scope covers.** The crawler, the delta walk and webhooks only
+**Uncovered folders.** The crawler, the delta walk and webhooks only
 see items inside a confirmed scope. A connection confirmed as many folder
 scopes under one parent (one scope per customer folder, say) never crawls a
 folder created next to them later. The report lists such folders as
