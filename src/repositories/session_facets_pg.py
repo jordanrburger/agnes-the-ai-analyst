@@ -105,6 +105,15 @@ def _started_by() -> Any:
     return sa.literal_column(started_by_sql(SessionFacet.__tablename__))
 
 
+def _routed() -> Any:
+    facet = SessionFacet.__tablename__
+    return sa.literal_column(
+        f"({facet}.source = 'chat' AND (EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = {facet}.thread_id "
+        "AND m.model IN ('routed', 'mixed')) OR EXISTS (SELECT 1 FROM llm_call_intents i "
+        f"WHERE i.session_id = {facet}.thread_id)))"
+    )
+
+
 def _audience_terms(started_by: str | None, user_id: str | None, agent_id: str | None) -> list[Any]:
     table = SessionFacet.__table__
     terms: list[Any] = []
@@ -1219,8 +1228,16 @@ class SessionFacetsPgRepository:
         with self._engine.begin() as conn:
             return conn.execute(stmt).rowcount > 0
 
-    def failing_conversations(self, failure_types: Sequence[str], since: datetime) -> list[dict[str, Any]]:
+    def failing_conversations(
+        self, failure_types: Sequence[str], since: datetime, signature_codes: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
         ended = sa.func.coalesce(SessionFacet.conversation_end, SessionFacet.conversation_start).label("ended_at")
+        counted = SessionFacet.failure_type.in_(list(failure_types))
+        if signature_codes:
+            signed = sa.cast(SessionFacet.failure_signatures, postgresql.JSONB).op("?|")(
+                postgresql.array(list(signature_codes))
+            )
+            counted = sa.or_(counted, signed)
         stmt = (
             sa.select(
                 SessionFacet.source,
@@ -1232,9 +1249,12 @@ class SessionFacetsPgRepository:
                 SessionFacet.tools_used,
                 SessionFacet.tool_error_count,
                 SessionFacet.tool_error_count_by_name,
+                SessionFacet.failure_signatures,
+                _started_by().label("started_by"),
+                _routed().label("routed"),
             )
             .select_from(_with_paths(SessionFacet.__table__))
-            .where(SessionFacet.failure_type.in_(list(failure_types)))
+            .where(counted)
             .where(_not_private())
             .where(SessionFacet.task_succeeded.is_(False))
             .where(SessionFacet.correct_refusal.isnot(True))

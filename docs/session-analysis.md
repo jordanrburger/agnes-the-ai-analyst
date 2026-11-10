@@ -1304,30 +1304,42 @@ the only way to pick up accumulated feedback.
 
 ## Recurring failures become issues
 
-Tool failures and capability gaps are platform problems, not knowledge. They
-never become a memory or skill proposal (spec §3.4). When they recur, a daily
-job files them as an issue report for the team that runs Agnes, with the
-failing conversations attached by link.
+Platform failures and tool failures are problems with Agnes, not knowledge.
+They never become a memory or skill proposal (spec §3.4). When they recur, a
+daily job files them as an issue report, with the failing conversations
+attached by link.
 
-- **What counts.** A failed conversation (`task_succeeded = false`) whose
-  `failure_type` is `tool_error` or `capability_gap`, ending inside the
-  window. A conversation with neither an end nor a start timestamp is left
-  out: when it was extracted says nothing about when it happened.
-- **Clusters.** A `tool_error` is keyed by the tool that errored, taken from
-  `tool_error_count_by_name`. Both drivers fill it when they extract, from the
-  `is_error` flag on each tool call. A conversation with errors in two tools
-  counts toward both. Rows extracted before the column existed have no
-  per-tool counts: one of them counts only when it used exactly one tool.
-  An error whose tool cannot be named (`unknown`) is not clustered. A
-  `capability_gap` is keyed by the conversation's Conversation Topic id,
-  read through `session_conversation_paths`; one with no Topic is keyed
-  `unplaced`. The report names the Topic by its id, never by its name, which
-  the LLM wrote. Reports filed under the old `task_category` keys get no more
-  evidence: a recurring gap files a new report under its Topic. The model's `failure_detail` is never part of the key:
-  it is free text worded differently in every conversation and would split
-  every cluster. A tool or category name that is not a plain identifier
-  (letters, digits, `_ . : -`, up to 80 characters) is not clustered, since
-  it ends up in a report that can leave the instance.
+- **What counts.** A failed conversation (`task_succeeded = false`) ending
+  inside the window that either carries a filing code in
+  `failure_signatures` (see [Failure signatures](#failure-signatures)),
+  whatever its `failure_type`, `technical_error` and `abrupt_termination`
+  included, or whose `failure_type` is `tool_error`. A `capability_gap` without
+  a filing code is not filed: the data, access or skill a person lacked is the
+  instance admins' to see on the session-analysis page, not a report. Open
+  reports filed under capability-gap keys get no more evidence. A conversation
+  that hit a code but still succeeded keeps the code in `failure_signatures`
+  and files nothing. A conversation with neither an end nor a start timestamp is
+  left out: when it was extracted says nothing about when it happened.
+- **Clusters.** A conversation with a filing code is keyed
+  `platform:<code>` by its highest-priority code only, the first of its codes
+  in `FAILURE_SIGNATURES`; its other codes are listed in the report but do not
+  key it. A conversation with no filing code and `failure_type = tool_error`
+  is keyed by the tool that errored, taken from `tool_error_count_by_name`.
+  Both drivers fill it when they extract, from the `is_error` flag on each
+  tool call. Rows extracted before the column existed have no per-tool
+  counts: one of them counts only when it used exactly one tool. An error whose
+  tool cannot be named (`unknown`) is not clustered. The model's
+  `failure_detail` is never part of the key: it is free text worded
+  differently in every conversation and would split every cluster. A tool name
+  that is not a plain identifier (letters, digits, `_ . : -`, up to 80
+  characters) is not clustered, since it ends up in a report that can leave
+  the instance.
+- **One report per conversation.** A conversation attached to any open
+  platform or tool-error report within the window is not attached to another,
+  so a conversation whose tools errored in two places, or whose code changed
+  between two runs, lands in one report. Clusters are processed in priority
+  order, platform codes first, so a conversation goes to its code's report
+  before a tool's.
 - **Threshold.** A cluster is filed once it has at least `min_conversations`
   failing conversations from at least `min_users` distinct users
   (`session_facets.user_id`) within `window_days`. Rows extracted before
@@ -1347,20 +1359,29 @@ failing conversations attached by link.
   finds that open report by its cluster and adopts it rather than filing
   again. Evidence is recorded before its comment is posted, so a run that
   stops in between loses that one comment rather than posting it twice.
-- **What the issue carries.** The tool or category, counts (conversations,
-  distinct users, window) and a link per conversation to
-  `/admin/session-analysis?thread=<id>&source=<corpus>`, which only an
-  administrator can open. It carries no user identity, no transcript text and
-  no model-written text such as `failure_detail`: the report can reach the
-  support tracker, and a model's summary of a conversation can repeat what was
-  said in it. What failed is read on the instance through the links.
+- **What the issue carries.** Identifiers and counts only:
+  - the code or the tool, conversations, distinct users and the window;
+  - for a code, the tools that returned it, and the other codes the same
+    conversations hit, with counts;
+  - who started the conversations (`person`, `automated`, `api`, as in the
+    page's *Started by*), and the runtime (`routed` when the Copilot runtime
+    handled a turn, else `native`);
+  - the build that filed it (`APP_VERSION`);
+  - a link per conversation to `/admin/session-analysis?thread=<id>&source=<corpus>`,
+    which only an administrator can open.
+
+  The same values sit in the report's `context` (`tools`, `other_codes`,
+  `started_by`, `runtime`, `build`). It carries no user identity, no transcript
+  text and no model-written text such as `failure_detail`: the report can reach
+  the support tracker, and a model's summary of a conversation can repeat what
+  was said in it. What failed is read on the instance through the links.
   A retracted or purged conversation has no facet row, so it is never
   attached; one attached earlier is a dead link afterwards. Links are
   absolute when the instance has a public URL (`server.public_url`,
   `PUBLIC_URL` or the pinned base URL) and root-relative otherwise.
 - **Where it goes.** An `issue_reports` row created by
   `system:session-analysis` with `source_surface = 'session_analysis'`
-  (`kind = bug` for a tool error, `request` for a capability gap). It appears
+  (`kind = bug`). It appears
   in `/admin/issues` when issue reporting (`features.issue_reports_enabled`)
   is on, and the support mirror sends it and its comments to the support
   tracker whenever `support:` is configured, the same as a report a person

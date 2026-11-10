@@ -25,7 +25,7 @@ def pg_app(pg_engine_at_head, monkeypatch):
     return pg_engine_at_head
 
 
-def _failure(thread_id, user_id, *, ended, tool="run_query", failure_type="tool_error"):
+def _failure(thread_id, user_id, *, ended, tool="run_query", failure_type="tool_error", signatures=None):
     from src.repositories import session_facets_repo
 
     session_facets_repo().upsert(
@@ -46,6 +46,7 @@ def _failure(thread_id, user_id, *, ended, tool="run_query", failure_type="tool_
             "tool_count_by_name": {tool: 2, "search": 1},
             "tool_error_count": 1,
             "tool_error_count_by_name": {tool: 1},
+            "failure_signatures": signatures or {},
         }
     )
 
@@ -116,22 +117,44 @@ def test_later_failures_append_to_the_open_issue_and_recur_after_close(pg_app):
     assert "thread=t0" not in fresh["body"]
 
 
-def test_capability_gaps_cluster_by_conversation_topic_and_name_no_model_text(pg_app):
-    from tests.db_pg._conversation_paths import place
-
-    for i, user in enumerate(["u1", "u2", "u3"]):
+def test_platform_codes_file_by_code_whatever_the_failure_type_and_capability_gaps_do_not(pg_app):
+    both = {"not_declared_read_only": ["mcp__agnes__crm_search"], "unattended_denied": ["mcp__agnes__crm_search"]}
+    kinds = ["capability_gap", "technical_error", "abrupt_termination"]
+    for i, (user, kind) in enumerate(zip(["u1", "u2", "u3"], kinds, strict=True)):
+        _failure(f"denied{i}", user, ended=NOW - timedelta(days=1), failure_type=kind, signatures=both)
         _failure(f"gap{i}", user, ended=NOW - timedelta(days=1), failure_type="capability_gap")
-        _failure(f"loose{i}", user, ended=NOW - timedelta(days=1), failure_type="capability_gap")
-    topic = place(pg_app, {**{("chat", f"gap{i}"): "Forecasting" for i in range(3)}, ("chat", "loose0"): None})[
-        "topics"
-    ]["Forecasting"]
+        _failure(f"asked{i}", user, ended=NOW - timedelta(days=1), signatures={"source_not_connected": ["crm"]})
 
     assert job.run(now=NOW)["filed"] == 2
 
     clusters = {issue["context_json"]["session_analysis_cluster"]: issue for issue in _issues()}
-    assert set(clusters) == {f"capability_gap:{topic}", "capability_gap:unplaced"}
-    assert all(issue["kind"] == "request" for issue in clusters.values())
-    assert "Forecasting" not in json.dumps(list(clusters.values()), default=str)
+    assert set(clusters) == {"platform:unattended_denied", "tool_error:run_query"}
+    platform = clusters["platform:unattended_denied"]
+    assert platform["title"] == "Recurring platform failure: unattended_denied"
+    assert platform["context_json"]["tools"] == ["mcp__agnes__crm_search"]
+    assert platform["context_json"]["other_codes"] == {"not_declared_read_only": 3}
+    assert platform["context_json"]["started_by"] == {"person": 3}
+    assert "thread=gap0" not in json.dumps(list(clusters.values()), default=str)
+    assert MODEL_TEXT not in json.dumps(list(clusters.values()), default=str)
+
+
+def test_a_conversation_already_in_an_open_report_is_not_attached_to_another(pg_app):
+    from src.repositories import issue_reports_repo
+
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        _failure(f"t{i}", user, ended=NOW - timedelta(days=2))
+    job.run(now=NOW)
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        _failure(f"t{i}", user, ended=NOW - timedelta(days=2), signatures={"unpaired_tool_call": ["unauthorized_tool"]})
+        _failure(f"p{i}", user, ended=NOW - timedelta(days=1), signatures={"unpaired_tool_call": ["unauthorized_tool"]})
+
+    assert job.run(now=NOW)["filed"] == 1
+
+    platform = next(i for i in _issues() if i["context_json"]["failure_type"] == "platform")
+    assert platform["context_json"]["conversations"] == 3
+    assert "thread=t0" not in platform["body"]
+    [tool_issue] = [i for i in _issues() if i["context_json"]["failure_type"] == "tool_error"]
+    assert issue_reports_repo().list_comments(tool_issue["id"]) == []
 
 
 def test_a_tool_name_that_is_not_an_identifier_is_never_filed(pg_app):

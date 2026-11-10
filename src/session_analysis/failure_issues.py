@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode
 
-TRACKED_FAILURE_TYPES: tuple[str, ...] = ("tool_error", "capability_gap")
+from src.session_analysis.deterministic import FAILURE_SIGNATURES, FILING_SIGNATURES
+
+TRACKED_FAILURE_TYPES: tuple[str, ...] = ("tool_error",)
+PLATFORM = "platform"
+_KNOWN_CODES = frozenset(code for code, _files in FAILURE_SIGNATURES)
 SYSTEM_REPORTER_ID = "system:session-analysis"
 SOURCE_SURFACE = "session_analysis"
 UNATTRIBUTED_TOOL = "unknown"
-UNPLACED_SUBJECT = "unplaced"
 _LINK_BUDGET = 6000
 _SAFE_SUBJECT = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 
@@ -35,13 +39,16 @@ def evidence_key(row: dict[str, Any]) -> str:
     return f"{row['source']}:{row['thread_id']}"
 
 
+def platform_code(row: dict[str, Any]) -> str | None:
+    found = row.get("failure_signatures") or {}
+    return next((code for code in FILING_SIGNATURES if code in found), None)
+
+
 def cluster_subjects(row: dict[str, Any]) -> list[str]:
     return [subject for subject in _raw_subjects(row) if _SAFE_SUBJECT.match(subject)]
 
 
 def _raw_subjects(row: dict[str, Any]) -> list[str]:
-    if row.get("failure_type") == "capability_gap":
-        return [str(row.get("topic_id") or UNPLACED_SUBJECT)]
     by_name = row.get("tool_error_count_by_name")
     if by_name is not None:
         return sorted(name for name, count in by_name.items() if count and name != UNATTRIBUTED_TOOL)
@@ -51,18 +58,34 @@ def _raw_subjects(row: dict[str, Any]) -> list[str]:
     return []
 
 
+def _row_clusters(row: dict[str, Any]) -> list[tuple[str, str]]:
+    code = platform_code(row)
+    if code is not None:
+        return [(PLATFORM, code)]
+    if row.get("failure_type") in TRACKED_FAILURE_TYPES:
+        return [(str(row["failure_type"]), subject) for subject in cluster_subjects(row)]
+    return []
+
+
+def filing_failure_types() -> tuple[str, ...]:
+    return (PLATFORM, *TRACKED_FAILURE_TYPES)
+
+
+def _priority(cluster: FailureCluster) -> tuple[int, str]:
+    if cluster.failure_type == PLATFORM:
+        return FILING_SIGNATURES.index(cluster.subject), cluster.subject
+    return len(FILING_SIGNATURES), cluster.subject
+
+
 def group_failures(rows: Iterable[dict[str, Any]]) -> dict[str, FailureCluster]:
     clusters: dict[str, FailureCluster] = {}
     for row in rows:
-        failure_type = row.get("failure_type")
-        if failure_type not in TRACKED_FAILURE_TYPES:
-            continue
-        for subject in cluster_subjects(row):
+        for failure_type, subject in _row_clusters(row):
             cluster = clusters.setdefault(
                 cluster_key(failure_type, subject), FailureCluster(failure_type=failure_type, subject=subject)
             )
             cluster.conversations.append(row)
-    return clusters
+    return {cluster.key: cluster for cluster in sorted(clusters.values(), key=_priority)}
 
 
 def distinct_users(conversations: Sequence[dict[str, Any]]) -> int:
@@ -78,17 +101,9 @@ def conversation_link(base_url: str, row: dict[str, Any]) -> str:
     return f"{base_url.rstrip('/')}/admin/session-analysis?{query}"
 
 
-def issue_kind(failure_type: str) -> str:
-    return "request" if failure_type == "capability_gap" else "bug"
-
-
-def _capability_scope(subject: str) -> str:
-    return "unplaced conversations" if subject == UNPLACED_SUBJECT else f"Conversation Topic {subject}"
-
-
 def issue_title(cluster: FailureCluster) -> str:
-    if cluster.failure_type == "capability_gap":
-        return f"Recurring capability gap in {_capability_scope(cluster.subject)}"[:200]
+    if cluster.failure_type == PLATFORM:
+        return f"Recurring platform failure: {cluster.subject}"
     return f"Recurring tool failure: {cluster.subject}"[:200]
 
 
@@ -97,9 +112,73 @@ def _count(n: int, noun: str) -> str:
 
 
 def _what(cluster: FailureCluster) -> str:
-    if cluster.failure_type == "capability_gap":
-        return f"the assistant could not do what was asked (capability gap) in {_capability_scope(cluster.subject)}"
+    if cluster.failure_type == PLATFORM:
+        return f"Agnes returned `{cluster.subject}`"
     return f"the tool `{cluster.subject}` failed"
+
+
+def _tally(values: Iterable[str]) -> str:
+    return ", ".join(f"{value} {n}" for value, n in sorted(Counter(values).items()))
+
+
+def _signatures(row: dict[str, Any]) -> dict[str, list[str]]:
+    return {code: tools for code, tools in (row.get("failure_signatures") or {}).items() if code in _KNOWN_CODES}
+
+
+def cluster_tools(cluster: FailureCluster, conversations: Sequence[dict[str, Any]]) -> list[str]:
+    if cluster.failure_type != PLATFORM:
+        return [cluster.subject]
+    names = {tool for row in conversations for tool in _signatures(row).get(cluster.subject, [])}
+    return sorted(name for name in names if _SAFE_SUBJECT.match(name))
+
+
+def other_codes(cluster: FailureCluster, conversations: Sequence[dict[str, Any]]) -> dict[str, int]:
+    found = Counter(code for row in conversations for code in _signatures(row) if code != cluster.subject)
+    return dict(sorted(found.items()))
+
+
+def started_by(conversations: Sequence[dict[str, Any]]) -> dict[str, int]:
+    return dict(sorted(Counter(str(row.get("started_by") or "person") for row in conversations).items()))
+
+
+def runtimes(conversations: Sequence[dict[str, Any]]) -> dict[str, int]:
+    return dict(sorted(Counter("routed" if row.get("routed") else "native" for row in conversations).items()))
+
+
+def safe_build(build: str | None) -> str | None:
+    return build if build and _SAFE_SUBJECT.match(build) else None
+
+
+def _signal_lines(cluster: FailureCluster, conversations: Sequence[dict[str, Any]], build: str | None) -> list[str]:
+    lines: list[str] = []
+    tools = cluster_tools(cluster, conversations)
+    if cluster.failure_type == PLATFORM and tools:
+        lines.append("- Tools that returned it: " + ", ".join(f"`{tool}`" for tool in tools))
+    others = other_codes(cluster, conversations)
+    if others:
+        lines.append("- Other codes in these conversations: " + ", ".join(f"`{c}` ({n})" for c, n in others.items()))
+    lines.append(f"- Started by: {_tally(str(row.get('started_by') or 'person') for row in conversations)}")
+    lines.append(f"- Runtime: {_tally('routed' if row.get('routed') else 'native' for row in conversations)}")
+    if safe_build(build):
+        lines.append(f"- Build: `{build}`")
+    return lines
+
+
+def issue_context(
+    cluster: FailureCluster, conversations: Sequence[dict[str, Any]], build: str | None
+) -> dict[str, Any]:
+    return {
+        "session_analysis_cluster": cluster.key,
+        "failure_type": cluster.failure_type,
+        "subject": cluster.subject,
+        "conversations": len(conversations),
+        "users": distinct_users(conversations),
+        "tools": cluster_tools(cluster, conversations),
+        "other_codes": other_codes(cluster, conversations),
+        "started_by": started_by(conversations),
+        "runtime": runtimes(conversations),
+        "build": safe_build(build),
+    }
 
 
 def _links(conversations: Sequence[dict[str, Any]], base_url: str, limit: int) -> list[str]:
@@ -127,12 +206,15 @@ def issue_body(
     base_url: str,
     link_limit: int,
     previous: dict[str, Any] | None = None,
+    build: str | None = None,
 ) -> str:
     lines = [
         (
             f"Session analysis found {_count(len(conversations), 'conversation')} from "
             f"{_count(distinct_users(conversations), 'user')} in the last {window_days} days where {_what(cluster)}."
         ),
+        "",
+        *_signal_lines(cluster, conversations, build),
     ]
     if previous is not None:
         lines += ["", f"Issue #{previous['number']} covered this before and was closed; it has recurred since."]
@@ -146,9 +228,15 @@ def issue_body(
 
 
 def evidence_comment(
-    cluster: FailureCluster, conversations: Sequence[dict[str, Any]], *, base_url: str, link_limit: int
+    cluster: FailureCluster,
+    conversations: Sequence[dict[str, Any]],
+    *,
+    base_url: str,
+    link_limit: int,
+    build: str | None = None,
 ) -> str:
-    lines = [f"{_count(len(conversations), 'more conversation')} where {_what(cluster)}."]
+    lines = [f"{_count(len(conversations), 'more conversation')} where {_what(cluster)}.", ""]
+    lines += _signal_lines(cluster, conversations, build)
     lines += ["", "Conversations:"] + _links(conversations, base_url, link_limit)
     return "\n".join(lines)
 

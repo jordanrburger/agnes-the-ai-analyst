@@ -1892,10 +1892,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Files recurring tool failures and capability gaps found by session analysis as "
-            "issue reports (/admin/issues), mirrored to the support tracker when one is "
-            "configured. One issue per tool or gap, with later failing conversations added as "
-            "comments. Needs `session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
+            "Files recurring platform failures (Agnes's own error codes, such as an approval nobody "
+            "could answer or a link to an internal host) and tool failures found by session "
+            "analysis as issue reports (/admin/issues), mirrored to the support tracker when one is "
+            "configured. One report per code or tool, each conversation in one report only, with "
+            "later failing conversations added as comments. Capability gaps are not filed. Needs "
+            "`session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
         ),
     ),
     Switch(
