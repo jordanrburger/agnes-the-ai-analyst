@@ -161,3 +161,24 @@ async def send_text(service_url: str, conversation_id: str, text: str) -> bool:
 
 async def send_typing(service_url: str, conversation_id: str) -> bool:
     return await send_activity(service_url, conversation_id, {"type": "typing"})
+
+
+async def open_personal_chat(service_url: str, tenant_id: str, bot_id: str, member_id: str) -> str | None:
+    if not (tenant_id and bot_id and member_id):
+        return None
+    payload = {
+        "isGroup": False,
+        "bot": {"id": bot_id},
+        "members": [{"id": member_id}],
+        "tenantId": tenant_id,
+        "channelData": {"tenant": {"id": tenant_id}},
+    }
+    resp = await _connector_request("POST", service_url, "/v3/conversations", payload)
+    if resp is None:
+        return None
+    try:
+        conversation_id = resp.json().get("id")
+    except (ValueError, AttributeError):
+        logger.warning("Teams returned a personal chat that could not be read")
+        return None
+    return conversation_id if isinstance(conversation_id, str) and conversation_id else None

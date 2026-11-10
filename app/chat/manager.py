@@ -916,6 +916,8 @@ def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | N
         return "slack_routed" if agent_id else "slack_thread"
     if surface == Surface.SLACK_DM:
         return "slack_dm"
+    if surface == Surface.TEAMS_THREAD:
+        return "teams_thread"
     return "teams_dm" if surface == Surface.TEAMS_DM else None
 
 

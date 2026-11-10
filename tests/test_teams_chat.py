@@ -30,10 +30,11 @@ def _activity(text: str = "hello", activity_id: str = "act-1") -> events.TeamsAc
 
 @pytest.fixture
 def outbox(monkeypatch):
-    box = SimpleNamespace(sent=[], typing=[], cards=[], accept_cards=None)
+    box = SimpleNamespace(sent=[], to=[], typing=[], cards=[], accept_cards=None)
 
     async def send_text(service_url, conversation_id, text):
         box.sent.append(text)
+        box.to.append(conversation_id)
         return True
 
     async def send_typing(service_url, conversation_id):
@@ -285,7 +286,7 @@ class FakeManager:
         if self.outbox is not None:
             self.typing_before_create.append(len(self.outbox.typing))
         return ChatSession(
-            id="sess-1",
+            id="sess-1" if surface == Surface.TEAMS_DM else f"sess-{len(self.created)}",
             user_email=user_email,
             surface=surface,
             slack_channel_id=None,
@@ -523,3 +524,134 @@ def test_registry_builds_a_teams_sink_and_refuses_unknown_origins(monkeypatch):
     again = asyncio.run(ChatManager._ensure_reply_origin_sink(stub, live, origin))
     assert first is not None and again is None and len(live.sinks) == 1 and replayed == [first]
     assert asyncio.run(ChatManager._ensure_reply_origin_sink(stub, live, {"kind": "nope"})) is None
+
+
+def _shared_payload(user: str, text: str, *, kind: str = "channel", activity_id: str = "m-1") -> dict:
+    conversation = "19:general@thread.tacv2;messageid=100" if kind == "channel" else "19:group@thread.v2"
+    payload = {
+        "type": "message",
+        "id": activity_id,
+        "channelId": "msteams",
+        "serviceUrl": SERVICE_URL,
+        "conversation": {"id": conversation, "conversationType": kind, "tenantId": "t-1"},
+        "from": {"id": f"29:{user}", "aadObjectId": f"aad-{user}", "name": user.title()},
+        "recipient": {"id": "28:bot", "name": "Agnes"},
+        "text": f"<at>Agnes</at> {text}",
+        "entities": [{"type": "mention", "text": "<at>Agnes</at>", "mentioned": {"id": "28:bot", "name": "Agnes"}}],
+        "channelData": {"tenant": {"id": "t-1"}},
+    }
+    if kind == "channel":
+        payload["channelData"]["channel"] = {"id": "19:general@thread.tacv2"}
+    return payload
+
+
+@pytest.fixture
+def shared(monkeypatch, linked):
+    from src import repositories
+
+    rows: list[SimpleNamespace] = []
+    state = SimpleNamespace(enabled=False, personal_ok=True, rows=rows, archived=set(), record_fails=False)
+
+    def record(**kw):
+        if state.record_fails:
+            raise RuntimeError("database unavailable")
+        rows.append(SimpleNamespace(**kw))
+
+    monkeypatch.setattr(events, "_place_enabled", lambda place_id: state.enabled and place_id.startswith("19:"))
+    monkeypatch.setattr(events.binding, "user_id_for", lambda tenant, aad: None if aad == "aad-zed" else aad)
+    monkeypatch.setattr(
+        repositories,
+        "users_repo",
+        lambda: SimpleNamespace(get_by_id=lambda uid: {"id": uid, "email": uid.removeprefix("aad-") + "@x.com"}),
+    )
+    monkeypatch.setattr(
+        repositories,
+        "teams_threads_repo",
+        lambda: SimpleNamespace(
+            open_sessions=lambda conversation_id: [
+                r for r in rows if r.conversation_id == conversation_id and r.chat_id not in state.archived
+            ],
+            record=record,
+        ),
+    )
+
+    async def open_personal_chat(service_url, tenant_id, bot_id, member_id):
+        return f"dm:{member_id}" if state.personal_ok else None
+
+    monkeypatch.setattr(sender, "open_personal_chat", open_personal_chat)
+    return state
+
+
+def test_channel_mentions_answer_in_the_thread_and_keep_notices_private(outbox, shared, monkeypatch):
+    activity = events.parse_activity(_shared_payload("dana", "what is MRR?"))
+    assert activity is not None and activity.mentioned and activity.text == "what is MRR?"
+    assert activity.place_id == "19:general@thread.tacv2"
+
+    mgr = FakeManager()
+    asyncio.run(_dispatch(activity, _app(mgr)))
+    assert mgr.created == [] and outbox.to == ["dm:29:dana"]
+    assert outbox.sent[-1] == events.not_enabled_message("Agnes", "19:general@thread.tacv2")
+
+    unmentioned = {**_shared_payload("dana", "hi"), "entities": []}
+    asyncio.run(_dispatch(events.parse_activity(unmentioned), _app(mgr)))
+    added = {**_shared_payload("dana", ""), "type": "conversationUpdate", "membersAdded": [{"id": "28:bot"}]}
+    asyncio.run(_dispatch(events.parse_activity(added), _app(mgr)))
+    assert len(outbox.sent) == 1
+
+    shared.enabled = True
+    asyncio.run(_dispatch(activity, _app(mgr)))
+    assert mgr.created == [("dana@x.com", Surface.TEAMS_THREAD)]
+    assert [(r.chat_id, r.conversation_id) for r in shared.rows] == [
+        ("sess-1", "19:general@thread.tacv2;messageid=100")
+    ]
+    assert mgr.attached[0][1].conversation_id == "19:general@thread.tacv2;messageid=100"
+    assert mgr.sent[-1][:2] == ("sess-1", "what is MRR?")
+
+    asyncio.run(_dispatch(events.parse_activity(_shared_payload("eve", "me too", activity_id="m-2")), _app(mgr)))
+    assert len(mgr.created) == 1 and len(mgr.sent) == 1
+    assert (outbox.to[-1], outbox.sent[-1]) == ("dm:29:eve", events.thread_taken_message("Agnes"))
+
+    monkeypatch.setattr(events.binding, "issue_code", lambda account: "secret-code")
+    asyncio.run(_dispatch(events.parse_activity(_shared_payload("zed", "hi", activity_id="m-3")), _app(mgr)))
+    assert outbox.to[-1] == "dm:29:zed" and "secret-code" in outbox.sent[-1]
+    shared.personal_ok = False
+    asyncio.run(_dispatch(events.parse_activity(_shared_payload("zed", "hi", activity_id="m-4")), _app(mgr)))
+    assert outbox.to[-1] == "19:general@thread.tacv2;messageid=100"
+    assert outbox.sent[-1] == events.link_in_chat_message("Agnes")
+
+
+def test_group_chat_mentions_keep_one_conversation_per_person(outbox, shared):
+    shared.enabled = True
+    mgr = FakeManager()
+    for user, activity_id in (("dana", "g-1"), ("eve", "g-2"), ("dana", "g-3")):
+        payload = _shared_payload(user, "numbers?", kind="groupChat", activity_id=activity_id)
+        asyncio.run(_dispatch(events.parse_activity(payload), _app(mgr)))
+    assert mgr.created == [("dana@x.com", Surface.TEAMS_THREAD), ("eve@x.com", Surface.TEAMS_THREAD)]
+    assert [chat_id for chat_id, _, _ in mgr.sent] == ["sess-1", "sess-2", "sess-1"]
+
+    repo = SimpleNamespace(archive_session=shared.archived.add)
+    payload = _shared_payload("eve", "new", kind="groupChat", activity_id="g-4")
+    asyncio.run(_dispatch(events.parse_activity(payload), _app(mgr, repo)))
+    assert shared.archived == {"sess-2"} and mgr.killed == ["sess-2"]
+    for activity_id in ("g-5", "g-6"):
+        payload = _shared_payload("eve", "more", kind="groupChat", activity_id=activity_id)
+        asyncio.run(_dispatch(events.parse_activity(payload), _app(mgr, repo)))
+        shared.archived.discard("sess-2")
+    assert [chat_id for chat_id, _, _ in mgr.sent][-2:] == ["sess-3", "sess-3"]
+
+    shared.record_fails = True
+    payload = _shared_payload("zoe", "hi", kind="groupChat", activity_id="g-7")
+    with pytest.raises(RuntimeError):
+        asyncio.run(_dispatch(events.parse_activity(payload), _app(mgr, repo)))
+    assert "sess-4" in shared.archived
+
+
+def test_a_personal_notice_never_lands_in_a_shared_chat(outbox, shared, linked, monkeypatch):
+    from app.auth import access
+
+    shared.enabled = True
+    shared.personal_ok = False
+    monkeypatch.setattr(access, "can_access", lambda *a, **k: False)
+    asyncio.run(_dispatch(events.parse_activity(_shared_payload("dana", "hi")), _app(FakeManager())))
+    assert outbox.sent == [events.direct_chat_needed_message("Agnes")]
+    assert outbox.to == ["19:general@thread.tacv2;messageid=100"]
