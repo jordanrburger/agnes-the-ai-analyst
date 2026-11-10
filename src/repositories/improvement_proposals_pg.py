@@ -1245,7 +1245,7 @@ class ImprovementProposalsPgRepository:
             .where(self._proposals.c.id == proposal_id)
             .values(
                 status=STATUS_DRAFTED,
-                payload=sa.cast(payload, JSONB).op("||")(
+                payload=sa.cast({k: v for k, v in payload.items() if k != NEEDS_PERSON_KEY}, JSONB).op("||")(
                     sa.func.jsonb_build_object(STATEMENT_EDITED_AT_KEY, sa.func.now())
                 ),
                 directive_findings=directive_findings,
@@ -1557,7 +1557,11 @@ class ImprovementProposalsPgRepository:
                     self._proposals.c.target_kind.in_(list(target_kinds)),
                     self._proposals.c.status.in_(list(statuses)),
                 )
-                .values(status=STATUS_DRAFTED, updated_at=sa.func.now())
+                .values(
+                    status=STATUS_DRAFTED,
+                    payload=self._proposals.c.payload.op("-")(NEEDS_PERSON_KEY),
+                    updated_at=sa.func.now(),
+                )
             )
             return result.rowcount == 1
 

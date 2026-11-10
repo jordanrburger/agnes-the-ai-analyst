@@ -46,12 +46,14 @@ def plan_budget_requeue(
 
 
 def evaluation_estimate(config: Mapping, now: datetime) -> float:
-    from src.corporate_memory.check_budget import typical_attempt_cost
+    from src.corporate_memory.check_budget import budget_usd, typical_attempt_cost
     from src.corporate_memory.check_drafting import MAX_CHECKS_PER_PROPOSAL
     from src.corporate_memory.check_runner import MAX_REGRESSION_CHECKS
 
     attempts = (MAX_CHECKS_PER_PROPOSAL + MAX_REGRESSION_CHECKS) * int(config.get("check_runs_per_arm") or 1) * _ARMS
-    return attempts * typical_attempt_cost(now)
+    estimate = attempts * typical_attempt_cost(now)
+    budget = budget_usd(config)
+    return min(estimate, budget) if budget > 0 else estimate
 
 
 def same_as_item(action: str | None, target_id: str | None, statement: str | None) -> bool:

@@ -91,11 +91,13 @@ def authors_outside_listed_groups() -> int:
 
 
 def _review_group(row: Mapping) -> str | None:
-    if row.get("needs_person") or row.get("target_kind") != "memory":
+    if row.get("needs_person"):
         return PERSON
     kind = row.get("check_kind")
-    if kind in _MACHINE_KINDS or row.get("status") == "drafted":
+    if kind in _MACHINE_KINDS or row.get("status") in ("drafted", "evaluating"):
         return None
+    if row.get("target_kind") != "memory":
+        return PERSON
     if kind == "queued":
         return STUCK_UNCHECKED
     if row.get("reason") == BUDGET_REASON:
