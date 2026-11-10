@@ -517,9 +517,9 @@ verdict, because a person's own thumb outranks the classifier.
 Two ways run it:
 
 - **On the schedule.** Each facets tick checks up to `max_conversations_per_run` unchecked
-  rows extracted since the first scheduled check on the instance (the
-  `session_facets:correct_refusal_since` watermark, set once), after
-  extraction. Rows extracted before it are never checked automatically, so an
+  rows extracted since the first facets tick that ran with this check (the
+  `session_facets:correct_refusal_since` watermark, set once at the start of a
+  chat or analyst tick, before it extracts anything), after extraction. Rows extracted before it are never checked automatically, so an
   upgrade does not work through the instance's history; check them by hand
   with the route below. The check runs on `session_analysis.correct_refusal.model` (empty
   uses the facets model; pick the cheapest model the instance can call).

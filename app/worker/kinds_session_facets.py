@@ -126,6 +126,10 @@ def note_ending_kept_rendering() -> None:
     export_watermarks_repo().set_if_absent(ENDING_KEPT_WATERMARK, datetime.now(UTC), "")
 
 
+def note_correct_refusal_cutover() -> None:
+    export_watermarks_repo().set_if_absent(CORRECT_REFUSAL_SINCE_WATERMARK, datetime.now(UTC), "")
+
+
 #: The late-feedback sweep's own watermark (issue #2542). A thumbs-up/down is
 #: reconciliation Rule 1 — the highest-precedence signal there is — but it
 #: lands in ``chat_message_feedback``, which moves neither
@@ -567,6 +571,7 @@ def run_session_facets(payload: dict) -> dict:
     except RequiresPostgresBackend:
         # DuckDB app-state instance: this feature does not exist there.
         return _skipped("requires the Postgres app-state backend")
+    note_correct_refusal_cutover()
     if personal_signals:
         note_ending_kept_rendering()
 
@@ -922,9 +927,8 @@ def _sweep_correct_refusals(deadline: float) -> int:
     if cfg is None:
         return 0
     try:
-        watermarks = export_watermarks_repo()
-        watermarks.set_if_absent(CORRECT_REFUSAL_SINCE_WATERMARK, datetime.now(UTC), "")
-        since = watermarks.get(CORRECT_REFUSAL_SINCE_WATERMARK)
+        note_correct_refusal_cutover()
+        since = export_watermarks_repo().get(CORRECT_REFUSAL_SINCE_WATERMARK)
         outcome = check_correct_refusals(
             limit=cfg["max_conversations_per_run"],
             dry_run=False,
