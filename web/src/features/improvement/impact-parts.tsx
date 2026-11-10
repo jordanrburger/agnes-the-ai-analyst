@@ -1,10 +1,4 @@
-import {
-  AppLink,
-  Note,
-  type IndexGroup,
-  type IndexGrouping,
-  type StripFact,
-} from '../../patterns'
+import { AppLink, Note, type IndexGroup, type IndexGrouping, type StripFact } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { hrefFor } from '../admin-session-analysis/search'
 import { MIN_RATE_COUNT, rateText } from '../admin-session-analysis/format'
@@ -130,7 +124,8 @@ export function ImpactBasisNote({
 function reachedValue(impact: Impact): string {
   const reached = impact.conversations_attributed
   if (!reached) return 'None yet'
-  if (reached >= MIN_RATE_COUNT) return `${reached} (${percent(impact.attributed_success_rate)} succeeded)`
+  if (reached >= MIN_RATE_COUNT)
+    return `${reached} (${percent(impact.attributed_success_rate)} succeeded)`
   return `${reached} (${Math.round((impact.attributed_success_rate ?? 0) * reached)} succeeded)`
 }
 
@@ -197,14 +192,15 @@ function WorseRow({ row }: { row: LevelImpact }) {
   const more = (row.items_total ?? 0) - items.length
   return (
     <p>
-      <strong>{row.name ?? 'Not named yet'}</strong> ({LEVEL_NAME[row.level]}): conversations an item
-      reached succeeded {rateText(row.attributed_succeeded, row.attributed)}, against{' '}
+      <strong>{row.name ?? 'Not named yet'}</strong> ({LEVEL_NAME[row.level]}): conversations an
+      item reached succeeded {rateText(row.attributed_succeeded, row.attributed)}, against{' '}
       {rateText(row.unattributed_succeeded, row.unattributed)} in the same Topics that none reached.
       {(row.findings ?? []).map((finding) => (
         <span key={finding.id}>
           {' '}
           <AppLink href={findingHref(row)}>
-            Topic Finding: {FINDING_KIND_LABELS[finding.kind as TopicFinding['kind']] ?? finding.kind}
+            Topic Finding:{' '}
+            {FINDING_KIND_LABELS[finding.kind as TopicFinding['kind']] ?? finding.kind}
           </AppLink>
           ,{' '}
           {findingSummary({
@@ -248,8 +244,8 @@ export function WorseWithItemsNote({ impact }: { impact: Impact }) {
         <WorseRow key={`${row.level}:${row.node_id}`} row={row} />
       ))}
       <p>
-        Not a measure of effect: who an item reaches isn't random. Read the finding and the items
-        to see whether one of them is wrong, out of date or answers a different question.
+        Not a measure of effect: who an item reaches isn't random. Read the finding and the items to
+        see whether one of them is wrong, out of date or answers a different question.
       </p>
     </Note>
   )

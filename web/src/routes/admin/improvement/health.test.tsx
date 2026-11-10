@@ -212,7 +212,9 @@ describe('/admin/improvement/health', () => {
       unattributed_success_rate: 12 / 18,
       comparable: true,
       worse_with_items: true,
-      findings: [{ id: 'f1', kind: 'repeated_teaching', metrics: { teaching_signals: 9, multiple: 2.22 } }],
+      findings: [
+        { id: 'f1', kind: 'repeated_teaching', metrics: { teaching_signals: 9, multiple: 2.22 } },
+      ],
       items: [{ id: 'm1', title: 'Fiscal year starts in April' }],
       items_total: 1,
     }
@@ -269,7 +271,9 @@ describe('/admin/improvement/health', () => {
       },
       { isAdmin: true, memoryReview: { curator: true, metric_owner: false, five_tabs: true } },
     )
-    expect(await screen.findByText('Conversations an item reached did worse in 1 place')).toBeTruthy()
+    expect(
+      await screen.findByText('Conversations an item reached did worse in 1 place'),
+    ).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Topic Finding: Repeated teaching' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Fiscal year starts in April' })).toBeTruthy()
     expect(screen.getByText('2 (2 succeeded)')).toBeTruthy()

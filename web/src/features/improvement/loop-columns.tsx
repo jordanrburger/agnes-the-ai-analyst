@@ -235,12 +235,7 @@ export const REVIEWER_JUDGEMENT_COLUMNS: Column<JudgementRow>[] = [
     id: 'share',
     header: 'Approved, of reviewer decisions',
     cell: (row) =>
-      countedShare(
-        reviewerApproved(row),
-        reviewerDecided(row),
-        'approved',
-        'No reviewer decision',
-      ),
+      countedShare(reviewerApproved(row), reviewerDecided(row), 'approved', 'No reviewer decision'),
   },
 ]
 
