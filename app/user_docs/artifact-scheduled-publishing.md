@@ -221,8 +221,8 @@ look again a minute later if the newest version is not there yet.
 
 ## Renew the token before it expires
 
-When the token expires, the next run is refused with "Token expired" and the
-report stops updating. Readers keep seeing the last version.
+When the token expires, the next run is refused with `401` "Invalid or
+expired token" and the report stops updating. Readers keep seeing the last version.
 
 - Where service accounts for automations are on, admins get a **Service
   account token** item in Needs you before a service account's token expires,
@@ -287,7 +287,7 @@ The CLI and the curl script print the server's message:
 
 | Status | Message | What to do |
 |---|---|---|
-| `401` | "Token expired" or "Token revoked" | An admin mints a new token; replace the secret |
+| `401` | "Invalid or expired token" or "Token revoked" | The token expired or was revoked. An admin mints a new token; replace the secret |
 | `401` | "Account deactivated" | An admin activates the service account again; a new token alone does not help |
 | `401` | "Token scope does not allow this request" | The token was minted with **Only read data**. Mint one without token scopes |
 | `403` | "Editing content requires Editor access…" | The account can open the artifact but not edit it, often after a hand-over. Share Editor with it, or use the owner's token |
