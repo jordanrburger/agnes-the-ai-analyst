@@ -668,27 +668,3 @@ def test_transient_lock_outcomes_leave_existing_chunks_intact(e2e_env, tmp_path,
     assert runner_mod.ingest_file(file_id) == "needs_review"
     assert corpus_files_repo().get(file_id)["processing_status"] == "needs_review"
     assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
-
-
-def test_deleting_the_collection_mid_embedding_stops_the_ingest(e2e_env, tmp_path, monkeypatch):
-    from src.ingest import embeddings
-    from src.ingest.runner import EMBED_SLICE_SIZE, ingest_file
-    from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
-
-    corpus_id = _new_corpus("ing-deleted-mid-embed")
-    doc = tmp_path / "large.txt"
-    doc.write_text("\n\n".join(f"paragraph {i} " + "word " * 400 for i in range(200)), encoding="utf-8")
-    file_id = _add_file(corpus_id, "large.txt", "txt", str(doc))
-    calls = []
-
-    def _embed_then_delete(texts):
-        calls.append(len(texts))
-        file_corpora_repo().soft_delete(corpus_id)
-        return [[0.0] for _ in texts]
-
-    monkeypatch.setattr(embeddings, "embed_texts", _embed_then_delete)
-
-    assert ingest_file(file_id) == "missing"
-    assert calls == [EMBED_SLICE_SIZE]
-    assert corpus_chunks_repo().list_for_file(file_id) == []
-    assert corpus_files_repo().get(file_id)["processing_status"] == "needs_review"

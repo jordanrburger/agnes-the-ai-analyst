@@ -75,10 +75,18 @@ def _collection_live(corpus_id: str) -> bool:
 
 
 def _live_corpus_id(file_id: str) -> str:
-    current = corpus_files_repo().get(file_id)
-    if not current or not _collection_live(current["corpus_id"]):
-        raise IngestTargetGone(file_id)
-    return current["corpus_id"]
+    previous = None
+    for _ in range(2):
+        current = corpus_files_repo().get(file_id)
+        if not current:
+            break
+        corpus_id = current["corpus_id"]
+        if _collection_live(corpus_id):
+            return corpus_id
+        if corpus_id == previous:
+            break
+        previous = corpus_id
+    raise IngestTargetGone(file_id)
 
 
 def _embed_while_live(file_id: str, texts: list[str]) -> list | None:
@@ -303,10 +311,13 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
     if row.get("processing_status") == "rejected":
         return "rejected"  # already rejected at upload (unsupported type)
 
-    corpus_id = row["corpus_id"]
-    if not _collection_live(corpus_id):
+    try:
+        corpus_id = _live_corpus_id(file_id)
+    except IngestTargetGone:
+        if cf_repo.get(file_id) is None:
+            return "missing"
         cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
-        return "missing"
+        return "needs_review"
     filename = row.get("filename") or ""
     storage_path = row.get("storage_path")
     file_type = row.get("file_type")
@@ -429,9 +440,11 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
 
     except IngestTargetGone:
         logger.info("ingest stopped for file_id=%s: the file or its collection was deleted", file_id)
-        if _superseded_status(cf_repo, row) is None:
-            cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
-        return "missing"
+        superseded = _superseded_status(cf_repo, row)
+        if superseded is not None:
+            return superseded
+        cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
+        return "needs_review"
     except (UnsupportedTabular, UnsupportedDocument) as exc:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
     except ScanOcrFailed as exc:
