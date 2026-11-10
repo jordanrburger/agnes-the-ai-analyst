@@ -587,6 +587,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/pages/{page_id}/versions": ("artifact page versions", "artifact_page_versions"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/restore": ("artifact page restore", "artifact_page_restore"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/move": ("artifact page move", "artifact_page_move"),
+    "/api/artifacts/{artifact_id}/pages/reserved-ids": ("artifact page reserve-ids", "artifact_page_reserve_ids"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/links": ("artifact page links", "artifact_page_links"),
     "/api/artifacts/{artifact_id}/assets": ("artifact asset list", "artifact_asset_list"),
     "/api/artifacts/{artifact_id}/assets/{sha256}": ("artifact asset show", "artifact_asset_get"),
@@ -2156,6 +2157,14 @@ _EXEMPT: dict[str, str] = {
         "for a single row, not a scriptable task; and it SPENDS MONEY per "
         "call, so an agent must not hold that lever"
     ),
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": (
+        "admin operator action behind the session_analysis_manual_capture "
+        "switch: sends ONE chat conversation's stored signals to corporate "
+        "memory, for a conversation re-extracted after it was captured. Same "
+        "reasoning as /reextract above -- a single-row repair, not a "
+        "scriptable task; and it SPENDS MONEY per call and rewrites stored "
+        "memory signals, so an agent must not hold that lever"
+    ),
     "/api/admin/session-analysis/topics": (
         "admin-console read behind /admin/session-analysis: the topic mix for "
         "the active clustering run, same posture as "
@@ -2549,6 +2558,11 @@ _EXEMPT: dict[str, str] = {
     "/api/sync/groups/remove-members": (
         "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
         "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/service-problems": (
+        "machine endpoint of service app jobs (TEAG-1344 W23): only a service "
+        "account token carrying the Agnes-minted write:service-problems scope "
         "may call it, which a person, the CLI and MCP never hold"
     ),
     "/api/admin/sso/config": (

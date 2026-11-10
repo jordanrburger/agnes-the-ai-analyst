@@ -222,6 +222,7 @@ POSTURE: dict[str, str] = {
     # gets its own cataloged action rather than riding the fallback — who
     # re-ran which conversation, and what it cost, is worth keeping.
     "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
+    "POST /api/admin/session-analysis/facets/chat/{thread_id}/capture": "session_analysis.capture.run",
     # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
@@ -1129,6 +1130,7 @@ POSTURE: dict[str, str] = {
     "POST /api/sync/groups/remove-members": "user_group.member_removed",
     "POST /api/sync/groups/add-members": "user_group.member_added",
     "POST /api/sync/groups/delete": "user_group.deleted",
+    "PUT /api/service-problems": "service_problem.report",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
@@ -1228,6 +1230,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/artifacts/{artifact_id}/space-members/{member_id}": "artifact.space.member.add",
     "DELETE /api/artifacts/{artifact_id}/space-members/{member_id}": "artifact.space.member.remove",
     "POST /api/artifacts/{artifact_id}/pages": "artifact.page.create",
+    "POST /api/artifacts/{artifact_id}/pages/reserved-ids": "artifact.page.id.reserve",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/versions": "artifact.page.version.create",
     "PUT /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.page.version.create",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/convert-media": "artifact.page.version.create",
@@ -3062,6 +3065,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "session-failure-signatures-backfill": "job.run",
     "issue-triage": "job.run",
     "issue-triage-sweep": "job.run",
     "session-topic-findings": "job.run",
@@ -3587,6 +3591,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_page_get": "artifact.read",
     "artifact_page_read": "artifact.read",
     "artifact_page_create": "artifact.page.create",
+    "artifact_page_reserve_ids": "artifact.page.id.reserve",
     "artifact_page_publish": "artifact.page.version.create",
     "artifact_page_trash": "artifact.page.trash",
     "artifact_page_restore": "artifact.page.restore",

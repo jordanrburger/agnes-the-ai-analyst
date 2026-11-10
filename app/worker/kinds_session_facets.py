@@ -57,8 +57,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
-from app.instance_config import get_memory_config, get_session_analysis_config
+from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
 from app.switches import switch_value
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason
@@ -87,8 +88,10 @@ from src.session_analysis.record import (
     PROMPT_VERSION,
     ConversationRecord,
     Message,
+    ToolResult,
     already_extracted,
     facets_prompt_version,
+    tool_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -464,7 +467,21 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         user_id=str(conv["user_id"]) if conv.get("user_id") else None,
         agent_id=str(conv["agent_id"]) if conv.get("agent_id") else None,
         last_turn_tool_names=last_turn_tool_names,
+        tool_results=tuple(
+            ToolResult(
+                tool_name=str(t.get("tool_name") or "unknown"),
+                output=tool_text(t.get("output")),
+                input=tool_text(t.get("input")),
+            )
+            for t in tool_calls
+            if isinstance(t, dict)
+        ),
     )
+
+
+def with_public_host(records: list[ConversationRecord]) -> list[ConversationRecord]:
+    host = urlsplit(get_public_url()).hostname
+    return [replace(record, public_host=host) for record in records] if host else records
 
 
 def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
@@ -666,7 +683,7 @@ def run_session_facets(payload: dict) -> dict:
     last_key = raw_page[-1][1]
 
     page = [record_from_conversation(conv) for conv, _key in raw_page]
-    page = with_run_ends(with_unattended([r for r in page if r.thread_id and r.has_conversation]))
+    page = with_public_host(with_run_ends(with_unattended([r for r in page if r.thread_id and r.has_conversation])))
 
     # Taken from the SAME export record the verdict is computed from, never
     # re-queried afterwards — a later read could return feedback this record
@@ -919,10 +936,7 @@ def _sweep_pending_captures(extractor, *, model: str, deadline: float, max_concu
         return 0
     if not due:
         return 0
-    records = {
-        str(conv.get("thread_id") or ""): record_from_conversation(conv)
-        for conv in _chat_records([row["thread_id"] for row in due])
-    }
+    records = chat_capture_records([row["thread_id"] for row in due])
 
     def _retry(row) -> bool:
         if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
@@ -960,6 +974,10 @@ def _chat_records(thread_ids: list[str]) -> list[dict]:
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
     return records_for_session_ids(bundle, thread_ids)
+
+
+def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]:
+    return {str(conv.get("thread_id") or ""): record_from_conversation(conv) for conv in _chat_records(thread_ids)}
 
 
 def _model_failure_fields(row: dict) -> tuple[str, str]:

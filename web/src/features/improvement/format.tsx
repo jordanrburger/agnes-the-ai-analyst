@@ -9,6 +9,7 @@ import {
   skillChecked,
   type CheckSubject,
 } from './check-state'
+import { itemPath } from './paths'
 import type { Domain, ProposalSummary } from './types'
 import { pluralize } from '../../patterns/pluralize'
 
@@ -244,6 +245,23 @@ const skillStep = (proposal: CheckSubject): NextStep => {
   }
 }
 
+const recheckStep = (
+  proposal: Partial<Pick<ProposalSummary, 'failing_check' | 'target_id'>>,
+): NextStep => {
+  const failing = proposal.failing_check
+  const named = failing
+    ? `Its check “${failing.question}” stopped passing${failing.result ? ` (${failing.result})` : ''}. `
+    : 'Its check stopped passing. '
+  return {
+    label: 'Revise the statement or retire the item',
+    detail: `${named}Edit the statement and approve it, or open the item to retire it. Rejecting this keeps the item as it is until its next re-check.`,
+    action: proposal.target_id
+      ? { kind: 'link', label: 'Open the item', href: itemPath(proposal.target_id) }
+      : { kind: 'reject', label: 'Reject' },
+    secondaryAction: EDIT_STATEMENT,
+  }
+}
+
 export function nextStep(
   proposal: Pick<
     ProposalSummary,
@@ -255,7 +273,9 @@ export function nextStep(
     | 'target_kind'
     | 'check_wait'
   > &
-    Partial<Pick<ProposalSummary, 'effects' | 'action'>>,
+    Partial<
+      Pick<ProposalSummary, 'effects' | 'action' | 'needs_person' | 'failing_check' | 'target_id'>
+    >,
   domains: readonly Domain[],
   canOpenAccess = true,
 ): NextStep | null {
@@ -306,6 +326,7 @@ export function nextStep(
       action: { kind: 'approve', label: 'Retire' },
     }
   const check = checkState(proposal)
+  if (proposal.needs_person === 'recheck_failed') return recheckStep(proposal)
   if (check.failed)
     return {
       label: 'Reject, or edit and re-check',
@@ -315,6 +336,13 @@ export function nextStep(
       secondaryAction: EDIT_STATEMENT,
     }
   if (check.kind === 'could_not_check') {
+    if (proposal.needs_person === 'revise_statement')
+      return {
+        label: 'Edit the statement, or reject',
+        detail: `${checkText(check)}. Write what the item should say now and approve it, or reject it to keep the item as it is.`,
+        action: { kind: 'reject', label: 'Reject' },
+        secondaryAction: EDIT_STATEMENT,
+      }
     if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
       return {
         label: 'Wait for the checks, or decide now',

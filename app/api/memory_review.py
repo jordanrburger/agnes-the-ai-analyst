@@ -385,6 +385,21 @@ class MemoryProposalSummaryOut(BaseModel):
     semantic: SemanticEditOut | None = None
     evaluation: MemoryEvaluationSummaryOut | None = None
     check_wait: MemoryCheckWaitOut | None = None
+    needs_person: (
+        Literal["budget_too_small", "checks_never_ran", "revise_statement", "recheck_failed", "checks_out_of_tries"]
+        | None
+    ) = Field(
+        None,
+        description="Set when the checks cannot settle this proposal and a person decides: budget_too_small when "
+        "it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it "
+        "after its checks had already run three times, checks_never_ran when it was queued again and still got no "
+        "checks, revise_statement when it proposes the item's current statement unchanged, "
+        "recheck_failed when an applied item's own check stopped passing and this proposal asks a person to "
+        "revise or retire it. Null while the memory_check_recovery switch is off.",
+    )
+    failing_check: MemoryFailingCheckOut | None = Field(
+        None, description="For recheck_failed: the item's check that stopped passing and its last result."
+    )
     retargeted_from: str | None = None
     promoted_from_source_gap: bool = False
     gap_kind: Literal["fix", "knowledge"] | None = Field(
@@ -581,6 +596,11 @@ class MemoryRevisionOut(BaseModel):
     created_at: str | None
 
 
+class MemoryFailingCheckOut(BaseModel):
+    question: str
+    result: str | None = Field(None, description="The last re-check's result, such as `1/3 passes`.")
+
+
 class MemoryItemOpenProposalOut(BaseModel):
     id: str
     action: str
@@ -600,6 +620,11 @@ class MemoryRetirementOut(BaseModel):
 
 
 class MemoryItemDetailOut(MemoryItemOut):
+    failing_proposal_id: str | None = Field(
+        None,
+        description="The open proposal that asks a person to revise or retire this item because its check stopped "
+        "passing. Null while the memory_check_recovery switch is off.",
+    )
     retirement: MemoryRetirementOut | None = Field(
         None,
         description="Who retired the item, why and through which proposal, while memory decision effects are on "
@@ -1040,6 +1065,8 @@ def _summary(
         "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
         "evaluation": _evaluation(evaluation) if _checks_shown(row) else None,
         "check_wait": {**wait, "runs_at": _iso(wait["runs_at"])} if wait else None,
+        "needs_person": _needs_person(payload),
+        "failing_check": _failing_check(payload),
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
@@ -1307,6 +1334,20 @@ def _conversation_url(row: dict[str, Any], reviewer: _Reviewer, chats: Mapping[s
     )
 
 
+def _needs_person(payload: Mapping[str, Any]) -> str | None:
+    from src.corporate_memory.check_recovery import NEEDS_PERSON_REASONS, recovery_on
+    from src.repositories.improvement_proposals_pg import NEEDS_PERSON_KEY
+
+    reason = payload.get(NEEDS_PERSON_KEY)
+    return reason if reason in NEEDS_PERSON_REASONS and recovery_on() else None
+
+
+def _failing_check(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    from src.corporate_memory.check_recovery import failing_check
+
+    return failing_check(payload) if _needs_person(payload) else None
+
+
 def _check_waits(proposal_ids: Sequence[str]) -> dict[str, dict]:
     config = get_memory_config()
     if config is None or not proposal_ids:
@@ -1509,6 +1550,19 @@ def _openable_proposal(proposal_id: str | None, reviewer: _Reviewer) -> str | No
         return None
     proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     return proposal_id if proposal is not None and reviewer.sees_proposal(proposal) else None
+
+
+def _failing_proposal_id(item_id: str, visible: Sequence[MemoryItemOpenProposalOut]) -> str | None:
+    from src.corporate_memory.check_recovery import NEEDS_RECHECK, recovery_on
+    from src.repositories.improvement_proposals_pg import NEEDS_PERSON_KEY
+
+    if not recovery_on():
+        return None
+    rows = improvement_proposals_repo().open_with_payload_value(
+        target_kind="memory", key=NEEDS_PERSON_KEY, value=NEEDS_RECHECK, reader=MemoryReader.organisation()
+    )
+    shown = {proposal.id for proposal in visible}
+    return next((row["id"] for row in rows if row.get("target_id") == item_id and row["id"] in shown), None)
 
 
 def _open_proposals(item_id: str, reviewer: _Reviewer) -> list[MemoryItemOpenProposalOut]:
@@ -2234,6 +2288,7 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
     names = _user_names(
         [*(e.get("user_id") for e in evidence), *(r.get("created_by") for r in revisions), row.get("retired_by")]
     )
+    open_proposals = _open_proposals(item_id, reviewer)
     return MemoryItemDetailOut.model_validate(
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
@@ -2242,7 +2297,8 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
             "evidence": []
             if reviewer.withholds_quotes(row["domain_ids"])
             else _evidence_list(evidence, names, reviewer),
-            "open_proposals": _open_proposals(item_id, reviewer),
+            "open_proposals": open_proposals,
+            "failing_proposal_id": _failing_proposal_id(item_id, open_proposals),
         }
     )
 

@@ -6,10 +6,18 @@ order: 35
 requires: copilot_conversation_background_runs
 ---
 
-Ask {{ brand }} to continue a substantial task in the background. It uses
-the same agent and access while you keep talking in your private conversation.
-This is available with agents you own and automatic model choice. One
-background run can be active in a conversation at a time.
+Ask {{ brand }} to continue a substantial read-only task in the background,
+such as a long analysis. It uses the same agent and access while you keep
+talking in your private conversation. This is available with agents you own
+and automatic model choice. One background run can be active in a
+conversation at a time.
+
+A background run cannot ask you to approve anything. Work with a step that
+needs your approval, such as building or deploying an app, creating or
+changing something, sharing it or running a command, stays in the
+conversation, where {{ brand }} shows the approval card. If a background run
+reports that it had to skip such a step, write to {{ brand }} again and it
+does that step in the conversation.
 
 ## Starting and following work
 

@@ -166,9 +166,15 @@ class WorkingCopies:
         limit = self._copy_limit()
         size = len(markdown.encode("utf-8"))
         if size > limit:
+            limits = self.artifacts.limits
+            setting = (
+                "max_working_copy_bytes"
+                if int(limits["max_working_copy_bytes"]) < int(limits["max_html_bytes"])
+                else "max_html_bytes"
+            )
             raise TooLarge(
                 f"the document is {size} bytes, over the {limit} byte limit",
-                hint="split the document, or raise artifacts.limits.max_working_copy_bytes in /admin/server-config",
+                hint=f"split the document, or ask an admin to raise artifacts.limits.{setting} in /admin/server-config",
             )
 
     def _check_room(self, user_id: str) -> None:
