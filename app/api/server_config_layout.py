@@ -74,7 +74,7 @@ AREAS: list[_Area] = [
     {
         "id": "privacy",
         "name": "Privacy & data kept",
-        "about": "How long Agnes keeps conversations and backups, and how it protects document permissions.",
+        "about": "How long Agnes keeps session transcripts and backups, and how it protects document permissions.",
         "operator": False,
     },
     {
@@ -787,12 +787,13 @@ FIELDS: dict[str, _Field] = {
         "deletes them. 0 keeps them forever.",
     },
     "retention.session_transcripts_days": {
-        "label": "Keep conversations for",
+        "label": "Keep session transcripts for",
         "area": "privacy",
         "group": "Retention",
         "tier": "basic",
         "unit": "days",
-        "help": "Older conversations are deleted. Choose Forever to keep everything.",
+        "help": "Older transcripts and telemetry in Sessions are deleted, with their analysis. Web chats stay "
+        "in their owners' chat history. Choose Forever to keep everything.",
         "control": "duration",
         "essential": 36,
     },
