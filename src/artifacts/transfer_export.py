@@ -1045,7 +1045,9 @@ def build_export(
 ) -> ExportResult:
     if scope not in SCOPES:
         raise InvalidContent(f"scope must be one of {', '.join(SCOPES)}")
-    limits = limits or TransferLimits.from_config()
+    if limits is None:
+        limits = TransferLimits.from_config()
+        limits = dataclasses.replace(limits, max_file_bytes=max(limits.max_file_bytes, MAX_HTML_BYTES_CEILING))
     sweep_stale_exports()
     snap = snapshot(repo, artifact_id, manifest_budget=limits.max_manifest_bytes, readable=readable, scope=scope)
     export_id = str(uuid.uuid4())
@@ -1108,7 +1110,6 @@ def _write_export(
     export_id: str,
     exported_at: datetime,
 ) -> ExportResult:
-    limits = dataclasses.replace(limits, max_file_bytes=max(limits.max_file_bytes, MAX_HTML_BYTES_CEILING))
     path, handle = create_locked_temp()
     try:
         with ArchiveWriter(

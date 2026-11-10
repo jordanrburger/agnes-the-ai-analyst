@@ -519,6 +519,27 @@ def test_a_version_larger_than_a_lowered_html_limit_still_exports(state_backend,
     assert len(html) > 1000
 
 
+def test_an_explicit_export_file_cap_is_kept(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_export
+    from src.artifacts.errors import TooLarge
+    from src.artifacts.service import service
+    from src.repositories import artifacts_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"html": "<p>" + "x" * 5000 + "</p>", "title": "Big"}, headers=tok).json()["id"]
+    with pytest.raises(TooLarge):
+        transfer_export.build_export(
+            repo=artifacts_repo(),
+            store=service().store,
+            artifact_id=aid,
+            base_url="https://agnes.example",
+            agnes_version="test",
+            readable=lambda _row: True,
+            limits=TransferLimits(max_transfer_bytes=200 << 20, max_file_bytes=1000),
+        )
+
 class _FailingDownload:
     status_code = 200
 
