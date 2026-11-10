@@ -25,12 +25,30 @@ const settle = async <T>(promise: Promise<T>, fallback: T): Promise<T> => {
   }
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
+
+const profilesOff = (error: unknown): boolean => {
+  if (!(error instanceof ApiError) || error.status !== 403 || !isRecord(error.detail)) return false
+  const detail = error.detail.detail
+  return isRecord(detail) && detail.kind === 'agent_profiles_disabled'
+}
+
+const unlessProfilesOff = async <T>(promise: Promise<T>, fallback: T): Promise<T> => {
+  try {
+    return await promise
+  } catch (error) {
+    if (profilesOff(error)) return fallback
+    throw error
+  }
+}
+
 export const quickSearchApi = (api: ApiClient) => {
   const chat = chatApi(api)
   return {
     sources: async (): Promise<QuickSources> => {
       const [agents, conversations] = await Promise.all([
-        settle(chat.agents(), []),
+        unlessProfilesOff(chat.agents(), []),
         settle(chat.rail(), []),
       ])
       return { agents, conversations }
