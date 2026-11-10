@@ -853,6 +853,13 @@ def memory_impact(
     typer.echo("not a measure of effect: who an item reaches isn't random, so these groups can differ in other ways")
     for level, rows in (("theme", body["themes"]), ("category", body["categories"]), ("topic", body["topics"])):
         for row in rows[:10]:
+            if body.get("honest_numbers") and not row.get("comparable", True):
+                typer.echo(
+                    f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} reached by an "
+                    f"item, {row['attributed_succeeded']} succeeded; {row['unattributed']} reached by none, "
+                    f"{row['unattributed_succeeded']} succeeded; too few to compare"
+                )
+                continue
             typer.echo(
                 f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} reached by an item,"
                 f" {_percent(row['attributed_success_rate'])} succeeded; {row['unattributed']} reached by none,"
