@@ -201,6 +201,7 @@ _SURFACE_CLIENT_KINDS = {
     "slack_thread": "slack",
     "slack_routed": "slack",
     "teams_dm": "teams",
+    "teams_thread": "teams",
     "mcp": "mcp",
     "api": "api",
 }
