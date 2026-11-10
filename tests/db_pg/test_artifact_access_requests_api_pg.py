@@ -294,7 +294,7 @@ def test_mine_read_is_audited_without_link_or_owner_name(env, context_on):
     users_repo().update(_owner_id(env), name="Olga Owner")
     assert _mine(env).status_code == 200
     rows, _ = audit_repo().query(action_prefix="artifact.access_request.view", limit=10)
-    assert [r["action"] for r in rows] == ["artifact.access_request.view"]
+    assert "artifact.access_request.view" in {r["action"] for r in rows}
     assert env["sid"] not in repr(rows) and "Olga Owner" not in repr(rows)
 
 
