@@ -103,7 +103,8 @@ tools show up as extra tools, but only if you've been granted access. If an outs
 A cloud agent that your admin connects through an identity-aware edge proxy
 (for example Cloudflare Access) works as you, but with a smaller toolset: only
 the read-only tools your admin allows for that connection, and none of the
-outside services' tools.
+outside services' tools. For Grok Bot, see
+[Connect Grok Bot with your company sign-in](/documentation/grok-bot-company-sign-in).
 
 To see exactly what your account can reach, ask your assistant to list its
 {{ brand }} tools once it is connected. The skills you have are in your

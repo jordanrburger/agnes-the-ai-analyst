@@ -673,6 +673,7 @@ SETTINGS: dict[str, Setting] = {
         read=_paused_read,
         plan=_bool_plan,
         apply=_paused_apply,
+        widens=lambda new, old: bool(old) and not new,
         show=_yes_no("paused", "running"),
     ),
     "unattended_tools": Setting(

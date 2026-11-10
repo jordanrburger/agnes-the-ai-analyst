@@ -74,7 +74,7 @@ AREAS: list[_Area] = [
     {
         "id": "privacy",
         "name": "Privacy & data kept",
-        "about": "How long Agnes keeps conversations and backups, and how it protects document permissions.",
+        "about": "How long Agnes keeps session transcripts and backups, and how it protects document permissions.",
         "operator": False,
     },
     {
@@ -235,6 +235,21 @@ CARDS: list[_Card] = [
             "Entra client secret",
             "Test Entra connection",
             "Entra group sync on",
+        ],
+    },
+    {
+        "card_id": "google-group-source-section",
+        "title": "Google group sync",
+        "area": "access",
+        "group": "Group sync",
+        "items": [
+            "Google Workspace admin address",
+            "Google service account",
+            "Google group name prefix",
+            "Google admin group",
+            "Google service-account key",
+            "Test Google connection",
+            "Google group sync on",
         ],
     },
     {
@@ -633,6 +648,46 @@ FIELDS: dict[str, _Field] = {
         "Entra in the Group sync card instead.",
         "hidden": "duplicate",
     },
+    "group_sources.google.enabled": {
+        "label": "Google group sync on",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows whether Google group sync is managed here and on. It switches on by itself after a passing test. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.subject": {
+        "label": "Google Workspace admin address",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the Workspace admin address the service account impersonates. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.sa_email": {
+        "label": "Google service account",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the service account used on the keyless path. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.group_prefix": {
+        "label": "Google group name prefix",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows which Workspace groups are mirrored: only those whose email starts with this text, or all if empty. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.admin_group": {
+        "label": "Google admin group",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the Workspace group whose members get the Admin role. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
     "group_sources.okta.group_prefix": {
         "label": "Okta group name prefix",
         "area": "access",
@@ -787,12 +842,13 @@ FIELDS: dict[str, _Field] = {
         "deletes them. 0 keeps them forever.",
     },
     "retention.session_transcripts_days": {
-        "label": "Keep conversations for",
+        "label": "Keep session transcripts for",
         "area": "privacy",
         "group": "Retention",
         "tier": "basic",
         "unit": "days",
-        "help": "Older conversations are deleted. Choose Forever to keep everything.",
+        "help": "Older transcripts and telemetry in Sessions are deleted, with their analysis. Web chats stay "
+        "in their owners' chat history. Choose Forever to keep everything.",
         "control": "duration",
         "essential": 36,
     },
@@ -3193,6 +3249,15 @@ FIELDS: dict[str, _Field] = {
         "control": "text",
         "help": "Request header carrying the edge's request id, recorded on each audited tool call. Default Cf-Ray.",
     },
+    "mcp_edge_identity.client_ip_header": {
+        "label": "Client IP header",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Request header in which the edge proxy reports the client's IP address, recorded on each "
+        "audited call. Default Cf-Connecting-Ip. A value that is not an IP address is ignored.",
+    },
     "mcp_edge_identity.jwks_url": {
         "label": "Signing keys address",
         "area": "integrations",
@@ -3385,6 +3450,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Agnes answers in Slack as native cards with fields, a searchable data table, charts as images and "
         "the suggested next steps as buttons, and updates the reply while the agent writes it. Chart images need "
         "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
+        "control": "toggle",
+    },
+    "features.synced_row_rules": {
+        "label": "Rules that require SSO sign-in",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
+        "people without that link are refused with a hint to sign in with SSO. Off, no new requirement can be "
+        "set, and one already set stays in force.",
         "control": "toggle",
     },
     "features.mcp_display_names": {
@@ -4074,6 +4149,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.google_group_source": {
+        "label": "Manage Google group sync here",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "Lets admins set up Google Workspace group sync in the Group sync card or with the CLI, "
+        "store a service-account key for instances off GCP, and clears the groups of a person deleted from "
+        "Workspace. Off by default: group sync keeps running from the environment variables.",
+        "control": "toggle",
+    },
     "features.inline_agent_output": {
         "label": "Agent work in the main chat",
         "area": "chat",
@@ -4101,6 +4186,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
         "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
+        "control": "toggle",
+    },
+    "features.quick_search": {
+        "label": "Quick search",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
+        "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
     "features.agent_first_prompts": {
@@ -5320,7 +5414,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "After each refit, Conversation Topics whose name no longer matches their conversations are asked whether the name still fits, and renamed when it does not. Pinned names never change.",
+        "help": "After each refit, Conversation Topics whose name no longer matches their conversations are asked whether the name still fits, and renamed when it does not. Pinned names never change. Refits also start new clusters where they help most, so more new Topics survive.",
         "control": "toggle",
     },
     "features.personal_memory_capture": {

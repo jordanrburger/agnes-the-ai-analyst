@@ -177,6 +177,67 @@ class TestGoogleIdentityClaims:
         assert _signed_in(_google_callback(google))
 
 
+
+@pytest.fixture
+def managed_google(google):
+    from app import instance_config, switches
+
+    google.mp.delenv("AGNES_GOOGLE_GROUP_PREFIX")
+    original_switch = switches.switch_value
+    google.mp.setattr(
+        switches, "switch_value", lambda name: True if name == "google_group_source" else original_switch(name)
+    )
+    saved = {"enabled": True, "subject": "boss@example.com", "group_prefix": PREFIX}
+    original_value = instance_config.get_value
+
+    def get_value(*keys, default=None):
+        if keys[:2] == ("group_sources", "google"):
+            return saved.get(keys[2], default)
+        return original_value(*keys, default=default)
+
+    google.mp.setattr(instance_config, "get_value", get_value)
+    return google
+
+
+def _managed_fetch(mp, fn):
+    import app.auth.group_sync as gs_mod
+
+    mp.setattr(gs_mod, "fetch_user_groups_outcome", fn)
+
+
+class TestManagedGoogleSourceGate:
+    def test_empty_group_list_is_refused_without_an_account(self, managed_google):
+        from app.auth.group_sync import FetchOutcome
+
+        _managed_fetch(managed_google.mp, lambda email: FetchOutcome([]))
+        resp = _google_callback(managed_google)
+        assert resp.headers["location"] == "/login?error=not_in_allowed_group"
+        assert _user(OUTSIDER) is None
+
+    def test_admin_sdk_error_is_refused_without_an_account(self, managed_google):
+        _managed_fetch(managed_google.mp, _unavailable)
+        resp = _google_callback(managed_google)
+        assert resp.headers["location"] == "/login?error=group_check_unavailable"
+        assert _user(OUTSIDER) is None
+
+    def test_person_deleted_from_workspace_is_refused(self, managed_google):
+        from app.auth.group_sync import FetchOutcome
+
+        _managed_fetch(managed_google.mp, lambda email: FetchOutcome([MEMBER_GROUP]))
+        assert _signed_in(_google_callback(managed_google))
+
+        _managed_fetch(managed_google.mp, lambda email: FetchOutcome(user_gone=True))
+        resp = _google_callback(managed_google)
+        assert resp.headers["location"] == "/login?error=not_in_allowed_group"
+        assert not _signed_in(resp)
+
+    def test_magic_link_creates_no_account(self, managed_google):
+        import app.auth.providers.email as email_mod
+
+        managed_google.mp.setattr(email_mod, "get_allowed_domains", lambda: ["example.com"])
+        assert email_mod._provision_if_allowed("newcomer@example.com") is None
+
+
 class TestMicrosoftGroupGate:
     def test_empty_group_list_is_refused_without_an_account(self, microsoft):
         _graph_fetch(microsoft.mp, lambda token: [])
