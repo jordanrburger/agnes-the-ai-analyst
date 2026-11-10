@@ -52,11 +52,16 @@ const GAP_VIEWS: readonly { id: SourceGapStatus; label: string }[] = [
   { id: 'dismissed', label: 'Dismissed' },
 ]
 
-const STATUS_LABEL: Record<SourceGapStatus, string> = { open: 'Open', resolved: 'Resolved', dismissed: 'Dismissed' }
+const STATUS_LABEL: Record<SourceGapStatus, string> = {
+  open: 'Open',
+  resolved: 'Resolved',
+  dismissed: 'Dismissed',
+}
 
 const GAP_EMPTY: Record<SourceGapStatus, string> = {
   open: 'No source gap is waiting. Gaps appear here when conversations find something wrong or missing in the data.',
-  resolved: 'No gap was resolved yet. A gap that needs a fix at the source lands here once it is resolved.',
+  resolved:
+    'No gap was resolved yet. A gap that needs a fix at the source lands here once it is resolved.',
   dismissed: 'No gap was dismissed yet.',
 }
 
@@ -419,7 +424,12 @@ function SourceGapsRoute() {
         onCancel={() => setDismissing(null)}
         onConfirm={() => dismissing && dismiss.mutate({ gap: dismissing, text: note })}
       >
-        <NoteField id="imp-gap-dismiss-note" label="Note (optional)" value={note} onChange={setNote} />
+        <NoteField
+          id="imp-gap-dismiss-note"
+          label="Note (optional)"
+          value={note}
+          onChange={setNote}
+        />
       </ConfirmAction>
     </IndexPage>
   )
