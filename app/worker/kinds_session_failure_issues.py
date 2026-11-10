@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_public_url, get_session_analysis_failure_issues_config
+from app.version import APP_VERSION
 from src.audit_helpers import log_safe
 from src.repositories import (
     RequiresPostgresBackend,
@@ -12,17 +14,19 @@ from src.repositories import (
     session_facets_repo,
     session_failure_issues_repo,
 )
+from src.session_analysis.deterministic import FILING_SIGNATURES
 from src.session_analysis.failure_issues import (
-    SOURCE_SURFACE,
+    SIGNALS_SURFACE,
     SYSTEM_REPORTER_ID,
     TRACKED_FAILURE_TYPES,
     FailureCluster,
     evidence_comment,
     evidence_key,
+    filing_failure_types,
     group_failures,
     issue_body,
     issue_closed_at,
-    issue_kind,
+    issue_context,
     issue_title,
     meets_threshold,
 )
@@ -46,14 +50,73 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
             return {"status": "skipped", "reason": "already_running"}
         now = now or datetime.now(UTC)
         since = now - timedelta(days=cfg["window_days"])
-        clusters = group_failures(facets.failing_conversations(TRACKED_FAILURE_TYPES, since))
+        clusters = group_failures(
+            facets.failing_conversations(TRACKED_FAILURE_TYPES, since, FILING_SIGNATURES), known_tool_names()
+        )
         base_url = get_public_url()
+        taken = links.attached_to_open_issues(SYSTEM_REPORTER_ID, SIGNALS_SURFACE, filing_failure_types(), since)
         filed = appended = 0
         for cluster in clusters.values():
+            cluster.conversations = [
+                row for row in cluster.conversations if taken.get(evidence_key(row), cluster.key) == cluster.key
+            ]
             outcome = _process(cluster, cfg=cfg, since=since, now=now, base_url=base_url, links=links, issues=issues)
+            for key, owner in _claimed(cluster, since=since, links=links, issues=issues).items():
+                taken.setdefault(key, owner)
             filed += outcome == "filed"
             appended += outcome == "appended"
     return {"status": "ok", "clusters": len(clusters), "filed": filed, "appended": appended}
+
+
+_MCP_SERVERS = ("agnes", "agnes-foundation", "host")
+
+
+def _registry_tool_names() -> set[str]:
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+
+    try:
+        sources = {str(row["id"]): str(row["name"]) for row in mcp_sources_repo().list_all() if row.get("name")}
+        rows = tool_registry_repo().list_all()
+    except RequiresPostgresBackend:
+        return set()
+    names: set[str] = set()
+    for row in rows:
+        exposed = str(row.get("exposed_name") or "")
+        if not exposed:
+            continue
+        names.add(exposed)
+        source = sources.get(str(row.get("source_id") or ""))
+        if source:
+            names.update({f"{source}.{exposed}", f"{source}_{exposed}"})
+    return names
+
+
+def known_tool_names() -> Callable[[str], bool]:
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+    from app.chat.copilot_runtime import _NATIVE_TOOLS
+    from app.chat.runner import _BUILTIN_GATES
+
+    native = {*_BUILTIN_GATES, *_NATIVE_TOOLS.values(), "unauthorized_tool"}
+    mcp_tools = {*FOUNDATION_TOOL_NAMES, *_registry_tool_names()}
+
+    def known(name: str) -> bool:
+        if name in native:
+            return True
+        if not name.startswith("mcp__"):
+            return False
+        server, _, tool = name.removeprefix("mcp__").partition("__")
+        return server in _MCP_SERVERS and tool in mcp_tools
+
+    return known
+
+
+def _claimed(cluster: FailureCluster, *, since: datetime, links: Any, issues: Any) -> dict[str, str]:
+    link = links.get(cluster.key)
+    issue = issues.get(link["issue_id"]) if link else None
+    if issue is None or issue.get("source_surface") != SIGNALS_SURFACE or issue_closed_at(issue) is not None:
+        return {}
+    attached = link.get("attached") or {}
+    return {key: cluster.key for key, seen in attached.items() if datetime.fromisoformat(seen) >= since}
 
 
 def _process(
@@ -68,8 +131,10 @@ def _process(
 ) -> str | None:
     link = links.get(cluster.key)
     issue = issues.get(link["issue_id"]) if link else None
+    if issue is not None and issue.get("source_surface") != SIGNALS_SURFACE:
+        issue = None
     if issue is None or issue_closed_at(issue) is not None:
-        orphan = links.open_issue_for(cluster.key, SYSTEM_REPORTER_ID)
+        orphan = links.open_issue_for(cluster.key, SYSTEM_REPORTER_ID, SIGNALS_SURFACE)
         if orphan is not None:
             _adopt(cluster, orphan, now=now, links=links)
             link, issue = links.get(cluster.key), orphan
@@ -78,10 +143,8 @@ def _process(
             cluster,
             link=link,
             issue=issue,
-            cfg=cfg,
             since=since,
             now=now,
-            base_url=base_url,
             links=links,
             issues=issues,
         )
@@ -101,10 +164,8 @@ def _append(
     *,
     link: dict[str, Any],
     issue: dict[str, Any],
-    cfg: dict[str, int],
     since: datetime,
     now: datetime,
-    base_url: str,
     links: Any,
     issues: Any,
 ) -> str | None:
@@ -117,8 +178,9 @@ def _append(
         if attached != stored:
             links.set_attached(cluster.key, attached, now=now)
         return None
-    body = evidence_comment(cluster, new, base_url=base_url, link_limit=cfg["max_sessions_per_update"])
+    body = evidence_comment(cluster, new, build=APP_VERSION)
     attached.update({evidence_key(row): _stamp(row) for row in new})
+    links.record_conversations(issue["id"], new, now=now)
     links.set_attached(cluster.key, attached, now=now)
     try:
         comment = issues.add_comment(
@@ -154,22 +216,17 @@ def _file(
             cluster,
             conversations,
             window_days=cfg["window_days"],
-            base_url=base_url,
-            link_limit=cfg["max_sessions_per_update"],
             previous=previous,
+            build=APP_VERSION,
         ),
-        kind=issue_kind(cluster.failure_type),
+        kind="bug",
         created_by=SYSTEM_REPORTER_ID,
         created_by_email=None,
-        source_surface=SOURCE_SURFACE,
+        source_surface=SIGNALS_SURFACE,
         page_url=None,
-        context={
-            "session_analysis_cluster": cluster.key,
-            "failure_type": cluster.failure_type,
-            "subject": cluster.subject,
-            "conversations": len(conversations),
-        },
+        context=issue_context(cluster, conversations, APP_VERSION),
     )
+    links.record_conversations(row["id"], conversations, now=now)
     links.link(
         cluster_key=cluster.key,
         failure_type=cluster.failure_type,
@@ -193,12 +250,14 @@ def _file(
 
 
 def _adopt(cluster: FailureCluster, issue: dict[str, Any], *, now: datetime, links: Any) -> None:
+    earlier = [r for r in cluster.conversations if r["ended_at"] <= issue["created_at"]]
+    links.record_conversations(issue["id"], earlier, now=now)
     links.link(
         cluster_key=cluster.key,
         failure_type=cluster.failure_type,
         subject=cluster.subject,
         issue_id=issue["id"],
-        attached={evidence_key(r): _stamp(r) for r in cluster.conversations if r["ended_at"] <= issue["created_at"]},
+        attached={evidence_key(r): _stamp(r) for r in earlier},
         now=now,
     )
 

@@ -509,6 +509,16 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 21,
     },
+    "features.sharepoint_parent_scope_proposal": {
+        "label": "Suggest the parent folder as a SharePoint scope",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "advanced",
+        "help": "When most of a folder's subfolders are scopes, the connect flow and a bulk scope add suggest the "
+        "parent folder instead, so subfolders created later are crawled too. Nothing changes until an admin "
+        "accepts. Off, no suggestion.",
+        "control": "toggle",
+    },
     "sharepoint.access.rate_limit_ru_per_minute": {
         "label": "SharePoint permission reads per minute",
         "area": "privacy",
@@ -1460,6 +1470,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How many versions one person may publish to one artifact per UTC day, its pages included, "
         "1 to 100,000. A publish over it is refused until midnight UTC.",
     },
+    "artifacts.limits.max_html_bytes": {
+        "label": "Largest page",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one artifact or page version may hold, built HTML or Markdown source, 1 MiB to "
+        "100 MiB. A publish or import over it is refused; lowering it never changes stored versions. A reverse "
+        "proxy in front of Agnes needs a request body limit above about 6 x this value + 1 MiB.",
+    },
     "artifacts.limits.max_live_versions": {
         "label": "Versions kept per artifact",
         "area": "server",
@@ -1832,11 +1851,11 @@ FIELDS: dict[str, _Field] = {
         "help": "How many days back each daily run looks for failing conversations. 1 to 365.",
     },
     "session_analysis.failure_issues.max_sessions_per_update": {
-        "label": "Conversation links per report",
+        "label": "Conversations listed per report",
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Most conversation links one report or comment lists; the rest are counted. 1 to 200.",
+        "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
     },
     "session_analysis.findings.enabled": {
         "label": "Flag Topics that need attention",
@@ -3082,6 +3101,15 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.learned_check_results": {
+        "label": "Show check results on Brain › Learned",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Each waiting proposal on Brain › Learned shows its check result, and Approve appears only on "
+        "verified ones. Review no longer leads with Approve on failed or unchecked proposals. Off by default.",
+        "control": "toggle",
+    },
     "features.unsaved_changes_guard": {
         "label": "Ask before discarding typed input",
         "area": "look",
@@ -4168,6 +4196,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Review page filters and counts every proposal on the server, not only the loaded page, and "
         "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
+        "control": "toggle",
+    },
+    "features.memory_check_recovery": {
+        "label": "Recover memory checks that wait for ever",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Checks that ran out of the daily check budget run again once there is room, proposals whose "
+        "checks never run go to a person, and Loop health shows what waits on a person and what is stuck.",
         "control": "toggle",
     },
     "memory.rules_budget_tokens": {
@@ -6735,6 +6772,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.impact_honest_numbers": {
+        "label": "Honest numbers on Health & impact",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Make the item and conversation counts agree, show success rates only from 10 conversations on "
+        "each side, flag where conversations an item reached do worse, and split automatic approvals from a "
+        "reviewer's.",
         "control": "toggle",
     },
     "features.memory_decision_effects": {

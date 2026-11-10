@@ -1937,10 +1937,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Files recurring tool failures and capability gaps found by session analysis as "
-            "issue reports (/admin/issues), mirrored to the support tracker when one is "
-            "configured. One issue per tool or gap, with later failing conversations added as "
-            "comments. Needs `session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
+            "Files recurring platform failures (Agnes's own error codes, such as an approval nobody "
+            "could answer or a link to an internal host) and tool failures found by session "
+            "analysis as issue reports (/admin/issues), mirrored to the support tracker when one is "
+            "configured. One report per code or tool, each conversation in one report only, with "
+            "later failing conversations added as comments. Capability gaps are not filed. Needs "
+            "`session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
         ),
     ),
     Switch(
@@ -2205,6 +2207,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_impact_honest_numbers",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-10",
+        config_keys=("corporate_memory_v2", "impact_honest_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Honest numbers on Improvement → Health & impact. Items that reached a conversation counts the items "
+            "behind the conversations an item reached, so the two agree. Success rates show only from 10 "
+            "conversations on each side; below that the rows show counts. A Theme, Category or Topic whose "
+            "conversations an item reached succeed at least 15 points less often than the ones it didn't is "
+            "flagged, with its open Topic Findings and the items that reached it. Approvals and rejections are "
+            "split into those a reviewer made and those made automatically. Needs `corporate_memory_v2` on. "
+            "Off: the page shows the numbers as before. Read on every page load."
+        ),
+    ),
+    Switch(
         name="semantic_annotations",
         purpose="rollout",
         introduced="2026-10-09",
@@ -2346,6 +2370,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Admin -> Apps shows an app's state with the shared status marks: deploying, sleeping, "
             "stopped and failed apps carry a mark and a running app stays unmarked. Off: the "
             "coloured state badges, as before."
+        ),
+    ),
+    Switch(
+        name="learned_check_results",
+        purpose="rollout",
+        issue=4475,
+        introduced="2026-11-10",
+        config_keys=("features", "learned_check_results"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain -> Learned shows each waiting proposal's check result in Review's words and offers "
+            "Approve only on verified ones; the rest open in Review or are rejected. Review stops leading "
+            "with Approve on proposals whose checks failed, found no clear gain, wait for the check budget "
+            "or have not run. Needs review counts every waiting memory proposal, and both pages say "
+            "Verified and Reaches. Off: one-click Approve on every waiting proposal, as before."
         ),
     ),
     Switch(
@@ -5478,6 +5522,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sharepoint_parent_scope_proposal",
+        purpose="rollout",
+        issue=7031,
+        introduced="2026-11-09",
+        config_keys=("features", "sharepoint_parent_scope_proposal"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When three or more, and at least half, of one SharePoint folder's subfolders are scopes, Agnes suggests "
+            "the parent folder as the scope instead, since a scope on the parent also covers subfolders created "
+            "later. The connect flow's Scope step shows the suggestion with a button that swaps the scopes, and a "
+            "bulk scope add returns it as parent_scope_proposals. Nothing is confirmed automatically. Off: no "
+            "suggestion. Read on every request."
+        ),
+    ),
+    Switch(
         name="synced_row_rules",
         purpose="rollout",
         issue=7051,
@@ -5551,6 +5615,31 @@ SWITCHES: tuple[Switch, ...] = (
             "A draft of a bound app reads as its owner. Off: binding answers `409 data_app_service_identity_disabled`; "
             "an app already bound keeps running as its account and an admin can still unbind it. Postgres only. "
             "Read on every request."
+        ),
+    ),
+    Switch(
+        name="memory_check_recovery",
+        purpose="rollout",
+        issue=7102,
+        introduced="2026-11-10",
+        config_keys=("features", "memory_check_recovery"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory checks recover proposals that would otherwise wait for ever. A proposal whose checks ran out "
+            "of the daily check budget is queued again once today's budget has room for it, the one that waited "
+            "longest first and only as many as the remaining budget covers; its budget-stopped runs no longer "
+            "count toward the re-run limit, and after running out on 7 separate UTC days it goes to a person "
+            "instead. An open proposal with no checks and nothing queued is queued once more, then goes to a "
+            "person. An update whose statement is the same as the item's current one is not proposed; the one a "
+            "failing re-check files says the item's check stopped passing, names the check and links to the item. "
+            "Loop health counts what is still open the "
+            "same way Review does and shows what waits on a person and what is stuck, with the oldest age. Off: "
+            "as before. Postgres only. Live, read on every check run and request."
         ),
     ),
 )

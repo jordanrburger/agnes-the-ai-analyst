@@ -271,6 +271,12 @@ def _cant_answer_reports_enabled() -> bool:
     return bool(switch_value("cant_answer_reports"))
 
 
+def _metric_governance_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("metric_governance"))
+
+
 def _answer_card_enabled() -> bool:
     from app.switches import switch_value
 
@@ -533,6 +539,7 @@ def build_claude_md_context(
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
         "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
+        "metric_governance": {"enabled": _metric_governance_enabled()},
         "short_answers": {"enabled": _short_answers_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},

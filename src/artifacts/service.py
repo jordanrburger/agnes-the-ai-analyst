@@ -856,12 +856,12 @@ class ArtifactsService:
         if len(html_bytes) > self.limits["max_html_bytes"]:
             raise TooLarge(
                 f"built HTML is {len(html_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
-                hint="split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+                hint="split the document, or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config",
             )
         if source_bytes is not None and len(source_bytes) > self.limits["max_html_bytes"]:
             raise TooLarge(
                 f"source is {len(source_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
-                hint="shorten the markdown source, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+                hint="shorten the markdown source, or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config",
             )
         return html_bytes
 
