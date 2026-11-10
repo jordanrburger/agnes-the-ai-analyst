@@ -1746,7 +1746,7 @@ def _validate_mcp_edge_identity_section(sections: dict[str, dict[str, Any]]) -> 
             return str(patch[key] or "").strip()
         return str(instance_config.get_value(edge.SECTION, key, default="") or "").strip()
 
-    for key in ("header", "request_id_header"):
+    for key in ("header", "request_id_header", "client_ip_header"):
         name = effective(key)
         if name and not edge.header_name(name):
             raise HTTPException(
@@ -5793,6 +5793,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "Cf-Ray",
             "hint": "Request header carrying the edge's request id, recorded on each audited tool call.",
+        },
+        "client_ip_header": {
+            "kind": "string",
+            "default": "Cf-Connecting-Ip",
+            "hint": "Request header in which the edge proxy reports the client's IP address, recorded on each "
+            "audited call. A value that is not an IP address is ignored.",
         },
         "jwks_url": {
             "kind": "string",
