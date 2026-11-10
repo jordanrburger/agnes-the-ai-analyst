@@ -5038,7 +5038,8 @@ and the conversation's auto-title is derived from the question behind it.
 A companion transcript restores such a row the same way. Refs are resolved
 before the sender limits run, so each socket carries a small refusal
 budget (`_RefusalBudget`: eight consecutive refusals within a minute nack
-the next frame `rate_limit` until the window passes). Audit:
+the next frame `rate_limit` until the window passes; a blank or over-long
+message counts as a refusal too). Audit:
 `chat.artifact_attached` (session, artifact ids and a count — never a
 title).
 
