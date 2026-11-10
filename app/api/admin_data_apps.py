@@ -168,7 +168,9 @@ def _notify_transfer(app: dict, previous_id: str, new_id: str, admin: dict) -> N
             {
                 "kind": "data_app_transferred",
                 "title": name,
-                "body": row_body("Now yours, redeploy it to start it", by),
+                "body": row_body(
+                    "Now yours" if service_account_of(app) is not None else "Now yours, redeploy it to start it", by
+                ),
                 "url": f"/apps/detail/{app['slug']}",
                 "event_key": f"data_app_transferred:{app['id']}:{new_id}:{stamp}",
                 "target_type": "data_app",
