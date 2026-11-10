@@ -1503,11 +1503,12 @@ the parent folder does, since a folder scope crawls its whole subtree and
 the remainder shard picks up anything created after planning. With the
 `sharepoint_parent_scope_proposal` rollout switch on, Agnes suggests the
 parent when three or more, and at least half, of its subfolders are scopes
-and the parent is not a scope itself:
+and neither the parent nor any folder above it is a scope:
 
 - The connect flow's Scope step adds a note per such parent, from the
   folders the tree has loaded, with **Use … instead** (confirms the
-  parent, then removes the subfolder scopes) and **Not now**.
+  parent, anonymized when any of the subfolder scopes was, then removes the
+  subfolder scopes) and **Not now**.
 - `POST …/scopes/bulk` returns `parent_scope_proposals` for the parents of
   the paths it created or skipped, and `agnes admin sharepoint scope
   bulk-add` prints each as a suggestion line.

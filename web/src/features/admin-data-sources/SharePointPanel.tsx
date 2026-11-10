@@ -456,10 +456,26 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     if (!connectionId) return
     const name = proposal.parent.node.name
     setScopeBusy(true)
+    const parentId = proposal.parent.node.id
+    const driveId = proposal.parent.trail[1]?.id ?? drives.current.get(parentId)
+    const anonymize = proposal.picked.some(
+      (pick) => scopeList.find((s) => s.source_scope_id === pick.node.id)?.anonymize === true,
+    )
+    setScopeNote(null)
     try {
-      await toggle(proposal.parent, true)
+      await serially(() =>
+        client.spConfirmScope(
+          connectionId,
+          scopeBody(parentId, proposal.parent.path, undefined, {
+            anonymize,
+            ...(driveId ? { drive_id: driveId } : {}),
+          }),
+        ),
+      )
     } catch (error) {
-      setScopeNote(<Note tone="danger">{detailOf(error)}</Note>)
+      setScopeNote(
+        <Note tone="danger">{`Could not confirm ${name}, so nothing changed: ${detailOf(error)}`}</Note>,
+      )
       setScopeBusy(false)
       return
     }

@@ -273,6 +273,10 @@ _Avoid_: Source scope, mapping
 A folder inside a mirrored Scope whose source permissions differ from the Scope's, found automatically and given its own Collection so each Collection keeps one set of permissions. Permission Zones can nest; the deepest one wins.
 _Avoid_: Zone (unqualified), subtree, sub-scope
 
+**Parent Scope Proposal**:
+A suggestion to make a folder a Scope in place of its subfolder Scopes, made when three or more, and at least half, of its subfolders are Scopes and nothing above it is one. A Scope on the parent also covers subfolders created later. It is advice only: it never adds or removes a Scope until an admin accepts it.
+_Avoid_: Auto-scope, scope merge, parent suggestion
+
 **Crawl**:
 One execution of Document Intake for a Connection.
 _Avoid_: Extraction run, run

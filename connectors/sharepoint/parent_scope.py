@@ -15,6 +15,11 @@ def parent_path(path: str) -> str | None:
     return "/".join(segments[:-1])
 
 
+def ancestor_paths(path: str) -> list[str]:
+    segments = [segment for segment in path.split("/") if segment]
+    return ["/".join(segments[:i]) for i in range(1, len(segments))]
+
+
 def proposal_for(
     *,
     parent_path: str,
@@ -72,7 +77,13 @@ async def parent_scope_proposals(
             folder_ids=[child["id"] for child in children if child.get("is_folder")],
             scopes_by_id=scopes_by_id,
         )
-        if proposal is not None:
+        if proposal is None:
+            continue
+        try:
+            ancestor_ids = [(await get_item_by_path(token, drive_id, a))["id"] for a in ancestor_paths(parent)]
+        except SharePointGraphError:
+            continue
+        if not any(ancestor_id in scopes_by_id for ancestor_id in ancestor_ids):
             proposals.append(proposal)
     return proposals
 

@@ -2596,7 +2596,7 @@ must_not_forbids_subtree_override` under the `must_not` guarantee mode
 call. With the `sharepoint_parent_scope_proposal` switch on, the response
 also carries `parent_scope_proposals`: for each parent folder of a created or
 skipped path where three or more, and at least half, of its subfolders are
-now scopes and the parent is not a scope itself, `{"parent_path",
+now scopes and neither the parent nor any folder above it is a scope, `{"parent_path",
 "parent_scope_id", "scoped_folders", "folders", "collections"}`
 (`parent_path` `""` is the library root). One children listing per parent;
 a Graph failure on it drops that proposal, never the call. It is the fast path for splitting one large SharePoint site across several
