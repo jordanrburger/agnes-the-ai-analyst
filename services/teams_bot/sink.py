@@ -190,6 +190,7 @@ class TeamsSinkBridge:
         self._typing_task: asyncio.Task[None] | None = None
         self._typing_until = 0.0
         self._notified_turn_id: str | None = None
+        self._ended_turn_id: str | None = None
         self._announced: set[str] = set()
         self._turn_text = ""
         self._answer_start = 0
@@ -290,6 +291,7 @@ class TeamsSinkBridge:
             await self.stop_typing()
             await self._on_error(data)
         elif kind == "cancelled":
+            self._ended_turn_id = data.get("turn_id") or self._ended_turn_id
             await self.stop_typing()
             await self._say("(stopped)")
         elif kind == "approval_request":
@@ -315,6 +317,7 @@ class TeamsSinkBridge:
         elif kind == "question_resolved":
             await self._on_resolved(data, "(question closed)")
         elif kind == "done":
+            self._ended_turn_id = data.get("turn_id") or self._ended_turn_id
             self._turn_text, self._answer_start = "", 0
             await self.stop_typing()
 
@@ -322,7 +325,7 @@ class TeamsSinkBridge:
         err_kind = str(data.get("kind") or "")
         if err_kind in _RUNNER_GONE_KINDS:
             turn_id = data.get("turn_id")
-            if not turn_id or turn_id == self._notified_turn_id:
+            if not turn_id or turn_id in (self._ended_turn_id, self._notified_turn_id):
                 return
             self._notified_turn_id = turn_id
             await self._say(self._runner_retry_text() if data.get("auto_respawn") is True else self._runner_gone_text())
