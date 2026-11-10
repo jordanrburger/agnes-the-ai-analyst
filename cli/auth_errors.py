@@ -104,12 +104,23 @@ _REAUTH_MESSAGE_BY_DETAIL: dict[str, str] = {
 _LOGIN_SUFFIX = " Run: agnes auth login"
 
 
-def _reauth_message(message: str) -> str:
+def _sent_token(request: Any) -> str | None:
+    try:
+        header = request.headers.get("authorization")
+    except Exception:
+        return None
+    if isinstance(header, str) and header.lower().startswith("bearer "):
+        return header[7:].strip() or None
+    return None
+
+
+def _reauth_message(message: str, request: Any = None) -> str:
     from cli.config import get_token
     from cli.token_status import service_account_renewal_hint, service_account_slug
 
     try:
-        slug = service_account_slug(get_token())
+        token = _sent_token(request) if request is not None else get_token()
+        slug = service_account_slug(token)
     except Exception:
         slug = None
     if slug and message.endswith(_LOGIN_SUFFIX):
@@ -135,7 +146,7 @@ def _looks_like_prose(detail: str) -> bool:
     return " " in detail
 
 
-def classify_401(body: Any) -> AuthError:
+def classify_401(body: Any, *, request: Any = None) -> AuthError:
     """Map a 401 response body to one of the three typed classes.
 
     - `NotSignedIn` only when the server itself says no credential arrived
@@ -156,12 +167,12 @@ def classify_401(body: Any) -> AuthError:
     if isinstance(detail, str) and detail:
         if detail in REAUTH_FIXES_IT_DETAILS:
             mapped = _REAUTH_MESSAGE_BY_DETAIL.get(detail)
-            return CredentialExpired(_reauth_message(mapped) if mapped else None, body=body)
+            return CredentialExpired(_reauth_message(mapped, request) if mapped else None, body=body)
         if _looks_like_prose(detail):
             return CredentialRejected(detail, body=body)
         return CredentialRejected(body=body)
     return CredentialExpired(
-        _reauth_message("The server refused your credential. Run: agnes auth login"), body=body
+        _reauth_message("The server refused your credential. Run: agnes auth login", request), body=body
     )
 
 

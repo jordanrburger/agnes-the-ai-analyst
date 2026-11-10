@@ -283,3 +283,46 @@ def test_classify_401_person_keeps_login_hint(monkeypatch):
     token = _make_token()
     monkeypatch.setattr("cli.config.get_token", lambda: token)
     assert "agnes auth login" in str(classify_401({"detail": "Invalid or expired token"}))
+
+
+def _bearer_request(token):
+    import httpx
+
+    return httpx.Request("GET", "http://example.test/x", headers={"Authorization": f"Bearer {token}"})
+
+
+def test_classify_401_follows_the_sent_token_not_the_configured_one(monkeypatch):
+    from cli.auth_errors import classify_401
+
+    person = _make_token()
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: person)
+    msg = str(classify_401({"detail": "Invalid or expired token"}, request=_bearer_request(bot)))
+    assert "agnes admin service-account token bot" in msg
+    assert "agnes auth login" not in msg
+
+
+def test_classify_401_person_sent_token_wins_over_configured_service_account(monkeypatch):
+    from cli.auth_errors import classify_401
+
+    person = _make_token()
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: bot)
+    msg = str(classify_401({"detail": "Invalid or expired token"}, request=_bearer_request(person)))
+    assert "agnes auth login" in msg
+    assert "agnes admin service-account token" not in msg
+
+
+def test_raise_for_status_uses_the_response_request_token(monkeypatch):
+    import httpx
+
+    from cli.auth_errors import CredentialExpired
+    from cli.v2_client import _raise_for_status
+
+    person = _make_token()
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: person)
+    r = httpx.Response(401, json={"detail": "Invalid or expired token"}, request=_bearer_request(bot))
+    with pytest.raises(CredentialExpired) as exc:
+        _raise_for_status(r)
+    assert "agnes admin service-account token bot" in str(exc.value)

@@ -350,6 +350,17 @@ def _is_auth_failure(step: dict) -> bool:
 _CREDENTIAL_STAGES = frozenset({"workspace", "marketplace", "pull", "push", "global", "private-removal"})
 
 
+def _stored_service_account_hint() -> Optional[str]:
+    try:
+        from cli.config import get_token
+        from cli.token_status import service_account_renewal_hint, service_account_slug
+
+        slug = service_account_slug(get_token())
+        return service_account_renewal_hint(slug) if slug else None
+    except Exception:
+        return None
+
+
 def _auth_failure_line(steps: list[dict]) -> Optional[str]:
     """One actionable line when sync is failing because the credential is bad.
 
@@ -374,7 +385,8 @@ def _auth_failure_line(steps: list[dict]) -> Optional[str]:
                 independent.append(phrase)
     head = "token expired" if expired else "sign-in rejected"
     tail = f", {failing} step{'s' if failing != 1 else ''} failing" if failing else ""
-    return _fit([f"{head}{tail} — run agnes auth login", *independent])
+    remedy = _stored_service_account_hint() or "run agnes auth login"
+    return _fit([f"{head}{tail} — {remedy}", *independent])
 
 
 def _fit(parts: list[str]) -> str:
@@ -546,6 +558,7 @@ def _session_start_context(workspace: Path) -> Optional[str]:
     auth = any(_token_expired(s) or _is_auth_failure(s) for s in problems)
     failing = any(s.get("stage") != "token" for s in problems)
     expiring = next((s for s in problems if s.get("stage") == "token" and not _token_expired(s)), None)
+    sa_hint = _stored_service_account_hint()
     login = "`agnes auth login` (it opens their browser, so do not run it for them)"
     # The ask comes first: measured against a small model, an instruction
     # trailing the step list was skipped in some sessions.
@@ -572,13 +585,16 @@ def _session_start_context(workspace: Path) -> Optional[str]:
         rejected = " (the server rejected the sign-in)" if _is_auth_failure(step) else ""
         lines.append(f"- {_safe_stage(step.get('stage'))}: {_stage_phrase(step) or 'error'}{rejected}")
     if auth:
-        lines.append(f"Fix: the user runs {login}, then `agnes update`.")
+        if sa_hint:
+            lines.append(f"Fix: this is a service account, so {sa_hint}, then run `agnes update`.")
+        else:
+            lines.append(f"Fix: the user runs {login}, then `agnes update`.")
     elif failing:
         lines.append("To retry and see the full error output: `agnes update` (without --quiet).")
         if expiring is not None:
-            lines.append(f"Separately, renew the expiring token with {login}.")
+            lines.append(f"Separately, renew the expiring token: {sa_hint}." if sa_hint else f"Separately, renew the expiring token with {login}.")
     else:
-        lines.append(f"Renew: the user runs {login} before it expires.")
+        lines.append(f"Renew: {sa_hint} before it expires." if sa_hint else f"Renew: the user runs {login} before it expires.")
     return "\n".join(lines)
 
 
