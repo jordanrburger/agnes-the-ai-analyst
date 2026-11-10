@@ -1252,6 +1252,49 @@ interactive session and never Admin-group-eligible.
 See [`docs/RBAC.md`](RBAC.md#service-accounts) for the identity model and
 the guards (no interactive session, no Admin group, PAT-only minting).
 
+### `/api/sync/groups` — Power BI sync groups
+
+Machine endpoints of the Power BI row rules sync job. The caller must be a
+service account whose token carries the `write:sync-groups` token scope;
+anything else is `403 token_scope_required`. Agnes mints that scope only for
+a job run: the hand-mint path (`POST /api/admin/service-accounts/{id}/tokens`,
+the CLI, the Mint dialog) refuses it with `422 token_scope_invalid`. Needs the
+`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
+and Postgres app-state.
+
+Group names are `pbi:<model GUID>` (the model group), `pbi:<model GUID>::all`
+(the all-rows group) or `pbi:<model GUID>:<role>` (a role group; the role does
+not start with `:`); any other name is `422 sync_group_name_invalid`, and a
+name listed twice in one call is `422 sync_group_name_repeated`. The first
+service account that writes a model's groups owns every name of that model;
+another account gets `409 sync_group_not_owned`. Nobody else can create or
+rename a group into the `pbi:` prefix, and the admin cannot change these groups
+(`409 powerbi_managed_readonly`).
+
+Every write carries `read_at`, the time the sync read Power BI (with a time
+zone). One that is older than the account's last write is `409 stale_read_time`
+(with `last_read_at`); one more than 60 s in the future is `422
+read_time_in_future`. Members are Entra object IDs matched through the linked
+identity `identity` (`entra_oidc:<tenant GUID>`); an ID with no linked person
+is skipped and counted in `unmatched`. Each call is one transaction.
+
+- `GET /api/sync/groups` — the caller's groups: `id`, `name`, `description`,
+  `model_id`, `member_count`.
+- `POST /api/sync/groups/remove-members` — body `{read_at, identity, groups:
+  [{name, members}]}`; removes every current member not in `members`, never
+  adds; an absent group is skipped. The first phase of a run.
+- `POST /api/sync/groups/add-members` — same body (`description` per group is
+  used when the group is created); creates a missing group and adds the missing
+  members, never removes. The phase after the rules are written.
+- `POST /api/sync/groups/delete` — body `{read_at, names}`; deletes the groups
+  with their members and grants. The last phase.
+
+Each answers `{groups: [{name, group_id, created, deleted, added, removed,
+unmatched}]}`. `DELETE /api/users/{user_id}` of a service account that owns
+such groups is `409 owns_sync_groups` (with `group_count`) unless
+`delete_sync_groups=true`, which deletes the groups, their members and grants
+first.
+
 ### `/api/admin/users` — User management
 
 With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` needs a super admin when the target is a protected account.
