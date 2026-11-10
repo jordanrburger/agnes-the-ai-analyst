@@ -5,18 +5,22 @@ from collections.abc import Callable
 from typing import Any
 
 from src.ingest.embeddings import embed_texts, embedding_extra_installed
-from src.repositories import corpus_chunks_repo
+from src.repositories import corpus_chunks_repo, jobs_repo
+
 
 class EmbeddingBackfillFailed(RuntimeError):
     pass
 
 
+KIND = "corpus-chunks-embed"
 BATCH_SIZE = 64
 TIME_BUDGET_SECONDS = 60.0
+CONTINUATION_PRIORITY = -1
 
 
 def backfill_missing_embeddings(
     *,
+    after_id: str | None = None,
     batch_size: int = BATCH_SIZE,
     time_budget_seconds: float = TIME_BUDGET_SECONDS,
     clock: Callable[[], float] = time.monotonic,
@@ -25,12 +29,18 @@ def backfill_missing_embeddings(
         return {"status": "skipped", "reason": "the agnes[embeddings] extra is not installed", "embedded": 0}
     repo = corpus_chunks_repo()
     deadline = clock() + time_budget_seconds
-    after_id: str | None = None
+    started_mid_table = after_id is not None
     embedded = 0
     while clock() < deadline:
         rows = repo.list_missing_embeddings(after_id=after_id, limit=batch_size)
         if not rows:
-            return {"status": "ok", "reason": None, "embedded": embedded, "remaining": False}
+            return {
+                "status": "ok",
+                "reason": None,
+                "embedded": embedded,
+                "remaining": started_mid_table,
+                "after_id": None,
+            }
         vectors = embed_texts([row["text"] for row in rows])
         if vectors is None or len(vectors) != len(rows):
             raise EmbeddingBackfillFailed(
@@ -39,4 +49,19 @@ def backfill_missing_embeddings(
             )
         embedded += repo.set_missing_embeddings({row["id"]: vector for row, vector in zip(rows, vectors)})
         after_id = rows[-1]["id"]
-    return {"status": "ok", "reason": None, "embedded": embedded, "remaining": True}
+    return {"status": "ok", "reason": None, "embedded": embedded, "remaining": True, "after_id": after_id}
+
+
+def continue_backfill(result: dict[str, Any] | None) -> bool:
+    if not result or result.get("status") != "ok" or not result.get("remaining"):
+        return False
+    after_id = result.get("after_id")
+    if after_id is not None and not result.get("embedded"):
+        return False
+    row = jobs_repo().enqueue(
+        KIND,
+        {} if after_id is None else {"after_id": after_id},
+        priority=CONTINUATION_PRIORITY,
+        idempotency_key=KIND,
+    )
+    return bool(row) and not row.get("deduped")
