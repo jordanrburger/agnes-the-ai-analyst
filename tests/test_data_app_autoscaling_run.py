@@ -1,5 +1,6 @@
 import pytest
 
+import app.api.data_apps as data_apps_api
 from src.data_apps import autoscaling_run as run
 
 
@@ -26,7 +27,7 @@ class FakeApps:
         self.sizes[slug] = value
 
     def get_by_slug(self, slug):
-        return next(r for r in self.rows if r["slug"] == slug)
+        return next((r for r in self.rows if r["slug"] == slug), None)
 
 
 class FakeDecisions:
@@ -76,7 +77,6 @@ def world(monkeypatch):
     monkeypatch.setattr(repos, "data_app_scaling_decisions_repo", lambda: decisions)
     monkeypatch.setattr(repos, "notifications_inbox_repo", lambda: inbox)
     monkeypatch.setattr(run, "enabled", lambda: True)
-    import app.api.data_apps as data_apps_api
 
     monkeypatch.setattr(repos, "use_pg", lambda: True)
     monkeypatch.setattr(data_apps_api, "try_acquire_op_lease", lambda slug: (True, "holder"))
