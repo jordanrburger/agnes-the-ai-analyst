@@ -42,6 +42,7 @@ AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_t
 EXCLUDED_FROM_SWEEP = {
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
+    "copilot_model_providers": "needs a Copilot chat session and a named provider with a real key; its broker route takes a sandbox ticket, so the personas have nothing to probe",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "

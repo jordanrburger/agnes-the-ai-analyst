@@ -378,6 +378,7 @@ def _chat_harness_ok(chat_config) -> bool:
 
         from app.chat import agent_jobs, agent_run_cancel, durable_turns
         from app.chat.copilot_policy import copilot_enabled, current_model_policy, current_routing_policy
+        from app.chat.copilot_providers import configured_models
         from src.repositories import agent_job_protocol_repo, chat_turns_repo, copilot_background_runs_repo, use_pg
 
         if getattr(chat_config, "provider", "") != "docker":
@@ -404,9 +405,15 @@ def _chat_harness_ok(chat_config) -> bool:
             current_model_policy(purpose="conversation", config=chat_config)
             current_model_policy(purpose="work", config=chat_config)
             current_routing_policy(chat_config)
+            provider_models = configured_models()
             for agent in agents_repo().list(include_managed=True):
                 if agent.get("runtime", "sandbox") == "sandbox" and agent.get("model"):
-                    current_model_policy(purpose="work", pinned_model=agent["model"], config=chat_config)
+                    current_model_policy(
+                        purpose="work",
+                        pinned_model=agent["model"],
+                        config=chat_config,
+                        provider_models=provider_models,
+                    )
         except (SQLAlchemyError, RuntimeError, ValueError, TypeError):
             logging.getLogger("app.main").exception("Copilot model policies and agent pins must be compatible")
             return False

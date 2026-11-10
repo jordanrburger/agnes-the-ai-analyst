@@ -1420,6 +1420,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="copilot_model_providers",
+        purpose="rollout",
+        issue=7074,
+        introduced="2026-11-10",
+        config_keys=("features", "copilot_model_providers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Copilot conversations on a named provider's models. On, together with `llm_model_routing`, an agent "
+            "on the Copilot chat engine that pins a model an `openai_compat` named provider lists in "
+            "`ai.providers` runs its conversations on that provider: the broker sends each call to the "
+            "provider's `base_url` with the provider's own key from the vault, checks the agent's budgets and "
+            "records the call in `llm_calls` under the provider's name. A provider's optional `reasoning_effort` "
+            "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
+            "Automatic model tiers, fast replies and background runs stay on Claude. Off: the Copilot engine "
+            "accepts Claude models only, and a call for a named provider's model is refused without contacting "
+            "the provider. Needs the sandbox image of the same release. Read on every call."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         purpose="rollout",
         introduced="2026-10-09",

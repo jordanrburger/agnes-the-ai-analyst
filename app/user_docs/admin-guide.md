@@ -789,7 +789,11 @@ ignored:
   removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
-  until it is, the save is refused.
+  until it is, the save is refused. When **Copilot on named providers** is on,
+  an agent on the Copilot chat engine can also run on a model from an
+  OpenAI-compatible named provider: set that model as the agent's model. The
+  provider's optional `reasoning_effort` setting (`low`, `medium` or `high`)
+  is sent with those calls; leave it out for a model that takes none.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade or fallbacks without a route, a cascade or fallback onto a model

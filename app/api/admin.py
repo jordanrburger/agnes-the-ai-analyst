@@ -738,7 +738,9 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                 raise _ai_routing_refusal(code, field, message)
 
 
-_PROVIDER_FIELDS = frozenset({"provider", "models", "base_url", "structured_output", "verify_ssl", "vertex"})
+_PROVIDER_FIELDS = frozenset(
+    {"provider", "models", "base_url", "structured_output", "verify_ssl", "vertex", "reasoning_effort"}
+)
 
 
 def _ai_block(config: dict) -> dict:
@@ -779,6 +781,7 @@ def _provider_host_refusal(field: str) -> HTTPException:
 
 
 def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None:
+    from app.chat.copilot_providers import PROVIDER_EFFORTS
     from connectors.llm.providers import PROVIDER_KINDS, PROVIDER_NAME, SECRET_KEYS
     from connectors.llm.runtime import RUNTIME_ONLY_PROVIDERS, SWITCH
     from connectors.llm.vertex_provider import invalid_vertex_setting
@@ -841,7 +844,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             "ai_provider_incomplete", f"{path}.models", "models must list the model ids this provider serves"
         )
     if kind != "openai_compat":
-        for key in ("base_url", "structured_output", "verify_ssl"):
+        for key in ("base_url", "structured_output", "verify_ssl", "reasoning_effort"):
             if key in block:
                 raise _ai_routing_refusal(
                     "ai_provider_invalid", f"{path}.{key}", f"{key} applies to an openai_compat provider only"
@@ -875,6 +878,13 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             )
         if not isinstance(block.get("verify_ssl", True), bool):
             raise _ai_routing_refusal("ai_provider_invalid", f"{path}.verify_ssl", "verify_ssl is true or false")
+        if "reasoning_effort" in block and block["reasoning_effort"] not in PROVIDER_EFFORTS:
+            raise _ai_routing_refusal(
+                "ai_provider_invalid",
+                f"{path}.reasoning_effort",
+                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}; leave it out for a model that "
+                "takes no reasoning effort",
+            )
     if kind == "vertex":
         vertex = block.get("vertex")
         vertex = vertex if isinstance(vertex, dict) else {}
@@ -896,6 +906,28 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_incomplete", f"{path}.vertex.{bad}", f"the vertex {bad} is malformed"
             )
+
+
+def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: dict) -> None:
+    from app.chat.copilot_providers import provider_models
+    from src.repositories import agents_repo
+
+    served_before, served_after = provider_models(before_ai), provider_models(after_ai)
+    lost = served_before.keys() - served_after.keys()
+    chat = prospective.get("chat")
+    if not lost or not isinstance(chat, dict) or chat.get("harness") != "copilot":
+        return
+    for agent in agents_repo().list(include_managed=True):
+        pin = agent.get("model")
+        pin = pin.strip() if isinstance(pin, str) else ""
+        if agent.get("runtime", "sandbox") != "sandbox" or pin not in lost:
+            continue
+        raise _ai_routing_refusal(
+            "ai_provider_model_still_pinned",
+            f"ai.providers.{served_before[pin].provider}",
+            f"an agent still pins {pin}, which only ai.providers.{served_before[pin].provider} serves to chat; "
+            "change that agent's model first",
+        )
 
 
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
@@ -972,6 +1004,8 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
                     f"{workload} calls the Anthropic SDK with the instance's own credentials and never uses a named "
                     f"provider, so ai.{kind}.{key} cannot send it to {model}, which ai.providers.{names[0]} serves",
                 )
+
+    _refuse_unpinning_chat_models(before_ai, after_ai, prospective)
 
     released: dict[str, list[str]] = {}
     for provider in named_providers(before_ai).values():
@@ -3808,6 +3842,7 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
     from app.chat.copilot_policy import select_model_policy, select_routing_policy
+    from app.chat.copilot_providers import provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
     from src.repositories import agents_repo, use_pg
@@ -3875,7 +3910,12 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         try:
             if not isinstance(pin, str):
                 raise TypeError("A pinned model must be a model id")
-            select_model_policy(settings, purpose="conversation", pinned_model=pin)
+            select_model_policy(
+                settings,
+                purpose="conversation",
+                pinned_model=pin,
+                provider_models=provider_models(_ai_block(prospective)),
+            )
         except (TypeError, ValueError) as exc:
             refuse("copilot_agent_model_incompatible", "agents." + str(agent["id"]) + ".model", str(exc))
 
