@@ -54,6 +54,7 @@ ASSET_EXTENSIONS = {
     "audio/ogg": "ogg",
 }
 DEFAULT_MAX_ASSET_BYTES = 209715200
+MAX_HTML_BYTES_CEILING = 104857600
 _ASSET_PATH = re.compile(r"assets/([0-9a-f]{64})\.[a-z0-9]{1,5}")
 MAX_MANIFEST_BYTES = 128 * 1024 * 1024
 MAX_JSON_DEPTH = 64
@@ -529,7 +530,7 @@ class ArchiveWriter:
                 if size > cap:
                     raise TooLarge(
                         f"{path} is over the {cap} byte file limit",
-                        hint="raise artifacts.limits.max_html_bytes in /admin/server-config",
+                        hint="split the document, or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config",
                     )
                 self._written += len(chunk)
                 if self._written > self._max_bytes:

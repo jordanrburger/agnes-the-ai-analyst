@@ -3939,7 +3939,7 @@ published.
   same expected revision exactly one wins and the other gets `409
   stale_revision` with the current revision. The Markdown is capped at
   `min(artifacts.limits.max_working_copy_bytes, artifacts.limits.max_html_bytes)`
-  UTF-8 bytes (`413 too_large`); the built HTML is capped again by the publish.
+  UTF-8 bytes (`413 too_large`, whose hint names the smaller of the two); the built HTML is capped again by the publish.
   The body is refused with `413` before it is parsed once it is over
   `3 * that cap + 64 KiB` (`ArtifactsBodyLimitMiddleware`, path prefix
   `/api/artifacts/working-copies`). A person holds at most
@@ -7262,8 +7262,8 @@ the table below except the form response cap, are set in
 
 | Limit | Default |
 |---|---|
-| built HTML per version (and a stored Markdown source) | 30 MiB (`max_html_bytes`) |
-| request body of a write to `/api/artifacts` | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is read |
+| built HTML per version (and a stored Markdown source) (`max_html_bytes`, 1 MiB to 100 MiB, editable live in `/admin/server-config`) | 30 MiB. Lowering it never changes stored versions: they stay readable, downloadable and exportable (a ZIP export allows up to 100 MiB per file whatever the value), and only a new publish, rebuild or import is held to it. It also lowers the effective working copy cap |
+| request body of a write to `/api/artifacts` and `/api/mcp` (asset uploads and working copies have their own caps) | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is read. It bounds request body bytes, not process memory, and a request already past the check keeps the value it read |
 | working copies per person (`max_working_copies_per_user`) | 100 |
 | Markdown of one working copy (`max_working_copy_bytes`, never above `max_html_bytes`) | 30 MiB |
 | draft pages of one new document (`max_pages_per_new_document`) | 30 |

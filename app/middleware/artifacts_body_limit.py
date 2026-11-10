@@ -54,6 +54,16 @@ def _body_cap(path: str = "") -> int:
     return 2 * _ESCAPE_FACTOR * int(limits["max_html_bytes"]) + _OVERHEAD
 
 
+def _binding_text_setting(path: str) -> str:
+    from app.instance_config import artifacts_limits
+
+    if path == _WORKING_COPY_PREFIX or path.startswith(_WORKING_COPY_PREFIX + "/"):
+        limits = artifacts_limits()
+        if int(limits["max_working_copy_bytes"]) < int(limits["max_html_bytes"]):
+            return "max_working_copy_bytes"
+    return "max_html_bytes"
+
+
 class ArtifactsBodyLimitMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -108,11 +118,13 @@ class ArtifactsBodyLimitMiddleware:
 
     @staticmethod
     async def _refuse(send: Send, cap: int, path: str = "") -> None:
-        hint = (
-            "raise artifacts.limits.max_asset_bytes in /admin/server-config"
-            if _is_asset_upload(path)
-            else "split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config"
-        )
+        if _is_asset_upload(path):
+            hint = "raise artifacts.limits.max_asset_bytes in /admin/server-config"
+        else:
+            hint = (
+                "split the document, or ask an admin to raise "
+                f"artifacts.limits.{_binding_text_setting(path)} in /admin/server-config"
+            )
         body = json.dumps(
             {
                 "detail": {

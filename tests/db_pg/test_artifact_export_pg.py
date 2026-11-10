@@ -502,6 +502,20 @@ def test_metadata_over_its_own_budget_fails_early_as_export_too_large(state_back
     assert r.status_code == 413 and r.json()["detail"]["error"] == "export_too_large"
 
 
+def test_a_version_larger_than_a_lowered_html_limit_still_exports(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from app import instance_config
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    html = "<p>" + "x" * 5000 + "</p>"
+    aid = c.post("/api/artifacts", json={"html": html, "title": "Big"}, headers=tok).json()["id"]
+    monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_html_bytes", 1000)
+    zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
+    entry = _home(manifest)[0]
+    assert zf.read(entry["files"]["html"]["path"]) == html.encode()
+
+
 class _FailingDownload:
     status_code = 200
 

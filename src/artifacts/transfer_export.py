@@ -52,6 +52,7 @@ from src.artifacts.transfer import (
     RevisionFiles,
     RevisionTarget,
     SourceInfo,
+    MAX_HTML_BYTES_CEILING,
     TransferLimits,
 )
 from src.artifacts.transfer_projection import (
@@ -1111,7 +1112,7 @@ def _write_export(
         with ArchiveWriter(
             handle,
             max_bytes=limits.max_transfer_bytes,
-            max_file_bytes=limits.max_file_bytes,
+            max_file_bytes=max(limits.max_file_bytes, MAX_HTML_BYTES_CEILING),
             max_manifest_bytes=limits.max_manifest_bytes,
         ) as writer:
             manifest = _build_manifest(
