@@ -118,6 +118,7 @@ def test_going_public_with_a_password_never_leaves_the_link_open(state_backend, 
 
 @pytest.mark.pg_only
 def test_a_saved_daily_version_limit_is_used_by_the_next_publish(state_backend, seeded_app_both, monkeypatch):
+    monkeypatch.delenv("STATE_DIR", raising=False)
     monkeypatch.setattr(
         "src.artifacts.code_review.probe_model",
         lambda model: {"ok": True, "provider": "anthropic", "model": model, "latency_ms": 1, "detail": "ok"},
