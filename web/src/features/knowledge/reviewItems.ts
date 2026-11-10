@@ -1,5 +1,12 @@
 import { useMemo } from 'react'
 import { useRouter } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { checkState, checkText } from '../improvement/check-state'
+import { improvementApi } from '../improvement/api'
+import type { ProposalSummary } from '../improvement/types'
+import { CURATOR_PROPOSALS_KEY } from './curatorReview'
+import { learnedChecksOn } from './learnedChecks'
+import type { KnowledgeMemoryRow } from './memoryGroups'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { decisionPath } from '../decisions/types'
@@ -55,6 +62,14 @@ export function useReviewItems() {
   const data = useTopics(api, bootstrap, true)
   const queues = useKnowledgeData()
   const me = bootstrap.user.id ?? null
+  const checks = learnedChecksOn(bootstrap)
+  const role = queues.memory.data?.role ?? 'member'
+  const proposals = useQuery({
+    queryKey: CURATOR_PROPOSALS_KEY,
+    queryFn: () => improvementApi(api).proposals({ status: 'open' }),
+    enabled: checks && role !== 'member',
+    staleTime: 30_000,
+  })
   const items = useMemo<ReviewItem[]>(() => {
     const out: ReviewItem[] = []
     const inConflict = new Set<string>()
@@ -115,12 +130,16 @@ export function useReviewItems() {
           action: 'Review',
           mark: 'you',
         })
+    const counted = checks
+      ? learnedProposals(proposals.data ?? [], data.memoryRows, inConflict, out)
+      : new Set<string>()
     for (const m of data.memoryRows)
       if (
         m.needsAction &&
         !inConflict.has(m.item.id) &&
         m.item.state === 'active' &&
-        !m.item.dismissed
+        !m.item.dismissed &&
+        !(m.item.review_proposal_id && counted.has(m.item.review_proposal_id))
       )
         out.push({
           key: `m:${m.item.id}`,
@@ -139,9 +158,42 @@ export function useReviewItems() {
     queues.pending.data,
     queues.requests.data,
     me,
+    checks,
+    proposals.data,
   ])
   const pending =
     data.pending ||
-    [queues.definitions, queues.memory, queues.pending, queues.requests].some((q) => q.isLoading)
+    [queues.definitions, queues.memory, queues.pending, queues.requests].some((q) => q.isLoading) ||
+    proposals.isLoading
   return { items, pending }
+}
+
+const memoryHref = (itemId: string) =>
+  `/knowledge/memory?sel=${encodeURIComponent(topicItemKey.memory(itemId).replace(/^memory:/, ''))}`
+
+function learnedProposals(
+  proposals: readonly ProposalSummary[],
+  memoryRows: readonly KnowledgeMemoryRow[],
+  inConflict: ReadonlySet<string>,
+  out: ReviewItem[],
+): Set<string> {
+  const byItem = new Map(memoryRows.map((m) => [m.item.id, m]))
+  const counted = new Set<string>()
+  for (const p of proposals) {
+    if (!p.can_decide || p.target_kind !== 'memory') continue
+    const involved = [...(p.target_id ? [p.target_id] : []), ...(p.conflict_item_ids ?? [])]
+    if (involved.some((id) => inConflict.has(id))) continue
+    counted.add(p.id)
+    const row = p.target_id ? byItem.get(p.target_id) : undefined
+    out.push({
+      key: `lp:${p.id}`,
+      group: 'learned',
+      title: row?.title ?? p.title,
+      sub: [checkText(checkState(p)), row?.area, p.statement].filter(Boolean).join(' · '),
+      href: row ? memoryHref(row.item.id) : '/knowledge/memory',
+      action: 'Review',
+      mark: 'you',
+    })
+  }
+  return counted
 }

@@ -10052,6 +10052,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF: dialogs and side panels close at once."
             ),
         },
+        "learned_check_results": {
+            "kind": "bool",
+            "default": _flag_default("features", "learned_check_results", False),
+            "hint": (
+                "Brain -> Learned shows each waiting proposal's check result and offers Approve only on "
+                "verified ones; Review stops leading with Approve on proposals that failed or are not "
+                "checked yet. OFF: one-click Approve on every waiting proposal."
+            ),
+        },
         "admin_apps_status_marks": {
             "kind": "bool",
             "default": _flag_default("features", "admin_apps_status_marks", False),

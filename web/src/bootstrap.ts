@@ -252,6 +252,7 @@ export const BootstrapSchema = z.object({
       copilot_conversation_prewarm: z.boolean().optional(),
       copilot_conversation_background_runs: z.boolean().optional(),
       admin_apps_status_marks: z.boolean().optional(),
+      learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
       inline_agent_output: z.boolean().optional(),
       agent_first_prompts: z.boolean().optional(),
