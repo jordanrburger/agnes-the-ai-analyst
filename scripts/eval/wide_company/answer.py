@@ -38,7 +38,7 @@ from scripts.eval.checks import (
     settings_from,
     stack_state,
 )
-from scripts.eval.company_build import BuildRefused, require_built_graph, require_graph_on
+from scripts.eval.company_build import PROVIDER_SCRIPTED, BuildRefused, require_built_graph, require_graph_on
 from scripts.eval.lock import Lock, load_lock, verify_lock
 from scripts.eval.spend import round_lock
 from src.corporate_memory.check_expect import CheckExpect
@@ -47,9 +47,15 @@ TIERS = ("narrow", "medium", "wide")
 STACK_SCRIPTED = "scripted"
 STACK_PAID = "paid"
 PROFILE_KEYS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd", "max_run_minutes")
-ARM_NAMES = {"A": ARM_BASELINE, "B": ARM_CANDIDATE, "C": ARM_CANDIDATE}
-ARM_LABELS = {"A": "graph off", "B": "graph, today's tools", "C": "graph with the aggregate tool"}
-GRAPH_ARMS = ("B", "C")
+ARM_NAMES = {"A": ARM_BASELINE, "B": ARM_CANDIDATE, "C": ARM_CANDIDATE, "D": ARM_CANDIDATE}
+ARM_LABELS = {
+    "A": "graph off",
+    "B": "graph, today's tools",
+    "C": "graph with the aggregate tool",
+    "D": "perfect graph with the aggregate tool",
+}
+GRAPH_ARMS = ("B", "C", "D")
+EXACT_ANSWER_ARMS = ("C", "D")
 AGGREGATE_PROBE = {"metric": "count", "type": "product", "limit": 1}
 NO_EXPECTATION = CheckExpect(must_contain=(), must_not_contain=(), tables=(), metrics=(), expected_source=None)
 
@@ -218,11 +224,20 @@ def _answer(
     if request.arm in GRAPH_ARMS:
         try:
             require_graph_on(driver, lock)
-            require_built_graph(driver, tokens, lock, {c.asker for c in cases}, scripted=scripted)
+            built = require_built_graph(
+                driver, tokens, lock, {c.asker for c in cases}, scripted=scripted or request.arm == "D"
+            )
         except BuildRefused as exc:
             raise CheckRefused(str(exc)) from exc
-        set_exact_answers(driver, request.arm == "C")
-        log(f"answer: graph.exact_answers is {request.arm == 'C'} for arm {request.arm}")
+        perfect = built.manifest.get("provider") == PROVIDER_SCRIPTED
+        if (request.arm == "D") != perfect:
+            raise CheckRefused(
+                f"arm {request.arm} needs {'the scripted build' if request.arm == 'D' else 'a real build'}, "
+                f"and {lock.path.name} pins a build from {built.manifest.get('provider')}"
+            )
+        exact = request.arm in EXACT_ANSWER_ARMS
+        set_exact_answers(driver, exact)
+        log(f"answer: graph.exact_answers is {exact} for arm {request.arm}")
     kind = KINDS[GRAPH_KIND]
     ensure_askers_group(driver, (c.asker for c in cases))
     kind.prepare(driver, eval_agent=settings.eval_agent, answer_model=settings.answer_model)
@@ -271,7 +286,7 @@ def _ask(
         "answer_budget_usd": request.answer_budget_usd,
     }
     if request.arm in GRAPH_ARMS:
-        identity["graph_exact_answers"] = request.arm == "C"
+        identity["graph_exact_answers"] = request.arm in EXACT_ANSWER_ARMS
     stack_now = baseline_fingerprint(stack_state(driver, slug, settings.answer_model))
     checkpoint = Checkpoint.open(request.out / CHECKPOINT_FILE, identity, _read_stack_start(driver), stack_now)
     stack_changed = bool(checkpoint.answers) and checkpoint.stack_fingerprint != stack_now

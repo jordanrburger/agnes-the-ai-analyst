@@ -155,8 +155,9 @@ stack can take this size:
 company's cases. `answer` asks one arm's agent the cases of the tiers you name, through the check's own `ArmRun`,
 checkpoint and spend limit, and keeps each answer in `--out/checkpoint.jsonl`. `--arm A`, the default, is the graph-off agent a room
 check needs; `--arm B` is the graph-on agent with today's tools, for stage 3, and `--arm C` the same agent with the aggregate tool. B turns
-`graph.exact_answers` off and C turns it on, and each checks the tool answers accordingly before asking. Score each checkpoint as
-`B=PATH` or `C=PATH`. `stack.sh up` rewrites
+`graph.exact_answers` off and C turns it on, and each checks the tool answers accordingly before asking. `--arm D` is C on a perfect graph: it needs a lock that pins
+the scripted build, the only paid run that accepts one, on a stack of its own, since `load-build` adds to a graph and
+never replaces it. Score each checkpoint as `B=PATH`, `C=PATH` or `D=PATH`. `stack.sh up` rewrites
 `instance.yaml`, which turns the graph off while the loaded graph stays in Postgres; `--arm B` refuses until it matches the
 pinned build again. Set `graph.enabled: true` again through the admin config, as `company_build.enable_graph` does.
 `--plan-only` prints the count and estimate first; the estimate is the lock's token guess, not a measure of these long

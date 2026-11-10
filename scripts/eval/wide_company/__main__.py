@@ -24,14 +24,14 @@ def _parser() -> argparse.ArgumentParser:
     prove.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/stub/instance"))
     answer = sub.add_parser(
         "answer",
-        help="Ask arm A, B or C the cases of some tiers and keep each answer.",
+        help="Ask arm A, B, C or D the cases of some tiers and keep each answer.",
     )
     answer.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     answer.add_argument(
         "--arm",
-        choices=("A", "B", "C"),
+        choices=("A", "B", "C", "D"),
         default="A",
-        help="A: graph off; B: graph, today's tools; C: graph with the aggregate tool (turns graph.exact_answers on)",
+        help="A: graph off; B: graph, today's tools; C: graph with the aggregate tool (turns graph.exact_answers on); D: C on the lock's scripted, perfect build",
     )
     answer.add_argument("--tiers", required=True, help="Comma-separated: narrow, medium, wide")
     answer.add_argument("--runs", type=int, default=1, help="Answers per case")
