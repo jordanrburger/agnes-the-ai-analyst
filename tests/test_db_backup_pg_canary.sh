@@ -288,7 +288,7 @@ grep -qF 'TABLE DATA public corpus_chunks' "$transcript.list" && fail "B: corpus
 grep -qF 'INDEX public idx_corpus_chunks_text_fts' "$transcript.list" || fail "B: indexes must stay in the restore list"
 grep -qF "docker exec agnes-postgres-1 psql -U agnes -d agnes_backup_canary_quick -tAc SELECT count(*) FROM users;" "$transcript" \
     || fail "B: expected the trivial sanity query against the canary DB"
-grep -qF "docker exec agnes-postgres-1 dropdb -U agnes --if-exists agnes_backup_canary_quick" "$transcript" \
+grep -qF "docker exec agnes-postgres-1 dropdb -U agnes --force --if-exists agnes_backup_canary_quick" "$transcript" \
     || fail "B: expected the scratch canary DB to be dropped"
 
 dated_dest="$tmp/data/backups/system-duckdb/$(date -u +%Y%m%d)"
