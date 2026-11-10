@@ -30,7 +30,7 @@ def _activity(text: str = "hello", activity_id: str = "act-1") -> events.TeamsAc
 
 @pytest.fixture
 def outbox(monkeypatch):
-    box = SimpleNamespace(sent=[], to=[], typing=[], cards=[], accept_cards=None)
+    box = SimpleNamespace(sent=[], to=[], typing=[], cards=[], accept_cards=None, posted=[], updated=[], deleted=[])
 
     async def send_text(service_url, conversation_id, text):
         box.sent.append(text)
@@ -45,6 +45,21 @@ def outbox(monkeypatch):
         box.cards.append(activity)
         return box.accept_cards is None or len(box.cards) <= box.accept_cards
 
+    async def post_activity(service_url, conversation_id, activity):
+        box.posted.append(activity["text"])
+        return f"note-{len(box.posted)}"
+
+    async def update_activity(service_url, conversation_id, activity_id, activity):
+        box.updated.append((activity_id, activity.get("text")))
+        return True
+
+    async def delete_activity(service_url, conversation_id, activity_id):
+        box.deleted.append(activity_id)
+        return True
+
+    monkeypatch.setattr(sender, "post_activity", post_activity)
+    monkeypatch.setattr(sender, "update_activity", update_activity)
+    monkeypatch.setattr(sender, "delete_activity", delete_activity)
     monkeypatch.setattr(sender, "send_text", send_text)
     monkeypatch.setattr(sender, "send_typing", send_typing)
     monkeypatch.setattr(sender, "send_activity", send_activity)
@@ -618,6 +633,24 @@ def test_channel_mentions_answer_in_the_thread_and_keep_notices_private(outbox, 
     asyncio.run(_dispatch(events.parse_activity(_shared_payload("zed", "hi", activity_id="m-4")), _app(mgr)))
     assert outbox.to[-1] == "19:general@thread.tacv2;messageid=100"
     assert outbox.sent[-1] == events.link_in_chat_message("Agnes")
+
+
+def test_a_channel_thread_shows_a_working_note_the_answer_replaces(outbox):
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(
+            service_url=SERVICE_URL, conversation_id="19:general@thread.tacv2;messageid=1", chat_id="c1"
+        )
+        await bridge.send_json({"type": "token", "text": "he"})
+        await bridge.send_json({"type": "assistant_message", "content": "the answer"})
+        await bridge.send_json({"type": "token", "text": "more"})
+        await bridge.send_json({"type": "done", "turn_id": "t1"})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert outbox.typing == [] and outbox.sent == []
+    assert outbox.posted == ["_Agnes is working on it…_"] * 2
+    assert outbox.updated == [("note-1", "the answer")]
+    assert outbox.deleted == ["note-2"]
 
 
 def test_group_chat_mentions_keep_one_conversation_per_person(outbox, shared):
