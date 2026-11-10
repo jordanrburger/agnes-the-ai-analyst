@@ -2076,7 +2076,9 @@ of its own, so the setting does not shorten it. Three other clocks still apply t
 are not changed by it: the runner's per-turn idle limit
 (`AGNES_TURN_IDLE_SECONDS`, 300 s without any agent activity, so a long step
 should print progress), the per-turn tool-call budget
-(`chat.tool_calls_per_turn_budget`, 50), and the session's active-time cap
+(`chat.tool_calls_per_turn_budget`, 50; it counts the agent's own tool calls,
+not those of the subagents it starts, and reaching it interrupts the turn, so the
+user's next message starts a new one), and the session's active-time cap
 (`chat.max_session_seconds`, four hours).
 
 ### Sandbox templates
