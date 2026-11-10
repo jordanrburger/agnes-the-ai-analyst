@@ -24,7 +24,12 @@ from src.repositories.improvement_proposals_pg import (
 
 GapStatus = Literal["open", "resolved", "dismissed"]
 GapKind = Literal["fix", "knowledge"]
-GAP_STATUSES: dict[str, str] = {"open": STATUS_OPEN, "resolved": STATUS_APPLIED, "dismissed": STATUS_REJECTED}
+GAP_STATUSES: dict[str, tuple[str, ...]] = {
+    "open": (STATUS_OPEN,),
+    "resolved": (STATUS_APPLIED, STATUS_REJECTED),
+    "dismissed": (STATUS_REJECTED,),
+}
+PROMOTED = "promoted"
 
 
 class SourceGapError(Exception):
@@ -86,7 +91,9 @@ class RoutedGap:
 def _status_of(row: dict[str, Any]) -> GapStatus:
     if row["status"] in OPEN_STATUSES:
         return "open"
-    return "resolved" if row["status"] == STATUS_APPLIED else "dismissed"
+    if row["status"] == STATUS_APPLIED or row.get("policy_decision") == PROMOTED:
+        return "resolved"
+    return "dismissed"
 
 
 def _load(statuses: tuple[str, ...], profiles: list[DomainProfile] | None) -> list[RoutedGap]:
@@ -96,8 +103,10 @@ def _load(statuses: tuple[str, ...], profiles: list[DomainProfile] | None) -> li
     reader = MemoryReader.organisation()
     rows = [
         row
-        for status in statuses
-        for row in repo.list(target_kind=TARGET_KIND_SOURCE_GAP, status=GAP_STATUSES[status], limit=None, reader=reader)
+        for view in statuses
+        for status in GAP_STATUSES[view]
+        for row in repo.list(target_kind=TARGET_KIND_SOURCE_GAP, status=status, limit=None, reader=reader)
+        if _status_of(row) == view
     ]
     ids = [str(row["id"]) for row in rows]
     summary = repo.evidence_summary(ids, reader=reader)
@@ -170,13 +179,18 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
 def gap_status_counts() -> dict[str, int]:
     from src.repositories import improvement_proposals_repo
 
-    raw = improvement_proposals_repo().count_by_status(
-        target_kind=TARGET_KIND_SOURCE_GAP, reader=MemoryReader.organisation()
+    repo = improvement_proposals_repo()
+    reader = MemoryReader.organisation()
+    raw = repo.count_by_status(target_kind=TARGET_KIND_SOURCE_GAP, reader=reader)
+    promoted = sum(
+        1
+        for row in repo.list(target_kind=TARGET_KIND_SOURCE_GAP, status=STATUS_REJECTED, limit=None, reader=reader)
+        if row.get("policy_decision") == PROMOTED
     )
     return {
         "open": sum(raw.get(status, 0) for status in OPEN_STATUSES),
-        "resolved": raw.get(STATUS_APPLIED, 0),
-        "dismissed": raw.get(STATUS_REJECTED, 0),
+        "resolved": raw.get(STATUS_APPLIED, 0) + promoted,
+        "dismissed": raw.get(STATUS_REJECTED, 0) - promoted,
     }
 
 
@@ -252,6 +266,6 @@ def merge_source_gaps(gap_ids: list[str], *, actor_id: str) -> RoutedGap:
         for other in others:
             repo.move_evidence(other["id"], target["id"], conn=conn)
             repo.mark_merged(other["id"], into=target["id"], decided_by=actor_id, conn=conn)
-    if domains and not (target.get("payload") or {}).get("domain_ids"):
-        repo.set_payload_value(target["id"], "domain_ids", list(domains))
+        if domains and not (target.get("payload") or {}).get("domain_ids"):
+            repo.set_payload_value(target["id"], "domain_ids", list(domains), conn=conn)
     return find_source_gap(target["id"])

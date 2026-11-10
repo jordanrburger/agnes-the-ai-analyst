@@ -15,6 +15,7 @@ def test_statements_of_absence_are_not_questions():
     assert is_question("which warehouses ship on public holidays?")
     assert not is_question("no registered definition for weekly shipment volume")
     assert not is_question("the late delivery threshold is not defined anywhere")
+    assert not is_question("the returns definition is missing")
 
 
 def test_alike_wordings_cluster_together_and_one_domain_must_clearly_win():
@@ -139,10 +140,7 @@ def test_routing_links_sorts_merges_and_closes(routed_world):
     assert (merged.people, merged.conversations) == (2, 2)
     resolved = decide(merged.gap_id, decision="approve", actor_id="admin1")
     assert resolved["item"] is None
-    assert (resolved["proposal"]["target_kind"], resolved["proposal"]["decision_note"]) == (
-        "source_gap",
-        "Resolved at source.",
-    )
+    assert (resolved["proposal"]["target_kind"], resolved["proposal"]["status"]) == ("source_gap", "applied")
     decide(other, decision="reject", actor_id="admin1")
     assert [g.gap_id for g in list_source_gaps("resolved")] == [merged.gap_id]
     assert [g.gap_id for g in list_source_gaps("dismissed")] == [other]

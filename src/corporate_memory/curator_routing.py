@@ -22,6 +22,7 @@ _ABSENCE = re.compile(r"^(?:there\s+(?:is|are|was|were)\s+)?(?:no|none|nothing|m
 _NOT_RECORDED = re.compile(
     r"\b(?:is|are|was|were)\s+not\s+(?:documented|defined|recorded|registered|written|known)\b"
     r"|\bdo(?:es)?\s*(?:not|n't)\s+exist\b"
+    r"|\b(?:is|are|was|were)\s+(?:missing|absent|undefined|undocumented)\b"
 )
 _STOP = frozenset(
     {

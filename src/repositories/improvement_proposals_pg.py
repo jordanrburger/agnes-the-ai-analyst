@@ -1526,7 +1526,7 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def set_payload_value(self, proposal_id: str, key: str, value: Any) -> bool:
+    def set_payload_value(self, proposal_id: str, key: str, value: Any, *, conn: Connection | None = None) -> bool:
         proposals = self._proposals
         payload = (
             proposals.c.payload.op("-")(key)
@@ -1540,8 +1540,8 @@ class ImprovementProposalsPgRepository:
             .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
             .values(payload=payload, updated_at=sa.func.now())
         )
-        with self._engine.begin() as conn:
-            return (conn.execute(stmt).rowcount or 0) == 1
+        with self._conn(conn) as c:
+            return (c.execute(stmt).rowcount or 0) == 1
 
     def add_cosign(self, proposal_id: str, domain_id: str, entry: dict[str, str], *, statement: str) -> bool:
         proposals = self._proposals

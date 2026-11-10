@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   BulkBar,
   ConfirmAction,
@@ -12,6 +12,7 @@ import {
   type FacetSelection,
 } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
+import { listSearch, useListState, type ListSearch } from '../../../patterns/listState'
 import { GapDomainDialog } from '../../../features/improvement/GapDomainDialog'
 import { NoteField } from '../../../features/improvement/NoteField'
 import { PromoteDialog } from '../../../features/improvement/PromoteDialog'
@@ -65,7 +66,7 @@ const GAP_EMPTY: Record<SourceGapStatus, string> = {
   dismissed: 'No gap was dismissed yet.',
 }
 
-type GapSearch = { view?: SourceGapStatus; domain?: string[] }
+type GapSearch = { view?: SourceGapStatus; domain?: string[] } & ListSearch
 
 function validateSearch(raw: Record<string, unknown>): GapSearch {
   const view = GAP_VIEWS.find((v) => v.id === raw.view)?.id
@@ -75,6 +76,7 @@ function validateSearch(raw: Record<string, unknown>): GapSearch {
       ? [raw.domain]
       : []
   return {
+    ...listSearch(raw),
     ...(view && view !== 'open' ? { view } : {}),
     ...(domain.length > 0 ? { domain } : {}),
   }
@@ -182,6 +184,16 @@ function SourceGapsRoute() {
     onError: (e: Error) => toast('Could not dismiss it: ' + humanError(e), 'error'),
   })
   const [foundFilter, setFoundFilter] = useState('')
+  const update = useCallback(
+    (patch: ListSearch) =>
+      void navigate({
+        resetScroll: false,
+        search: (prev) => ({ ...prev, ...patch }),
+        replace: true,
+      }),
+    [navigate],
+  )
+  const { term, setTerm } = useListState(search, update)
   const open = (id: string) => void navigate({ to: proposalPath(id) })
   const busy = resolve.isPending || merge.isPending || dismiss.isPending
   const chosen = (page.data?.gaps ?? []).filter((row) => selected.has(row.gap_id))
@@ -227,9 +239,9 @@ function SourceGapsRoute() {
             search={{
               label: 'Search source gaps',
               placeholder: 'Search source gaps',
-              value: foundFilter,
-              onChange: setFoundFilter,
-              searchText: (row) => [row.title, row.statement, row.domain?.name ?? ''],
+              value: term,
+              onChange: setTerm,
+              searchText: (row: SourceGap) => [row.title, row.statement, row.domain?.name ?? ''],
             }}
             facets={{
               label: 'Filter source gaps',
