@@ -415,7 +415,8 @@ head saying the analysis completed (a status saying the review was skipped appro
   after the PR goes ready, and ignores drafts, so a
   finished PR left in draft waits for a verdict that never comes, and without
   that verdict there is no approval and no queue entry; a draft also gets only
-  the light CI lane, which runs no tests. Draft is for what is
+  the light CI lane: no test shards, `Web` checks or frontend gates, only lint,
+  the guards lane and the markdown lane. Draft is for what is
   genuinely unfinished or what you deliberately do not want merged — work in
   progress, a PR blocked on a question, one
   opened for discussion, a stack's safety-net branch
