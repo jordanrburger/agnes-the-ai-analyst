@@ -33,7 +33,7 @@ const api = createApiClient(bootstrap.csrf_token)
 if (bootstrap.user.id) watchSessionExpiry((href) => window.location.assign(href))
 const queryClient = createQueryClient()
 watchIdentity(queryClient)
-const router = createAppRouter(bootstrap, api)
+const router = createAppRouter(bootstrap, api, undefined, queryClient)
 window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
 
 const mount = document.getElementById('agnes-spa')

@@ -24,6 +24,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
           memory,
           location.pathname,
           location.searchStr,
+          context.queryClient,
         )
     if (gate.state === 'leave') {
       handoff.go(gate.href)

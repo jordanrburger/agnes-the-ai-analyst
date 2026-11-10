@@ -1,4 +1,6 @@
+import type { QueryClient } from '@tanstack/react-query'
 import type { ApiClient } from './api/client'
+import { ApiError, unwrap } from './api/errors'
 import {
   type Bootstrap,
   type FeatureOffInfo,
@@ -6,6 +8,7 @@ import {
   PageErrorSchema,
   routeEntryFor,
 } from './bootstrap'
+import { SETTINGS_QUERY_KEY } from './features/admin-server-config/api'
 import { foldText } from './patterns/quickFilter'
 import { templateParams } from './routePattern'
 
@@ -28,6 +31,7 @@ interface EntityCheck {
   allowed?: (data: unknown) => boolean
   forbiddenIsNotFound?: boolean
   searchKeys?: string[]
+  queryKey?: readonly unknown[]
 }
 
 const path = <T extends Params>(values: T) => ({ params: { path: values } })
@@ -53,6 +57,7 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   },
   server_config_area: {
     get: (api) => api.GET('/api/admin/server-config/settings'),
+    queryKey: SETTINGS_QUERY_KEY,
     exists: (data, p) =>
       ((data as { areas?: { id: string }[] } | undefined)?.areas ?? []).some(
         (area) => area.id === p.area,
@@ -412,24 +417,44 @@ export function gateForStatus(status: number, check: EntityCheck, href: string):
   return OPEN
 }
 
+async function lookUp(
+  check: EntityCheck,
+  api: ApiClient,
+  params: Params,
+  search: URLSearchParams,
+  queryClient?: QueryClient,
+): Promise<{ ok: boolean; status: number; data?: unknown }> {
+  if (!check.queryKey || !queryClient) {
+    const { response, data } = await check.get(api, params, search)
+    return { ok: response.ok, status: response.status, data }
+  }
+  try {
+    const data = await queryClient.ensureQueryData({
+      queryKey: check.queryKey,
+      queryFn: () => unwrap(check.get(api, params, search)),
+    })
+    return { ok: true, status: 200, data }
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, status: error.status }
+    throw error
+  }
+}
+
 export async function entityGate(
   api: ApiClient,
   entry: RouteEntry,
   pathname: string,
   search: URLSearchParams,
+  queryClient?: QueryClient,
 ): Promise<Gate> {
   const check = entry.entity ? ENTITY_CHECKS[entry.entity] : undefined
   const params = check ? templateParams(entry.path, pathname) : null
   if (!check || !params) return OPEN
   try {
-    const { response, data } = await check.get(api, params, search)
-    if (response.ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
-    if (response.ok && check.allowed && !check.allowed(data)) return { state: 'forbidden' }
-    return gateForStatus(
-      response.status,
-      check,
-      loginHref(pathname, search.size ? `?${search}` : ''),
-    )
+    const { ok, status, data } = await lookUp(check, api, params, search, queryClient)
+    if (ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
+    if (ok && check.allowed && !check.allowed(data)) return { state: 'forbidden' }
+    return gateForStatus(status, check, loginHref(pathname, search.size ? `?${search}` : ''))
   } catch {
     return OPEN
   }
@@ -473,6 +498,7 @@ export async function clientGate(
   memory: GateMemory,
   pathname: string,
   searchStr: string,
+  queryClient?: QueryClient,
 ): Promise<Gate> {
   const serverRedirected = memory.firstLoad
   memory.firstLoad = false
@@ -486,7 +512,7 @@ export async function clientGate(
   if (feature.state !== 'open') return feature
   const key = gateKey(entry, pathname, search)
   if (memory.key === key) return memory.gate
-  const checked = await entityGate(api, entry, pathname, search)
+  const checked = await entityGate(api, entry, pathname, search, queryClient)
   const gate =
     checked.state === 'forbidden' ? await explainRefusal(api, pathname, searchStr) : checked
   memory.key = key

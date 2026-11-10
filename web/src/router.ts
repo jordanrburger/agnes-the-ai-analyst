@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query'
 import { createRouter, type RouterHistory } from '@tanstack/react-router'
 import { PageSkeleton } from './patterns/PageSkeleton'
 import type { ApiClient } from './api/client'
@@ -11,16 +12,22 @@ export interface RouterContext {
   api: ApiClient
   embedded?: boolean
   gateMemory?: GateMemory
+  queryClient?: QueryClient
 }
 
 // `history` is for tests: the browser supplies its own, but jsdom has one URL
 // per page, so mounting at a path takes a memory history.
-export function createAppRouter(bootstrap: Bootstrap, api: ApiClient, history?: RouterHistory) {
+export function createAppRouter(
+  bootstrap: Bootstrap,
+  api: ApiClient,
+  history?: RouterHistory,
+  queryClient?: QueryClient,
+) {
   const router = createRouter({
     routeTree,
     parseSearch,
     stringifySearch,
-    context: { bootstrap, api, gateMemory: createGateMemory() },
+    context: { bootstrap, api, gateMemory: createGateMemory(), queryClient },
     defaultPreload: false,
     scrollRestoration: true,
     defaultPendingComponent: PageSkeleton,

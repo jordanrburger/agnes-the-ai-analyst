@@ -1,6 +1,8 @@
+import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
+import { SETTINGS_QUERY_KEY } from './features/admin-server-config/api'
 import { routeRecords } from '../gates/lib/pageRegistry'
 import { clientGate, createGateMemory, ENTITY_CHECKS, OPEN } from './routeGate'
 
@@ -137,6 +139,19 @@ describe('clientGate', () => {
     expect(await gate(boot(), '/admin/server-config/ai')).toEqual({ state: 'open' })
     answer(200, { areas: [{ id: 'ai' }], settings: [], cards: [] })
     expect(await gate(boot(), '/admin/server-config/nope')).toEqual({ state: 'not_found' })
+  })
+
+  it('shares the settings it fetched with the page instead of fetching them again', async () => {
+    const fetch = answer(200, { areas: [{ id: 'ai' }], settings: [], cards: [] })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000 } } })
+    const memory = createGateMemory()
+    const api = createApiClient('tok', 'http://localhost')
+    expect(
+      await clientGate(boot(), api, memory, '/admin/server-config/ai', '', queryClient),
+    ).toEqual(OPEN)
+    await queryClient.ensureQueryData({ queryKey: SETTINGS_QUERY_KEY, queryFn: () => ({}) })
+    expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toMatchObject({ areas: [{ id: 'ai' }] })
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('sends an agents link that opens the builder to the builder', async () => {

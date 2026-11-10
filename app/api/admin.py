@@ -11652,6 +11652,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
 _SECRET_KEY_PATTERNS: tuple[str, ...] = SECRET_KEY_PATTERNS
 
 
+@lru_cache(maxsize=1)
 def _declared_boolean_fields() -> frozenset[str]:
     """Field names the registry declares as ``kind: "bool"``.
 
@@ -11678,6 +11679,7 @@ def _declared_boolean_fields() -> frozenset[str]:
     return frozenset(from_known | from_switches)
 
 
+@lru_cache(maxsize=1)
 def _declared_numeric_fields() -> frozenset[str]:
     """Field names the registry declares as ``kind: "int"`` / ``"float"`` —
     the numeric sibling of :func:`_declared_boolean_fields`, for the same
