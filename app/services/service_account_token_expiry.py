@@ -86,20 +86,22 @@ def _resolve_closed(inbox: Any, tokens: Any, users: Any, now: datetime) -> list[
     return resolved
 
 
-def _stored_for_someone(inbox: Any, recipient_ids: list[str], notice: dict[str, Any]) -> bool:
+def _store_for_each(inbox: Any, recipient_ids: list[str], notice: dict[str, Any]) -> tuple[list[str], bool]:
     from app.notifications import inbox_envelope
 
     envelope = inbox_envelope(notice)
     if envelope is None:
-        return False
-    stored = False
+        return [], False
+    added: list[str] = []
+    complete = True
     for user_id in recipient_ids:
         try:
-            inbox.add(user_id=user_id, **envelope)
-            stored = True
+            if inbox.add(user_id=user_id, **envelope) is not False:
+                added.append(user_id)
         except Exception:
+            complete = False
             logger.warning("service-account-token-expiry: inbox write failed for %s", user_id, exc_info=True)
-    return stored
+    return added, complete
 
 
 def run_service_account_token_expiry(payload: dict | None = None) -> dict[str, Any]:
@@ -126,11 +128,11 @@ def run_service_account_token_expiry(payload: dict | None = None) -> dict[str, A
         if expires_at is None:
             continue
         notice = _notice(token, expires_at)
-        if not _stored_for_someone(inbox, recipient_ids, notice):
-            logger.warning("service-account-token-expiry: no inbox took the warning for token %s", token["id"])
-            continue
-        for user_id in recipient_ids:
+        added, complete = _store_for_each(inbox, recipient_ids, notice)
+        for user_id in added:
             publish_notification(user_id, notice, inbox=False)
+        if not complete:
+            continue
         tokens.mark_expiry_warned(str(token["id"]), now)
         warned.append(str(token["id"]))
     return {"status": "ok", "warned": warned, "resolved": resolved}

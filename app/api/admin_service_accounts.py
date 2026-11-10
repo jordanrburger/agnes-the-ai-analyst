@@ -176,6 +176,7 @@ def _text(value: Any) -> str | None:
 
 
 def _to_response(row: dict) -> ServiceAccountResponse:
+    profile = service_accounts_v2_enabled()
     return ServiceAccountResponse(
         id=row["id"],
         name=row.get("name"),
@@ -186,10 +187,10 @@ def _to_response(row: dict) -> ServiceAccountResponse:
         token_count=int(row.get("token_count") or 0),
         last_used_at=str(row["last_used_at"]) if row.get("last_used_at") else None,
         soonest_expiry=str(row["soonest_expiry"]) if row.get("soonest_expiry") else None,
-        purpose=row.get("purpose"),
-        owner_group_id=row.get("owner_group_id"),
-        owner_group_name=row.get("owner_group_name"),
-        group_id=row.get("group_id"),
+        purpose=row.get("purpose") if profile else None,
+        owner_group_id=row.get("owner_group_id") if profile else None,
+        owner_group_name=row.get("owner_group_name") if profile else None,
+        group_id=row.get("group_id") if profile else None,
     )
 
 
@@ -345,7 +346,12 @@ async def create_service_account(
             user_groups_repo().delete(group_id)
         raise
     if group_id is not None:
-        user_group_members_repo().add_member(account_id, group_id, source="admin", added_by=admin.get("email"))
+        try:
+            user_group_members_repo().add_member(account_id, group_id, source="admin", added_by=admin.get("email"))
+        except Exception:
+            repo.delete(account_id)
+            user_groups_repo().delete(group_id)
+            raise
 
     log_safe(
         user_id=admin["id"],

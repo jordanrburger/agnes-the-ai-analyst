@@ -154,7 +154,11 @@ def show(
     ref: str = typer.Argument(..., help="Service account id, slug, or email"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show a service account's owner, purpose, groups, grants and tokens."""
+    """Show a service account's owner, purpose, groups, grants and tokens.
+
+    Server-only: service accounts, their groups, grants and tokens are server
+    app-state and are never pulled locally, so there is no --scope; text
+    output ends with `source: server`."""
     account_id = _resolve_service_account_id(ref)
     resp = api_get(f"/api/admin/service-accounts/{account_id}")
     if resp.status_code != 200:
@@ -191,6 +195,8 @@ def show(
             for t in data.get("tokens") or []
         ],
     )
+    typer.echo("")
+    typer.echo("source: server")
 
 
 @service_account_app.command("update")
