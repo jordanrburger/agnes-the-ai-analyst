@@ -256,9 +256,13 @@ def test_timeout_retries_only_when_the_person_asks(tmp_path, reply, request_payl
         out = await gate.check(request_payload, None, {})
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
         assert _decision_of(out) == "deny"
-        legacy = ApprovalGate([].append, _write_hook(tmp_path), timeout_seconds=0.05)
-        legacy_out = await legacy.check(request_payload, None, {})
-        assert reason != legacy_out["hookSpecificOutput"]["permissionDecisionReason"]
+        other = next(e for r, e in runner._TIMEOUT_REPLY_ENDINGS.items() if r != reply)
+        assert reason.endswith(runner._TIMEOUT_REPLY_ENDINGS[reply])
+        assert other not in reason
+        copy = runner._PLAN_COPY if request_payload["tool_name"] == "ExitPlanMode" else runner._COMMAND_COPY
+        retry_instruction = copy.timeout_retry.split("{seconds}s.", 1)[1].strip()
+        assert retry_instruction in reason
+        assert copy.timeout.split("{seconds}s", 1)[1].strip() not in reason
         if reply == runner.TIMEOUT_REPLY_CARD:
             assert out["continue_"] is False
             assert out["stopReason"] == reason
