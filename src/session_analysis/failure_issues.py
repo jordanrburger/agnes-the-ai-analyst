@@ -15,8 +15,8 @@ PLATFORM = "platform"
 _KNOWN_CODES = frozenset(code for code, _files in FAILURE_SIGNATURES)
 SYSTEM_REPORTER_ID = "system:session-analysis"
 SOURCE_SURFACE = "session_analysis"
+SIGNALS_SURFACE = "session_analysis_signals"
 UNATTRIBUTED_TOOL = "unknown"
-_LINK_BUDGET = 6000
 _SAFE_SUBJECT = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 
 
@@ -181,30 +181,11 @@ def issue_context(
     }
 
 
-def _links(conversations: Sequence[dict[str, Any]], base_url: str, limit: int) -> list[str]:
-    newest = sorted(conversations, key=lambda row: row["ended_at"], reverse=True)
-    lines: list[str] = []
-    used = 0
-    for row in newest[:limit]:
-        ended = row.get("ended_at")
-        when = f" ({ended:%Y-%m-%d})" if isinstance(ended, datetime) else ""
-        line = f"- {conversation_link(base_url, row)}{when}"
-        if used + len(line) + 1 > _LINK_BUDGET:
-            break
-        lines.append(line)
-        used += len(line) + 1
-    if len(newest) > len(lines):
-        lines.append(f"- and {len(newest) - len(lines)} more")
-    return lines
-
-
 def issue_body(
     cluster: FailureCluster,
     conversations: Sequence[dict[str, Any]],
     *,
     window_days: int,
-    base_url: str,
-    link_limit: int,
     previous: dict[str, Any] | None = None,
     build: str | None = None,
 ) -> str:
@@ -218,27 +199,30 @@ def issue_body(
     ]
     if previous is not None:
         lines += ["", f"Issue #{previous['number']} covered this before and was closed; it has recurred since."]
-    lines += ["", "Conversations (open as an administrator of this instance):"]
-    lines += _links(conversations, base_url, link_limit)
     lines += [
         "",
+        "The conversations are listed on this report's panel in Agnes, for administrators with Transcript access.",
         "Filed automatically by session analysis. Later failing conversations are added here as comments.",
     ]
     return "\n".join(lines)
 
 
 def evidence_comment(
-    cluster: FailureCluster,
-    conversations: Sequence[dict[str, Any]],
-    *,
-    base_url: str,
-    link_limit: int,
-    build: str | None = None,
+    cluster: FailureCluster, conversations: Sequence[dict[str, Any]], *, build: str | None = None
 ) -> str:
     lines = [f"{_count(len(conversations), 'more conversation')} where {_what(cluster)}.", ""]
     lines += _signal_lines(cluster, conversations, build)
-    lines += ["", "Conversations:"] + _links(conversations, base_url, link_limit)
     return "\n".join(lines)
+
+
+def attached_conversations(attached: dict[str, str], base_url: str, limit: int) -> list[dict[str, Any]]:
+    rows = []
+    for key, seen in attached.items():
+        source, _, thread_id = key.partition(":")
+        if source and thread_id:
+            rows.append({"source": source, "thread_id": thread_id, "ended_at": seen})
+    rows.sort(key=lambda row: row["ended_at"], reverse=True)
+    return [{**row, "href": conversation_link(base_url, row)} for row in rows[:limit]]
 
 
 def issue_closed_at(issue: dict[str, Any]) -> datetime | None:

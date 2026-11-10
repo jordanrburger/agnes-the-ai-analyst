@@ -87,6 +87,7 @@ from src.issue_triage import (
     resolve_responder,
 )
 from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
+from src.session_analysis.failure_issues import SIGNALS_SURFACE as SESSION_ANALYSIS_SIGNALS_SURFACE
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
 logger = logging.getLogger(__name__)
@@ -540,6 +541,13 @@ class IssueParticipantEventView(BaseModel):
     at: datetime
 
 
+class SessionAnalysisConversation(BaseModel):
+    source: str
+    thread_id: str
+    ended_at: str
+    href: str
+
+
 class IssueDetail(IssueQueueRow):
     """One report and its comment thread, as ``GET /api/issues/{id}`` returns it.
 
@@ -562,6 +570,12 @@ class IssueDetail(IssueQueueRow):
         description="What the caller can do now with the report waiting on its reporter: `mark` an open report, "
         "`undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it "
         "is resolved.",
+    )
+    session_analysis_conversations: list[SessionAnalysisConversation] | None = Field(
+        default=None,
+        description="For a report session analysis filed without conversation links, the conversations behind it, "
+        "newest first, up to `session_analysis.failure_issues.max_sessions_per_update`. Only for a caller with "
+        "Transcript access; null otherwise.",
     )
 
 
@@ -2162,7 +2176,25 @@ async def get_issue(
         "participant_history": history,
         "duplicate_of": duplicate_of,
         "awaiting_reporter": _awaiting_action(repo, row) if admin or triage is not None else None,
+        "session_analysis_conversations": _session_analysis_conversations(row, user),
     }
+
+
+def _session_analysis_conversations(row: dict, user: Any) -> list[dict] | None:
+    if row.get("source_surface") != SESSION_ANALYSIS_SIGNALS_SURFACE or not _reads_session_analysis_issues(user):
+        return None
+    from app.instance_config import SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS, get_session_analysis_failure_issues_config
+    from src.repositories import RequiresPostgresBackend, session_failure_issues_repo
+    from src.session_analysis.failure_issues import attached_conversations
+
+    try:
+        attached = session_failure_issues_repo().attached_for_issue(row["id"])
+    except RequiresPostgresBackend:
+        return None
+    limit = (get_session_analysis_failure_issues_config() or {}).get(
+        "max_sessions_per_update", SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS["max_sessions_per_update"][0]
+    )
+    return attached_conversations(attached, "", limit)
 
 
 def _tracker_bound_after() -> datetime | None:

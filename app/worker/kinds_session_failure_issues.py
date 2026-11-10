@@ -15,7 +15,7 @@ from src.repositories import (
 )
 from src.session_analysis.deterministic import FILING_SIGNATURES
 from src.session_analysis.failure_issues import (
-    SOURCE_SURFACE,
+    SIGNALS_SURFACE,
     SYSTEM_REPORTER_ID,
     TRACKED_FAILURE_TYPES,
     FailureCluster,
@@ -87,10 +87,8 @@ def _process(
             cluster,
             link=link,
             issue=issue,
-            cfg=cfg,
             since=since,
             now=now,
-            base_url=base_url,
             links=links,
             issues=issues,
         )
@@ -110,10 +108,8 @@ def _append(
     *,
     link: dict[str, Any],
     issue: dict[str, Any],
-    cfg: dict[str, int],
     since: datetime,
     now: datetime,
-    base_url: str,
     links: Any,
     issues: Any,
 ) -> str | None:
@@ -126,9 +122,7 @@ def _append(
         if attached != stored:
             links.set_attached(cluster.key, attached, now=now)
         return None
-    body = evidence_comment(
-        cluster, new, base_url=base_url, link_limit=cfg["max_sessions_per_update"], build=APP_VERSION
-    )
+    body = evidence_comment(cluster, new, build=APP_VERSION)
     attached.update({evidence_key(row): _stamp(row) for row in new})
     links.set_attached(cluster.key, attached, now=now)
     try:
@@ -165,15 +159,13 @@ def _file(
             cluster,
             conversations,
             window_days=cfg["window_days"],
-            base_url=base_url,
-            link_limit=cfg["max_sessions_per_update"],
             previous=previous,
             build=APP_VERSION,
         ),
         kind="bug",
         created_by=SYSTEM_REPORTER_ID,
         created_by_email=None,
-        source_surface=SOURCE_SURFACE,
+        source_surface=SIGNALS_SURFACE,
         page_url=None,
         context=issue_context(cluster, conversations, APP_VERSION),
     )

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Label, Textarea } from '@keboola/design'
-import { Timestamp } from '../../patterns'
+import { AppLink, CollapsibleList, Timestamp } from '../../patterns'
 import { EXTERNAL_ERROR, PANEL, RESOLVED_BANNER } from './styles'
 import type { IssueDetail } from './types'
 
@@ -154,6 +154,35 @@ export function ResolveBox({
   )
 }
 
+function SessionAnalysisConversations({ detail }: Pick<IssueAdminPanelProps, 'detail'>) {
+  const conversations = detail.session_analysis_conversations
+  if (!conversations || conversations.length === 0) return null
+  return (
+    <section className="tw:flex tw:flex-col tw:gap-2" id="iss-session-analysis" style={PANEL}>
+      <h3 className="tw:text-sm tw:font-semibold">Conversations</h3>
+      <p className="tw:text-muted-foreground">
+        The conversations session analysis attached to this report, newest first. Only people with Transcript access
+        see them.
+      </p>
+      <CollapsibleList
+        label="Conversations"
+        initialCount={5}
+        items={conversations.map((conversation) => ({
+          id: conversation.source + ':' + conversation.thread_id,
+          summary: (
+            <>
+              <AppLink href={conversation.href}>
+                {conversation.source === 'chat' ? 'Chat conversation' : 'Analyst session'}
+              </AppLink>{' '}
+              · <Timestamp value={conversation.ended_at} />
+            </>
+          ),
+        }))}
+      />
+    </section>
+  )
+}
+
 export function IssueAdminPanel({
   detail,
   onResolve,
@@ -165,6 +194,7 @@ export function IssueAdminPanel({
 }: IssueAdminPanelProps) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
+      <SessionAnalysisConversations detail={detail} />
       <ExternalTracker detail={detail} onUnlink={onUnlink} unlinking={unlinking} />
       <ResolveBox
         detail={detail}

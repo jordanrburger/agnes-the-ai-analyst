@@ -72,6 +72,12 @@ class SessionFailureIssuesPgRepository:
                         taken.setdefault(key, row["cluster_key"])
         return taken
 
+    def attached_for_issue(self, issue_id: str) -> dict[str, str]:
+        table = SessionFailureIssue.__table__
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.select(table.c.attached).where(table.c.issue_id == issue_id)).scalars()
+            return {key: seen for attached in rows for key, seen in (attached or {}).items()}
+
     def get(self, cluster_key: str) -> dict[str, Any] | None:
         table = SessionFailureIssue.__table__
         with self._engine.connect() as conn:

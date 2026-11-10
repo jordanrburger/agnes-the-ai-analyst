@@ -1366,26 +1366,34 @@ attached by link.
   - who started the conversations (`person`, `automated`, `api`, as in the
     page's *Started by*), and the runtime (`routed` when the Copilot runtime
     handled a turn, else `native`);
-  - the build that filed it (`APP_VERSION`);
-  - a link per conversation to `/admin/session-analysis?thread=<id>&source=<corpus>`,
-    which only an administrator can open.
+  - the build that filed it (`APP_VERSION`).
 
   The same values sit in the report's `context` (`tools`, `other_codes`,
   `started_by`, `runtime`, `build`). It carries no user identity, no transcript
   text and no model-written text such as `failure_detail`: the report can reach
   the support tracker, and a model's summary of a conversation can repeat what
-  was said in it. What failed is read on the instance through the links.
+  was said in it. The report carries no conversation links or thread ids
+  either: they stay on the instance. The report's panel in `/admin/issues`
+  lists its conversations, newest first and up to `max_sessions_per_update`,
+  each linking to `/admin/session-analysis?thread=<id>&source=<corpus>`, and
+  only for a caller with Transcript access (`GET /api/issues/{id}` →
+  `session_analysis_conversations`, read from `session_failure_issues.attached`).
   A retracted or purged conversation has no facet row, so it is never
-  attached; one attached earlier is a dead link afterwards. Links are
-  absolute when the instance has a public URL (`server.public_url`,
-  `PUBLIC_URL` or the pinned base URL) and root-relative otherwise.
+  attached; one attached earlier is a dead link afterwards. Reports filed
+  before this change carry their links in the body and stay restricted.
 - **Where it goes.** An `issue_reports` row created by
-  `system:session-analysis` with `source_surface = 'session_analysis'`
-  (`kind = bug`). It appears
-  in `/admin/issues` when issue reporting (`features.issue_reports_enabled`)
-  is on, and the support mirror sends it and its comments to the support
-  tracker whenever `support:` is configured, the same as a report a person
-  filed. Each filing and each comment is audited as
+  `system:session-analysis` with `source_surface = 'session_analysis_signals'`
+  (`kind = bug`). It appears in `/admin/issues` when issue reporting
+  (`features.issue_reports_enabled`) is on, to admins with or without
+  Transcript access, since it holds no conversation. It goes through the
+  instance's issue triage like a person's report: with the rubric on, it is
+  classified on its title, body and context, so a responder group gets the
+  codes it takes and the support tracker the rest; with triage off, the
+  support mirror sends it and its comments wherever `support:` sends a
+  person's report. While super admin mode is on it still never reaches the
+  tracker. Reports filed before this change keep `source_surface =
+  'session_analysis'`: they need Transcript access, skip triage classification
+  and stay withheld from outside services in super admin mode. Each filing and each comment is audited as
   `session_analysis.failure_issue.filed` /
   `session_analysis.failure_issue.evidence_appended` with
   `client_kind = system`.
@@ -1404,7 +1412,7 @@ overlaps it (a manual enqueue, a reclaimed lease) skips with
 | `min_conversations` | `3` | 1-10000 |
 | `min_users` | `2` | 1-1000 |
 | `window_days` | `14` | 1-365 |
-| `max_sessions_per_update` | `25` | 1-200: links listed per issue or comment, within about 6,000 characters of links; the rest are counted |
+| `max_sessions_per_update` | `25` | 1-200: conversations a report's admin panel lists, newest first |
 
 **Rollout.** Off by default. It is turned on first for the internal dev
 instance only, and a week of real output (issues filed, clusters, false
