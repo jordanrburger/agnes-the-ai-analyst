@@ -38,6 +38,7 @@ from scripts.eval.checks import (
     settings_from,
     stack_state,
 )
+from scripts.eval.company_build import BuildRefused, require_built_graph, require_graph_on
 from scripts.eval.lock import Lock, load_lock, verify_lock
 from scripts.eval.spend import round_lock
 from src.corporate_memory.check_expect import CheckExpect
@@ -194,6 +195,12 @@ def _answer(
         raise CheckRefused(
             f"askers not provisioned on the stack: {', '.join(missing)}; run `run_eval load-build` first"
         )
+    if request.arm == "B":
+        try:
+            require_graph_on(driver, lock)
+            require_built_graph(driver, tokens, lock, {c.asker for c in cases}, scripted=scripted)
+        except BuildRefused as exc:
+            raise CheckRefused(str(exc)) from exc
     kind = KINDS[GRAPH_KIND]
     ensure_askers_group(driver, (c.asker for c in cases))
     kind.prepare(driver, eval_agent=settings.eval_agent, answer_model=settings.answer_model)
