@@ -176,14 +176,11 @@ def classify_miss(
     by_test: dict[str, list[Result]],
     changed: dict[str, set[str]],
     index: RunIndex,
-    known_flaky: set[str],
     failing_at: dict[str, set[str]],
     series: list[tuple[datetime, str, set[str]]],
     complete_runs: set[str],
     span: timedelta,
 ) -> dict[str, str]:
-    if test in known_flaky:
-        return {"class": CLASS_FLAKY, "evidence": "on the known flaky list"}
     for item in evidence_for(test, by_test.get(test, []), changed, index):
         if item.run_id == run.run_id and item.kind in RERUN_EVIDENCE:
             return {"class": CLASS_FLAKY, "evidence": f"{item.kind} in run {run.run_id}"}
@@ -192,7 +189,7 @@ def classify_miss(
     moment = recorded_moment(run.recorded_at)
     if moment is not None:
         for at, series_run, failing in series:
-            if test in failing and abs(at - moment) <= span:
+            if series_run != run.run_id and test in failing and abs(at - moment) <= span:
                 return {
                     "class": CLASS_TIME_BOMB,
                     "evidence": f"also failed in main-line run {series_run} within {span}",
@@ -405,7 +402,7 @@ def group_class(group: dict[str, Any]) -> str:
 def miss_prs(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]:
     rows = []
     for key, group in pr_groups(replayed).items():
-        tests = sorted(group["tests"])
+        tests = sorted(group["tests"], key=lambda test: (group["tests"][test]["class"] != group_class(group), test))
         rows.append(
             {
                 "pr": group["pr"],
@@ -493,6 +490,28 @@ def percent(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1%}"
 
 
+def pr_miss_lines(summary: dict[str, Any], prs: list[dict[str, Any]], title: str) -> list[str]:
+    if not summary["prs_with_missed_tests"]:
+        return []
+    classes = summary["pr_miss_classes"]
+    lines = [
+        "",
+        (
+            f"{title}: {summary['prs_with_missed_tests']} of "
+            f"{summary['prs_with_real_failures']} defective changes "
+            f"({', '.join(f'{count} {name}' for name, count in classes.items())})."
+        ),
+    ]
+    for miss in prs:
+        first = miss["missed"][0]
+        label = f"PR {miss['pr']}" if miss["pr"] else miss["key"]
+        lines.append(
+            f"- {label} ({len(miss['run_ids'])} runs): {miss['class']}, {miss['missed_count']} tests, "
+            f"e.g. `{first['test']}` ({first['evidence']})"
+        )
+    return lines
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     total = report["overall"]
     lines = [
@@ -528,6 +547,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"- run {miss['run_id']} ({miss['event']}, `{miss['head_sha'][:10]}`, scope {miss['scope']}): "
                 f"{miss['missed_count']} tests, e.g. `{miss['missed'][0]}`"
             )
+    lines += pr_miss_lines(total, report["miss_prs"], "Misses counted once per pull request")
     section = report.get("coverage_selector")
     if section:
         used = "rule layer plus coverage map" if section["map_used"] else "rule layer only, no coverage map yet"
@@ -558,22 +578,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"- coverage miss: run {miss['run_id']} ({miss['event']}, `{miss['head_sha'][:10]}`): "
                 f"{miss['missed_count']} tests, e.g. `{miss['missed'][0]}`"
             )
-        classes = section["overall"]["pr_miss_classes"]
-        lines += [
-            "",
-            (
-                f"Coverage misses counted once per pull request: {section['overall']['prs_with_missed_tests']} of "
-                f"{section['overall']['prs_with_real_failures']} defective changes "
-                f"({', '.join(f'{count} {name}' for name, count in classes.items())})."
-            ),
-        ]
-        for miss in section["miss_prs"]:
-            first = miss["missed"][0]
-            label = f"PR {miss['pr']}" if miss["pr"] else miss["key"]
-            lines.append(
-                f"- {label} ({len(miss['run_ids'])} runs): {miss['class']}, {miss['missed_count']} tests, "
-                f"e.g. `{first['test']}` ({first['evidence']})"
-            )
+        lines += pr_miss_lines(section["overall"], section["miss_prs"], "Coverage misses counted once per pull request")
     return "\n".join(lines) + "\n"
 
 
@@ -645,7 +650,6 @@ def build_report(
                 by_test,
                 changed,
                 index,
-                excluded,
                 failing_at,
                 series,
                 complete_runs,

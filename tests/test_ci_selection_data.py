@@ -293,11 +293,11 @@ def test_misses_are_counted_once_per_pull_request_and_classified_only_from_evide
     queued = shadow_recall.Run("1", "merge_group", "a" * 40, "b" * 40, "2026-11-09T10:00:00+00:00", set(), "7018")
     main_line = shadow_recall.Run("9", "push", "c" * 40, "d" * 40, "2026-11-09T12:00:00+00:00", {"t/test_t.py::bomb"})
 
-    def classify(test: str, run: shadow_recall.Run, complete: set[str], flaky: set[str] = frozenset()) -> dict:
+    def classify(test: str, run: shadow_recall.Run, complete: set[str]) -> dict:
         series = [(shadow_recall.recorded_moment(main_line.recorded_at), "9", main_line.failing)]
-        return shadow_recall.classify_miss(test, run, {}, {}, index, set(flaky), {}, series, complete, span)
+        return shadow_recall.classify_miss(test, run, {}, {}, index, {}, series, complete, span)
 
-    assert classify("t/test_t.py::known", queued, set(), {"t/test_t.py::known"})["class"] == "flaky"
+    assert classify("t/test_t.py::bomb", main_line, {"9"})["class"] == "real_gap"
     assert classify("t/test_t.py::bomb", queued, {"1"})["class"] == "time_bomb"
     assert classify("t/test_t.py::real", queued, {"1"})["class"] == "real_gap"
     assert classify("t/test_t.py::real", queued, set())["class"] == "unknown"
@@ -325,6 +325,8 @@ def test_misses_are_counted_once_per_pull_request_and_classified_only_from_evide
         ("7018", "real_gap", ["1", "2"]),
         ("6980", "flaky", ["3"]),
     ]
+    mixed = [row("4", "7020", {"t/test_a.py::f": noise, "t/test_z.py::g": real})]
+    assert shadow_recall.miss_prs(mixed, 5)[0]["missed"][0]["test"] == "t/test_z.py::g"
     summary = shadow_recall.summarize(rows)
     assert summary["runs_with_missed_tests"] == 3
     assert summary["prs_with_missed_tests"] == 2
