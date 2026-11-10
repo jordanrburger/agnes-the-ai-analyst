@@ -546,7 +546,7 @@ def schema(
                 detail={"error": "unsafe_identifier", "message": str(exc), "details": {}},
             )
         if isinstance(exc, PolicyIdentityUnresolvable):
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            raise HTTPException(status_code=403, detail=exc.detail())
         if isinstance(exc, PolicyError):
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
         raise HTTPException(

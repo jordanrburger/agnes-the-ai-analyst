@@ -180,6 +180,12 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
+- **Require a linked identity.** A policy can also refuse everyone whose
+  {{ brand }} account was never signed in with SSO for your Entra tenant:
+  `agnes admin update-table <table> --require-identity entra_oidc:<tenant
+  ID>`. Such a person gets an error telling them to sign in with SSO once,
+  instead of rows. Admins are not affected. Needs the `synced_row_rules`
+  switch to set; one already set stays in force when the switch is off.
 - **Mapping tables on a live BigQuery table.** A policy can filter through
   another table, such as a list of which person may see which accounts.
   Mark that table as a mapping table first. On a live (`remote`) BigQuery
