@@ -711,6 +711,10 @@ def scope_bulk_add(
     call creates to ONE shared collection instead; the SAME
     ``--collection-id`` across several bulk-add calls (one per connection
     in the split) grows one collection for the whole site.
+
+    When three or more, and at least half, of one folder's subfolders are
+    scopes after the call, a suggestion line names the parent folder: a
+    scope on it also covers subfolders created later.
     """
     if collection_id and collection_name:
         typer.echo("Error: --collection-id and --collection-name are mutually exclusive", err=True)
@@ -763,6 +767,14 @@ def scope_bulk_add(
         typer.echo(f"  failed: {entry['path']} ({entry['reason']})")
     for entry in result["skipped"]:
         typer.echo(f"  skipped: {entry['path']} (already present as {entry['source_scope_id']})")
+    for proposal in result.get("parent_scope_proposals") or []:
+        parent = proposal["parent_path"] or "the whole library"
+        typer.echo(
+            f"Suggestion: {proposal['scoped_folders']:,} of the {proposal['folders']:,} folders in {parent} are "
+            "scopes. A scope on the parent folder covers all of them and folders created later; "
+            f'add it with --path "{proposal["parent_path"] or "/"}" and remove the subfolder scopes, unless they need '
+            "different groups."
+        )
 
 
 @scope_app.command("list")
@@ -1522,6 +1534,24 @@ def _print_completeness_table(body: Dict[str, Any]) -> None:
         f"Total — expected: {_fmt_count(total.get('expected'))}, indexed: {_fmt_count(total.get('indexed'))}, "
         f"gap: {_fmt_count(total.get('gap'))}, status: {total.get('status')}"
     )
+    uncovered = body.get("uncovered_folders") or []
+    if uncovered:
+        noun = "uncovered folder" if len(uncovered) == 1 else "uncovered folders"
+        folders = Table(title=Text(f"{len(uncovered):,} {noun} — no scope covers them, so they are never crawled"))
+        folders.add_column("FOLDER", style="bold yellow")
+        folders.add_column("SCOPED SIBLINGS", justify="right")
+        folders.add_column("SCOPES INSIDE", justify="right")
+        folders.add_column("ITEM ID", style="dim")
+        for folder in uncovered:
+            folders.add_row(
+                *terminal_row(
+                    folder.get("path"),
+                    _fmt_count(folder.get("scoped_siblings")),
+                    _fmt_count(folder.get("nested_scopes")),
+                    folder.get("item_id"),
+                )
+            )
+        _console.print(folders)
     for caveat in body.get("caveats") or []:
         _console.print(f"[dim]note: {caveat}[/dim]")
 
@@ -1549,6 +1579,10 @@ def completeness_cmd(
     Rows are sorted by ``gap`` descending — the ones most worth a look come
     first. ``provisional`` in the title means a crawl is running right now;
     the numbers are still shown, just labeled as a snapshot mid-crawl.
+
+    A second table lists uncovered folders: for a parent holding two or
+    more folder scopes, each of its other child folders. They are never
+    crawled.
     """
     params: Dict[str, Any] = {}
     if min_modified:

@@ -1,19 +1,26 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 from yaml import YAMLError
+
+ANTHROPIC_WIRE = "anthropic"
+OPENAI_COMPLETIONS_WIRE = "openai_completions"
 
 
 @dataclass(frozen=True)
 class CopilotModelPolicy:
     model: str
-    reasoning_effort: str
+    reasoning_effort: str | None
+    wire: str = ANTHROPIC_WIRE
 
-    def as_dict(self) -> dict[str, str]:
-        return asdict(self)
+    def as_dict(self) -> dict[str, str | None]:
+        policy: dict[str, str | None] = {"model": self.model, "reasoning_effort": self.reasoning_effort}
+        if self.wire != ANTHROPIC_WIRE:
+            policy["copilot_wire"] = self.wire
+        return policy
 
 
 DEFAULT_POLICIES = {
@@ -125,7 +132,11 @@ def fast_conversation_fresh(session: Any, repo: Any) -> bool:
 
 
 def select_model_policy(
-    settings: Mapping[str, Any], *, purpose: str, pinned_model: str | None = None
+    settings: Mapping[str, Any],
+    *,
+    purpose: str,
+    pinned_model: str | None = None,
+    provider_models: Mapping[str, Any] | None = None,
 ) -> CopilotModelPolicy:
     if purpose not in DEFAULT_POLICIES:
         raise ValueError("Unsupported Copilot model purpose")
@@ -137,6 +148,9 @@ def select_model_policy(
     effort = configured.get("reasoning_effort", default.reasoning_effort)
     if pinned_model:
         model = pinned_model.strip()
+        served = provider_models.get(model) if provider_models else None
+        if served is not None:
+            return CopilotModelPolicy(model, served.reasoning_effort, served.wire)
         effort = "high" if model == "claude-opus-5-5" else "low"
     if not isinstance(model, str) or model not in SUPPORTED_MODELS:
         raise ValueError("Unsupported Copilot model; configure an enabled Claude 5.5 model")
@@ -145,7 +159,13 @@ def select_model_policy(
     return CopilotModelPolicy(model, effort)
 
 
-def current_model_policy(*, purpose: str, pinned_model: str | None = None, config: Any = None) -> CopilotModelPolicy:
+def current_model_policy(
+    *,
+    purpose: str,
+    pinned_model: str | None = None,
+    config: Any = None,
+    provider_models: Mapping[str, Any] | None = None,
+) -> CopilotModelPolicy:
     from app.instance_config import get_value
 
     if not copilot_enabled(config):
@@ -153,7 +173,11 @@ def current_model_policy(*, purpose: str, pinned_model: str | None = None, confi
     settings = get_value("chat", "copilot", default={})
     if not isinstance(settings, Mapping):
         raise TypeError("Copilot configuration must be an object")
-    return select_model_policy(settings, purpose=purpose, pinned_model=pinned_model)
+    if pinned_model and provider_models is None:
+        from app.chat.copilot_providers import current_models
+
+        provider_models = current_models()
+    return select_model_policy(settings, purpose=purpose, pinned_model=pinned_model, provider_models=provider_models)
 
 
 @dataclass(frozen=True)

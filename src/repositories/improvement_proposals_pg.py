@@ -54,6 +54,8 @@ MERGED_FROM_KEY = "merged_from"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
 REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
 STATEMENT_EDITED_AT_KEY = "statement_edited_at"
+NEEDS_PERSON_KEY = "needs_person"
+CHECKS_REQUEUED_KEY = "checks_requeued_at"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECK_VERDICT_REASONS = ("no_lift", "regression", "checks_redrafted", "unproven")
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
@@ -1243,7 +1245,7 @@ class ImprovementProposalsPgRepository:
             .where(self._proposals.c.id == proposal_id)
             .values(
                 status=STATUS_DRAFTED,
-                payload=sa.cast(payload, JSONB).op("||")(
+                payload=sa.cast({k: v for k, v in payload.items() if k != NEEDS_PERSON_KEY}, JSONB).op("||")(
                     sa.func.jsonb_build_object(STATEMENT_EDITED_AT_KEY, sa.func.now())
                 ),
                 directive_findings=directive_findings,
@@ -1392,6 +1394,7 @@ class ImprovementProposalsPgRepository:
         max_evaluations: int,
         reader: MemoryReader,
         target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
+        recovering: bool = False,
     ) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
@@ -1404,7 +1407,13 @@ class ImprovementProposalsPgRepository:
             .limit(1)
             .scalar_subquery()
         )
-        evaluated = sa.select(sa.func.count()).select_from(evaluations).where(own).scalar_subquery()
+        counted = (
+            sa.and_(own, sa.or_(evaluations.c.reason.is_(None), evaluations.c.reason != waiting_reason))
+            if recovering
+            else own
+        )
+        evaluated = sa.select(sa.func.count()).select_from(evaluations).where(counted).scalar_subquery()
+        unflagged = proposals.c.payload[NEEDS_PERSON_KEY].astext.is_(None) if recovering else sa.true()
         stmt = (
             sa.select(proposals.c.id, proposals.c.status)
             .where(
@@ -1417,12 +1426,139 @@ class ImprovementProposalsPgRepository:
                         evaluated < max_evaluations,
                     ),
                 ),
+                unflagged,
                 reader.proposal_clause(proposals),
             )
             .order_by(proposals.c.created_at, proposals.c.id)
         )
         with self._engine.connect() as conn:
             return [{"id": row.id, "status": row.status} for row in conn.execute(stmt)]
+
+    def _own_evaluations(self):
+        proposals = self._proposals
+        evaluations = MemoryCheckEvaluation.__table__
+        edited_at = sa.cast(proposals.c.payload[STATEMENT_EDITED_AT_KEY].astext, evaluations.c.started_at.type)
+        return evaluations, sa.and_(
+            evaluations.c.proposal_id == proposals.c.id,
+            evaluations.c.trigger != "recheck",
+            sa.or_(edited_at.is_(None), evaluations.c.started_at > edited_at),
+        )
+
+    def budget_waiting(self, *, waiting_reason: str, reader: MemoryReader, target_kinds: Collection[str]) -> list[dict]:
+        reader.require_organisation()
+        proposals = self._proposals
+        evaluations, own = self._own_evaluations()
+
+        def latest(column):
+            return (
+                sa.select(column)
+                .where(own)
+                .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
+                .limit(1)
+                .correlate(proposals)
+                .scalar_subquery()
+            )
+
+        waiting = sa.and_(own, evaluations.c.reason == waiting_reason)
+        counted = (
+            sa.select(sa.func.count())
+            .select_from(evaluations)
+            .where(own, sa.or_(evaluations.c.reason.is_(None), evaluations.c.reason != waiting_reason))
+            .correlate(proposals)
+            .scalar_subquery()
+        )
+        days = (
+            sa.select(
+                sa.func.count(
+                    sa.distinct(sa.func.date_trunc("day", sa.func.timezone("UTC", evaluations.c.finished_at)))
+                )
+            )
+            .select_from(evaluations)
+            .where(waiting)
+            .correlate(proposals)
+            .scalar_subquery()
+        )
+        finished = latest(evaluations.c.finished_at)
+        stmt = (
+            sa.select(
+                proposals.c.id,
+                finished.label("finished_at"),
+                counted.label("counted"),
+                days.label("budget_days"),
+            )
+            .where(
+                proposals.c.target_kind.in_(list(target_kinds)),
+                proposals.c.status == STATUS_UNVERIFIED,
+                latest(evaluations.c.reason) == waiting_reason,
+                proposals.c.payload[NEEDS_PERSON_KEY].astext.is_(None),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(finished.nulls_first(), proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(row._mapping) for row in conn.execute(stmt)]
+
+    def unchecked_open(
+        self,
+        *,
+        idle_before: datetime,
+        no_checks_reason: str,
+        reader: MemoryReader,
+        target_kinds: Collection[str],
+    ) -> list[dict]:
+        reader.require_organisation()
+        proposals = self._proposals
+        evaluations, own = self._own_evaluations()
+        latest_reason = (
+            sa.select(evaluations.c.reason)
+            .where(own)
+            .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
+            .limit(1)
+            .correlate(proposals)
+            .scalar_subquery()
+        )
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind.in_(list(target_kinds)),
+                proposals.c.status.in_((STATUS_UNVERIFIED, STATUS_VERIFIED)),
+                sa.or_(
+                    ~sa.select(evaluations.c.id).where(own).correlate(proposals).exists(),
+                    sa.and_(
+                        proposals.c.payload[CHECKS_REQUEUED_KEY].astext.is_not(None),
+                        latest_reason == no_checks_reason,
+                    ),
+                ),
+                proposals.c.payload[NEEDS_PERSON_KEY].astext.is_(None),
+                proposals.c.updated_at < idle_before,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.updated_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(row._mapping) for row in conn.execute(stmt)]
+
+    def open_review_rows(self, *, target_kinds: Collection[str], reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        proposals = self._proposals
+        evaluations = MemoryCheckEvaluation.__table__
+        stmt = sa.select(
+            proposals.c.id,
+            proposals.c.target_kind,
+            proposals.c.status,
+            proposals.c.created_at,
+            proposals.c.updated_at,
+            proposals.c.payload[NEEDS_PERSON_KEY].astext.label("needs_person"),
+            self._check_kind().label("check_kind"),
+            self._latest_check(evaluations.c.reason).label("reason"),
+            self._latest_check(evaluations.c.finished_at).label("finished_at"),
+        ).where(
+            proposals.c.target_kind.in_(list(target_kinds)),
+            proposals.c.status.in_(OPEN_STATUSES),
+            reader.proposal_clause(proposals),
+        )
+        with self._engine.connect() as conn:
+            return [dict(row._mapping) for row in conn.execute(stmt)]
 
     def requeue_for_evaluation(
         self,
@@ -1440,7 +1576,11 @@ class ImprovementProposalsPgRepository:
                     self._proposals.c.target_kind.in_(list(target_kinds)),
                     self._proposals.c.status.in_(list(statuses)),
                 )
-                .values(status=STATUS_DRAFTED, updated_at=sa.func.now())
+                .values(
+                    status=STATUS_DRAFTED,
+                    payload=self._proposals.c.payload.op("-")(NEEDS_PERSON_KEY),
+                    updated_at=sa.func.now(),
+                )
             )
             return result.rowcount == 1
 

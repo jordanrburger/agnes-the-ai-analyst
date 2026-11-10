@@ -872,7 +872,16 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
         return
     typer.echo(f"Profile   : {payload['profile']} ({get_server_url()})")
     if not payload["signed_in"]:
-        typer.echo("Signed in: no   (run: agnes auth login)")
+        from cli.token_status import service_account_renewal_hint, service_account_slug
+
+        try:
+            sa_slug = service_account_slug(get_token())
+        except Exception:
+            sa_slug = None
+        if sa_slug:
+            typer.echo(f"Signed in: no   ({service_account_renewal_hint(sa_slug)})")
+        else:
+            typer.echo("Signed in: no   (run: agnes auth login)")
         return
     if payload.get("verified") is None:
         typer.echo("Signed in : yes (stored token, not verified: the server could not be reached)")

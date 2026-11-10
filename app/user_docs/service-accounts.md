@@ -9,9 +9,10 @@ audience: admin
 
 A service account is an account a program uses instead of a person: a
 nightly sync, a CI job, an integration. It never signs in, is never an
-admin, and is not reached by grants to everyone. It reaches only what the
-groups you put it in are granted, and its tokens keep working when the
-person who set it up leaves.
+admin, and is not reached by grants to everyone. It reaches what the
+groups you put it in are granted, what is shared with it directly and the
+artifacts it creates itself, and its tokens keep working when the person who
+set it up leaves.
 
 ## Create one
 
@@ -95,12 +96,33 @@ groups are granted.
 - `write:sync-groups` lets the Power BI sync job keep its own `pbi:` groups.
   {{ brand }} gives it only to the job's token for one run; you cannot mint
   it yourself.
+- `write:service-problems` lets a job tell every admin about a problem it
+  cannot fix itself, such as a failed run or a Power BI role it left out.
+  {{ brand }} gives it only to the job's token for one run; you cannot mint
+  it yourself.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
 gets `read:data`; untick it only when the automation needs more. A token
 without token scopes reaches everything its account may. A request
 the scopes do not cover is refused with "Token scope does not allow this
 request".
+
+## Running an app as a service account
+
+A hosted [app](/documentation/data-apps) that does a job for everyone, such
+as a nightly sync, can run as a service account instead of as the person who
+built it. Where your admin has turned on **Service apps**, an admin opens the
+app's page, picks **Service account** and the account in **Data identity**,
+and saves. {{ brand }} redeploys the app with a token that belongs to the
+account: the app reads with the account's grants and keeps working when its
+owner leaves. Only an admin binds an app or moves it back to its owner or to
+each viewer. `agnes admin service-account show` lists the apps that run as an
+account.
+
+Deactivating the account revokes the tokens of every app that runs as it, so
+those apps stop reading data. Turning the account back on does not restore
+them: an admin redeploys the app, or the app gets a new token at its next
+daily credential renewal.
 
 ## Tips
 
@@ -110,6 +132,9 @@ request".
   when the automation really should read everything that team reads.
 - **Write the purpose.** Whoever finds the account in a year reads there
   what it is for and which team to ask.
+- **Publishing a report on a schedule?** Mint its token without token
+  scopes; [Publishing an artifact on a schedule](/documentation/artifact-scheduled-publishing)
+  walks through the whole job.
 
 ## From the CLI (technical)
 

@@ -1383,6 +1383,25 @@ def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_
     _assert_too_large(r)
 
 
+def test_the_refusal_hint_names_the_setting_that_binds_each_path(_small_limits, monkeypatch, client: TestClient, auth_headers):
+    import app.instance_config as ic
+    from app.middleware.artifacts_body_limit import _body_cap
+
+    real = ic.artifacts_limits
+    monkeypatch.setattr(ic, "artifacts_limits", lambda: {**real(), "max_working_copy_bytes": 100_000})
+    headers = {**auth_headers, "Content-Type": "application/json"}
+
+    def hint(method: str, path: str) -> str:
+        r = client.request(method, path, content=b"x" * (_body_cap(path) + 1), headers=headers)
+        _assert_too_large(r)
+        return r.json()["detail"]["hint"]
+
+    assert "max_html_bytes" in hint("POST", "/api/artifacts")
+    assert "max_working_copy_bytes" in hint("PUT", "/api/artifacts/working-copies/wc1")
+    cover = hint("POST", "/api/artifacts/working-copies/wc1/publish")
+    assert "cover" in cover and "max_html_bytes" not in cover and "max_working_copy_bytes" not in cover
+
+
 def test_streamed_body_over_cap_is_413(_small_limits, client: TestClient, auth_headers):
     def chunks():
         for _ in range(4):

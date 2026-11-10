@@ -376,6 +376,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "graph": {"enabled": False},
         "company_decisions": {"enabled": False},
         "cant_answer_reports": {"enabled": False},
+        "metric_governance": {"enabled": False},
         "short_answers": {"enabled": False},
         "answer_card": {"enabled": False},
         "quick_choices": {"enabled": False},

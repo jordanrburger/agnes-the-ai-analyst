@@ -1106,3 +1106,32 @@ def test_statusline_same_second_reports_do_not_share_the_news_marker(tmp_path, m
     )
     assert _render("session-b") == "Agnes: workspace updated"
     assert _render("session-c") == ""
+
+
+def _service_account_jwt(days_left, slug="bot"):
+    from datetime import UTC, datetime, timedelta
+
+    import jwt as pyjwt
+
+    exp = datetime.now(UTC) + timedelta(days=days_left)
+    return pyjwt.encode({"email": f"{slug}@service.local", "exp": int(exp.timestamp())}, "s" * 32, algorithm="HS256")
+
+
+def test_auth_failure_line_for_service_account_names_admin_mint(monkeypatch):
+    import cli.commands.statusline as sl
+
+    monkeypatch.setattr("cli.config.get_token", lambda: _service_account_jwt(-4))
+    line = sl._auth_failure_line(_EXPIRED_RUN)
+    assert line == "Agnes: token expired — ask an admin for a new service account token"
+    assert len(line) <= sl._MAX_SUMMARY_LEN
+
+
+def test_session_start_for_service_account_names_admin_mint(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    _write_update_log(tmp_path, _entry(ts="20260925T060000Z", steps=_EXPIRED_RUN))
+
+    out = json.loads(_session_start(monkeypatch, token=_service_account_jwt(-4)))
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert "agnes admin service-account token bot" in ctx
+    assert "agnes auth login" not in ctx

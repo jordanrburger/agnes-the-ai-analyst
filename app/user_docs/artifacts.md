@@ -687,6 +687,12 @@ decided. Access is granted as **Reader**. A declined request cannot be sent
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
 
+When your administrator has turned on the Request access context, the page also
+shows who owns the artifact, who your request goes to and when the artifact was
+last updated. If the owner cannot take requests, the request goes to the
+instance administrators, who see it in {{ brand }} but are not notified
+automatically. The owner's email is never shown.
+
 ### Answering access requests
 
 As the owner you see pending requests in the **Access requests** section of the
@@ -1951,6 +1957,10 @@ succeeds but readers keep seeing the pinned one. `agnes artifact update` and
 `agnes artifact page update` on the home page then print which version readers still see and how to
 show the new one (`agnes artifact head <id> latest`); the API and the `artifact_update`
 and `artifact_page_publish` tools return `head_version` and `head_pinned` for the same purpose.
+
+To publish a report from a nightly job or a CI pipeline, run it as a service
+account rather than with your own token, so it keeps working when you leave; see
+[Publishing an artifact on a schedule](/documentation/artifact-scheduled-publishing).
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,
 the bundled artifact publishing skills let your assistant create, update and
