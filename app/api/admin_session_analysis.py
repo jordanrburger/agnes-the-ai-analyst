@@ -411,7 +411,7 @@ class ReextractResult(BaseModel):
 
 
 class CaptureResult(BaseModel):
-    status: Literal["off", "stored", "stale", "pending", "abandoned"]
+    status: Literal["off", "stored", "unchanged", "pending", "abandoned"]
     stored_signals: int
 
 
@@ -1531,7 +1531,8 @@ def capture(
     Runs the capture the session-facets job runs, on the signals of the stored facet row, for a
     conversation the job does not capture again because it has not changed since its last capture,
     such as after a re-extraction. Returns the capture status and how many memory signals the stored row
-    held, never content. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+    held, never content. `unchanged` means nothing was written: the capture failed or ran out of time
+    and the stored set was kept, so call again; it is not queued for the job. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
     `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
     comes from a prompt without memory signals, or when the conversation has continued since the
     row was written; `404` when there is no stored row or the conversation can no longer be read.
@@ -1553,7 +1554,7 @@ def capture(
         raise HTTPException(status_code=409, detail="corporate memory is off")
 
     from app.worker.kinds_session_facets import chat_capture_records
-    from src.corporate_memory.capture import FACET_VERSIONS, retry_capture
+    from src.corporate_memory.capture import FACET_VERSIONS, CaptureStatus, retry_capture
     from src.corporate_memory.llm_client import build_memory_extractor
 
     row = _facet_row("chat", thread_id)
@@ -1581,8 +1582,9 @@ def capture(
         model=extractor_model(extractor) or "unknown",
         arrived_at=record.conversation_end,
         deadline=time.monotonic() + CAPTURE_SECONDS,
+        recapture=True,
     )
-    return {"status": status.value, "stored_signals": len(refs)}
+    return {"status": "unchanged" if status is CaptureStatus.STALE else status.value, "stored_signals": len(refs)}
 
 
 def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | None, str | None]:

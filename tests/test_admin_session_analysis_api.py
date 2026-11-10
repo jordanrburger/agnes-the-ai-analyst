@@ -1196,8 +1196,10 @@ def test_capture_runs_the_jobs_capture_on_the_stored_signals(seeded_app, monkeyp
     )
     calls = []
 
-    def _retry(rec, stored_refs, extractor, *, model, arrived_at=None, deadline=None, repo_factory=None):
-        calls.append((rec.thread_id, stored_refs, arrived_at))
+    def _retry(
+        rec, stored_refs, extractor, *, model, arrived_at=None, deadline=None, repo_factory=None, recapture=False
+    ):
+        calls.append((rec.thread_id, stored_refs, arrived_at, recapture))
         return capture.CaptureStatus.STORED
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
@@ -1216,7 +1218,10 @@ def test_capture_runs_the_jobs_capture_on_the_stored_signals(seeded_app, monkeyp
     resp = seeded_app["client"].post(url, headers=headers)
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"status": "stored", "stored_signals": 1}
-    assert calls == [("th-1", refs, ended)]
+    assert calls == [("th-1", refs, ended, True)]
+
+    monkeypatch.setattr(capture, "retry_capture", lambda *args, **kwargs: capture.CaptureStatus.STALE)
+    assert seeded_app["client"].post(url, headers=headers).json()["status"] == "unchanged"
 
     monkeypatch.setattr(worker, "chat_capture_records", lambda ids: {"th-1": replace(record, conversation_end=None)})
     assert seeded_app["client"].post(url, headers=headers).status_code == 409

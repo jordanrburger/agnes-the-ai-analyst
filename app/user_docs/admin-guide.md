@@ -1247,6 +1247,17 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   has waited. A session waits once it has had no new event for 30 minutes. If
   the number grows from one day to the next, the schedule does not keep up:
   run it more often, or raise the number of conversations per run.
+  Memory reads a chat conversation's lessons once, and again only when the
+  conversation continues. After you re-analyse a conversation that has not
+  changed, its new lessons stay out of memory. With **Let admins send one
+  conversation to memory** on under Session analysis in
+  [Instance settings](/admin/server-config), an admin with Transcript access can
+  send them with `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`.
+  It runs the same step memory runs on its own and answers `stored`, or
+  `unchanged` when nothing was written, in which case you can try again. Lessons
+  memory already used stay used. Each call spends a few AI calls. Memory
+  proposals that come out of it are checked and approved under your memory
+  settings like any others, which can mean without anyone reviewing them first.
 - [Issue reports](/admin/issues): problems people reported, their
   conversation, status and who holds each one. How reports reach your teams
   or a support team, which settings to turn on and what to agree with your
