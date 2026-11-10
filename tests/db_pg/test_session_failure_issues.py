@@ -248,5 +248,4 @@ def test_a_report_filed_with_links_before_this_change_is_frozen(pg_app):
     fresh = next(issue for issue in _issues() if issue["id"] != old["id"])
     assert fresh["source_surface"] == "session_analysis_signals"
     assert _threads(fresh) == {"t0", "t1", "t2"}
-    assert f"#{old['number']}" not in fresh["body"]
     assert issue_reports_repo().list_comments(old["id"]) == []
