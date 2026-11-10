@@ -1,0 +1,759 @@
+[
+ {
+  "name": "youtube watch",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube watch no www",
+  "input": "https://youtube.com/watch?v=dQw4w9WgXcQ&t=42s&list=PL1",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube mobile",
+  "input": "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube short host",
+  "input": "https://youtu.be/dQw4w9WgXcQ?si=abc",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube shorts",
+  "input": "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube embed",
+  "input": "https://www.youtube.com/embed/dQw4w9WgXcQ",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube live",
+  "input": "https://www.youtube.com/live/dQw4w9WgXcQ",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube uppercase scheme and host",
+  "input": "HTTPS://WWW.YOUTUBE.COM/watch?v=dQw4w9WgXcQ",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube fragment ignored",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ#t=10",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube trailing slash",
+  "input": "https://youtu.be/dQw4w9WgXcQ/",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "youtube duplicate v",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&v=aaaaaaaaaaa",
+  "expect": null
+ },
+ {
+  "name": "youtube missing v",
+  "input": "https://www.youtube.com/watch",
+  "expect": null
+ },
+ {
+  "name": "youtube id too short",
+  "input": "https://www.youtube.com/watch?v=abc",
+  "expect": null
+ },
+ {
+  "name": "youtube id too long",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQx",
+  "expect": null
+ },
+ {
+  "name": "youtube bad char",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXc%51",
+  "expect": null
+ },
+ {
+  "name": "youtube http",
+  "input": "http://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube userinfo",
+  "input": "https://user@www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube userinfo trick",
+  "input": "https://www.youtube.com@evil.example/watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube explicit port",
+  "input": "https://www.youtube.com:443/watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube other port",
+  "input": "https://www.youtube.com:8443/watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube backslash",
+  "input": "https://www.youtube.com\\@evil.example/watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube backslash path",
+  "input": "https://www.youtube.com/shorts\\dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube tab inside",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ\t",
+  "expect": null
+ },
+ {
+  "name": "youtube newline inside",
+  "input": "https://www.youtube.com/wat\nch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube space",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ ",
+  "expect": null
+ },
+ {
+  "name": "youtube encoded slash",
+  "input": "https://www.youtube.com/shorts%2fdQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube lookalike host",
+  "input": "https://www.youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube subdomain not listed",
+  "input": "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube trailing dot host",
+  "input": "https://www.youtube.com./watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube nocookie not an input host",
+  "input": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube unknown path",
+  "input": "https://www.youtube.com/playlist?list=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube extra segment",
+  "input": "https://www.youtube.com/shorts/dQw4w9WgXcQ/more",
+  "expect": null
+ },
+ {
+  "name": "youtube non ascii",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXc\u00e9",
+  "expect": null
+ },
+ {
+  "name": "empty string",
+  "input": "",
+  "expect": null
+ },
+ {
+  "name": "not a url",
+  "input": "youtube",
+  "expect": null
+ },
+ {
+  "name": "javascript scheme",
+  "input": "javascript:alert(1)",
+  "expect": null
+ },
+ {
+  "name": "scheme relative",
+  "input": "//www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "too long",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "expect": null
+ },
+ {
+  "name": "vimeo plain",
+  "input": "https://vimeo.com/76979871",
+  "expect": {
+   "provider": "vimeo",
+   "fields": {
+    "id": "76979871"
+   },
+   "url": "https://player.vimeo.com/video/76979871",
+   "query": "p=vimeo&id=76979871"
+  }
+ },
+ {
+  "name": "vimeo www",
+  "input": "https://www.vimeo.com/76979871",
+  "expect": {
+   "provider": "vimeo",
+   "fields": {
+    "id": "76979871"
+   },
+   "url": "https://player.vimeo.com/video/76979871",
+   "query": "p=vimeo&id=76979871"
+  }
+ },
+ {
+  "name": "vimeo unlisted path hash",
+  "input": "https://vimeo.com/76979871/8272103f6e",
+  "expect": {
+   "provider": "vimeo",
+   "fields": {
+    "id": "76979871",
+    "h": "8272103f6e"
+   },
+   "url": "https://player.vimeo.com/video/76979871?h=8272103f6e",
+   "query": "p=vimeo&id=76979871&h=8272103f6e"
+  }
+ },
+ {
+  "name": "vimeo player form",
+  "input": "https://player.vimeo.com/video/76979871",
+  "expect": {
+   "provider": "vimeo",
+   "fields": {
+    "id": "76979871"
+   },
+   "url": "https://player.vimeo.com/video/76979871",
+   "query": "p=vimeo&id=76979871"
+  }
+ },
+ {
+  "name": "vimeo player form hash",
+  "input": "https://player.vimeo.com/video/76979871?h=8272103f6e&autoplay=1",
+  "expect": {
+   "provider": "vimeo",
+   "fields": {
+    "id": "76979871",
+    "h": "8272103f6e"
+   },
+   "url": "https://player.vimeo.com/video/76979871?h=8272103f6e",
+   "query": "p=vimeo&id=76979871&h=8272103f6e"
+  }
+ },
+ {
+  "name": "vimeo query hash on page form",
+  "input": "https://vimeo.com/76979871?h=8272103f6e",
+  "expect": {
+   "provider": "vimeo",
+   "fields": {
+    "id": "76979871",
+    "h": "8272103f6e"
+   },
+   "url": "https://player.vimeo.com/video/76979871?h=8272103f6e",
+   "query": "p=vimeo&id=76979871&h=8272103f6e"
+  }
+ },
+ {
+  "name": "vimeo duplicate h",
+  "input": "https://player.vimeo.com/video/76979871?h=8272103f6e&h=8272103f6f",
+  "expect": null
+ },
+ {
+  "name": "vimeo path and query hash differ",
+  "input": "https://vimeo.com/76979871/8272103f6e?h=8272103f6f",
+  "expect": null
+ },
+ {
+  "name": "vimeo id too long",
+  "input": "https://vimeo.com/1234567890123",
+  "expect": null
+ },
+ {
+  "name": "vimeo hash uppercase",
+  "input": "https://vimeo.com/76979871/8272103F6E",
+  "expect": null
+ },
+ {
+  "name": "vimeo hash too short",
+  "input": "https://vimeo.com/76979871/82721",
+  "expect": null
+ },
+ {
+  "name": "vimeo channels",
+  "input": "https://vimeo.com/channels/staffpicks/76979871",
+  "expect": null
+ },
+ {
+  "name": "vimeo player wrong path",
+  "input": "https://player.vimeo.com/76979871",
+  "expect": null
+ },
+ {
+  "name": "vimeo port",
+  "input": "https://vimeo.com:443/76979871",
+  "expect": null
+ },
+ {
+  "name": "loom share",
+  "input": "https://www.loom.com/share/0123456789abcdef0123456789abcdef",
+  "expect": {
+   "provider": "loom",
+   "fields": {
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "url": "https://www.loom.com/embed/0123456789abcdef0123456789abcdef",
+   "query": "p=loom&id=0123456789abcdef0123456789abcdef"
+  }
+ },
+ {
+  "name": "loom no www",
+  "input": "https://loom.com/share/0123456789abcdef0123456789abcdef?sid=abc",
+  "expect": {
+   "provider": "loom",
+   "fields": {
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "url": "https://www.loom.com/embed/0123456789abcdef0123456789abcdef",
+   "query": "p=loom&id=0123456789abcdef0123456789abcdef"
+  }
+ },
+ {
+  "name": "loom embed",
+  "input": "https://www.loom.com/embed/0123456789abcdef0123456789abcdef",
+  "expect": {
+   "provider": "loom",
+   "fields": {
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "url": "https://www.loom.com/embed/0123456789abcdef0123456789abcdef",
+   "query": "p=loom&id=0123456789abcdef0123456789abcdef"
+  }
+ },
+ {
+  "name": "loom slug share",
+  "input": "https://www.loom.com/share/My-Demo-0123456789abcdef0123456789abcdef",
+  "expect": {
+   "provider": "loom",
+   "fields": {
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "url": "https://www.loom.com/embed/0123456789abcdef0123456789abcdef",
+   "query": "p=loom&id=0123456789abcdef0123456789abcdef"
+  }
+ },
+ {
+  "name": "loom id uppercase",
+  "input": "https://www.loom.com/share/0123456789ABCDEF0123456789ABCDEF",
+  "expect": null
+ },
+ {
+  "name": "loom id too long",
+  "input": "https://www.loom.com/share/0123456789abcdef0123456789abcdef0",
+  "expect": null
+ },
+ {
+  "name": "loom slug without dash",
+  "input": "https://www.loom.com/share/Demo0123456789abcdef0123456789abcdef",
+  "expect": null
+ },
+ {
+  "name": "loom extra segment",
+  "input": "https://www.loom.com/share/0123456789abcdef0123456789abcdef/x",
+  "expect": null
+ },
+ {
+  "name": "loom wrong path",
+  "input": "https://www.loom.com/v/0123456789abcdef0123456789abcdef",
+  "expect": null
+ },
+ {
+  "name": "figma design",
+  "input": "https://www.figma.com/design/AbCdEfGhIjKlMnOpQr/My-File",
+  "expect": {
+   "provider": "figma",
+   "fields": {
+    "id": "AbCdEfGhIjKlMnOpQr",
+    "k": "design"
+   },
+   "url": "https://embed.figma.com/design/AbCdEfGhIjKlMnOpQr?embed-host=agnes",
+   "query": "p=figma&id=AbCdEfGhIjKlMnOpQr&k=design"
+  }
+ },
+ {
+  "name": "figma legacy file",
+  "input": "https://www.figma.com/file/AbCdEfGhIjKlMnOpQr/My-File",
+  "expect": {
+   "provider": "figma",
+   "fields": {
+    "id": "AbCdEfGhIjKlMnOpQr",
+    "k": "design"
+   },
+   "url": "https://embed.figma.com/design/AbCdEfGhIjKlMnOpQr?embed-host=agnes",
+   "query": "p=figma&id=AbCdEfGhIjKlMnOpQr&k=design"
+  }
+ },
+ {
+  "name": "figma proto",
+  "input": "https://figma.com/proto/AbCdEfGhIjKlMnOpQr/Flow",
+  "expect": {
+   "provider": "figma",
+   "fields": {
+    "id": "AbCdEfGhIjKlMnOpQr",
+    "k": "proto"
+   },
+   "url": "https://embed.figma.com/proto/AbCdEfGhIjKlMnOpQr?embed-host=agnes",
+   "query": "p=figma&id=AbCdEfGhIjKlMnOpQr&k=proto"
+  }
+ },
+ {
+  "name": "figma board no slug",
+  "input": "https://www.figma.com/board/AbCdEfGhIjKlMnOpQr",
+  "expect": {
+   "provider": "figma",
+   "fields": {
+    "id": "AbCdEfGhIjKlMnOpQr",
+    "k": "board"
+   },
+   "url": "https://embed.figma.com/board/AbCdEfGhIjKlMnOpQr?embed-host=agnes",
+   "query": "p=figma&id=AbCdEfGhIjKlMnOpQr&k=board"
+  }
+ },
+ {
+  "name": "figma node id hyphen",
+  "input": "https://www.figma.com/design/AbCdEfGhIjKlMnOpQr/X?node-id=12-34&t=zz",
+  "expect": {
+   "provider": "figma",
+   "fields": {
+    "id": "AbCdEfGhIjKlMnOpQr",
+    "k": "design",
+    "n": "12-34"
+   },
+   "url": "https://embed.figma.com/design/AbCdEfGhIjKlMnOpQr?embed-host=agnes&node-id=12-34",
+   "query": "p=figma&id=AbCdEfGhIjKlMnOpQr&k=design&n=12-34"
+  }
+ },
+ {
+  "name": "figma node id colon encoded",
+  "input": "https://www.figma.com/design/AbCdEfGhIjKlMnOpQr/X?node-id=12%3A34",
+  "expect": {
+   "provider": "figma",
+   "fields": {
+    "id": "AbCdEfGhIjKlMnOpQr",
+    "k": "design",
+    "n": "12-34"
+   },
+   "url": "https://embed.figma.com/design/AbCdEfGhIjKlMnOpQr?embed-host=agnes&node-id=12-34",
+   "query": "p=figma&id=AbCdEfGhIjKlMnOpQr&k=design&n=12-34"
+  }
+ },
+ {
+  "name": "figma node id colon",
+  "input": "https://www.figma.com/design/AbCdEfGhIjKlMnOpQr/X?node-id=12:34",
+  "expect": {
+   "provider": "figma",
+   "fields": {
+    "id": "AbCdEfGhIjKlMnOpQr",
+    "k": "design",
+    "n": "12-34"
+   },
+   "url": "https://embed.figma.com/design/AbCdEfGhIjKlMnOpQr?embed-host=agnes&node-id=12-34",
+   "query": "p=figma&id=AbCdEfGhIjKlMnOpQr&k=design&n=12-34"
+  }
+ },
+ {
+  "name": "figma duplicate node id",
+  "input": "https://www.figma.com/design/AbCdEfGhIjKlMnOpQr/X?node-id=1-2&node-id=3-4",
+  "expect": null
+ },
+ {
+  "name": "figma bad node id",
+  "input": "https://www.figma.com/design/AbCdEfGhIjKlMnOpQr/X?node-id=abc",
+  "expect": null
+ },
+ {
+  "name": "figma key too short",
+  "input": "https://www.figma.com/design/abc/X",
+  "expect": null
+ },
+ {
+  "name": "figma unknown kind",
+  "input": "https://www.figma.com/community/AbCdEfGhIjKlMnOpQr",
+  "expect": null
+ },
+ {
+  "name": "figma extra segment",
+  "input": "https://www.figma.com/design/AbCdEfGhIjKlMnOpQr/X/Y",
+  "expect": null
+ },
+ {
+  "name": "figma encoded slash in slug",
+  "input": "https://www.figma.com/design/AbCdEfGhIjKlMnOpQr/X%2fY",
+  "expect": null
+ },
+ {
+  "name": "figma embed host not an input host",
+  "input": "https://embed.figma.com/design/AbCdEfGhIjKlMnOpQr",
+  "expect": null
+ },
+ {
+  "name": "sheets edit",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?usp=sharing",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
+ },
+ {
+  "name": "sheets bare",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
+ },
+ {
+  "name": "sheets view",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
+ },
+ {
+  "name": "sheets htmlview",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/htmlview",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
+ },
+ {
+  "name": "sheets preview",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
+ },
+ {
+  "name": "sheets gid",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?gid=123",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+    "gid": "123"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview?gid=123"
+  }
+ },
+ {
+  "name": "sheets gid and resourcekey",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?resourcekey=0-abc_DEF&gid=123",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+    "gid": "123",
+    "resourcekey": "0-abc_DEF"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview?gid=123&resourcekey=0-abc_DEF"
+  }
+ },
+ {
+  "name": "sheets duplicate gid",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?gid=1&gid=2",
+  "expect": null
+ },
+ {
+  "name": "sheets bad gid",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?gid=abc",
+  "expect": null
+ },
+ {
+  "name": "sheets unknown suffix",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/export",
+  "expect": null
+ },
+ {
+  "name": "sheets published form",
+  "input": "https://docs.google.com/spreadsheets/d/e/2PACX-1vSabcdefghijklmnopqrstuvwxyz/pubhtml",
+  "expect": null
+ },
+ {
+  "name": "sheets short id",
+  "input": "https://docs.google.com/spreadsheets/d/abc/edit",
+  "expect": null
+ },
+ {
+  "name": "sheets account prefix",
+  "input": "https://docs.google.com/u/0/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit",
+  "expect": null
+ },
+ {
+  "name": "sheets drive host",
+  "input": "https://drive.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit",
+  "expect": null
+ },
+ {
+  "name": "sheets forms path",
+  "input": "https://docs.google.com/forms/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit",
+  "expect": null
+ },
+ {
+  "name": "sheets userinfo",
+  "input": "https://a@docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit",
+  "expect": null
+ },
+ {
+  "name": "docs edit",
+  "input": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?tab=t.0",
+  "expect": {
+   "provider": "google_docs",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
+ },
+ {
+  "name": "docs bare",
+  "input": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+  "expect": {
+   "provider": "google_docs",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
+ },
+ {
+  "name": "docs view",
+  "input": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view",
+  "expect": {
+   "provider": "google_docs",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
+ },
+ {
+  "name": "docs resourcekey",
+  "input": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?resourcekey=0-k",
+  "expect": {
+   "provider": "google_docs",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+    "resourcekey": "0-k"
+   },
+   "url": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview?resourcekey=0-k"
+  }
+ },
+ {
+  "name": "docs htmlview not allowed",
+  "input": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/htmlview",
+  "expect": null
+ },
+ {
+  "name": "docs published form",
+  "input": "https://docs.google.com/document/d/e/2PACX-1vSabcdefghijklmnopqrstuvwxyz/pub",
+  "expect": null
+ }
+]
