@@ -49,6 +49,13 @@ DEFAULT_SHARED_BREAKAGE_HOURS = 24
 PLACEHOLDER_SHA = "0" * 40
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
 RERUN_EVIDENCE = frozenset({RERUN_PASS, SAME_COMMIT_MIXED})
+CLASS_FLAKY = "flaky"
+CLASS_TIME_BOMB = "time_bomb"
+CLASS_REAL_GAP = "real_gap"
+CLASS_UNKNOWN = "unknown"
+CLASS_SEVERITY = {CLASS_FLAKY: 0, CLASS_TIME_BOMB: 1, CLASS_UNKNOWN: 2, CLASS_REAL_GAP: 3}
+CLASS_EVIDENCE_RANK = {CLASS_FLAKY: 0, CLASS_TIME_BOMB: 1, CLASS_REAL_GAP: 2, CLASS_UNKNOWN: 3}
+UNKNOWN_CLASSIFICATION = {"class": CLASS_UNKNOWN, "evidence": "not classified"}
 
 
 @dataclass
@@ -161,6 +168,38 @@ def rerun_flaky(
         for test, rows in by_test.items()
         if sum(1 for item in evidence_for(test, rows, changed, index) if item.kind in RERUN_EVIDENCE) >= min_events
     }
+
+
+def classify_miss(
+    test: str,
+    run: Run,
+    by_test: dict[str, list[Result]],
+    changed: dict[str, set[str]],
+    index: RunIndex,
+    known_flaky: set[str],
+    failing_at: dict[str, set[str]],
+    series: list[tuple[datetime, str, set[str]]],
+    complete_runs: set[str],
+    span: timedelta,
+) -> dict[str, str]:
+    if test in known_flaky:
+        return {"class": CLASS_FLAKY, "evidence": "on the known flaky list"}
+    for item in evidence_for(test, by_test.get(test, []), changed, index):
+        if item.run_id == run.run_id and item.kind in RERUN_EVIDENCE:
+            return {"class": CLASS_FLAKY, "evidence": f"{item.kind} in run {run.run_id}"}
+    if run.base_sha and test in failing_at.get(run.base_sha, set()):
+        return {"class": CLASS_TIME_BOMB, "evidence": f"also failed on its base {run.base_sha[:10]}"}
+    moment = recorded_moment(run.recorded_at)
+    if moment is not None:
+        for at, series_run, failing in series:
+            if test in failing and abs(at - moment) <= span:
+                return {
+                    "class": CLASS_TIME_BOMB,
+                    "evidence": f"also failed in main-line run {series_run} within {span}",
+                }
+    if run.run_id in complete_runs:
+        return {"class": CLASS_REAL_GAP, "evidence": "failed in a complete run with no rerun or base failure"}
+    return {"class": CLASS_UNKNOWN, "evidence": "the run's job record is incomplete"}
 
 
 def fill_bases(runs: list[Run]) -> None:
@@ -307,6 +346,10 @@ def summarize(replayed: list[dict[str, Any]]) -> dict[str, Any]:
     failing_total = sum(len(row["failing"]) for row in with_failures)
     failing_hit = sum(1 for row in with_failures for test in row["failing"] if is_selected(row, test))
     shares = [row["share"] for row in replayed]
+    groups = pr_groups(replayed)
+    classes = {name: 0 for name in CLASS_SEVERITY}
+    for group in groups.values():
+        classes[group_class(group)] += 1
     scopes: dict[str, int] = defaultdict(int)
     for row in replayed:
         scopes[row["scope"]] += 1
@@ -318,10 +361,63 @@ def summarize(replayed: list[dict[str, Any]]) -> dict[str, Any]:
         "test_level_recall": failing_hit / failing_total if failing_total else None,
         "failing_tests": failing_total,
         "runs_with_missed_tests": runs_with_misses,
+        "prs_with_real_failures": len(
+            {pr_key(row, position) for position, row in enumerate(replayed) if row["failing"]}
+        ),
+        "prs_with_missed_tests": len(groups),
+        "pr_miss_classes": classes,
         "selection_share_median": statistics.median(shares) if shares else None,
         "selection_share_p90": percentile(shares, 0.9) if shares else None,
         "scopes": dict(scopes),
     }
+
+
+def pr_key(row: dict[str, Any], position: int) -> str:
+    if row.get("pr_number"):
+        return f"pr:{row['pr_number']}"
+    if row.get("run_id"):
+        return f"run:{row['run_id']}"
+    return f"row:{position}"
+
+
+def pr_groups(replayed: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    groups: dict[str, dict[str, Any]] = {}
+    for position, row in enumerate(replayed):
+        missed = missed_tests(row)
+        if not missed:
+            continue
+        group = groups.setdefault(
+            pr_key(row, position), {"pr": row.get("pr_number") or None, "run_ids": [], "tests": {}}
+        )
+        group["run_ids"].append(row.get("run_id", ""))
+        for test in missed:
+            found = row.get("classification", {}).get(test, UNKNOWN_CLASSIFICATION)
+            known = group["tests"].get(test)
+            if known is None or CLASS_EVIDENCE_RANK[found["class"]] < CLASS_EVIDENCE_RANK[known["class"]]:
+                group["tests"][test] = found
+    return groups
+
+
+def group_class(group: dict[str, Any]) -> str:
+    return max((item["class"] for item in group["tests"].values()), key=CLASS_SEVERITY.__getitem__)
+
+
+def miss_prs(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]:
+    rows = []
+    for key, group in pr_groups(replayed).items():
+        tests = sorted(group["tests"])
+        rows.append(
+            {
+                "pr": group["pr"],
+                "key": key,
+                "run_ids": group["run_ids"],
+                "class": group_class(group),
+                "missed_count": len(tests),
+                "missed": [{"test": test, **group["tests"][test]} for test in tests[:5]],
+            }
+        )
+    rows.sort(key=lambda row: (-CLASS_SEVERITY[row["class"]], row["key"]))
+    return rows[:shown]
 
 
 def misses(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]:
@@ -375,10 +471,12 @@ def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
             for event in sorted({row["event"] for row in swapped})
         },
         "misses": misses(swapped, shown),
+        "miss_prs": miss_prs(swapped, shown),
         "pr_lane": {
             "missed_run_ids": missed_run_ids(pr_lane),
             "overall": summarize(pr_lane),
             "misses": misses(pr_lane, shown),
+            "miss_prs": miss_prs(pr_lane, shown),
         },
     }
 
@@ -460,6 +558,22 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"- coverage miss: run {miss['run_id']} ({miss['event']}, `{miss['head_sha'][:10]}`): "
                 f"{miss['missed_count']} tests, e.g. `{miss['missed'][0]}`"
             )
+        classes = section["overall"]["pr_miss_classes"]
+        lines += [
+            "",
+            (
+                f"Coverage misses counted once per pull request: {section['overall']['prs_with_missed_tests']} of "
+                f"{section['overall']['prs_with_real_failures']} defective changes "
+                f"({', '.join(f'{count} {name}' for name, count in classes.items())})."
+            ),
+        ]
+        for miss in section["miss_prs"]:
+            first = miss["missed"][0]
+            label = f"PR {miss['pr']}" if miss["pr"] else miss["key"]
+            lines.append(
+                f"- {label} ({len(miss['run_ids'])} runs): {miss['class']}, {miss['missed_count']} tests, "
+                f"e.g. `{first['test']}` ({first['evidence']})"
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -467,6 +581,8 @@ def build_report(
     runs: list[Run],
     changed: dict[str, set[str]],
     excluded: set[str],
+    by_test: dict[str, list[Result]],
+    index: RunIndex,
     window_days: int,
     workers: int,
     max_runs: int,
@@ -497,6 +613,17 @@ def build_report(
     outputs = replay(jobs, workers)
     excluded_counts = {"quarantined_or_flaky": 0, "carried_over": 0, "shared_breakage": 0, "test_file_gone": 0}
     counted_by_run: dict[str, set[str]] = {}
+    failing_at: dict[str, set[str]] = defaultdict(set)
+    for run in runs:
+        if run.head_sha:
+            failing_at[run.head_sha] |= run.failing
+    series = [
+        (moment, run.run_id, run.failing)
+        for run in runs
+        if run.event in SERIES_EVENTS and run.failing and (moment := recorded_moment(run.recorded_at)) is not None
+    ]
+    complete_runs = {attempt.run_id for attempt in index.complete}
+    classified: dict[str, dict[str, dict[str, str]]] = {}
     for run in kept:
         counted = set()
         for test in run.failing:
@@ -511,6 +638,21 @@ def build_report(
             else:
                 counted.add(test)
         counted_by_run[run.run_id] = counted
+        classified[run.run_id] = {
+            test: classify_miss(
+                test,
+                run,
+                by_test,
+                changed,
+                index,
+                excluded,
+                failing_at,
+                series,
+                complete_runs,
+                timedelta(hours=shared_breakage_hours),
+            )
+            for test in counted
+        }
     coverage_outputs: dict[str, dict[str, Any]] = {}
     sampled_green = 0
     if evaluate_coverage:
@@ -543,6 +685,8 @@ def build_report(
                 "event": run.event,
                 "head_sha": run.head_sha,
                 "failing": counted,
+                "pr_number": run.pr_number,
+                "classification": classified[run.run_id],
                 "selected_set": set(output["selected"]),
             }
         )
@@ -568,6 +712,7 @@ def build_report(
         "overall": summarize(replayed),
         "by_event": {event: summarize(rows) for event, rows in by_event.items()},
         "misses": misses(replayed, shown),
+        "miss_prs": miss_prs(replayed, shown),
         "missed_run_ids": missed_run_ids(replayed),
         "source": source_label,
         "coverage_selector": coverage_section,
@@ -653,6 +798,8 @@ def main(argv: list[str] | None = None) -> int:
         runs,
         changed,
         excluded_tests(by_test, flaky_ids, quarantined_prefixes(args.quarantine)),
+        by_test,
+        index,
         args.days,
         max(1, args.jobs),
         args.max_runs,
