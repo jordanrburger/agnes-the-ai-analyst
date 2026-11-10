@@ -154,7 +154,9 @@ stack can take this size:
 **Answering.** `run_eval check` reads cases in the check's own format and always answers both arms, so it can't run this
 company's cases. `answer` asks one arm's agent the cases of the tiers you name, through the check's own `ArmRun`,
 checkpoint and spend limit, and keeps each answer in `--out/checkpoint.jsonl`. `--arm A`, the default, is the graph-off agent a room
-check needs; `--arm B` is the graph-on agent with today's tools, for stage 3. Score B's checkpoint as `B=PATH`.
+check needs; `--arm B` is the graph-on agent with today's tools, for stage 3. Score B's checkpoint as `B=PATH`. `stack.sh up` rewrites
+`instance.yaml`, which turns the graph off while the loaded graph stays in Postgres; `--arm B` refuses until it matches the
+pinned build again, which `run_eval load-build` restores.
 `--plan-only` prints the count and estimate first; the estimate is the lock's token guess, not a measure of these long
 answers. A stop at `--max-usd` keeps the answers, and a rerun resumes. `--stack scripted` is for the free stack and proves only
 the path, since the stub engine doesn't really answer.
