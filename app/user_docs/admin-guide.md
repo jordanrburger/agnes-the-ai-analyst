@@ -1216,7 +1216,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   access the person should have had still counts as a failure. Each check is one
   small AI call on the conversation's stored summary; `agnes admin session-analysis
   correct-refusals` shows the labels and the cost without storing them, and
-  `--store` saves them. Conversations are grouped into Conversation Themes and
+  `--store` saves them. The automatic check covers only conversations analysed
+  after it first ran; older ones are checked only when you run `--store`.
+  Conversations are grouped into Conversation Themes and
   Conversation Categories that {{ brand }} discovers from your own
   conversations, shown as **Themes** and **Categories** on the page; select a
   Category to read its conversations. The Categories table shows what each one

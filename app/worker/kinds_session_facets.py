@@ -119,6 +119,7 @@ def walk_watermark_name(version: int) -> str:
 
 
 ENDING_KEPT_WATERMARK = "session_facets:ending_kept"
+CORRECT_REFUSAL_SINCE_WATERMARK = "session_facets:correct_refusal_since"
 
 
 def note_ending_kept_rendering() -> None:
@@ -890,11 +891,13 @@ def correct_refusal_extractor() -> tuple[Any, str]:
     return extractor, extractor_model(extractor) or model or "unknown"
 
 
-def check_correct_refusals(*, limit: int, dry_run: bool, deadline: float | None = None) -> dict[str, Any]:
+def check_correct_refusals(
+    *, limit: int, dry_run: bool, deadline: float | None = None, extracted_since: datetime | None = None
+) -> dict[str, Any]:
     from src.session_analysis.correct_refusal import classify
 
     facets_repo = session_facets_repo()
-    rows = facets_repo.pending_correct_refusal_checks(limit)
+    rows = facets_repo.pending_correct_refusal_checks(limit, extracted_since=extracted_since)
     if not rows:
         return {"model": None, "checked": 0, "marked": 0, "results": []}
     extractor, model = correct_refusal_extractor()
@@ -919,7 +922,15 @@ def _sweep_correct_refusals(deadline: float) -> int:
     if cfg is None:
         return 0
     try:
-        outcome = check_correct_refusals(limit=cfg["max_conversations_per_run"], dry_run=False, deadline=deadline)
+        watermarks = export_watermarks_repo()
+        watermarks.set_if_absent(CORRECT_REFUSAL_SINCE_WATERMARK, datetime.now(UTC), "")
+        since = watermarks.get(CORRECT_REFUSAL_SINCE_WATERMARK)
+        outcome = check_correct_refusals(
+            limit=cfg["max_conversations_per_run"],
+            dry_run=False,
+            deadline=deadline,
+            extracted_since=since[0] if since else datetime.now(UTC),
+        )
     except RequiresPostgresBackend:
         return 0
     return outcome["checked"]
