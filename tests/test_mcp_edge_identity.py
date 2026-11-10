@@ -165,14 +165,18 @@ def test_unknown_inactive_and_foreign_domain_are_403(seeded_app_fresh, edge_on, 
     conn.execute("UPDATE users SET active = FALSE WHERE id = 'gone1'")
     conn.close()
     with seeded_app_fresh["client"] as client:
+        reported = {"nobody@test.com": "203.0.113.9", "gone@test.com": "203.0.113.9, 198.51.100.7"}
         for email in ("nobody@test.com", "gone@test.com", "analyst@other.example"):
-            r = _post(client, _sign(signing_key, email=email))
+            extra = {edge.DEFAULT_CLIENT_IP_HEADER: reported[email]} if email in reported else None
+            r = _post(client, _sign(signing_key, email=email), extra=extra)
             assert r.status_code == 403, email
             assert r.json() == {"error": "no_active_account"}, email
     assert edge._token_cache == {}
     refusals = _refusal_rows()
     assert sorted(result for result, _ in refusals) == ["account_inactive", "email_domain_not_allowed", "no_account"]
     assert {params["edge_subject"] for _, params in refusals} == {"edge-subject-1"}
+    client_ips = {result: params.get("edge_client_ip") for result, params in refusals}
+    assert client_ips == {"no_account": "203.0.113.9", "account_inactive": None, "email_domain_not_allowed": None}
 
 
 def test_service_account_is_refused(edge_on, monkeypatch):
@@ -235,6 +239,7 @@ def _rpc(client, token, payload, request_id):
         "Accept": "application/json, text/event-stream",
         edge.DEFAULT_HEADER: token,
         edge.DEFAULT_REQUEST_ID_HEADER: request_id,
+        edge.DEFAULT_CLIENT_IP_HEADER: "2001:db8::7",
     }
     r = client.post(MCP_MOUNT, json=payload, headers=headers, follow_redirects=True)
     assert r.status_code == 200, r.text
@@ -284,6 +289,7 @@ def test_edge_caller_sees_and_calls_only_allowlisted_read_only_tools(
     assert (user_id, result) == ("analyst1", "error:tool_not_allowed")
     assert params["edge_subject"] == "edge-subject-1"
     assert params["edge_request_id"] == "ray-refused"
+    assert params["edge_client_ip"] == "2001:db8::7"
 
 
 def test_duplicate_assertion_header_is_401(seeded_app_fresh, edge_on, signing_key):
@@ -435,6 +441,8 @@ GOOD_SECTION = {"jwks_url": JWKS_URL, "issuer": ISSUER, "audience": AUDIENCE}
         {"header": "Authorization"},
         {"request_id_header": "身份"},
         {"request_id_header": "cookie"},
+        {"client_ip_header": "Cookie"},
+        {"client_ip_header": "Bad Header"},
     ],
 )
 def test_config_save_refuses_unsafe_values(seeded_app, monkeypatch, override):
@@ -468,6 +476,25 @@ def test_config_save_without_key_url_does_not_fetch(seeded_app, monkeypatch):
     monkeypatch.setattr(edge, "_fetch_jwks", boom)
     r = _save_edge(seeded_app, jwks_url="", audience="x")
     assert r.status_code == 200, r.text
+
+
+def test_reported_client_ip_is_one_plain_ip_from_the_configured_header(seeded_app, monkeypatch):
+    monkeypatch.setattr(edge, "_fetch_jwks", lambda url: {"keys": [{"kid": KID}]})
+    assert _save_edge(seeded_app, client_ip_header="X-Edge-Client").status_code == 200
+    cfg = edge.load()
+    assert cfg.client_ip_header == "X-Edge-Client"
+
+    def reported(*pairs):
+        return edge.reported_client_ip([(k.encode(), v.encode()) for k, v in pairs], cfg)
+
+    try:
+        assert reported(("x-edge-client", "203.0.113.9"), ("cf-connecting-ip", "198.51.100.7")) == "203.0.113.9"
+        assert reported(("cf-connecting-ip", "198.51.100.7")) == ""
+        assert reported(("x-edge-client", "2001:DB8::7")) == "2001:db8::7"
+        assert reported(("x-edge-client", "203.0.113.9"), ("x-edge-client", "198.51.100.7")) == ""
+        assert reported(("x-edge-client", "fe80::1%" + "x" * 400)) == ""
+    finally:
+        _save_edge(seeded_app, client_ip_header=None)
 
 
 def test_unusable_header_name_leaves_the_endpoint_untouched(seeded_app_fresh, monkeypatch, signing_key):

@@ -514,20 +514,32 @@ def test_final_known_failing_counts_and_known_now_passing_is_amber(tmp_path):
     assert final.counts["known"] == 1 and final.counts["known_now_passing"] == 1
 
 
-def test_final_a_known_test_failing_outside_its_match_while_the_baseline_failed_the_known_way_is_a_regression(tmp_path):
+@pytest.mark.parametrize(
+    ("rerun_outcome", "baseline_outcome", "verdict", "cls", "reason"),
+    [
+        pytest.param(FAIL, XFAIL, "RED", "regression", sem.REASON_OUTSIDE_KNOWN_ISSUE, id="fails-outside-again"),
+        pytest.param(XFAIL, XFAIL, "GREEN", "flaky", sem.REASON_KNOWN_WAY_ON_RERUN, id="known-way-on-rerun"),
+        pytest.param(
+            XFAIL, "", "RED", "regression", sem.REASON_KNOWN_PASSES_ON_BASELINE, id="known-way-baseline-passes"
+        ),
+    ],
+)
+def test_final_a_known_test_failing_outside_its_match_then_the_known_way(
+    tmp_path, rerun_outcome, baseline_outcome, verdict, cls, reason
+):
     known = "test_cli.py::test_x:\n  issue: TEAG-1\n  note: one\n"
     root = _stages(
         tmp_path,
         candidate={"api": [_failing()], "ui": UI_PASS},
-        baseline={"api": [_case("test_cli", "test_x", XFAIL)], "ui": UI_PASS},
-        rerun_candidate=[_failing(), _failing()],
-        rerun_baseline=[_case("test_cli", "test_x", XFAIL), _case("test_cli", "test_x", XFAIL)],
+        baseline={"api": [_case("test_cli", "test_x", baseline_outcome)], "ui": UI_PASS},
+        rerun_candidate=[_case("test_cli", "test_x", rerun_outcome), _case("test_cli", "test_x", rerun_outcome)],
+        rerun_baseline=[_case("test_cli", "test_x", baseline_outcome), _case("test_cli", "test_x", baseline_outcome)],
         prev=("test_cli.py::test_x",),
         known=known,
     )
     final = _final_of(root)
-    assert final.verdict == "RED"
-    assert final.of("regression")[0].reason == sem.REASON_OUTSIDE_KNOWN_ISSUE
+    assert final.verdict == verdict
+    assert final.of(cls)[0].reason == reason
 
 
 def test_final_a_known_test_that_xfails_on_the_candidate_and_passes_on_the_baseline_is_a_regression(tmp_path):
@@ -537,6 +549,17 @@ def test_final_a_known_test_that_xfails_on_the_candidate_and_passes_on_the_basel
     assert final.verdict == "RED"
     assert final.of("regression")[0].reason == sem.REASON_KNOWN_PASSES_ON_BASELINE
     assert final.counts["known"] == 0
+
+
+def test_final_an_intermittent_known_issue_is_neither_a_regression_nor_now_passing(tmp_path):
+    known = "test_smoke.py::test_a:\n  issue: TEAG-1\n  note: one\n  match: one\n  intermittent: true\n"
+    xfailed = [_case("test_smoke", "test_a", XFAIL), _case("test_smoke", "test_b")]
+    final = _final_of(_stages(tmp_path, candidate={"api": xfailed, "ui": UI_PASS}, known=known))
+    assert final.verdict == "GREEN"
+    assert not final.of("regression")
+    assert final.counts["known"] == 1
+    passing = _final_of(_stages(tmp_path / "passing", known=known))
+    assert passing.counts["known_now_passing"] == 0
 
 
 def test_final_a_failed_upgrade_is_red(tmp_path):

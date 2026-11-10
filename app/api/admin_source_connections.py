@@ -103,7 +103,7 @@ import os
 import re
 import time
 from datetime import datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -148,6 +148,9 @@ from src.repositories import (
     tool_registry_repo,
 )
 from src.repositories.tool_registry import PASSTHROUGH
+
+if TYPE_CHECKING:
+    from connectors.databricks.client import DatabricksApiError
 
 logger = logging.getLogger(__name__)
 

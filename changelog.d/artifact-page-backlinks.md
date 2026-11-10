@@ -1,2 +1,0 @@
-### Added
-- A page of an artifact shows which pages link to it and which pages it links to, in the API (`GET /api/artifacts/{id}/pages/{page}/links`), `agnes artifact page links`, the `artifact_page_links` assistant tool and the knowledge bundle. The answer follows the revision readers see now and leaves out pages readers cannot see. Links of older revisions are indexed in the background; until then the answer says it is not complete. Deploy with writers stopped.

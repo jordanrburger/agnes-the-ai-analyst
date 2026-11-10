@@ -2110,6 +2110,12 @@ _EXEMPT: dict[str, str] = {
         "telemetry` already covers scriptable tool telemetry; this one exists to "
         "draw one bar chart beside the facet aggregates"
     ),
+    "/api/admin/session-analysis/correct-refusal-checks": (
+        "admin-console operator action behind /admin/session-analysis, also run as "
+        "`agnes admin session-analysis correct-refusals`: it reads failed conversations for "
+        "a Correct Refusal and SPENDS MONEY per conversation, so an agent must not hold "
+        "that lever and there is no MCP tool"
+    ),
     "/api/admin/session-analysis/run": (
         "admin-console operator action behind /admin/session-analysis: "
         '"process a batch now" so an operator who just enabled the feature '

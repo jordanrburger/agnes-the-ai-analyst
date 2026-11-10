@@ -27,33 +27,35 @@ class TelegramRepository:
                 "DELETE FROM pending_codes WHERE code = ? RETURNING chat_id, created_at", [code]
             ).fetchone()
             now = datetime.now(timezone.utc).replace(tzinfo=None)
-            if not row or row[0] <= 0 or row[1] < now - timedelta(seconds=ttl_seconds):
-                self.conn.execute("COMMIT")
-                return "invalid", None
-            chat_id = int(row[0])
-            owner = self.conn.execute(
-                """SELECT tl.user_id FROM telegram_links tl
-                JOIN users u ON u.id = tl.user_id
-                WHERE tl.chat_id = ? AND tl.user_id <> ? AND COALESCE(u.active, TRUE)
-                LIMIT 1""",
-                [chat_id, user_id],
-            ).fetchone()
-            if owner:
-                self.conn.execute("COMMIT")
-                return "taken", chat_id
-            self.conn.execute(
-                "DELETE FROM telegram_links WHERE chat_id = ? AND user_id <> ?", [chat_id, user_id]
-            )
-            self.conn.execute(
-                """INSERT INTO telegram_links (user_id, chat_id, linked_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT (user_id) DO UPDATE SET chat_id = excluded.chat_id, linked_at = excluded.linked_at""",
-                [user_id, chat_id, now],
-            )
-            self.conn.execute("COMMIT")
+            outcome = self._link_pending(row, user_id, now, ttl_seconds)
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
+        return outcome
+
+    def _link_pending(self, row, user_id: str, now: datetime, ttl_seconds: int) -> tuple[str, int | None]:
+        if not row or row[0] <= 0 or row[1] < now - timedelta(seconds=ttl_seconds):
+            return "invalid", None
+        chat_id = int(row[0])
+        owner = self.conn.execute(
+            """SELECT tl.user_id FROM telegram_links tl
+            JOIN users u ON u.id = tl.user_id
+            WHERE tl.chat_id = ? AND tl.user_id <> ? AND COALESCE(u.active, TRUE)
+            LIMIT 1""",
+            [chat_id, user_id],
+        ).fetchone()
+        if owner:
+            return "taken", chat_id
+        self.conn.execute(
+            "DELETE FROM telegram_links WHERE chat_id = ? AND user_id <> ?", [chat_id, user_id]
+        )
+        self.conn.execute(
+            """INSERT INTO telegram_links (user_id, chat_id, linked_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT (user_id) DO UPDATE SET chat_id = excluded.chat_id, linked_at = excluded.linked_at""",
+            [user_id, chat_id, now],
+        )
         return "linked", chat_id
 
     def unlink_user(self, user_id: str) -> None:

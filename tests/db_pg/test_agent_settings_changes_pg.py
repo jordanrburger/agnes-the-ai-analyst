@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from tests.db_pg.test_agent_schedule_proposals_pg import OWNER, _auth, _live_turn
@@ -318,3 +320,18 @@ def test_without_the_parity_switch_a_personal_token_cannot_confirm(settings_worl
 
     assert world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_person_token(world, "all")).status_code == 403
     assert world.client.get(PATH, headers=_auth(world.owner)).status_code == 404
+
+
+def test_a_shared_agents_turn_only_proposes_a_change_to_the_persons_own_agent(settings_world):
+    from src.repositories import agents_repo
+
+    world = settings_world
+    own = str(uuid.uuid4())
+    agents_repo().create(id=own, owner_user_id="grantee1", name="Grantee Bot", slug="grantee-bot", status="ready")
+    session = _live_turn(world, email="grantee@test.com", user_id="grantee1")
+
+    proposed = _chat(world, session, "post", PATH, json={"agent_id": own, "patch": {"role": "Set by Biller"}})
+
+    assert proposed.status_code == 201, proposed.text
+    assert proposed.json()["status"] == "pending"
+    assert agents_repo().get_by_id(own)["role"] != "Set by Biller"

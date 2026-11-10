@@ -163,6 +163,7 @@ flowchart TB
     e_dataAppsEgressProxy["dataapps-egress-proxy<br/>[Container: Python]"]
     e_telegramBot["Telegram bot<br/>[Container: Python]"]
     e_sandbox["Chat sandbox<br/>[Container: Docker]"]
+    e_sandboxMetadataGuard["Sandbox metadata guard<br/>[Container: Python]"]
     e_kaiAgent["kai-agent engine<br/>[Container: Node.js, external image]"]
     e_dataApp["Hosted data app<br/>[Container: Docker]"]
     e_coordination["Coordination backend<br/>[Container: Redis #124; in-process]"]
@@ -230,6 +231,8 @@ flowchart TB
   e_oneShotExtract -->|"Writes the Keboola extract.duckdb and parquet [File]"| e_extracts
   e_oneShotExtract -->|"Rebuilds the master views once [DuckDB]"| e_analytics
   e_appsRunner -->|"Creates, pauses, resumes and removes the container; relays stdin, the frame…"| e_sandbox
+  e_appsRunner -->|"Creates it in the sandbox's network namespace for every sandbox start, waits…"| e_sandboxMetadataGuard
+  e_sandboxMetadataGuard -->|"Blackholes the cloud metadata routes in its network namespace, then releases…"| e_sandbox
   e_appsRunner -->|"Reverse-proxies the kai-agent engine's envd file and command calls to local…"| e_sandbox
   e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_api
   e_appsRunner -->|"Creates, wakes and sleeps the container [Docker socket]"| e_dataApp
@@ -263,7 +266,7 @@ flowchart TB
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
-  class e_sandbox,e_dataApp ephemeral
+  class e_sandbox,e_sandboxMetadataGuard,e_dataApp ephemeral
   class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
@@ -493,6 +496,7 @@ flowchart TB
     e_appsRunner["apps-runner<br/>[Container: Python]"]
     e_egressProxy["egress-proxy<br/>[Container: Python]"]
     e_sandbox["Chat sandbox<br/>[Container: Docker]"]
+    e_sandboxMetadataGuard["Sandbox metadata guard<br/>[Container: Python]"]
     e_kaiAgent["kai-agent engine<br/>[Container: Node.js, external image]"]
     e_coordination["Coordination backend<br/>[Container: Redis #124; in-process]"]
     e_appState[("App state<br/>[Container: PostgreSQL #124; DuckDB]")]
@@ -521,6 +525,8 @@ flowchart TB
   e_api -->|"Rate limits, caches, leases, notifications [Redis]"| e_coordination
   e_api -->|"Config overlay, uploads, clones, collection files and queued backend-switch…"| e_stateDisk
   e_appsRunner -->|"Creates, pauses, resumes and removes the container; relays stdin, the frame…"| e_sandbox
+  e_appsRunner -->|"Creates it in the sandbox's network namespace for every sandbox start, waits…"| e_sandboxMetadataGuard
+  e_sandboxMetadataGuard -->|"Blackholes the cloud metadata routes in its network namespace, then releases…"| e_sandbox
   e_appsRunner -->|"Reverse-proxies the kai-agent engine's envd file and command calls to local…"| e_sandbox
   e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_api
   e_sandbox -->|"Docker provider: Agnes API and MCP calls over the internal network; model…"| e_api
@@ -580,7 +586,7 @@ flowchart TB
   class e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwRouting,e_gwReplay,e_gwProvider,e_gwWorkspace,e_gwAgentRuns,e_gwArtifacts,e_gwTurnHandoff component
   class e_api container
   class e_appState,e_stateDisk datastore
-  class e_sandbox ephemeral
+  class e_sandbox,e_sandboxMetadataGuard ephemeral
   class e_anthropic,e_vertex,e_objectStore external
   class e_appsRunner,e_egressProxy,e_kaiAgent,e_coordination infra
 ```
@@ -2533,6 +2539,7 @@ flowchart LR
   e_gwChatManager -->|"Publishes the turn record; reads broker-metered usage [in-process]"| e_gwTurnHandoff
   e_gwChatManager -->|"Hydrates routed turns from actual call records while preserving known usage…"| e_apiLlmObservability
   e_gwChatManager -->|"Streams a Slack-started turn back through SlackSinkBridge [in-process]"| e_gwSlackBot
+  e_gwChatManager -->|"Streams a Teams-started turn back through TeamsSinkBridge, built from the…"| e_gwSlackBot
   e_gwChatManager -->|"Checks the token budget; mints kai-agent engine session tokens [in-process]"| e_apiBroker
   e_gwChatManager -->|"chat_sessions, chat_messages, pending-turn dispatch claims, participants…"| e_appState
   e_gwChatManager -->|"Per-user session status pub/sub; push presence for the person's open chat…"| e_coordination
@@ -2760,6 +2767,7 @@ flowchart LR
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
   e_gwChatApi -->|"Hands signature-verified Slack events, commands and interactivity over…"| e_gwSlackBot
   e_gwChatManager -->|"Streams a Slack-started turn back through SlackSinkBridge [in-process]"| e_gwSlackBot
+  e_gwChatManager -->|"Streams a Teams-started turn back through TeamsSinkBridge, built from the…"| e_gwSlackBot
   e_gwSlackBot -->|"Runs a direct message or mention as a chat turn [in-process]"| e_gwChatManager
   e_gwSlackBot -->|"Threaded replies, ephemeral messages and reactions [HTTPS]"| e_slack
   e_gwSlackBot -->|"Receives events over Socket Mode [WebSocket]"| e_slack

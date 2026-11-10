@@ -602,6 +602,69 @@ def test_policied_service_path_dry_runs_the_exact_transpiled_text(mixed, monkeyp
     assert seen == [sql]
 
 
+@pytest.fixture
+def mapped_policy(mixed, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import table_registry_repo
+    from tests.conftest import grant_table_via_package
+
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    _register("bq.ops.svc_map", name="svc_map", bucket="ops", source_table="map_src", connection_id="bq-service")
+    registry = table_registry_repo()
+    registry.set_policy_mapping("bq.ops.svc_map", True)
+    registry.set_access_policy(
+        "bq.ops.svc",
+        sql="SELECT * FROM svc WHERE id IN (SELECT id FROM svc_map WHERE email = $user_email)",
+        note="mapping",
+        updated_by="admin",
+    )
+    grant_table_via_package(None, "bq.ops.svc", "analyst1", group_name="SvcReaders")
+    fake_service_dry_run(monkeypatch)
+    mixed.analyst = create_access_token("analyst1", "analyst@test.com")
+    return mixed
+
+
+def test_a_policy_reading_a_mapping_table_runs_for_a_non_admin(mapped_policy):
+    r = mapped_policy.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc", "limit": 10}, headers=_auth(mapped_policy.analyst)
+    )
+
+    assert r.status_code == 200, r.text
+    [executed] = [c["sql"] for c in mapped_policy.service.client().calls]
+    assert f"`{PROJECT}.ops.map_src`" in executed
+    assert f"`{PROJECT}.ops.svc_src`" in executed
+    assert "analyst@test.com" not in executed
+
+
+@pytest.mark.parametrize(
+    "policy, marked",
+    [
+        ("SELECT * FROM svc WHERE id IN (SELECT id FROM nowhere WHERE email = $user_email)", True),
+        ("SELECT * FROM svc WHERE id IN (SELECT id FROM svc_map WHERE email = $user_email)", False),
+        (
+            (
+                "WITH svc_map AS (SELECT * FROM svc_map WHERE email = $user_email) "
+                "SELECT * FROM svc WHERE id IN (SELECT id FROM svc_map)"
+            ),
+            True,
+        ),
+    ],
+    ids=["unregistered", "unmarked", "cte-shadows-mapping"],
+)
+def test_a_policy_body_bigquery_cannot_resolve_safely_denies(mapped_policy, policy, marked):
+    from src.repositories import table_registry_repo
+
+    registry = table_registry_repo()
+    registry.set_policy_mapping("bq.ops.svc_map", marked)
+    registry.set_access_policy("bq.ops.svc", sql=policy, note="mapping", updated_by="admin")
+
+    r = mapped_policy.client.post("/api/query", json={"sql": "SELECT * FROM svc"}, headers=_auth(mapped_policy.analyst))
+
+    assert r.status_code == 500, r.text
+    assert r.json()["detail"] == {"reason": "policy_error", "table": "bq.ops.svc"}
+    assert mapped_policy.service.client().calls == []
+
+
 def test_hybrid_registration_refuses_a_script(mixed, monkeypatch):
     from src.remote_query import RemoteQueryEngine
 

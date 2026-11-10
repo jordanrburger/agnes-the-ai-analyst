@@ -875,6 +875,11 @@ scheduled sweep (`POST /api/admin/semantic-auto-draft-sweep`,
 `services/scheduler/__main__.py` fires it every 55 minutes; an admin can also
 trigger it on demand) is what actually tries to close the gap, unattended.
 
+A table with an access policy (`access_policy_sql`) is never drafted and is left
+out of the drafter-access list: the drafting session reads sample values to
+write a model every reader sees, so those values could be ones some people
+cannot see. Model such a table by hand.
+
 Each tick takes up to three uncovered, eligible tables and runs a headless
 `semantic-model-builder` chat session per table
 (`app.chat.headless.run_one_shot`), authenticated as the non-admin

@@ -49,6 +49,7 @@ function ArtifactDetailRoute() {
     search,
     bootstrap.instance.brand_short || 'Agnes',
     bootstrap.instance.name,
+    bootstrap.flags?.guards.agent_profiles !== false,
   )
   return <DetailPage<ArtifactPage> {...page} />
 }

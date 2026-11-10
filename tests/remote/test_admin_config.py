@@ -151,7 +151,7 @@ SWEEP: dict[str, SweptFlag] = {
     "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
     "knowledge": SweptFlag(
         ("features", "knowledge_enabled"),
-        (StatusProbe("analyst_a", "/knowledge/definitions", (404,), (200,)),),
+        (StatusProbe("analyst_a", "/api/knowledge/topics", (404,), (200,), off_code="knowledge_not_enabled"),),
     ),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
@@ -266,6 +266,7 @@ SWEEP: dict[str, SweptFlag] = {
     "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
     "slack_rich_replies": SweptFlag(("features", "slack_rich_replies")),
     "mcp_display_names": SweptFlag(("features", "mcp_display_names")),
+    "quick_search": SweptFlag(("features", "quick_search")),
     "teams_bot": SweptFlag(
         ("teams", "enabled"),
         (StatusProbe("admin", "/api/admin/teams-secrets", (404,), (200,), off_code="teams_bot_disabled"),),
@@ -448,6 +449,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_trust_upstream_approval": SweptFlag(
         ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
     ),
+    "session_topic_name_fit_check": SweptFlag(
+        ("features", "session_topic_name_fit_check"), inert_while_off=("session_analysis",)
+    ),
     "personal_memory_capture": SweptFlag(
         ("features", "personal_memory_capture"),
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
@@ -533,6 +537,23 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "session_analysis_run_end": SweptFlag(("session_analysis", "run_end", "enabled")),
+    "session_analysis_needs_attention": SweptFlag(
+        ("session_analysis", "needs_attention", "enabled"), inert_while_off=("session_analysis",)
+    ),
+    "session_analysis_started_by": SweptFlag(
+        ("session_analysis", "started_by", "enabled"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/session-analysis/facets?started_by=automated",
+                (404,),
+                (200,),
+                off_code="session_analysis_started_by_disabled",
+            ),
+        ),
+    ),
+    "session_analysis_correct_refusal": SweptFlag(("session_analysis", "correct_refusal", "enabled")),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),

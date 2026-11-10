@@ -15,6 +15,10 @@ from __future__ import annotations
 from typing import Any
 
 
+def draftable(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [table for table in tables if not (table.get("access_policy_sql") or "").strip()]
+
+
 def build_trigger_prompt(table: dict[str, Any]) -> str:
     """The prompt a headless auto-draft session receives for one uncovered
     table.

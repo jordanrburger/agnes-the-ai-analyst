@@ -806,10 +806,10 @@ def memory_impact(
     days: int = typer.Option(14, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show how corporate memory affects chat and analyst conversations.
+    """Show what corporate memory produced and how conversations an item reached went.
 
-    Show corporate memory's impact on conversations: proposals, verification, delivery and success rates,
-    per corpus and per Conversation Category and Topic.
+    Show proposals, verification, delivery and success rates, per corpus and per Conversation Category and
+    Topic. Success with and without an item is not a measure of effect: who an item reaches isn't random.
     """
     resp = api_get("/api/memory/impact", params={"days": days})
     if resp.status_code != 200:
@@ -828,21 +828,22 @@ def memory_impact(
             typer.echo(f"{corpus['corpus']} conversations: {corpus['conversations']}  not attributable yet")
             continue
         typer.echo(
-            f"{corpus['corpus']} conversations that used an item: {corpus['conversations_attributed']}"
+            f"{corpus['corpus']} conversations an item reached: {corpus['conversations_attributed']}"
             f" of {corpus['conversations']}  succeeded: {_percent(corpus['attributed_success_rate'])}"
         )
     typer.echo(
-        f"conversations that used an item: {body['conversations_attributed']}  "
+        f"conversations an item reached: {body['conversations_attributed']}  "
         f"succeeded: {_percent(body['attributed_success_rate'])}"
     )
     typer.echo(
         f"compared with ({comparison['basis']}): {comparison['unattributed_conversations']}  "
         f"succeeded: {_percent(comparison['unattributed_success_rate'])}"
     )
+    typer.echo("not a measure of effect: who an item reaches isn't random, so these groups can differ in other ways")
     for level, rows in (("theme", body["themes"]), ("category", body["categories"]), ("topic", body["topics"])):
         for row in rows[:10]:
             typer.echo(
-                f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} used an item,"
-                f" {_percent(row['attributed_success_rate'])} succeeded; {row['unattributed']} did not,"
+                f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} reached by an item,"
+                f" {_percent(row['attributed_success_rate'])} succeeded; {row['unattributed']} reached by none,"
                 f" {_percent(row['unattributed_success_rate'])} succeeded"
             )

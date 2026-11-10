@@ -1358,10 +1358,6 @@ async def put_share_state(
     ``confirm_broad_share: true`` first — see ``_guard_data_app_broad_share``.
     """
     _require_owned(resource_type, resource_id, user)
-    if await run_in_threadpool(_widens_to_everyone, resource_type, resource_id, payload):
-        await run_in_threadpool(
-            require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=f"{resource_type}:{resource_id}"
-        )
     if resource_type != "artifact" and payload.users:
         raise HTTPException(status_code=422, detail="users_not_supported_for_resource_type")
     admin = is_user_admin(user["id"])
@@ -1398,6 +1394,10 @@ async def put_share_state(
         payload.group_ids = list(dict.fromkeys([*(payload.group_ids or []), *collection_levels_wanted]))
     # Off the event loop: for an artifact this may wait on another
     # process's reach lock, and a lock wait must not stall every request.
+    if await run_in_threadpool(_widens_to_everyone, resource_type, resource_id, payload):
+        await run_in_threadpool(
+            require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=f"{resource_type}:{resource_id}"
+        )
     result, diff = await run_in_threadpool(
         _locked_validate_and_write_shares,
         resource_type,
