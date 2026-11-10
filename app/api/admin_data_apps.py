@@ -414,7 +414,12 @@ async def collect_idle_data_apps(
         for candidate in to_delete:
             try:
                 await _delete_data_app_row(
-                    candidate.slug, admin, conn, payload.delete_tables, require_trashed=payload.trash
+                    candidate.slug,
+                    admin,
+                    conn,
+                    payload.delete_tables,
+                    require_trashed=payload.trash,
+                    trashed_before=now - timedelta(days=window_days) if payload.trash else None,
                 )
                 deleted.append(candidate.slug)
             except HTTPException as exc:

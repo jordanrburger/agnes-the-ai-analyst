@@ -1163,7 +1163,15 @@ def _clamp_files_cache_ttl(value: int | None) -> int | None:
     return value
 
 
-_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "files_cache_ttl_s", "criticality", "size", "env", "unset_env")
+_RUNTIME_SETTING_FIELDS = (
+    "idle_timeout_s",
+    "sleep_mode",
+    "files_cache_ttl_s",
+    "criticality",
+    "size",
+    "env",
+    "unset_env",
+)
 
 
 def _runtime_settings_requested(payload: PatchDataAppRequest) -> bool:
@@ -3884,16 +3892,18 @@ async def trash_data_app(
         return {"slug": slug, "trashed_at": row["trashed_at"]}
 
     repo = await run_in_threadpool(_apps_repo)
-    if row.get("repo_mode") != "linked":
-        for draft in await run_in_threadpool(repo.list_drafts, row["id"]):
-            await _teardown_draft(repo, slug, draft, conn, user["id"])
-
     holder = require_op_lease(slug)
     try:
-        current = await run_in_threadpool(repo.get_by_slug, slug)
+        current = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
         if current is None or current["id"] != row["id"]:
             raise HTTPException(status_code=404, detail="data_app_not_found")
+        if current.get("trashed_at") is not None:
+            return {"slug": slug, "trashed_at": current["trashed_at"]}
+        if not await run_in_threadpool(repo.trash, current["id"], user["id"]):
+            raise HTTPException(status_code=409, detail="operation_in_progress")
         if current.get("repo_mode") != "linked":
+            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
+                await _teardown_draft(repo, slug, draft, conn, user["id"])
             if not (current.get("state") == "created" and not current.get("deployed_sha")):
                 try:
                     await run_in_threadpool(_runner().stop, slug, "recreate")
@@ -3903,7 +3913,6 @@ async def trash_data_app(
             await run_in_threadpool(repo.update, current["id"], service_token_id="")
             _rmtree_config_dir(slug)
             await run_in_threadpool(repo.set_state, current["id"], "stopped")
-        await run_in_threadpool(repo.trash, current["id"], user["id"])
         _audit(conn, user["id"], "data_app.trash", f"data_app:{slug}")
         trashed = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
         return {"slug": slug, "trashed_at": trashed["trashed_at"] if trashed else None}
@@ -3998,12 +4007,19 @@ async def delete_data_app(
     await _delete_data_app_row(slug, user, conn, purge_tables, require_trashed=False)
 
 
+def _aware_utc(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.max.replace(tzinfo=UTC)
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 async def _delete_data_app_row(
     slug: str,
     user: dict,
     conn: duckdb.DuckDBPyConnection,
     delete_tables: bool,
     require_trashed: bool,
+    trashed_before: datetime | None = None,
 ) -> None:
     # allow_hidden: a retired linked row (and its lingering grants) is exactly
     # what an admin needs to purge — see _get_row_or_404.
@@ -4027,6 +4043,8 @@ async def _delete_data_app_row(
             if require_trashed:
                 latest = repo.get_by_slug(slug, include_trashed=True)
                 if latest is None or latest["id"] != row["id"] or latest.get("trashed_at") is None:
+                    raise HTTPException(status_code=409, detail="data_app_not_trashed")
+                if trashed_before is not None and _aware_utc(latest["trashed_at"]) > trashed_before:
                     raise HTTPException(status_code=409, detail="data_app_not_trashed")
             repo.delete(row["id"])
             await run_in_threadpool(_purge_app_collaborators, row["id"])
@@ -4052,6 +4070,8 @@ async def _delete_data_app_row(
         if current is None or current["id"] != row["id"]:
             raise HTTPException(status_code=404, detail="data_app_not_found")
         if require_trashed and current.get("trashed_at") is None:
+            raise HTTPException(status_code=409, detail="data_app_not_trashed")
+        if trashed_before is not None and _aware_utc(current.get("trashed_at")) > trashed_before:
             raise HTTPException(status_code=409, detail="data_app_not_trashed")
         # Best-effort: a dead runner must not block deleting the registry row
         # (there'd otherwise be no way to remove an app whose container host is
@@ -4490,7 +4510,7 @@ async def purge_trashed_data_apps(
         if trashed_at > cutoff:
             continue
         try:
-            await _delete_data_app_row(row["slug"], user, conn, False, require_trashed=True)
+            await _delete_data_app_row(row["slug"], user, conn, False, require_trashed=True, trashed_before=cutoff)
             deleted.append(row["slug"])
         except HTTPException as exc:
             failed.append({"slug": row["slug"], "error": str(exc.detail)})
