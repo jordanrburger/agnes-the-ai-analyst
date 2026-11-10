@@ -100,6 +100,7 @@ def signals_list(
 
 _PROPOSAL_TARGETS = ("memory", "semantic_model", "source_gap", "skill")
 _PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
+_MIN_COMPARED = 10
 
 
 def _fail_volatile_count(resp) -> None:
@@ -794,11 +795,22 @@ def memory_pipeline(
     for proposal in unbacked["proposals"]:
         typer.echo(f"  {proposal['id']}  {proposal['status']:<10}  {proposal['subject']}")
     for row in body["judgement"]:
+        automatic = (
+            f"  of which automatic: approved={row.get('approved_auto', 0)}  closed={row.get('rejected_auto', 0)}"
+            if body.get("honest_numbers")
+            else ""
+        )
         typer.echo(
             f"judged {row['signal_kind']}: as-is={row['approved_as_is']}  edited={row['approved_edited']}  "
-            f"rejected={row['rejected']}  open={row['open']}"
+            f"rejected={row['rejected']}  open={row['open']}{automatic}"
         )
     typer.echo(f"kai notes: active={body['kai']['active']}  withdrawn={body['kai']['withdrawn']}")
+
+
+def _succeeded(body: dict, total: int, rate: float | None) -> str:
+    if not body.get("honest_numbers") or total >= _MIN_COMPARED:
+        return _percent(rate)
+    return f"{round((rate or 0) * total)} of {total}"
 
 
 @memory_admin_app.command("impact")
@@ -823,27 +835,43 @@ def memory_impact(
     typer.echo(f"share approved: {_percent(body['share_approved'])}")
     typer.echo(f"share verified: {_percent(body['share_verified'])}")
     typer.echo(f"items delivered: {body['items_delivered']}")
+    if body.get("honest_numbers"):
+        typer.echo(
+            f"decided automatically: approved={body['proposals_applied_auto']}  "
+            f"closed={body['proposals_rejected_auto']}"
+        )
+        typer.echo(f"items that reached a conversation: {body['items_reached']}")
     for corpus in body["corpora"]:
         if not corpus["attributable"]:
             typer.echo(f"{corpus['corpus']} conversations: {corpus['conversations']}  not attributable yet")
             continue
         typer.echo(
             f"{corpus['corpus']} conversations an item reached: {corpus['conversations_attributed']}"
-            f" of {corpus['conversations']}  succeeded: {_percent(corpus['attributed_success_rate'])}"
+            f" of {corpus['conversations']}  succeeded: "
+            f"{_succeeded(body, corpus['conversations_attributed'], corpus['attributed_success_rate'])}"
         )
     typer.echo(
         f"conversations an item reached: {body['conversations_attributed']}  "
-        f"succeeded: {_percent(body['attributed_success_rate'])}"
+        f"succeeded: {_succeeded(body, body['conversations_attributed'], body['attributed_success_rate'])}"
     )
     typer.echo(
         f"compared with ({comparison['basis']}): {comparison['unattributed_conversations']}  "
-        f"succeeded: {_percent(comparison['unattributed_success_rate'])}"
+        "succeeded: "
+        f"{_succeeded(body, comparison['unattributed_conversations'], comparison['unattributed_success_rate'])}"
     )
     typer.echo("not a measure of effect: who an item reaches isn't random, so these groups can differ in other ways")
     for level, rows in (("theme", body["themes"]), ("category", body["categories"]), ("topic", body["topics"])):
         for row in rows[:10]:
+            if body.get("honest_numbers") and not row.get("comparable", True):
+                typer.echo(
+                    f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} reached by an "
+                    f"item, {row['attributed_succeeded']} succeeded; {row['unattributed']} reached by none, "
+                    f"{row['unattributed_succeeded']} succeeded; too few to compare"
+                )
+                continue
             typer.echo(
                 f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} reached by an item,"
                 f" {_percent(row['attributed_success_rate'])} succeeded; {row['unattributed']} reached by none,"
                 f" {_percent(row['unattributed_success_rate'])} succeeded"
+                + ("  [did worse with an item]" if row.get("worse_with_items") else "")
             )

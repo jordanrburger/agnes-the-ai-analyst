@@ -2157,7 +2157,7 @@ def data_app_readiness(slug: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_readiness({slug})", exc)) from exc
 
 
-@tool(read_only=False, idempotent=True)
+@tool(read_only=False, destructive=True, idempotent=True)
 def data_app_stop(slug: str) -> dict:
     """Stop a running hosted app and revoke its service token - owner/Admin only.
 

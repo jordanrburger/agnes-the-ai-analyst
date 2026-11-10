@@ -281,7 +281,7 @@ _TOOL_OUTPUT_SIGNATURES: dict[str, re.Pattern[str]] = {
     "not_declared_read_only": re.compile(r"is not declared read-only, so it can change state"),
     "upload_missing": re.compile(r"\buploads/[^\n]*?: No such file or directory"),
     "source_401": re.compile(
-        r"(?:your sign-in for this source was|the source) rejected (?:the shared credential )?\(HTTP 40[13]\)"
+        r"(?:your sign-in for this source was|the source) rejected (?:the shared credential )?\(HTTP 401\)"
     ),
     "source_not_connected": re.compile(
         r"You are not connected to (?:'[^'\n]{1,200}'|\"[^\"\n]{1,200}\")\. (?:Open|Run) "

@@ -182,6 +182,7 @@ SWEEP: dict[str, SweptFlag] = {
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
+    "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
     "studio": SweptFlag(
         ("studio", "enabled"),
@@ -414,6 +415,9 @@ SWEEP: dict[str, SweptFlag] = {
     "improvement_review_counts": SweptFlag(
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_check_recovery": SweptFlag(
+        ("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)
+    ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
@@ -457,6 +461,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_group_scoped_knowledge": SweptFlag(
         ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_impact_honest_numbers": SweptFlag(
+        ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)

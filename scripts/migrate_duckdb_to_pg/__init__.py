@@ -311,6 +311,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
     "session_failure_issues": ["cluster_key"],
+    "session_failure_issue_conversations": ["issue_id", "source", "thread_id"],
     "memory_signal_captures": ["source", "thread_id", "prompt_version"],
     "memory_item_domains": ["item_id", "domain_id"],
     "memory_item_dismissals": ["user_id", "item_id"],

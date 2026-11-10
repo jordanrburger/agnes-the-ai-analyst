@@ -347,6 +347,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
+| Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
 | Show an agent you have not talked to yet its greeting and suggested first prompts instead of an empty page. Off: the empty page. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_first_prompts` | `false` | `get_agent_first_prompts_enabled()` |
 | Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `false` | `get_simple_agents_list_enabled()` |
@@ -851,7 +852,7 @@ Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
 `1`-`1000`) are the filing threshold within `window_days` (default `14`,
 clamped `1`-`365`); `max_sessions_per_update` (default `25`, clamped
-`1`-`200`) caps the conversation links one report or comment lists. Read on
+`1`-`200`) caps the conversations a report's admin panel lists, newest first. Read on
 every run. See
 [`session-analysis.md`](session-analysis.md#recurring-failures-become-issues).
 

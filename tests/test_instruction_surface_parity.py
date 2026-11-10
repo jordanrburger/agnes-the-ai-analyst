@@ -34,6 +34,7 @@ EXEMPT = {
 }
 COUNTERPART = {
     "catalog": {"catalog", "metrics_list", "metric_get"},
+    "certified-query": {"certified_queries_list", "certified_query_get"},
     "schema": {"schema"},
     "describe": {"describe"},
     "query": {"query", "query_local"},

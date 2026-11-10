@@ -29,7 +29,8 @@ import { knowledgeHeader } from '../../features/knowledge/tabs'
 import { TopicItemPanel, topicItemKey } from '../../features/knowledge/TopicItemPanel'
 import type { Topic } from '../../features/knowledge/topics'
 import { useTopics } from '../../features/knowledge/useTopics'
-import { APPLIES_TO, layerOf } from '../../features/knowledge/memoryGroups'
+import { layerOf, reachesWord } from '../../features/knowledge/memoryGroups'
+import { learnedChecksOn } from '../../features/knowledge/learnedChecks'
 
 interface AllSearch {
   q?: string
@@ -160,7 +161,7 @@ function useRows() {
   return { rows, data, api, bootstrap }
 }
 
-const columnsFor = (selHref: (sel: string) => string): Column<AllRow>[] => [
+const columnsFor = (selHref: (sel: string) => string, checks: boolean): Column<AllRow>[] => [
   {
     id: 'name',
     header: 'Name',
@@ -184,11 +185,17 @@ const columnsFor = (selHref: (sel: string) => string): Column<AllRow>[] => [
     WIDTH.person,
     HIDE_BELOW.person,
   ),
-  textColumn('applies', APPLIES_TO, (row: AllRow) => row.applies, WIDTH.kind, HIDE_BELOW.updated),
+  textColumn(
+    'applies',
+    reachesWord(checks),
+    (row: AllRow) => row.applies,
+    WIDTH.kind,
+    HIDE_BELOW.updated,
+  ),
   statusColumn((row: AllRow) => row.mark, null),
 ]
 
-const FACETS: Facet<AllRow>[] = [
+const facetsFor = (checks: boolean): Facet<AllRow>[] => [
   { key: 'kind', label: 'Kind', values: (row) => [row.kind], order: [...KIND_ORDER] },
   {
     key: 'area',
@@ -197,7 +204,7 @@ const FACETS: Facet<AllRow>[] = [
   },
   {
     key: 'applies',
-    label: APPLIES_TO,
+    label: reachesWord(checks),
     values: (row) => (row.applies ? [row.applies] : []),
     order: ['Company'],
   },
@@ -215,7 +222,8 @@ function AllRoute() {
   const [selection, setSelection] = useState<FacetSelection>({})
   const report = useReportOrAsk(api)
   const memoryActions = useMemoryActions(api)
-  const review = useCuratorReview(api, data.role !== null && data.role !== 'member')
+  const review = useCuratorReview(api, data.role !== null && data.role !== 'member', bootstrap)
+  const checks = learnedChecksOn(bootstrap)
   const panelSet = useMemo(
     () => ({
       definitions: data.definitionRows.filter((d) => d.kind !== 'query'),
@@ -255,7 +263,7 @@ function AllRoute() {
       }}
       facets={{
         label: 'Filter everything',
-        list: FACETS,
+        list: facetsFor(checks),
         selection,
         noun: 'item',
         onChange: setSelection,
@@ -268,7 +276,7 @@ function AllRoute() {
         error: null,
       }}
       body={{
-        columns: columnsFor(selHref),
+        columns: columnsFor(selHref, checks),
         rowKey: (row: AllRow) => row.sel,
         onRowActivate: (row: AllRow) =>
           row.href ? void navigate({ href: row.href }) : select(row.sel),

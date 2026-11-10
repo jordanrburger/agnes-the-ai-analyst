@@ -7971,7 +7971,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "max_sessions_per_update": {
                     "kind": "int",
                     "default": 25,
-                    "hint": "Most conversation links one issue or comment lists; the rest are counted. Clamped 1-200.",
+                    "hint": "Most conversations a report's admin panel lists, newest first. Clamped 1-200.",
                 },
             },
         },
@@ -8311,6 +8311,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
+            ),
+        },
+        "impact_honest_numbers": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Health & impact: counts that agree, rates only from 10 conversations on each side, a flag where "
+                "conversations an item reached do worse, and automatic approvals shown apart from a reviewer's."
             ),
         },
     },
@@ -10089,6 +10097,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF: dialogs and side panels close at once."
             ),
         },
+        "learned_check_results": {
+            "kind": "bool",
+            "default": _flag_default("features", "learned_check_results", False),
+            "hint": (
+                "Brain -> Learned shows each waiting proposal's check result and offers Approve only on "
+                "verified ones; Review stops leading with Approve on proposals that failed or are not "
+                "checked yet. OFF: one-click Approve on every waiting proposal."
+            ),
+        },
         "admin_apps_status_marks": {
             "kind": "bool",
             "default": _flag_default("features", "admin_apps_status_marks", False),
@@ -10566,6 +10583,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Review filters and counts cover every proposal, not only the loaded page, and the Review tab, "
                 "Overview, Inbox and Improvement badge show one waiting count. ON by default. Takes effect on "
                 "the next request."
+            ),
+        },
+        "memory_check_recovery": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_check_recovery", False),
+            "hint": (
+                "Re-run memory checks that ran out of the daily check budget once there is room, send proposals "
+                "whose checks never run to a person, and show waiting and stuck review work on Loop health. "
+                "Takes effect on the next check run."
             ),
         },
         "admin_pause_covers_reads": {

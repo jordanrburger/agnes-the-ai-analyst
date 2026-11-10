@@ -784,13 +784,48 @@ makes no LLM call and stores nothing but codes and tool names; tool output
 never reaches the model. `{}` means the conversation was checked and nothing
 matched, `NULL` that it was extracted before the column existed.
 
+Rows extracted before the column existed are filled by a backfill that makes
+no LLM call and runs only when an admin starts it: `POST /api/jobs` with
+`{"kind": "session-failure-signatures-backfill", "payload": {"limit": 1000}}`
+(`limit` 1-20000, default 1000). It has no scheduler row and nothing enqueues
+it on deploy. It runs while session analysis is on and the chat corpus is
+analysed, whether or not failure reports are filed: the signatures are worth
+having first, and the page counts them. Otherwise it skips (`disabled`,
+`chat_corpus_excluded`). Each run reads the next `limit` chat rows whose
+`failure_signatures` is `NULL`, rebuilds each conversation from the
+conversation export and writes only that column. The ledger is the
+`session_failure_signatures_backfill:chat` watermark, so a second run continues
+where the first stopped; the watermark only moves forward, so a run that
+overlaps another never sets it back. The result counts, per run:
+
+- `checked`: rows written, `with_codes` of them with at least one code;
+- `without_tool_output`, of `checked`: rows whose tool calls kept no output at
+  all (the legacy positionless `tool_calls` column), so no tool-output code
+  could be found and only the link and no-tool checks ran; their `{}` does not
+  mean "no platform error";
+- `changed_since_extraction`: rows whose conversation has moved on since the
+  row was extracted (the export's end differs from the row's). They stay
+  `NULL`, since signatures from newer messages would describe another version
+  of the conversation; the next extraction of the changed conversation writes
+  the column itself. The write is also guarded on the row's
+  `conversation_end`, so an extraction that replaces the row while the run is
+  reading it is never given the older result;
+- `conversation_gone`: rows whose conversation the export no longer returns
+  (retracted or purged); they stay `NULL` and are not retried;
+
+and `coverage`, rows, checked and pending per source. Analyst rows are not
+backfilled (`"analyst": "not_backfilled"`): the analyst pipeline keeps no map
+from a thread to its uploaded file, and sessions that reached Agnes only as
+telemetry have no tool output at all. They gain the column when they are next
+extracted.
+
 | Code | What matched | Files a report |
 |---|---|---|
 | `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes |
 | `unpaired_tool_call` | the Copilot runtime could not pair the call with its registered execution | yes |
 | `not_declared_read_only` | an MCP tool held for approval because it is not declared read-only | yes |
 | `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
-| `source_401` | a source rejecting the sign-in, the person's own or the shared credential, with HTTP 401 or 403 (source health counts both as a rejected sign-in) | yes |
+| `source_401` | a source rejecting the sign-in with HTTP 401, the person's own or the shared credential (a 403 is not matched) | yes |
 | `foreign_link_host` | an assistant link to a host a browser cannot open: a dotless host such as `app` or `localhost`, or a private or loopback address, unless it is the public URL's host (chat only) | yes |
 | `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request (chat only) | no |
 | `source_not_connected` | the person has not connected the source; the reply already tells them how | no |
@@ -1186,6 +1221,9 @@ first experience.
   the store pass's own counts. Returns `400`
   if the processor isn't registered (e.g. the feature is off, or no LLM
   extractor is configured) and `409` if it's already running.
+- **Failure signatures of older rows**: `POST /api/jobs` with
+  `{"kind": "session-failure-signatures-backfill"}`; see
+  [Failure signatures](#failure-signatures). No LLM call.
 - **Chat corpus**: enqueue the worker job directly —
   `POST /api/jobs` with `{"kind": "session-facets"}`. The handler no-ops
   cleanly (a `"skipped"` result, not an error) if the feature is off, the
@@ -1305,30 +1343,49 @@ the only way to pick up accumulated feedback.
 
 ## Recurring failures become issues
 
-Tool failures and capability gaps are platform problems, not knowledge. They
-never become a memory or skill proposal (spec §3.4). When they recur, a daily
-job files them as an issue report for the team that runs Agnes, with the
-failing conversations attached by link.
+Platform failures and tool failures are problems with Agnes, not knowledge.
+They never become a memory or skill proposal (spec §3.4). When they recur, a
+daily job files them as an issue report, with the failing conversations
+attached by link.
 
-- **What counts.** A failed conversation (`task_succeeded = false`) whose
-  `failure_type` is `tool_error` or `capability_gap`, ending inside the
-  window. A conversation with neither an end nor a start timestamp is left
-  out: when it was extracted says nothing about when it happened.
-- **Clusters.** A `tool_error` is keyed by the tool that errored, taken from
-  `tool_error_count_by_name`. Both drivers fill it when they extract, from the
-  `is_error` flag on each tool call. A conversation with errors in two tools
-  counts toward both. Rows extracted before the column existed have no
-  per-tool counts: one of them counts only when it used exactly one tool.
-  An error whose tool cannot be named (`unknown`) is not clustered. A
-  `capability_gap` is keyed by the conversation's Conversation Topic id,
-  read through `session_conversation_paths`; one with no Topic is keyed
-  `unplaced`. The report names the Topic by its id, never by its name, which
-  the LLM wrote. Reports filed under the old `task_category` keys get no more
-  evidence: a recurring gap files a new report under its Topic. The model's `failure_detail` is never part of the key:
-  it is free text worded differently in every conversation and would split
-  every cluster. A tool or category name that is not a plain identifier
-  (letters, digits, `_ . : -`, up to 80 characters) is not clustered, since
-  it ends up in a report that can leave the instance.
+- **What counts.** A failed conversation (`task_succeeded = false`) ending
+  inside the window that either carries a filing code in
+  `failure_signatures` (see [Failure signatures](#failure-signatures)),
+  whatever its `failure_type`, `technical_error` and `abrupt_termination`
+  included, or whose `failure_type` is `tool_error`. A `capability_gap` without
+  a filing code is not filed: the data, access or skill a person lacked is the
+  instance admins' to see on the session-analysis page, not a report. Open
+  reports filed under capability-gap keys get no more evidence. A conversation
+  that hit a code but still succeeded keeps the code in `failure_signatures`
+  and files nothing. A conversation with neither an end nor a start timestamp is
+  left out: when it was extracted says nothing about when it happened.
+- **Clusters.** A conversation with a filing code is keyed
+  `platform:<code>` by its highest-priority code only, the first of its codes
+  in `FAILURE_SIGNATURES`; its other codes are listed in the report but do not
+  key it. A conversation with no filing code and `failure_type = tool_error`
+  is keyed by the tool that errored, taken from `tool_error_count_by_name`.
+  Both drivers fill it when they extract, from the `is_error` flag on each
+  tool call. Rows extracted before the column existed have no per-tool
+  counts: one of them counts only when it used exactly one tool. An error whose
+  tool cannot be named (`unknown`) is not clustered. The model's
+  `failure_detail` is never part of the key: it is free text worded
+  differently in every conversation and would split every cluster. Only tool
+  names Agnes itself knows reach a report: the chat runtime's built-in tools,
+  the foundation MCP tools and the tools in the tool registry, matched exactly
+  under the `agnes`, `agnes-foundation` and kai `host` MCP servers
+  (`mcp__agnes-foundation__<tool>`, `mcp__host__<tool>`,
+  `mcp__agnes__<exposed_name>`, `mcp__agnes__<source>.<exposed_name>` or
+  `mcp__agnes__<source>_<exposed_name>`). Any other name, such as one an
+  uploaded analyst session recorded, a malformed one included, is replaced by
+  `unregistered_tool` before grouping: such conversations still cluster, under
+  `tool_error:unregistered_tool` or in a code's tool list, but the name never
+  leaves the instance.
+- **One report per conversation.** A conversation attached to any open
+  platform or tool-error report within the window is not attached to another,
+  so a conversation whose tools errored in two places, or whose code changed
+  between two runs, lands in one report. Clusters are processed in priority
+  order, platform codes first, so a conversation goes to its code's report
+  before a tool's.
 - **Threshold.** A cluster is filed once it has at least `min_conversations`
   failing conversations from at least `min_users` distinct users
   (`session_facets.user_id`) within `window_days`. Rows extracted before
@@ -1348,24 +1405,50 @@ failing conversations attached by link.
   finds that open report by its cluster and adopts it rather than filing
   again. Evidence is recorded before its comment is posted, so a run that
   stops in between loses that one comment rather than posting it twice.
-- **What the issue carries.** The tool or category, counts (conversations,
-  distinct users, window) and a link per conversation to
-  `/admin/session-analysis?thread=<id>&source=<corpus>`, which only an
-  administrator can open. It carries no user identity, no transcript text and
-  no model-written text such as `failure_detail`: the report can reach the
-  support tracker, and a model's summary of a conversation can repeat what was
-  said in it. What failed is read on the instance through the links.
-  A retracted or purged conversation has no facet row, so it is never
-  attached; one attached earlier is a dead link afterwards. Links are
-  absolute when the instance has a public URL (`server.public_url`,
-  `PUBLIC_URL` or the pinned base URL) and root-relative otherwise.
+- **What the issue carries.** Identifiers and counts only:
+  - the code or the tool, conversations, distinct users and the window;
+  - for a code, the tools that returned it, and the other codes the same
+    conversations hit, with counts;
+  - who started the conversations (`person`, `automated`, `api`, as in the
+    page's *Started by*), and the runtime (`routed` when the Copilot runtime
+    handled a turn, else `native`);
+  - the build that filed it (`APP_VERSION`).
+
+  The same values sit in the report's `context` (`tools`, `other_codes`,
+  `started_by`, `runtime`, `build`). It carries no user identity, no transcript
+  text and no model-written text such as `failure_detail`: the report can reach
+  the support tracker, and a model's summary of a conversation can repeat what
+  was said in it. The report carries no conversation links or thread ids
+  either: they stay on the instance. The report's panel in `/admin/issues`
+  lists its conversations, newest first and up to `max_sessions_per_update`,
+  each linking to `/admin/session-analysis?thread=<id>&source=<corpus>`, and
+  only for people with Transcript access (`GET /api/issues/{id}` →
+  `session_analysis_conversations`). Every conversation a report was filed with
+  or given as evidence is kept for that report in
+  `session_failure_issue_conversations` (Postgres-only, migration `0520`), apart
+  from the `session_failure_issues.attached` map the run uses to dedupe within
+  the window, so the panel keeps a report's conversations after the window
+  moves on or the cluster files a new report. A retracted or purged
+  conversation has no facet row, so it is never attached; one attached earlier
+  is a dead link afterwards.
+- **Reports filed before this change** (`source_surface = 'session_analysis'`,
+  links in the body) are frozen: they get no more evidence, never hold a
+  conversation back from a new report, are never adopted, and a new report is
+  never told it follows one of them. Their conversations file under a new
+  report like any other. They stay restricted as before: Transcript access to
+  read, no triage classification, withheld from outside services in super
+  admin mode.
 - **Where it goes.** An `issue_reports` row created by
-  `system:session-analysis` with `source_surface = 'session_analysis'`
-  (`kind = bug` for a tool error, `request` for a capability gap). It appears
-  in `/admin/issues` when issue reporting (`features.issue_reports_enabled`)
-  is on, and the support mirror sends it and its comments to the support
-  tracker whenever `support:` is configured, the same as a report a person
-  filed. Each filing and each comment is audited as
+  `system:session-analysis` with `source_surface = 'session_analysis_signals'`
+  (`kind = bug`). It appears in `/admin/issues` when issue reporting
+  (`features.issue_reports_enabled`) is on, to admins with or without
+  Transcript access, since it holds no conversation. It goes through the
+  instance's issue triage like a person's report: with the rubric on, it is
+  classified on its title, body and context, so a responder group gets the
+  codes it takes and the support tracker the rest; with triage off, the
+  support mirror sends it and its comments wherever `support:` sends a
+  person's report. While super admin mode is on it still never reaches the
+  tracker. Each filing and each comment is audited as
   `session_analysis.failure_issue.filed` /
   `session_analysis.failure_issue.evidence_appended` with
   `client_kind = system`.
@@ -1384,7 +1467,7 @@ overlaps it (a manual enqueue, a reclaimed lease) skips with
 | `min_conversations` | `3` | 1-10000 |
 | `min_users` | `2` | 1-1000 |
 | `window_days` | `14` | 1-365 |
-| `max_sessions_per_update` | `25` | 1-200: links listed per issue or comment, within about 6,000 characters of links; the rest are counted |
+| `max_sessions_per_update` | `25` | 1-200: conversations a report's admin panel lists, newest first |
 
 **Rollout.** Off by default. It is turned on first for the internal dev
 instance only, and a week of real output (issues filed, clusters, false

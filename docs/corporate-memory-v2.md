@@ -1596,6 +1596,27 @@ recorded usage in the window is shown as not attributable yet and left out
 of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
 
+With the `memory_impact_honest_numbers` switch on (`corporate_memory_v2.impact_honest_numbers`,
+off by default), both responses carry `honest_numbers: true` and the page reads them:
+
+- `items_reached` counts the distinct organisation items with any usage row (delivered,
+  returned by a search, cited) in exactly the conversations `conversations_attributed` counts;
+  a personal or agent note is private and not counted. The page
+  shows it instead of `items_delivered`, which counts only `delivered` rows first seen in
+  the window and can read 0 beside conversations an item reached.
+- Each node carries `comparable` (at least 10 conversations on each side, session
+  analysis's `MIN_RATE_COUNT`); the page shows rates only for comparable nodes and counts
+  otherwise.
+- A comparable node whose with-item rate is at least 15 points below the without-item rate
+  (session analysis's Needs attention gap) carries `worse_with_items`, its open or acted-on
+  Topic Findings (while `session_analysis_topic_findings` is on) and up to five organisation
+  items that reached it. The page lists those nodes in one warning with the same caveat.
+- A decision counts as a reviewer's only when its `policy_decision` is `review`. Pipeline
+  judgement rows carry `approved_auto` and `rejected_auto`, impact carries
+  `proposals_applied_auto` and `proposals_rejected_auto`, and the page shows reviewer and
+  automatic decisions apart. Automatic decisions are those the approval policy applied
+  (`auto`), proposals closed as already known or after their evidence was withdrawn.
+
 ## Enabling corporate memory on an instance
 
 Enabling an instance is an admin action on that instance: settings in `/admin/server-config` (or `agnes admin config`), plus the operator steps named below. No Terraform, Secret Manager entry or fleet `tfvars` change is involved. Run it on the development instance first, then on the pilot.

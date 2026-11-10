@@ -1,8 +1,11 @@
 import { Button } from '@keboola/design'
-import { DialogShell } from '../../patterns'
+import { AppLink, DialogShell } from '../../patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
+import { CheckMark } from '../improvement/CheckMark'
+import { proposalPath } from '../improvement/paths'
 import { improvementApi } from '../improvement/api'
 import { ApproveProposalDialog } from '../improvement/ApproveProposalDialog'
 import { DecisionResultDialog } from '../improvement/DecisionResultDialog'
@@ -12,6 +15,7 @@ import { useProposalDecisions } from '../improvement/useProposalDecisions'
 import { MEMORY_QUERY_KEY } from './memory'
 import { TOPICS_KEY } from './useTopics'
 import { pluralize } from '../../patterns/pluralize'
+import { approvableHere, canOpenReview, learnedChecksOn } from './learnedChecks'
 
 export const CURATOR_PROPOSALS_KEY = ['improvement', 'proposals', 'knowledge', 'open'] as const
 
@@ -23,6 +27,8 @@ export interface CuratorReview {
   reject: (proposal: ProposalSummary) => void
   busy: boolean
   dialogs: ReactNode
+  checks: boolean
+  canOpenReview: boolean
 }
 
 type Open = {
@@ -44,7 +50,11 @@ function conflictLead(p: ProposalSummary, retires: readonly string[] = []): stri
   return `Approving keeps this wording and retires ${others.map((t) => `“${t}”`).join(' and ')}. You can edit it first.`
 }
 
-export function useCuratorReview(api: ApiClient, enabled: boolean): CuratorReview {
+export function useCuratorReview(
+  api: ApiClient,
+  enabled: boolean,
+  bootstrap?: Bootstrap,
+): CuratorReview {
   const client = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
   const proposals = useQuery({
@@ -149,6 +159,8 @@ export function useCuratorReview(api: ApiClient, enabled: boolean): CuratorRevie
     reject: (proposal) => setOpen({ kind: 'reject', proposal }),
     busy: decisions.busy,
     dialogs,
+    checks: learnedChecksOn(bootstrap),
+    canOpenReview: canOpenReview(bootstrap),
   }
 }
 
@@ -160,6 +172,55 @@ const ACTION_WORDS: Record<string, string> = {
   retire: 'Retire',
 }
 
+export const freshProposals = (
+  pending: readonly ProposalSummary[],
+  itemIds: ReadonlySet<string>,
+): ProposalSummary[] =>
+  pending.filter(
+    (p) =>
+      p.target_kind === 'memory' &&
+      !(p.target_id && itemIds.has(p.target_id)) &&
+      !(p.conflict_item_ids ?? []).some((id) => itemIds.has(id)),
+  )
+
+const LEAD = 'Agnes learned these from conversations. Nothing changes until you approve.'
+const CHECKED_LEAD =
+  'Agnes learned these from conversations and checks each one. Approve the verified ones here. Open the others in Review to edit and re-check them, or reject them.'
+const CHECKED_LEAD_NO_REVIEW =
+  'Agnes learned these from conversations and checks each one. Approve the verified ones here. Reject the others, or wait for their checks to finish.'
+
+function ReviewActs({ review, proposal }: { review: CuratorReview; proposal: ProposalSummary }) {
+  const approve = !review.checks || approvableHere(proposal)
+  return (
+    <span className="knowledge-review__acts">
+      {approve ? (
+        <Button
+          type="button"
+          size="small"
+          variant="secondary"
+          disabled={review.busy}
+          onClick={() => review.approve(proposal)}
+        >
+          {review.checks ? reviewVerb(proposal) : 'Approve'}
+        </Button>
+      ) : review.canOpenReview ? (
+        <Button asChild size="small" variant="secondary">
+          <AppLink href={proposalPath(proposal.id)}>Open in Review</AppLink>
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        size="small"
+        variant="invisible"
+        disabled={review.busy}
+        onClick={() => review.reject(proposal)}
+      >
+        Reject
+      </Button>
+    </span>
+  )
+}
+
 export function NewToReview({
   review,
   itemIds,
@@ -167,12 +228,7 @@ export function NewToReview({
   review: CuratorReview
   itemIds: ReadonlySet<string>
 }) {
-  const fresh = review.pending.filter(
-    (p) =>
-      p.target_kind === 'memory' &&
-      !(p.target_id && itemIds.has(p.target_id)) &&
-      !(p.conflict_item_ids ?? []).some((id) => itemIds.has(id)),
-  )
+  const fresh = freshProposals(review.pending, itemIds)
   if (fresh.length === 0) return null
   return (
     <section className="knowledge-review" aria-labelledby="knowledge-review-title">
@@ -180,7 +236,7 @@ export function NewToReview({
         {`${pluralize(fresh.length, 'proposal')} waiting for you`}
       </h2>
       <p className="knowledge-review__lead">
-        Agnes learned these from conversations. Nothing changes until you approve.
+        {!review.checks ? LEAD : review.canOpenReview ? CHECKED_LEAD : CHECKED_LEAD_NO_REVIEW}
       </p>
       <ul className="topic-rows">
         {fresh.map((p) => (
@@ -191,27 +247,9 @@ export function NewToReview({
                 {p.title}
               </span>
               {p.statement ? <span className="topic-row__detail">{p.statement}</span> : null}
+              {review.checks ? <CheckMark proposal={p} withReason /> : null}
             </span>
-            <span className="knowledge-review__acts">
-              <Button
-                type="button"
-                size="small"
-                variant="secondary"
-                disabled={review.busy}
-                onClick={() => review.approve(p)}
-              >
-                Approve
-              </Button>
-              <Button
-                type="button"
-                size="small"
-                variant="invisible"
-                disabled={review.busy}
-                onClick={() => review.reject(p)}
-              >
-                Reject
-              </Button>
-            </span>
+            <ReviewActs review={review} proposal={p} />
           </li>
         ))}
       </ul>

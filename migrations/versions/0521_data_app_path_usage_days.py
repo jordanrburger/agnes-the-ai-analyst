@@ -1,7 +1,7 @@
 """data_app_path_usage_days
 
-Revision ID: 0520_data_app_path_usage_days
-Revises: 0519_session_failure_signatures
+Revision ID: 0521_data_app_path_usage_days
+Revises: 0520_sa_issue_conversations
 Create Date: 2026-11-05
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0520_data_app_path_usage_days"
-down_revision: str | Sequence[str] | None = "0519_session_failure_signatures"
+revision: str = "0521_data_app_path_usage_days"
+down_revision: str | Sequence[str] | None = "0520_sa_issue_conversations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -1,6 +1,56 @@
-import type { StripFact } from '../../patterns'
+import { pluralize, relativeAgo, type StripFact } from '../../patterns'
 import { money } from './loop-columns'
 import type { Pipeline } from './types'
+
+type ReviewWork = NonNullable<Pipeline['review_work']>
+type Bucket = ReviewWork['waiting_on_person']
+
+const KIND_WORDS: Record<string, [string, string]> = {
+  memory: ['memory proposal', 'memory proposals'],
+  semantic_model: ['semantic-layer edit', 'semantic-layer edits'],
+  skill: ['skill draft', 'skill drafts'],
+}
+
+function openParts(work: ReviewWork): string {
+  return Object.entries(work.open_by_kind)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => {
+      const [one, many] = KIND_WORDS[kind] ?? [kind, kind]
+      return pluralize(count, one, many)
+    })
+    .join(', ')
+}
+
+function bucketValue(bucket: Bucket, now: Date): string {
+  if (bucket.count === 0 || !bucket.oldest_at) return String(bucket.count)
+  return `${bucket.count} · oldest ${relativeAgo(bucket.oldest_at, now)}`
+}
+
+export function reviewWorkFacts(work: ReviewWork, now: Date = new Date()): StripFact[] {
+  const parts = openParts(work)
+  return [
+    {
+      label: 'Proposals to review',
+      value: work.open,
+      hint: `Every proposal still waiting for review, however old: the same number as Waiting on Review.${parts ? ` ${parts}.` : ''}`,
+    },
+    {
+      label: 'Waiting on a person',
+      value: bucketValue(work.waiting_on_person, now),
+      hint: 'Open proposals only a person can move: their checks finished, they are not checked, or the checks cannot settle them. The age is since the longest-waiting one last changed.',
+    },
+    {
+      label: 'Stuck: waiting for budget',
+      value: bucketValue(work.stuck_on_budget, now),
+      hint: 'Memory proposals whose checks stopped because the daily check budget ran out. They run again when the budget has room; after 7 days without room they go to a person. If this keeps growing, raise the daily check budget.',
+    },
+    {
+      label: 'Stuck: no checks queued',
+      value: bucketValue(work.stuck_unchecked, now),
+      hint: 'Memory proposals with no checks and none queued. They are queued once more, then go to a person.',
+    },
+  ]
+}
 
 export function signalsTotal(data: Pipeline): number {
   return Object.values(data.signals.by_kind).reduce((sum, n) => sum + n, 0)
@@ -28,11 +78,15 @@ export function healthFacts(data: Pipeline, days: number): StripFact[] {
       value: `${data.captures.stored} of ${data.captures.refs}`,
       hint: 'Of the knowledge references found in conversations, how many were stored. The breakdown is under Memory signals from conversations.',
     },
-    {
-      label: 'Proposals made, still open',
-      value: data.proposals_open,
-      hint: `Memory proposals created in the last ${days} days that nobody has decided yet.`,
-    },
+    ...(data.review_work
+      ? reviewWorkFacts(data.review_work)
+      : [
+          {
+            label: 'Proposals made, still open',
+            value: data.proposals_open,
+            hint: `Memory proposals created in the last ${days} days that nobody has decided yet.`,
+          },
+        ]),
     {
       label: 'Proposals with unbacked evidence',
       value: data.unbacked_evidence.count,
