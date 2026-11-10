@@ -4172,6 +4172,15 @@ FIELDS: dict[str, _Field] = {
         "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
         "control": "toggle",
     },
+    "features.memory_check_recovery": {
+        "label": "Recover memory checks that wait for ever",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Checks that ran out of the daily check budget run again once there is room, proposals whose "
+        "checks never run go to a person, and Loop health shows what waits on a person and what is stuck.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",

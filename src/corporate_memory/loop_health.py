@@ -9,7 +9,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.check_budget import CHECK_WORKLOAD, budget_status
-from src.corporate_memory.checks import check_queue
+from src.corporate_memory.check_recovery import recovery_on
+from src.corporate_memory.checks import BUDGET_REASON, check_queue
 from src.repositories import (
     improvement_proposals_repo,
     jobs_repo,
@@ -22,6 +23,10 @@ from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 STAGE_KINDS = ("session-facets", "corporate-memory-improve", "corporate-memory-check", "corporate-memory-recheck")
 RECENT_RUNS = 10
 UNBACKED_LISTED = 100
+PERSON = "waiting_on_person"
+STUCK_BUDGET = "stuck_on_budget"
+STUCK_UNCHECKED = "stuck_unchecked"
+_MACHINE_KINDS = frozenset({"checking"})
 LEXICAL_FALLBACK = "lexical"
 
 
@@ -85,6 +90,59 @@ def authors_outside_listed_groups() -> int:
     return sum(1 for row in flagged if still_outside(row))
 
 
+def _review_group(row: Mapping) -> str | None:
+    if row.get("needs_person"):
+        return PERSON
+    kind = row.get("check_kind")
+    if kind in _MACHINE_KINDS or row.get("status") in ("drafted", "evaluating"):
+        return None
+    if row.get("target_kind") != "memory":
+        return PERSON
+    if kind == "queued":
+        return STUCK_UNCHECKED
+    if row.get("reason") == BUDGET_REASON:
+        return STUCK_BUDGET
+    return PERSON
+
+
+def _since(row: Mapping, group: str) -> datetime | None:
+    if group == STUCK_BUDGET and row.get("finished_at"):
+        return row["finished_at"]
+    if group == PERSON:
+        return row.get("created_at")
+    return row.get("updated_at") or row.get("created_at")
+
+
+def _bucket(rows: list[Mapping], group: str) -> dict:
+    moments = [moment for moment in (_since(row, group) for row in rows) if moment is not None]
+    return {"count": len(rows), "oldest_at": min(moments) if moments else None}
+
+
+def _review_kinds() -> tuple[str, ...]:
+    from app.switches import switch_value
+
+    kinds = ("memory", "semantic_model")
+    return (*kinds, "skill") if switch_value("session_analysis_skill_proposals") else kinds
+
+
+def review_work() -> dict:
+    rows = improvement_proposals_repo().open_review_rows(
+        target_kinds=_review_kinds(), reader=MemoryReader.organisation()
+    )
+    buckets: dict[str, list[Mapping]] = {PERSON: [], STUCK_BUDGET: [], STUCK_UNCHECKED: []}
+    by_kind: dict[str, int] = {}
+    for row in rows:
+        by_kind[row["target_kind"]] = by_kind.get(row["target_kind"], 0) + 1
+        group = _review_group(row)
+        if group is not None:
+            buckets[group].append(row)
+    return {
+        "open": len(rows),
+        "open_by_kind": by_kind,
+        **{group: _bucket(members, group) for group, members in buckets.items()},
+    }
+
+
 def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
     since = now - timedelta(days=days)
     signals = memory_signals_repo()
@@ -111,6 +169,7 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
             since=since, until=now, reader=MemoryReader.organisation()
         )["open"],
         "judgement": improvement_proposals_repo().judgement_since(since, reader=MemoryReader.organisation()),
+        "review_work": review_work() if recovery_on() else None,
         "embeddings": _embeddings(),
         "kai": signals.external_counts(source=KAI_MEMORY_SOURCE, reader=MemoryReader.organisation()),
         "captures": signals.capture_health(since=since, reader=MemoryReader.organisation()),

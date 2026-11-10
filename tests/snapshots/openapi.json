@@ -76628,6 +76628,31 @@
         "title": "MemoryEvidenceSummaryOut",
         "type": "object"
       },
+      "MemoryFailingCheckOut": {
+        "properties": {
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last re-check's result, such as `1/3 passes`.",
+            "title": "Result"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "MemoryFailingCheckOut",
+        "type": "object"
+      },
       "MemoryItemDetailOut": {
         "properties": {
           "audience": {
@@ -76661,6 +76686,18 @@
             },
             "title": "Evidence",
             "type": "array"
+          },
+          "failing_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open proposal that asks a person to revise or retire this item because its check stopped passing. Null while the memory_check_recovery switch is off.",
+            "title": "Failing Proposal Id"
           },
           "id": {
             "title": "Id",
@@ -77946,6 +77983,17 @@
             "title": "Evidence Withheld",
             "type": "boolean"
           },
+          "failing_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryFailingCheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For recheck_failed: the item's check that stopped passing and its last result."
+          },
           "gap_kind": {
             "anyOf": [
               {
@@ -77985,6 +78033,25 @@
             ],
             "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
             "title": "Merged Into"
+          },
+          "needs_person": {
+            "anyOf": [
+              {
+                "enum": [
+                  "budget_too_small",
+                  "checks_never_ran",
+                  "revise_statement",
+                  "recheck_failed",
+                  "checks_out_of_tries"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
+            "title": "Needs Person"
           },
           "original_statement": {
             "anyOf": [
@@ -78368,6 +78435,17 @@
             "title": "Evidence People",
             "type": "integer"
           },
+          "failing_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryFailingCheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For recheck_failed: the item's check that stopped passing and its last result."
+          },
           "gap_kind": {
             "anyOf": [
               {
@@ -78407,6 +78485,25 @@
             ],
             "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
             "title": "Merged Into"
+          },
+          "needs_person": {
+            "anyOf": [
+              {
+                "enum": [
+                  "budget_too_small",
+                  "checks_never_ran",
+                  "revise_statement",
+                  "recheck_failed",
+                  "checks_out_of_tries"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
+            "title": "Needs Person"
           },
           "original_statement": {
             "anyOf": [
@@ -90574,6 +90671,17 @@
             "title": "Proposals Open",
             "type": "integer"
           },
+          "review_work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewWorkOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is open for review and what waits on whom; null while the memory_check_recovery switch is off."
+          },
           "signals": {
             "$ref": "#/components/schemas/SignalVolumeOut"
           },
@@ -99746,6 +99854,70 @@
           "label"
         ],
         "title": "RevealedItem",
+        "type": "object"
+      },
+      "ReviewBucketOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "oldest_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Since when the longest-waiting proposal in this group has waited.",
+            "title": "Oldest At"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "ReviewBucketOut",
+        "type": "object"
+      },
+      "ReviewWorkOut": {
+        "properties": {
+          "open": {
+            "description": "Every proposal still open for review, of any age: the number Review shows as Waiting.",
+            "title": "Open",
+            "type": "integer"
+          },
+          "open_by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "The same open proposals by target kind: memory, semantic_model and, when skill proposals are on, skill.",
+            "title": "Open By Kind",
+            "type": "object"
+          },
+          "stuck_on_budget": {
+            "$ref": "#/components/schemas/ReviewBucketOut",
+            "description": "Memory proposals whose checks stopped because the daily check budget ran out. Age is since that run stopped."
+          },
+          "stuck_unchecked": {
+            "$ref": "#/components/schemas/ReviewBucketOut",
+            "description": "Memory proposals with no checks and none queued. Age is since the proposal last changed."
+          },
+          "waiting_on_person": {
+            "$ref": "#/components/schemas/ReviewBucketOut",
+            "description": "Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is since the proposal was made."
+          }
+        },
+        "required": [
+          "open",
+          "open_by_kind",
+          "waiting_on_person",
+          "stuck_on_budget",
+          "stuck_unchecked"
+        ],
+        "title": "ReviewWorkOut",
         "type": "object"
       },
       "RevisionDetail": {
@@ -140405,7 +140577,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.46.0"
   },
   "openapi": "3.1.0",
   "paths": {

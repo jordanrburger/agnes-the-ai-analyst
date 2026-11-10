@@ -250,6 +250,35 @@ class UnbackedEvidenceOut(BaseModel):
     proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
 
 
+class ReviewBucketOut(BaseModel):
+    count: int
+    oldest_at: datetime | None = Field(
+        default=None, description="Since when the longest-waiting proposal in this group has waited."
+    )
+
+
+class ReviewWorkOut(BaseModel):
+    open: int = Field(
+        description="Every proposal still open for review, of any age: the number Review shows as Waiting."
+    )
+    open_by_kind: dict[str, int] = Field(
+        description="The same open proposals by target kind: memory, semantic_model and, when skill proposals are on, "
+        "skill."
+    )
+    waiting_on_person: ReviewBucketOut = Field(
+        description="Open proposals only a person can move: checks finished or not run for this kind, or sent to a "
+        "person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is "
+        "since the proposal was made."
+    )
+    stuck_on_budget: ReviewBucketOut = Field(
+        description="Memory proposals whose checks stopped because the daily check budget ran out. Age is since that "
+        "run stopped."
+    )
+    stuck_unchecked: ReviewBucketOut = Field(
+        description="Memory proposals with no checks and none queued. Age is since the proposal last changed."
+    )
+
+
 class PipelineOut(BaseModel):
     days: int
     authors_outside_listed_groups: int = Field(
@@ -282,6 +311,11 @@ class PipelineOut(BaseModel):
         description="Distinct memory proposals created in the window that are still open, each counted once."
     )
     judgement: list[JudgementRowOut]
+    review_work: ReviewWorkOut | None = Field(
+        default=None,
+        description="What is open for review and what waits on whom; null while the memory_check_recovery switch is "
+        "off.",
+    )
     embeddings: EmbeddingsOut
     kai: KaiOut
     captures: CaptureHealthOut
