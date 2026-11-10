@@ -169,7 +169,10 @@ describe('RunDetail · Continue in chat', () => {
         />
       </QueryClientProvider>,
     )
-    expect(screen.getByRole('link', { name: 'Continue in chat' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Continue in chat' })).toHaveAttribute(
+      'href',
+      '/chat?session=sess%201',
+    )
   })
 
   it('is absent when the run kept no conversation', () => {
