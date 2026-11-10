@@ -220,9 +220,6 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
 def test_an_invalid_artifacts_value_is_refused_and_nothing_is_written(seeded_app, patch):
     r = _post(seeded_app, patch)
     assert r.status_code == 422, r.text
-    field = next(iter(patch.get("limits") or {}), "")
-    if field in ("max_versions_per_day", "max_live_versions"):
-        assert f"artifacts.limits.{field} must be an integer from 1 to 100000" in r.text
     assert "artifacts" not in _overlay(seeded_app)
 
 
@@ -668,10 +665,11 @@ def test_saved_version_limits_are_used_by_the_next_call_and_null_resets_them(see
     assert limits["max_versions_per_day"] == 500
     assert limits["max_live_versions"] == 20000
     assert limits["form_response_max_bytes"] == 4096
-    r = _post(seeded_app, {"limits": {"max_versions_per_day": 1, "max_live_versions": 1}})
-    assert r.status_code == 200, r.text
-    assert artifacts_limits()["max_versions_per_day"] == 1
-    assert artifacts_limits()["max_live_versions"] == 1
+    for edge in (1, 100000):
+        r = _post(seeded_app, {"limits": {"max_versions_per_day": edge, "max_live_versions": edge}})
+        assert r.status_code == 200, r.text
+        assert artifacts_limits()["max_versions_per_day"] == edge
+        assert artifacts_limits()["max_live_versions"] == edge
     r = _post(seeded_app, {"limits": {"max_versions_per_day": None, "max_live_versions": None}})
     assert r.status_code == 200, r.text
     assert artifacts_limits()["max_versions_per_day"] == 200

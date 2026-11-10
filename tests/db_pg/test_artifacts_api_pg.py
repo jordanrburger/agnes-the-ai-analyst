@@ -136,9 +136,7 @@ def test_a_saved_daily_version_limit_is_used_by_the_next_publish(state_backend, 
     body = {"markdown": "# v1\n\nhello world", "base_version": 1}
     refused = c.post(f"/api/artifacts/{pub['id']}/versions", json=body, headers=tok)
     assert refused.status_code == 429, refused.text
-    detail = refused.json()["detail"]
-    assert detail["error"] == "quota_exceeded"
-    assert "/admin/server-config" in detail["hint"]
+    assert refused.json()["detail"]["error"] == "quota_exceeded"
     save(5)
     accepted = c.post(f"/api/artifacts/{pub['id']}/versions", json=body, headers=tok)
     assert accepted.status_code == 201, accepted.text

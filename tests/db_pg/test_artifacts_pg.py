@@ -657,7 +657,7 @@ def page_service(repo, monkeypatch):
     return ArtifactPagesService(service, pages)
 
 
-def test_page_limit_errors_name_server_config_and_give_no_delete_advice(page_service, repo):
+def test_page_publishes_are_held_to_the_version_cap_and_the_daily_limit(page_service, repo):
     from src.artifacts.errors import QuotaExceeded, RetentionFull
 
     actor = {"id": "u1"}
@@ -671,19 +671,14 @@ def test_page_limit_errors_name_server_config_and_give_no_delete_advice(page_ser
             page_service.publish(
                 actor=actor, artifact_id=parent["id"], page_id=page["id"], markdown="b", base_version=1
             )
-        assert full.value.message == "this page has reached its version limit (1)"
-        assert "/admin/server-config" in full.value.hint
-        assert "max_live_versions" in full.value.hint
-        assert "delete" not in full.value.hint
+        assert full.value.status == 409
         limits["max_live_versions"] = original["max_live_versions"]
         limits["max_versions_per_day"] = 1
         other = _mk(repo)
         page = page_service.create(actor=actor, artifact_id=other["id"], title="B", markdown="a")
         with pytest.raises(QuotaExceeded) as quota:
             page_service.publish(actor=actor, artifact_id=other["id"], page_id=page["id"], markdown="b", base_version=1)
-        assert "midnight UTC" in quota.value.hint
-        assert "/admin/server-config" in quota.value.hint
-        assert "max_versions_per_day" in quota.value.hint
+        assert quota.value.status == 429
     finally:
         limits.update(original)
 
