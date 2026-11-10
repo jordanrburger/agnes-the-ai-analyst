@@ -65868,6 +65868,8 @@ export interface components {
             curated_domain_ids?: string[] | null;
             /** Curator */
             curator: boolean;
+            /** Curator Routing */
+            curator_routing?: boolean | null;
             /** Curator Tools */
             curator_tools?: boolean | null;
             /** Data Requests */

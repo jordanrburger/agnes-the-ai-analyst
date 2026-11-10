@@ -78841,6 +78841,17 @@
             "title": "Curator",
             "type": "boolean"
           },
+          "curator_routing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curator Routing"
+          },
           "curator_tools": {
             "anyOf": [
               {

@@ -8,6 +8,7 @@ from src.corporate_memory.curator_routing import (
     DomainProfile,
     GapRef,
     cluster_peers,
+    domain_from_neighbours,
     domain_from_wording,
     domain_profiles,
     gap_wordings,
@@ -156,8 +157,13 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
     if status == "open":
         titles = {gap.gap_id: gap.title for gap in gaps}
         peers = cluster_peers({gap.gap_id: gap.ref().wordings for gap in gaps})
+        named = {gap.gap_id: gap.domain_id for gap in gaps if gap.domain_id and not gap.domain_suggested}
         for gap in gaps:
             gap.suggested_merges = [(other, titles[other]) for other in peers.get(gap.gap_id, [])]
+            if gap.domain_id is None:
+                found = domain_from_neighbours([[named[o]] for o in peers.get(gap.gap_id, []) if o in named])
+                if found is not None:
+                    gap.domain_id, gap.domain_suggested = found, True
     return _ordered(gaps)
 
 
@@ -212,7 +218,7 @@ def confirm_suggested_gap_domains(gap_ids: list[str]) -> int:
     from src.repositories import improvement_proposals_repo
 
     wanted = set(gap_ids)
-    gaps = [gap for gap in _load(("open",), None) if gap.gap_id in wanted]
+    gaps = [gap for gap in list_source_gaps("open") if gap.gap_id in wanted]
     if not gaps:
         raise SourceGapError("gap_not_found", 404)
     repo = improvement_proposals_repo()
