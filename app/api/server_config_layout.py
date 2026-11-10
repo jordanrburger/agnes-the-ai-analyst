@@ -6748,6 +6748,15 @@ FIELDS: dict[str, _Field] = {
         "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
+    "corporate_memory_v2.curator_routing": {
+        "label": "Route open questions and source gaps to curators",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
+        "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.impact_honest_numbers": {
         "label": "Honest numbers on Health & impact",
         "area": "knowledge",

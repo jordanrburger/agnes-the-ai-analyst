@@ -8313,6 +8313,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
             ),
         },
+        "curator_routing": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Suggest a domain for open questions and source gaps for admins to confirm, sort questions by "
+                "how many people asked, offer duplicates for merging, and let admins resolve or dismiss gaps."
+            ),
+        },
         "impact_honest_numbers": {
             "kind": "bool",
             "default": False,

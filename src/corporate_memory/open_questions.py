@@ -8,6 +8,18 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from src.corporate_memory.curator_routing import (
+    DomainProfile,
+    GapRef,
+    cluster_peers,
+    domain_from_neighbours,
+    domain_from_wording,
+    domain_profiles,
+    is_question,
+    linked,
+    routing_on,
+)
+from src.corporate_memory.curator_routing import wording as routing_wording
 from src.corporate_memory.explicit_capture import prepare_statement
 from src.corporate_memory.retrieval import lexical_score
 from src.corporate_memory.scope import MemoryReader
@@ -130,10 +142,17 @@ class OpenQuestion:
     domain_id: str | None = None
     threads: list[str] = field(default_factory=list)
     suggested: list[tuple[str, str]] = field(default_factory=list)
+    suggested_domain_id: str | None = None
+    is_question: bool = True
+    linked_gaps: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def member_keys(self) -> list[str]:
         return [wording.question_key for wording in self.wordings]
+
+    @property
+    def routed_domain_id(self) -> str | None:
+        return self.domain_id or self.suggested_domain_id
 
 
 @dataclass
@@ -346,7 +365,13 @@ def _group(
     )
 
 
-def _all_groups(*, suggestions: bool = False) -> list[OpenQuestion]:
+def _all_groups(
+    *,
+    suggestions: bool = False,
+    gaps: list[GapRef] | None = None,
+    profiles: list[DomainProfile] | None = None,
+) -> list[OpenQuestion]:
+    routed = gaps is not None or routing_on()
     repo = memory_open_questions_repo()
     reader = MemoryReader.organisation()
     rows = repo.questions(prompt_version=SIGNALS_PROMPT_VERSION, reader=reader)
@@ -389,10 +414,42 @@ def _all_groups(*, suggestions: bool = False) -> list[OpenQuestion]:
     flagged = _flagged_topics()
     for group in groups:
         group.topics = [{**topic, "finding_id": flagged.get(topic["topic_id"])} for topic in group.topics]
-    groups.sort(key=lambda g: not any(topic["finding_id"] for topic in g.topics))
+    if routed:
+        _route(groups, gaps, profiles)
+    else:
+        groups.sort(key=lambda g: not any(topic["finding_id"] for topic in g.topics))
     if suggestions:
-        _attach_suggestions(groups)
+        _attach_suggestions(groups, clustered=routed)
     return groups
+
+
+def _route(groups: list[OpenQuestion], gaps: list[GapRef] | None, profiles: list[DomainProfile] | None) -> None:
+    from src.corporate_memory.source_gap_routing import open_gap_refs
+
+    if profiles is None:
+        profiles = domain_profiles()
+    if gaps is None:
+        gaps = open_gap_refs(profiles)
+    for group in groups:
+        texts = [v.subject for v in group.wordings]
+        group.is_question = any(is_question(text) for text in texts)
+        found = linked(group.threads, [routing_wording(text) for text in texts], gaps)
+        group.linked_gaps = [(gap.gap_id, gap.title) for gap in found]
+        if group.domain_id is None:
+            shared = [gap.domain_ids for gap in found if gap.threads & set(group.threads)]
+            group.suggested_domain_id = domain_from_neighbours(shared) or domain_from_wording(texts, profiles)
+    groups.sort(
+        key=lambda g: (
+            -g.distinct_users,
+            -g.conversations,
+            g.first_seen_at.timestamp() if g.first_seen_at else 0.0,
+            g.question_id,
+        )
+    )
+
+
+def routed_groups(gaps: list[GapRef], profiles: list[DomainProfile]) -> list[OpenQuestion]:
+    return [g for g in _all_groups(gaps=gaps, profiles=profiles) if g.status == QUESTION_OPEN and g.is_question]
 
 
 def _flagged_topics() -> dict[str, str]:
@@ -406,12 +463,15 @@ def _flagged_topics() -> dict[str, str]:
     return session_topic_findings_repo().flagged_topics(RECURRING_MISSING_KNOWLEDGE)
 
 
-def _attach_suggestions(groups: list[OpenQuestion]) -> None:
-    eligible = {
-        g.question_id: g
-        for g in groups
-        if g.status == QUESTION_OPEN and not any(v.split for v in g.wordings)
-    }
+def _attach_suggestions(groups: list[OpenQuestion], *, clustered: bool = False) -> None:
+    eligible = {g.question_id: g for g in groups if g.status == QUESTION_OPEN and not any(v.split for v in g.wordings)}
+    if clustered:
+        rank = {g.question_id: index for index, g in enumerate(groups)}
+        peers = cluster_peers({qid: [routing_wording(v.subject) for v in g.wordings] for qid, g in eligible.items()})
+        for question_id, others in peers.items():
+            ordered = sorted(others, key=lambda other: rank[other])
+            eligible[question_id].suggested = [(other, eligible[other].subject) for other in ordered]
+        return
     suggested = suggest_merges({qid: [v.subject for v in g.wordings] for qid, g in eligible.items()})
     for question_id, others in suggested.items():
         eligible[question_id].suggested = [(other, eligible[other].subject) for other in others]
@@ -426,13 +486,16 @@ def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[Op
     groups = [
         g
         for g in _all_groups()
-        if g.status == QUESTION_OPEN and g.domain_id and (domain_ids is None or g.domain_id in domain_ids)
+        if g.status == QUESTION_OPEN
+        and g.is_question
+        and g.domain_id
+        and (domain_ids is None or g.domain_id in domain_ids)
     ]
     return groups[:limit]
 
 
 def count_open_questions() -> int:
-    return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN)
+    return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question)
 
 
 def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
@@ -605,6 +668,21 @@ def set_open_question_domain(question_id: str, *, domain_id: str | None, actor_i
     question = _find(question_id)
     memory_open_questions_repo().set_domain(question.member_keys, domain_id, updated_by=actor_id)
     return _find(question_id)
+
+
+def confirm_suggested_domains(question_ids: list[str], *, actor_id: str) -> int:
+    wanted = set(question_ids)
+    groups = [g for g in _all_groups() if wanted & {v.question_id for v in g.wordings}]
+    if not groups:
+        raise OpenQuestionError("question_not_found", 404)
+    repo = memory_open_questions_repo()
+    confirmed = 0
+    with repo.transaction() as conn:
+        for group in groups:
+            if group.domain_id is None and group.suggested_domain_id is not None:
+                repo.set_domain(group.member_keys, group.suggested_domain_id, updated_by=actor_id, conn=conn)
+                confirmed += 1
+    return confirmed
 
 
 def _enqueue() -> bool:

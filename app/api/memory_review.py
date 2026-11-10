@@ -1912,6 +1912,10 @@ def decide_memory_proposal(
     skill_target_pending` while the Store skill it updates has a version under review, and `422
     skill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404
     proposal_not_found` while the `session_analysis_skill_proposals` switch is off.
+
+    A source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator
+    routing (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source
+    (`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.
     """
     row = _proposal_or_404(proposal_id)
     if body.decision == "approve" and row.get("target_kind") == TARGET_KIND_SKILL:

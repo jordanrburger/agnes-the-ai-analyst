@@ -2207,6 +2207,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_curator_routing",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-10",
+        config_keys=("corporate_memory_v2", "curator_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Routes Open Knowledge Questions and source gaps to the curators of their domain. A question or gap "
+            "with no domain set gets a suggested one, from the source gaps found in the same conversations or "
+            "from the wording of the domain and its knowledge; only admins see a suggestion, and the domain's "
+            "curators see it once an admin confirms it, one by one or in bulk. Questions sort by how many "
+            "people asked, then how many conversations, then how long they have waited; entries that state "
+            "something is missing rather than ask move to a Not questions view. Similar questions and similar "
+            "gaps are offered for merging as one cluster, and a merge keeps every count. Source gaps get "
+            "Open, Resolved and Dismissed views, Resolve for a gap that needs a fix at the source, a domain an "
+            "admin can set, and the questions each gap would answer. Needs `corporate_memory_v2` on. "
+            "Postgres-only. Makes no LLM calls. Off: both pages behave as before."
+        ),
+    ),
+    Switch(
         name="memory_impact_honest_numbers",
         purpose="rollout",
         issue=3258,

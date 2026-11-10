@@ -14,7 +14,7 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { OpenQuestion } from './types'
 
-export type QuestionView = 'open' | 'answered' | 'dismissed' | 'decided'
+export type QuestionView = 'open' | 'not_question' | 'answered' | 'dismissed' | 'decided'
 
 export const QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
   { id: 'open', label: 'Open' },
@@ -22,6 +22,21 @@ export const QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
   { id: 'dismissed', label: 'Dismissed' },
   { id: 'decided', label: 'Decided' },
 ]
+
+export const ROUTED_QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
+  { id: 'open', label: 'Open' },
+  { id: 'not_question', label: 'Not questions' },
+  { id: 'answered', label: 'Answered' },
+  { id: 'dismissed', label: 'Dismissed' },
+  { id: 'decided', label: 'Decided' },
+]
+
+export function inQuestionView(row: OpenQuestion, view: QuestionView, routed: boolean): boolean {
+  if (!routed) return row.status === view
+  if (view === 'not_question') return row.status === 'open' && row.is_question === false
+  if (view === 'open') return row.status === 'open' && row.is_question !== false
+  return row.status === view
+}
 
 export function questionSearchText(row: OpenQuestion): string[] {
   return [...row.wordings.map((wording) => wording.subject), row.domain?.name ?? '']
@@ -72,7 +87,26 @@ const baseQuestionColumns = (openHref: (questionId: string) => string): Column<O
     header: 'Domain',
     headTitle: 'Whose decision rights the question falls under',
     compact: 'hide',
-    cell: (row) => row.domain?.name ?? 'None',
+    cell: (row) =>
+      row.domain ? (
+        <>
+          {row.domain.name}
+          {row.domain_suggested && (
+            <>
+              {' '}
+              <Badge
+                variant="pill"
+                color="gray-inverse"
+                title="Suggested from the gaps in the same conversations or the domain's wording; set it to confirm"
+              >
+                Suggested
+              </Badge>
+            </>
+          )}
+        </>
+      ) : (
+        'None'
+      ),
   },
   { id: 'last', header: 'Last asked', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
