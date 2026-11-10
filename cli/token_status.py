@@ -89,11 +89,6 @@ _SERVICE_ACCOUNT_EMAIL_DOMAIN = "service.local"
 
 
 def service_account_slug(token: Optional[str]) -> Optional[str]:
-    """The service-account slug if `token` belongs to a service account, else None.
-
-    A service account's JWT carries `email` = `<slug>@service.local`. Decoded
-    without signature verification; any decode problem yields None.
-    """
     if not token:
         return None
     try:
