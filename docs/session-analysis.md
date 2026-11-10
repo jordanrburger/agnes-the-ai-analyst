@@ -790,7 +790,7 @@ matched, `NULL` that it was extracted before the column existed.
 | `unpaired_tool_call` | the Copilot runtime could not pair the call with its registered execution | yes |
 | `not_declared_read_only` | an MCP tool held for approval because it is not declared read-only | yes |
 | `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
-| `source_401` | a source rejecting the sign-in, the person's own or the shared credential | yes |
+| `source_401` | a source rejecting the sign-in, the person's own or the shared credential, with HTTP 401 or 403 (source health counts both as a rejected sign-in) | yes |
 | `foreign_link_host` | an assistant link to a host a browser cannot open: a dotless host such as `app` or `localhost`, or a private or loopback address, unless it is the public URL's host (chat only) | yes |
 | `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request (chat only) | no |
 | `source_not_connected` | the person has not connected the source; the reply already tells them how | no |
