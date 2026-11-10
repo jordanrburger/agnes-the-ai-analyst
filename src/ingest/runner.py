@@ -180,8 +180,7 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     written under the collection it has already left: the move re-homes the
     rows that exist when it runs and cannot touch rows written after it, so
     the ingest would silently restore the very leak the move closed
-    (``app/api/collections.py::move_file``). The passed value stays the
-    fallback for a file row that has since disappeared.
+    (``app/api/collections.py::move_file``).
     """
     chunks = chunk_text(source)
     chunks_repo = corpus_chunks_repo()
@@ -314,9 +313,7 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         corpus_id = _live_corpus_id(file_id)
     except IngestTargetGone:
         current = cf_repo.get(file_id) or {}
-        if current.get("sha256") != row.get("sha256") or current.get("processing_status") != row.get(
-            "processing_status"
-        ):
+        if any(current.get(key) != row.get(key) for key in ("sha256", "processing_status", "updated_at")):
             return current.get("processing_status") or "missing"
         cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
         return "needs_review"
