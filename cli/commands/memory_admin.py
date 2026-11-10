@@ -727,7 +727,10 @@ def questions_split(question_id: str, undo: bool = typer.Option(False, "--undo",
 
 @questions_app.command("confirm-domains")
 def questions_confirm_domains(question_ids: list[str] = typer.Argument(..., help="Question ids")):
-    """Confirm the suggested domain of each listed open knowledge question, so its curators see it."""
+    """Confirm the suggested domain of each listed open knowledge question.
+
+    Confirm the suggested domain of each listed open knowledge question, so the domain's curators see it.
+    """
     resp = api_post("/api/memory/open-questions/domain-confirmations", json={"question_ids": question_ids})
     if resp.status_code != 200:
         _fail_not_found(resp, "confirm open knowledge question domains", open_question_not_found_hint())
