@@ -1,0 +1,21 @@
+{
+  "apply": [
+    "0497_chat_early_admission",
+    "0498_copilot_background_runs",
+    "0499_copilot_gateway_foreground",
+    "0500_llm_call_intents",
+    "0501_agent_handoff_chains",
+    "0502_issue_external_resolved_by",
+    "0503_user_approval_levels",
+    "0504_agent_settings_changes",
+    "0505_connection_access_requests",
+    "0506_chat_feedback_reasons",
+    "0507_teams_identities",
+    "0508_mcp_sources_display_name",
+    "0509_chat_turn_outputs",
+    "0510_otlp_refusal_sender",
+    "0511_facets_correct_refusal",
+    "0512_policy_required_identity"
+  ],
+  "stamp": "0513_data_app_criticality"
+}
