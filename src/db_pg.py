@@ -523,11 +523,19 @@ def bound_transaction() -> Iterator[None]:
 class _Borrowed:
     def __init__(self, conn: sa.Connection) -> None:
         self._conn = conn
+        self._savepoint: sa.NestedTransaction | None = None
 
     def __enter__(self) -> sa.Connection:
+        self._savepoint = self._conn.begin_nested()
         return self._conn
 
-    def __exit__(self, *exc: object) -> bool:
+    def __exit__(self, exc_type: type[BaseException] | None, *exc: object) -> bool:
+        savepoint, self._savepoint = self._savepoint, None
+        if savepoint is not None and savepoint.is_active:
+            if exc_type is None:
+                savepoint.commit()
+            else:
+                savepoint.rollback()
         return False
 
     def close(self) -> None:
