@@ -61,15 +61,16 @@ artifact, and the service account becomes its owner.
 
 ```bash
 export AGNES_SERVER={{ server_url }}
-AGNES_CONFIG_DIR=$(mktemp -d) && export AGNES_CONFIG_DIR
+export AGNES_CONFIG_DIR=~/.config/agnes-sales-report
 read -rs AGNES_TOKEN && export AGNES_TOKEN
 agnes auth whoami
 agnes artifact create --html report.html --title "Daily sales report"
 ```
 
-- `AGNES_CONFIG_DIR` points the CLI at an empty settings folder. Without it, a
-  login saved on the machine wins over `AGNES_TOKEN`, and the artifact would
-  belong to you instead of the service account.
+- `AGNES_CONFIG_DIR` points the CLI at a settings folder of its own; never run
+  `agnes auth login` with it. Without it, a login saved on the machine wins
+  over `AGNES_TOKEN`, and the artifact would belong to you instead of the
+  service account.
 - `read -rs` asks for the token without showing it or keeping it in your shell
   history; paste it and press Enter.
 - `agnes auth whoami` must name the service account
