@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
@@ -6,9 +6,7 @@ import {
   ChartTile,
   FactList,
   KpiTiles,
-  ListSearch,
   LongList,
-  NothingFound,
   StateView,
   Timestamp,
   type Fact,
@@ -95,29 +93,24 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
 }
 
 function PagesList({ paths }: { paths: Fact[] }) {
-  const [term, setTerm] = useState('')
-  const noun = { one: 'page', other: 'pages' }
   return (
-    <>
-      {paths.length > QUICK_FILTER_THRESHOLD && (
-        <ListSearch count={paths.length} noun={noun} value={term} onChange={setTerm} />
-      )}
-      <LongList
-        rows={paths}
-        term={term}
-        noun={noun}
-        searchFrom={QUICK_FILTER_THRESHOLD}
-        matches={(fact, query) => matchesAllTerms(fact.label, query)}
-      >
-        {(visible, state) =>
-          state === 'nothing_found' ? (
-            <NothingFound term={term} filtered={false} where="in this app's pages" onClear={() => setTerm('')} />
-          ) : (
-            <FactList facts={visible} />
-          )
-        }
-      </LongList>
-    </>
+    <LongList
+      rows={paths}
+      noun={{ one: 'page', other: 'pages' }}
+      searchFrom={QUICK_FILTER_THRESHOLD}
+      matches={(fact, query) => matchesAllTerms(fact.label, query)}
+    >
+      {(visible, state) =>
+        state === 'nothing_found' ? (
+          <StateView
+            state="nothing_found"
+            message="No page matches this search. Clear the search field to see every page."
+          />
+        ) : (
+          <FactList facts={visible} />
+        )
+      }
+    </LongList>
   )
 }
 
