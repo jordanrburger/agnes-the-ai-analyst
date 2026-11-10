@@ -15,11 +15,25 @@ personas:
   - pbi-viewer-norole
   - pbi-contributor
   - pbi-member
+  - pbi-partner
+  - pbi-ws-group-user
 
 apps:
   - name: pbi-admin-reader
     api_permissions: []
-    secret: true
+    credential: secret
+    reads: scanner
+  - name: pbi-model-reader
+    api_permissions: []
+    credential: certificate
+    reads: definitions
+  - name: agnes-dev-sso
+    credential: secret
+    redirect_uris: [https://agnes.keboola.dev/auth/sso/callback]
+    delegated: [openid, email, profile]
+    admin_consent: true
+    assignment_required: true
+    assigned_to: personas
 
 groups:
   - name: pbi-sp-admin-api
@@ -28,6 +42,12 @@ groups:
   - name: pbi-finance-readers
     description: A group used as an RLS role member
     members: {users: [pbi-viewer-globex]}
+  - name: pbi-sp-model-readers
+    description: Service principals that read model definitions through the Fabric API
+    members: {apps: [pbi-model-reader]}
+  - name: pbi-ws-members
+    description: A group given a workspace role
+    members: {users: [pbi-ws-group-user]}
 
 tenant_settings:
   - name: Service principals can access read-only admin APIs
@@ -40,7 +60,7 @@ tenant_settings:
     enabled_for: [pbi-sp-admin-api]
     before: disabled
   - name: Service principals can call Fabric public APIs
-    enabled_for: [pbi-sp-admin-api]
+    enabled_for: [pbi-sp-admin-api, pbi-sp-model-readers]
     before: entire_organization
 
 order_rows: &order_rows
@@ -68,7 +88,9 @@ workspaces:
       - {user: pbi-viewer-norole, role: Viewer}
       - {user: pbi-contributor, role: Contributor}
       - {user: pbi-member, role: Member}
-      - {app: pbi-admin-reader, role: Contributor}
+      - {user: pbi-partner, role: Viewer}
+      - {group: pbi-ws-members, role: Member}
+      - {app: pbi-model-reader, role: Contributor}
     models:
       - name: pbi-sales
         tables:
@@ -162,6 +184,50 @@ workspaces:
             filter: '([Client] IN {"Initech", "Umbrella"} && [Region] <> "APAC") || ([Client] = "Acme Corp" && [Region] = "US")'
             members: {groups: [pbi-finance-readers]}
           - {name: Finance Large, table: Orders, filter: '[Amount] > 1000', members: {users: [pbi-viewer-initech]}, sync: skip and alert (numeric filter)}
+      - name: pbi-accruals
+        tables:
+          - name: Accruals
+            key: order_id
+            source: {snowflake: accruals}
+            columns: [[order_id, int64], [customer_name, string], [order_date, date], [amount, double], [region, string], [service_line, string]]
+            rows:
+              - [1001, Acme Corp, 2026-01-15, 1200.0, EU, Audit]
+              - [1002, Acme Corp, 2026-02-03, 450.0, EU, n/a]
+              - [1003, Acme Corp, 2026-03-21, 980.0, US, Tax]
+              - [1004, Globex, 2026-01-09, 2300.0, US, Advisory]
+              - [1005, Globex, 2026-02-27, 150.0, US, n/a]
+              - [1006, Globex, 2026-04-11, 760.0, EU, Audit]
+              - [1007, Initech, 2026-01-30, 640.0, US, Tax]
+              - [1008, Initech, 2026-03-05, 1890.0, APAC, n/a]
+              - [1009, Umbrella, 2026-02-14, 3100.0, EU, Advisory]
+              - [1010, Umbrella, 2026-04-02, 220.0, APAC, Audit]
+            power_query_steps:
+              - Replaced = Table.ReplaceValue(Data, "n/a", "Unassigned", Replacer.ReplaceValue, {"service_line"})
+            calculated_columns:
+              - {name: Customer Key, type: string, expression: 'UPPER([customer_name])'}
+            sync: keep open (Power Query ReplaceValue)
+          - name: Engagements
+            key: engagement_id
+            source: {snowflake: engagements}
+            columns: [[engagement_id, string], [order_id, int64], [partner, string], [status, string]]
+            rows:
+              - [E1, 1001, eva, Active]
+              - [E2, 1003, sam, Active]
+              - [E3, 1004, kenji, Closed]
+              - [E4, 1006, eva, Active]
+              - [E5, 1008, kenji, Active]
+              - [E6, 1009, sam, Closed]
+            calculated_columns:
+              - {name: Partner Key, type: string, expression: 'UPPER([partner])'}
+        relationships:
+          - {from: Engagements.order_id, to: Accruals.order_id}
+        roles:
+          - {name: Accruals Acme, table: Accruals, filter: '[customer_name] = "Acme Corp"', members: {users: [pbi-viewer-acme]}}
+          - {name: Accruals Globex, table: Accruals, filter: '[customer_name] = "Globex"', members: {users: [pbi-viewer-globex]}}
+          - {name: Accruals Key Umbrella, table: Accruals, filter: '[Customer Key] = "UMBRELLA"', members: {users: [pbi-viewer-globex]}, sync: skip and alert (calculated column)}
+          - {name: Accruals Initech, table: Accruals, filter: '[customer_name] = "Initech"', members: {users: [pbi-viewer-initech]}}
+          - {name: Partner Eva, table: Engagements, filter: '[Partner Key] = "EVA"', members: {users: [pbi-viewer-initech]}, sync: skip and alert (table not mapped, calculated column)}
+          - {name: Accruals Umbrella, table: Accruals, filter: '[customer_name] = "Umbrella"', members: {users: [pbi-ws-group-user]}}
     reports:
       - name: pbi-sales-report
         model: pbi-sales
@@ -169,24 +235,52 @@ workspaces:
           Sales: [OrderID, Customer Name, Amount, Region]
           OrderLines: [LineID, OrderID, ProductID, Quantity]
           Products: [ProductID, Product Name, Category]
+  - name: pbi-other-prod
+    capacity: shared
+    created_by: pbi-owner
+    access:
+      - {user: pbi-owner, role: Admin}
+      - {global_admin: true, role: Admin}
+      - {user: pbi-viewer-acme, role: Viewer}
+    models:
+      - name: pbi-unmapped
+        sync: skip and alert (the definition reader is not a workspace member)
+        tables:
+          - name: Ledger
+            key: OrderID
+            columns: [[OrderID, int64], [Customer, string], [OrderDate, date], [Amount, double], [Region, string]]
+            rows: *order_rows
+        roles:
+          - {name: Ledger Acme, table: Ledger, filter: '[Customer] = "Acme Corp"', members: {users: [pbi-viewer-acme]}}
 
 expected:
   - persona: pbi-viewer-acme
     via: impersonate
     pbi-sales: {Sales: [1001, 1002, 1003], OrderLines: [1, 2, 3, 4], Products: all}
     pbi-finance: {Orders: [1001, 1002, 1003, 1004, 1005, 1006], Customers: [Acme Corp, Globex], Invoices: [I1, I2, I3], Regions: [EU, US], Targets: all}
+    pbi-accruals: {Accruals: [1001, 1002, 1003], Engagements: [E1, E2]}
+    pbi-unmapped: {Ledger: [1001, 1002, 1003]}
   - persona: pbi-viewer-globex
     via: impersonate
     pbi-sales: {Sales: [1004, 1005, 1006], OrderLines: [5, 6, 7, 8], Products: all}
     pbi-finance: {Orders: [1003, 1007, 1009], Customers: all, Invoices: [I4, I6], Regions: [EU, US], Targets: all}
+    pbi-accruals: {Accruals: [1004, 1005, 1006, 1009, 1010], Engagements: [E3, E4, E6]}
   - persona: pbi-viewer-initech
     via: impersonate
     pbi-sales: {Sales: [1007, 1008], OrderLines: [9, 10], Products: all}
     pbi-finance: {Orders: [1001, 1004, 1008, 1009], Customers: all, Invoices: [I1, I3, I5, I6], Regions: all, Targets: all}
+    pbi-accruals: {Accruals: all, Engagements: [E1, E4, E5]}
   - persona: pbi-viewer-norole
     via: impersonate
     pbi-sales: RLSNotAuthorizedForModel
     pbi-finance: RLSNotAuthorizedForModel
-  - {persona: pbi-contributor, via: own, pbi-sales: all, pbi-finance: all}
-  - {persona: pbi-member, via: own, pbi-sales: all, pbi-finance: all}
-  - {persona: pbi-owner, via: own, pbi-sales: all, pbi-finance: all}
+    pbi-accruals: RLSNotAuthorizedForModel
+  - persona: pbi-partner
+    via: impersonate
+    pbi-sales: RLSNotAuthorizedForModel
+    pbi-finance: RLSNotAuthorizedForModel
+    pbi-accruals: RLSNotAuthorizedForModel
+  - {persona: pbi-ws-group-user, via: own, pbi-sales: all, pbi-finance: all, pbi-accruals: all}
+  - {persona: pbi-contributor, via: own, pbi-sales: all, pbi-finance: all, pbi-accruals: all}
+  - {persona: pbi-member, via: own, pbi-sales: all, pbi-finance: all, pbi-accruals: all}
+  - {persona: pbi-owner, via: own, pbi-sales: all, pbi-finance: all, pbi-accruals: all, pbi-unmapped: all}

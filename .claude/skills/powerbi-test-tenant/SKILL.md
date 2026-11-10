@@ -66,10 +66,10 @@ the spec in the same step; the next `verify.py` run would report it as drift.
 | 2 | Power BI Pro trial, no charge afterwards | [references/pro-trial.md](references/pro-trial.md). Manual: the user places the order and later extends the trial |
 | 3 | Personas from `personas` | `$S/create-personas.sh`. Re-run it if a licence step failed: a user just created is sometimes not found for a few seconds |
 | 4 | Admin licence | `m365 entra user license add --userName $PBI_ADMIN_UPN --ids <Pro skuId>` (ask the user first). Without a licence the admin portal sends the admin to a "Fabric free" self-sign-up form |
-| 5 | Apps from `apps` | `$S/setup-sp.sh` (secret to `PBI_HOME/secrets/<app>.json`). App registrations need the user's go-ahead (SharePoint skill, rule 5) |
+| 5 | Apps from `apps` | `.venv/bin/python $S/setup_apps.py`: app, service principal, secret or certificate (to `PBI_HOME/secrets/<app>.json`, a certificate's key and cert to `<app>.pem`), redirect URIs, delegated Graph permissions with admin consent, "Assignment required" and persona assignments. App registrations and admin consent need the user's go-ahead (SharePoint skill, rule 5) |
 | 6 | Groups from `groups` | `$S/setup-groups.sh` (users and service principals as members) |
 | 7 | Tenant settings from `tenant_settings` | [references/tenant-settings.md](references/tenant-settings.md) (browser) |
-| 8 | Workspaces, access, models | `.venv/bin/python $S/setup_workspace.py`: creates what is missing, updates a model whose definition differs from the spec (Fabric `updateDefinition`) and refreshes it |
+| 8 | Workspaces, access, models | `.venv/bin/python $S/setup_workspace.py`: creates what is missing, updates a model whose definition differs from the spec (Fabric `updateDefinition`), binds a model with Snowflake tables to a key-pair cloud connection, and refreshes it. Snowflake host, warehouse, database, schema, user and the key file paths come from `PBI_HOME/sources.json` ([references/spec.md](references/spec.md)) |
 | 9 | RLS role members from each role's `members` | [references/rls-members.md](references/rls-members.md) (browser, per model) |
 | 10 | Reports and `.pbix` | `.venv/bin/python $S/create_report.py` |
 | 11 | Verify | `.venv/bin/python $S/verify.py`, [references/verify.md](references/verify.md) |
@@ -85,7 +85,7 @@ the step, and wait:
   isolated browser and let the user click *Extend trial*.
 - Any purchase, licence quantity change or recurring billing change.
 - An admin licence for the Global Admin, an app registration, admin consent for an
-  API permission (the spec's apps have none).
+  API permission (the spec's `delegated` lists, approved for `agnes-dev-sso`).
 - A sign-in that asks for MFA or a new password.
 
 ## Scripts
@@ -98,17 +98,20 @@ the step, and wait:
   `PBI_HOME` and `secrets/` with umask 077, provides `require_tenant` (fails closed when
   the m365 CLI is signed into another tenant), `pro_sku`, `graph_id` and `record`
   (writes object IDs to `directory.json`).
-- `create-personas.sh`, `setup-sp.sh`, `setup-groups.sh`: idempotent; an existing user,
-  app, service principal, group or membership is reused.
+- `create-personas.sh`, `setup_apps.py`, `setup-groups.sh`: idempotent; an existing user,
+  app, service principal, credential, consent, assignment, group or membership is reused.
 - `pbi.py`: tokens. Personas sign in with the password grant through the public Azure
-  CLI client (pre-authorised for Power BI and Fabric); the service principal with its
-  client secret. Both ask the `TENANT_ID` authority, so they cannot reach another tenant.
+  CLI client (pre-authorised for Power BI and Fabric); an app with its client secret
+  or certificate (`pbi.sp_token(scope, app)`). `pbi.graph` calls Graph through the
+  m365 CLI login. Both ask the `TENANT_ID` authority, so they cannot reach another tenant.
   Nothing prints a token or a secret.
 - `build_model.py`: writes each model's `.bim` to `PBI_HOME/model/` for inspection;
   `setup_workspace.py` builds the same definition itself.
 - `setup_workspace.py`: per workspace, as its `created_by` persona: creates it, sets the
   access list (users, the Global Admin from `PBI_ADMIN_UPN`, apps by service principal
-  object ID), creates or updates each model through the Fabric API and refreshes it.
+  object ID, groups by object ID), creates or updates each model through the Fabric API,
+  creates the Snowflake connection (Fabric `connections`, credential type `KeyPair`) and
+  binds the model to it (`bindConnection`), and refreshes it.
   The Fabric API ignores role members (step 9).
 - `create_report.py`: creates each report (PBIR-legacy `report.json`, one table visual
   per entry of `visuals`) and downloads its `.pbix` (`Export?downloadType=IncludeModel`).
@@ -138,6 +141,16 @@ the step, and wait:
   side has its own RLS filter; put such a relationship on a dimension without a role.
 - Several roles of one model add up: a persona in two roles sees the union of their rows.
 - A tenant setting change can take up to about 15 minutes to apply.
+- A user who gets a workspace role through a group only sees the workspace after Power
+  BI picks up the group membership; for a new member that took about 10 minutes.
+- The Power BI REST API cannot remove an app or a group from a workspace (`DELETE
+  groups/<id>/users/<object id>` returns 404); the Fabric API can
+  (`DELETE workspaces/<id>/roleAssignments/<object id>`).
+- Power BI service reads Snowflake with a key pair only through connector implementation
+  2.0 (`Snowflake.Databases(host, warehouse, [Implementation = "2.0"])`) and a shareable
+  cloud connection; the dataset's own credential dialog does not offer it.
+- An app that is not a member of a workspace gets an error from `getDefinition` on its
+  models even with the Fabric API setting on, while the scanner still lists them.
 
 ## Finishing
 

@@ -12,11 +12,12 @@ difference(s)` and the exit code is non-zero on any difference.
 | Check | Source |
 |---|---|
 | Licence quantity, trial flag, end date | Graph `directory/subscriptions` |
+| Apps: credential type, redirect URIs, "Assignment required", admin consent scopes, assigned users | Graph `applications`, `servicePrincipals/<id>/oauth2PermissionGrants`, `appRoleAssignedTo` |
 | Group members, nothing more and nothing less | Graph `groups/<id>/members` for users and groups, plus `directoryObjects/<id>/memberOf` for each listed app: the member list hides service principals from the m365 CLI app, so an unlisted service principal in a group is not detected |
 | Tenant settings: enabled, groups | Fabric `GET /v1/admin/tenantsettings` as the service principal |
 | Workspace access list | `GET /groups/<id>/users` as the workspace creator |
-| Each model's tables, columns, Power Query expression, relationships (with security filtering), role filters | Fabric `getDefinition` (TMSL) as the service principal, compared with the model built from the spec |
-| Each role's members | scanner `admin/workspaces/getInfo` as the service principal; raw result in `scan-result.json` |
+| Each model's tables, columns (with calculated column expressions), Power Query expression, relationships (with security filtering), role filters | Fabric `getDefinition` (TMSL) as each `reads: definitions` app that is a workspace member, compared with the model built from the spec; in a workspace it is not a member of, the call must be refused (401, 403 or 404) |
+| Each role's members | scanner `admin/workspaces/getInfo` as the `reads: scanner` app, per workspace; raw result of the last workspace in `scan-result.json` |
 | Each persona's rows per table, by key | `executeQueries`: `via: impersonate` as the workspace creator with `impersonatedUserName`, `via: own` with the persona's token |
 | A Viewer's own query | `PowerBIEntityNotFound` (HTTP 404, no Build) |
 

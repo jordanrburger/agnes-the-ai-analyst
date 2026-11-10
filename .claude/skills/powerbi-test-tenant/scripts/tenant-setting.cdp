@@ -19,7 +19,7 @@ if await sw.get_attribute("aria-checked") != "true":
 await box.get_by_text("Specific security groups", exact=True).click(force=True)
 await page.wait_for_timeout(800)
 if GROUP not in await box.inner_text():
-    inp = box.get_by_placeholder("Enter security groups").first
+    inp = box.locator('input[aria-label="Enter security groups"]').first
     await inp.click()
     await inp.type(GROUP, delay=60)
     await page.wait_for_timeout(5000)

@@ -1,6 +1,5 @@
 import json
 import os
-import subprocess
 import sys
 import time
 
@@ -20,12 +19,7 @@ def check(name: str, got: object, want: object) -> None:
 
 
 def graph(url: str) -> dict:
-    out = subprocess.run(
-        ["m365", "request", "--url", url, "--output", "json"], capture_output=True, text=True, check=False
-    )
-    if out.returncode != 0:
-        sys.exit(f"m365 request {url}: {out.stderr.strip()[:300]}")
-    return json.loads(out.stdout)
+    return pbi.graph(url)
 
 
 def keys(t: dict) -> list[str]:
@@ -85,17 +79,18 @@ def workspace_access(c, ws_id: str, ws: dict) -> None:
     d = directory()
     admin = os.environ.get("PBI_ADMIN_UPN", "").lower()
     names = {v["spObjectId"]: k for k, v in d.get("apps", {}).items()}
+    names.update({v: k for k, v in d.get("groups", {}).items()})
     got = []
     for u in c.get(f"{pbi.PBI_API}/groups/{ws_id}/users").json()["value"]:
         ident = u["identifier"].lower()
         if ident == admin:
             got.append(("global_admin", u["groupUserAccessRight"]))
-        elif u["principalType"] == "App":
+        elif u["principalType"] in ("App", "Group"):
             got.append((names.get(u.get("graphId", u["identifier"]), u["identifier"]), u["groupUserAccessRight"]))
         else:
             got.append((ident.split("@")[0], u["groupUserAccessRight"]))
     want = [
-        (e.get("user") or e.get("app") or "global_admin", e["role"])
+        (e.get("user") or e.get("app") or e.get("group") or "global_admin", e["role"])
         for e in ws["access"]
         if admin or not e.get("global_admin")
     ]
@@ -104,17 +99,24 @@ def workspace_access(c, ws_id: str, ws: dict) -> None:
     check(f"workspace {ws['name']} access", sorted(got), sorted(want))
 
 
-def models(ws_id: str, ws: dict, ids: dict) -> None:
-    fc = pbi.client(pbi.sp_token(pbi.FABRIC))
-    for m in ws.get("models", []):
-        live = spec.shape(live_definition(fc, ws_id, ids[m["name"]]))
-        want = spec.shape(spec.model_bim(m))
-        for part in want:
-            check(f"model {m['name']} {part} (getDefinition as the service principal)", live[part], want[part])
+def models(s: dict, ws_id: str, ws: dict, ids: dict) -> None:
+    members = {e["app"] for e in ws["access"] if "app" in e}
+    for app in spec.apps(s, "definitions"):
+        fc = pbi.client(pbi.sp_token(pbi.FABRIC, app["name"]))
+        for m in ws.get("models", []):
+            if app["name"] not in members:
+                url = f"{pbi.FABRIC_API}/workspaces/{ws_id}/semanticModels/{ids[m['name']]}/getDefinition"
+                status = fc.post(url, params={"format": "TMSL"}).status_code
+                check(f"model {m['name']} getDefinition as {app['name']} refused", status in (401, 403, 404), True)
+                continue
+            live = spec.shape(live_definition(fc, ws_id, ids[m["name"]]))
+            want = spec.shape(spec.model_bim(m))
+            for part in want:
+                check(f"model {m['name']} {part} (getDefinition as {app['name']})", live[part], want[part])
 
 
-def scanner(ws_id: str, ws: dict) -> None:
-    c = pbi.client(pbi.sp_token())
+def scanner(s: dict, ws_id: str, ws: dict) -> None:
+    c = pbi.client(pbi.sp_token(pbi.PBI, spec.apps(s, "scanner")[0]["name"]))
     r = c.post(
         f"{pbi.PBI_API}/admin/workspaces/getInfo",
         params={"datasetSchema": "true", "datasetExpressions": "true", "getArtifactUsers": "true"},
@@ -147,8 +149,35 @@ def scanner(ws_id: str, ws: dict) -> None:
         check(f"model {m['name']} role members (scanner as the service principal)", got, want)
 
 
+def apps(s: dict) -> None:
+    d = directory()
+    for a in s["apps"]:
+        sp = graph(f"https://graph.microsoft.com/v1.0/servicePrincipals/{d['apps'][a['name']]['spObjectId']}")
+        app = graph(f"https://graph.microsoft.com/v1.0/applications(appId='{sp['appId']}')")
+        got = {
+            "credential": "certificate" if app["keyCredentials"] else "secret" if app["passwordCredentials"] else None,
+            "redirect_uris": sorted(app["web"]["redirectUris"]),
+            "assignment_required": sp["appRoleAssignmentRequired"],
+        }
+        want = {
+            "credential": a["credential"],
+            "redirect_uris": sorted(a.get("redirect_uris", [])),
+            "assignment_required": a.get("assignment_required", False),
+        }
+        grants = graph(f"https://graph.microsoft.com/v1.0/servicePrincipals/{sp['id']}/oauth2PermissionGrants")["value"]
+        got["admin_consent"] = sorted(
+            x for g in grants if g["consentType"] == "AllPrincipals" for x in g["scope"].split()
+        )
+        want["admin_consent"] = sorted(a.get("delegated", [])) if a.get("admin_consent") else []
+        users = {v: k for k, v in d["users"].items()}
+        assigned = graph(f"https://graph.microsoft.com/v1.0/servicePrincipals/{sp['id']}/appRoleAssignedTo")["value"]
+        got["assigned_to"] = sorted(users.get(x["principalId"], x["principalId"]) for x in assigned)
+        want["assigned_to"] = sorted(s["personas"]) if a.get("assigned_to") == "personas" else []
+        check(f"app {a['name']}", got, want)
+
+
 def tenant_settings(s: dict) -> None:
-    c = pbi.client(pbi.sp_token(pbi.FABRIC))
+    c = pbi.client(pbi.sp_token(pbi.FABRIC, spec.apps(s, "scanner")[0]["name"]))
     r = c.get("https://api.fabric.microsoft.com/v1/admin/tenantsettings")
     if r.status_code != 200:
         check("tenant settings readable by the service principal", r.status_code, 200)
@@ -193,13 +222,14 @@ def main() -> None:
     state = pbi.load_state()
     licences(s)
     groups(s)
+    apps(s)
     tenant_settings(s)
     for ws in spec.workspaces(s):
         ws_state = state["workspaces"][ws["name"]]
         c = pbi.client(pbi.user_token(ws["created_by"]))
         workspace_access(c, ws_state["id"], ws)
-        models(ws_state["id"], ws, ws_state["models"])
-        scanner(ws_state["id"], ws)
+        models(s, ws_state["id"], ws, ws_state["models"])
+        scanner(s, ws_state["id"], ws)
         personas(s, ws, ws_state["id"], ws_state["models"])
     print(f"\n{'PASS' if not FAILURES else 'FAIL'}: {len(FAILURES)} difference(s) from the spec")
     sys.exit(1 if FAILURES else 0)

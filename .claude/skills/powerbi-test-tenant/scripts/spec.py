@@ -8,6 +8,9 @@ from typing import Any
 import yaml
 
 SPEC_PATH = Path(os.environ.get("PBI_SPEC", Path(__file__).resolve().parent.parent / "spec" / "tenant.yaml"))
+PBI_HOME = Path(
+    os.environ.get("PBI_HOME", Path.home() / ".local/share/agnes-powerbi" / os.environ.get("TENANT_ID", ""))
+)
 M_TYPES = {"int64": "Int64.Type", "string": "text", "double": "number", "date": "text"}
 TMSL_TYPES = {"int64": "int64", "string": "string", "double": "double", "date": "dateTime"}
 
@@ -36,7 +39,25 @@ def literal(v: object) -> str:
     return repr(v)
 
 
+def sources() -> dict:
+    return json.loads((PBI_HOME / "sources.json").read_text())
+
+
+def snowflake_steps(table: str) -> list[str]:
+    sf = sources()["snowflake"]
+    return [
+        f'Source = Snowflake.Databases({literal(sf["host"])}, {literal(sf["warehouse"])}, [Implementation = "2.0"])',
+        f'Db = Source{{[Name = {literal(sf["database"])}, Kind = "Database"]}}[Data]',
+        f'Schema = Db{{[Name = {literal(sf["schema"])}, Kind = "Schema"]}}[Data]',
+        f'Data = Schema{{[Name = {literal(table)}, Kind = "Table"]}}[Data]',
+    ]
+
+
 def m_expression(t: dict) -> list[str]:
+    if "snowflake" in t.get("source", {}):
+        steps = snowflake_steps(t["source"]["snowflake"]) + t.get("power_query_steps", [])
+        last = steps[-1].split("=", 1)[0].strip()
+        return ["let", *[f"    {s}," for s in steps[:-1]], f"    {steps[-1]}", "in", f"    {last}"]
     cols = t["columns"]
     typ = ", ".join("#" + literal(name) + f" = {M_TYPES[dt]}" for name, dt in cols)
     body = ", ".join("{" + ", ".join(literal(v) for v in r) + "}" for r in t["rows"])
@@ -55,6 +76,16 @@ def table_tmsl(t: dict) -> dict:
         "name": t["name"],
         "columns": [
             {"name": c, "dataType": TMSL_TYPES[dt], "sourceColumn": c, "summarizeBy": "none"} for c, dt in t["columns"]
+        ]
+        + [
+            {
+                "name": c["name"],
+                "type": "calculated",
+                "dataType": TMSL_TYPES[c["type"]],
+                "expression": c["expression"],
+                "summarizeBy": "none",
+            }
+            for c in t.get("calculated_columns", [])
         ],
         "partitions": [{"name": t["name"], "mode": "import", "source": {"type": "m", "expression": m_expression(t)}}],
     }
@@ -100,16 +131,19 @@ def model_bim(m: dict) -> dict:
 def shape(bim: dict) -> dict:
     m = bim["model"]
 
-    def expr(t: dict) -> str:
-        e = t["partitions"][0]["source"]["expression"]
-        return "\n".join(e) if isinstance(e, list) else e
+    def expr(e: object) -> str | None:
+        return "\n".join(e) if isinstance(e, list) else e if isinstance(e, str) else None
 
     return {
         "tables": sorted(
             (
                 t["name"],
-                tuple((c["name"], c["dataType"]) for c in t.get("columns", []) if c.get("type") != "rowNumber"),
-                expr(t),
+                tuple(
+                    (c["name"], c["dataType"], expr(c.get("expression")))
+                    for c in t.get("columns", [])
+                    if c.get("type") != "rowNumber"
+                ),
+                expr(t["partitions"][0]["source"]["expression"]),
             )
             for t in m.get("tables", [])
         ),
@@ -128,6 +162,10 @@ def shape(bim: dict) -> dict:
             for tp in r.get("tablePermissions", [])
         ),
     }
+
+
+def apps(spec: dict, reads: str) -> list[dict]:
+    return [a for a in spec["apps"] if a.get("reads") == reads]
 
 
 def role_members(m: dict) -> dict[str, list[str]]:

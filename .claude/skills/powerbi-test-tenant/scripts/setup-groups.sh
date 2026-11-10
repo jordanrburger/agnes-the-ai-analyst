@@ -20,7 +20,7 @@ for g in json.load(sys.stdin):
     IDS+=("$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["apps"][sys.argv[2]]["spObjectId"])' "$DIRECTORY" "$a")")
   done
   for id in "${IDS[@]}"; do
-    [[ -z "$id" ]] && { echo "group $NAME: a member was not found; run create-personas.sh and setup-sp.sh first" >&2; exit 1; }
+    [[ -z "$id" ]] && { echo "group $NAME: a member was not found; run create-personas.sh and setup_apps.py first" >&2; exit 1; }
     MEMBER=$(m365 request --url "https://graph.microsoft.com/v1.0/directoryObjects/$id/memberOf?\$select=id" --output json |
       python3 -c 'import json,sys;print(any(g["id"]==sys.argv[1] for g in json.load(sys.stdin)["value"]))' "$GROUP")
     if [[ "$MEMBER" != "True" ]]; then

@@ -15,7 +15,8 @@ SETTING="Service principals can access read-only admin APIs" \
 ```
 
 The snippet expands the setting, switches it on, picks *Specific security groups*,
-adds `pbi-sp-admin-api` (`GROUP=` to change it) and clicks *Apply*. It prints the
+adds `pbi-sp-admin-api` (`GROUP=` to add another group; the groups already there
+stay) and clicks *Apply*. It prints the
 setting's state line, which must read "Enabled for a subset of the organization".
 The four settings:
 

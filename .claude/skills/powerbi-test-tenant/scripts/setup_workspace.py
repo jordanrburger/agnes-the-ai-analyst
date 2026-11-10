@@ -45,10 +45,12 @@ def access_body(entry: dict) -> dict:
     if entry.get("global_admin"):
         upn = os.environ["PBI_ADMIN_UPN"]
         return {"emailAddress": upn, "identifier": upn, "principalType": "User"}
+    if "group" in entry:
+        return {"identifier": directory()["groups"][entry["group"]], "principalType": "Group"}
     return {"identifier": directory()["apps"][entry["app"]]["spObjectId"], "principalType": "App"}
 
 
-def ensure_access(c, ws_id: str, ws: dict, creator: str) -> None:
+def ensure_access(c, fc, ws_id: str, ws: dict, creator: str) -> None:
     users = f"{pbi.PBI_API}/groups/{ws_id}/users"
     live = c.get(users).json()["value"]
     have: dict[str, str] = {}
@@ -60,8 +62,10 @@ def ensure_access(c, ws_id: str, ws: dict, creator: str) -> None:
     wanted.add(f"{creator}@{pbi.DOMAIN}".lower())
     for u in live:
         if not {u["identifier"].lower(), u.get("graphId", "").lower()} & wanted:
-            target = u.get("graphId") if u["principalType"] == "App" else u["identifier"]
-            r = c.delete(f"{users}/{target}")
+            if u["principalType"] == "User":
+                r = c.delete(f"{users}/{u['identifier']}")
+            else:
+                r = fc.delete(f"{pbi.FABRIC_API}/workspaces/{ws_id}/roleAssignments/{u['identifier']}")
             if r.status_code != 200:
                 sys.exit(f"remove {u['identifier']}: HTTP {r.status_code} {r.text[:300]}")
             print(f"{u['identifier']}: removed (not in the spec)")
@@ -114,6 +118,62 @@ def ensure_model(c, fc, ws_id: str, m: dict) -> tuple[str, bool]:
     return model_id, True
 
 
+def snowflake_connection(fc) -> str:
+    sf = spec.sources()["snowflake"]
+    found = [x for x in fc.get(f"{pbi.FABRIC_API}/connections").json()["value"] if x["displayName"] == sf["connection"]]
+    if found:
+        return found[0]["id"]
+    body = {
+        "connectivityType": "ShareableCloud",
+        "displayName": sf["connection"],
+        "connectionDetails": {
+            "type": "Snowflake",
+            "creationMethod": "Snowflake.Databases",
+            "parameters": [
+                {"dataType": "Text", "name": "server", "value": sf["host"]},
+                {"dataType": "Text", "name": "warehouse", "value": sf["warehouse"]},
+                {"dataType": "Text", "name": "Implementation", "value": "2.0"},
+            ],
+        },
+        "privacyLevel": "Organizational",
+        "credentialDetails": {
+            "singleSignOnType": "None",
+            "connectionEncryption": "NotEncrypted",
+            "skipTestConnection": False,
+            "credentials": {
+                "credentialType": "KeyPair",
+                "identifier": sf["user"],
+                "privateKey": (pbi.HOME / sf["private_key"]).read_text(),
+                "passphrase": (pbi.HOME / sf["passphrase"]).read_text().strip(),
+            },
+        },
+    }
+    r = fc.post(f"{pbi.FABRIC_API}/connections", json=body)
+    if r.status_code >= 300:
+        sys.exit(f"create connection {sf['connection']}: HTTP {r.status_code} {r.text[:500]}")
+    print(f"connection {sf['connection']} created")
+    return r.json()["id"]
+
+
+def bind_snowflake(c, fc, ws_id: str, model_id: str) -> None:
+    conn = snowflake_connection(fc)
+    for ds in c.get(f"{pbi.PBI_API}/groups/{ws_id}/datasets/{model_id}/datasources").json()["value"]:
+        if ds.get("datasourceType") != "Extension" and "snowflake" not in json.dumps(ds).lower():
+            continue
+        body = {
+            "connectionBinding": {
+                "id": conn,
+                "connectivityType": "ShareableCloud",
+                "connectionDetails": {"type": "Snowflake", "path": ds["connectionDetails"]["path"]},
+            }
+        }
+        url = f"{pbi.FABRIC_API}/workspaces/{ws_id}/semanticModels/{model_id}/bindConnection"
+        r = fc.post(url, json=body)
+        if r.status_code >= 300:
+            sys.exit(f"bind {model_id} to {conn}: HTTP {r.status_code} {r.text[:500]}")
+        print(f"model {model_id}: bound to connection {conn}")
+
+
 def last_refresh_completed(c, ws_id: str, ds: str) -> bool:
     h = c.get(f"{pbi.PBI_API}/groups/{ws_id}/datasets/{ds}/refreshes", params={"$top": 1}).json()["value"]
     return bool(h) and h[0]["status"] == "Completed"
@@ -140,13 +200,15 @@ def main() -> None:
         c = pbi.client(pbi.user_token(ws["created_by"]))
         fc = pbi.client(pbi.user_token(ws["created_by"], pbi.FABRIC))
         ws_id = ensure_workspace(c, ws)
-        ensure_access(c, ws_id, ws, ws["created_by"])
+        ensure_access(c, fc, ws_id, ws, ws["created_by"])
         ws_state = state.setdefault("workspaces", {}).setdefault(ws["name"], {})
         ws_state["id"] = ws_id
         for m in ws.get("models", []):
             model_id, changed = ensure_model(c, fc, ws_id, m)
             ws_state.setdefault("models", {})[m["name"]] = model_id
             pbi.save_state(state)
+            if changed and any("snowflake" in t.get("source", {}) for t in m["tables"]):
+                bind_snowflake(c, fc, ws_id, model_id)
             if changed:
                 refresh(c, ws_id, model_id)
             print(f"model {m['name']}: {'applied' if changed else 'matches the spec'}")
