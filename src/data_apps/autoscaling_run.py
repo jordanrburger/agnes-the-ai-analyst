@@ -331,7 +331,11 @@ def _review_app(
     )
     if decision.action in (autoscaling.ACTION_SCALE_UP, autoscaling.ACTION_SCALE_DOWN) and current_mode == MODE_AUTO:
         decision_id = decisions.add(**record, reason=reason, applied=True)
-        applied, outcome = _apply(row, decision.target_size, size_name, criticality)
+        try:
+            applied, outcome = _apply(row, decision.target_size, size_name, criticality)
+        except Exception:
+            logger.exception("autoscaling: applying %s to %s raised", decision.target_size, row["slug"])
+            applied, outcome = False, "apply_error"
         if not applied:
             reason = outcome
             try:

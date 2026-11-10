@@ -2102,6 +2102,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         | {
             "data_app_link",
             "admin_data_apps_usage",
+            "admin_data_app_scaling_decisions",
             "admin_data_app_transfer",
             "admin_data_apps_gc",
         },

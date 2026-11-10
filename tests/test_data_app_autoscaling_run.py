@@ -183,3 +183,17 @@ def test_an_unchanged_log_tail_is_not_new_evidence():
     }
     row = {"id": "x", "slug": "x", "state": "running", "size": "small"}
     assert run._collect(row, runner, history).error_log_hits == 0
+
+
+def test_an_apply_that_raises_does_not_keep_the_reservation(world, monkeypatch):
+    _apps, decisions, _inbox, runner = world
+
+    def boom(*args):
+        raise RuntimeError("docker down")
+
+    monkeypatch.setattr(run, "mode", lambda: run.MODE_AUTO)
+    monkeypatch.setattr(run, "_apply", boom)
+    run.run_once(runner)
+    crit = next(d for d in decisions.added if d["app_id"] == "a1")
+    assert crit["applied"] is False
+    assert crit["reason"] == "apply_error"
