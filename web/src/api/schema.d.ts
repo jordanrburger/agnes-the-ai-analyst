@@ -79729,6 +79729,8 @@ export interface components {
         TableRegistryRow: {
             /** Access Policy Note */
             access_policy_note?: string | null;
+            /** Access Policy Required Identity */
+            access_policy_required_identity?: string | null;
             /** Access Policy Sql */
             access_policy_sql?: string | null;
             /** Access Policy Updated At */
@@ -82344,6 +82346,11 @@ export interface components {
         UpdateTableRequest: {
             /** Access Policy Note */
             access_policy_note?: string | null;
+            /**
+             * Access Policy Required Identity
+             * @description Linked identity the table's access rule requires of every non-admin reader, as 'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules switch to set; null clears it. Postgres app-state only.
+             */
+            access_policy_required_identity?: string | null;
             /** Access Policy Sql */
             access_policy_sql?: string | null;
             /** Bq Fqn */

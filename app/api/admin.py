@@ -27,6 +27,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
+from app.api.access_policy_http import required_identity_write
 from app.api.admin_registry_models import RegistryListResponse
 from app.api.server_config_overview import (
     ConnectionTestRecord,
@@ -15000,6 +15001,15 @@ class UpdateTableRequest(BaseModel):
     # register() — see the strip-tuple comment in update_table below.
     access_policy_sql: str | None = None
     access_policy_note: str | None = None
+    access_policy_required_identity: str | None = Field(
+        default=None,
+        description=(
+            "Linked identity the table's access rule requires of every non-admin reader, as "
+            "'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant "
+            "gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules "
+            "switch to set; null clears it. Postgres app-state only."
+        ),
+    )
     policy_mapping: bool | None = None
     # v79 — see RegisterTableRequest.connection_id. PUT lets an admin pin (or
     # re-pin) an already-registered row to a named connection — including
@@ -15051,6 +15061,15 @@ class UpdateTableRequest(BaseModel):
             "such an edit answers 409 enforcement_mode_would_widen, naming the tables."
         ),
     )
+
+    @field_validator("access_policy_required_identity", mode="before")
+    @classmethod
+    def _normalize_required_identity(cls, v):
+        from src.policy_required_identity import normalize_required_identity
+
+        if v is None or not str(v).strip():
+            return None
+        return normalize_required_identity(v)
 
     @field_validator("access_policy_sql", mode="before")
     @classmethod
@@ -18288,6 +18307,7 @@ def update_table(
                 "access_policy_note",
                 "access_policy_updated_at",
                 "access_policy_updated_by",
+                "access_policy_required_identity",
                 "policy_mapping",
                 # semantic-phase5 wave 1/2 — system-managed auto-draft dedup
                 # bookkeeping, not a human-editable PUT field. register() doesn't
@@ -18345,9 +18365,16 @@ def update_table(
             # folds ``None`` and ``""`` together so a cleared note reads as
             # cleared on both sides, while a genuine clear (a real body ->
             # ``None``) still counts as a change.
-            _policy_body_written = ("access_policy_sql" in updates or "access_policy_note" in updates) and (
-                _norm_policy_text(_final_access_policy_sql) != _norm_policy_text(existing.get("access_policy_sql"))
-                or _norm_policy_text(_final_access_policy_note) != _norm_policy_text(existing.get("access_policy_note"))
+            _final_required_identity, _required_identity_written = required_identity_write(
+                existing, updates, _final_access_policy_sql
+            )
+            _policy_body_written = _required_identity_written or (
+                ("access_policy_sql" in updates or "access_policy_note" in updates)
+                and (
+                    _norm_policy_text(_final_access_policy_sql) != _norm_policy_text(existing.get("access_policy_sql"))
+                    or _norm_policy_text(_final_access_policy_note)
+                    != _norm_policy_text(existing.get("access_policy_note"))
+                )
             )
             _final_policy_mapping = bool(
                 updates["policy_mapping"] if "policy_mapping" in updates else existing.get("policy_mapping")
@@ -18399,6 +18426,7 @@ def update_table(
                     sql=_final_access_policy_sql,
                     note=_final_access_policy_note,
                     updated_by=user.get("email"),
+                    **({"required_identity": _final_required_identity} if _required_identity_written else {}),
                 )
             if _policy_mapping_flipped:
                 repo.set_policy_mapping(table_id, _final_policy_mapping)
@@ -18472,6 +18500,7 @@ def update_table(
                 {
                     "access_policy_sql": _final_access_policy_sql,
                     "access_policy_note": _final_access_policy_note,
+                    "access_policy_required_identity": _final_required_identity,
                 }
             ),
         )
@@ -19394,6 +19423,19 @@ def preview_table_policy(
             raise HTTPException(status_code=404, detail=f"user_not_found: no such user {request.as_user!r}")
         persona_user_id, persona_user_email = target["id"], target["email"]
         persona_groups = user_group_members_repo().list_group_names_for_user(persona_user_id)
+        _required_identity = row.get("access_policy_required_identity")
+        if _required_identity:
+            from src.policy_required_identity import user_has_required_identity
+
+            if not user_has_required_identity(persona_user_id, _required_identity):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"policy_preview_persona_refused: {request.as_user!r} has no linked identity "
+                        f"{_required_identity}, which this table's rule requires; their live reads answer "
+                        "403 policy_requires_linked_identity"
+                    ),
+                )
     else:
         persona_user_id, persona_user_email = None, None
         persona_groups = list(request.as_groups)
