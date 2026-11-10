@@ -184,3 +184,28 @@ def test_a_queued_webhook_keeps_the_status_a_worker_already_wrote(setup, monkeyp
     repo.update_delivery(delivery_id, status="sent", attempts=1)
     alerts._run_delivery(repo, context, {"app_id": "a1"}, delivery_id, "webhook", "wh1", None)
     assert repo.deliveries[0]["status"] == "sent" and repo.deliveries[0]["attempts"] == 1
+
+
+@pytest.mark.parametrize(("state", "alerted"), [("error", False), ("running", True)])
+def test_a_failed_autoscaling_rollback_alerts_once(monkeypatch, state, alerted):
+    from src.data_apps import autoscaling_run
+
+    class _Apps:
+        def set_size(self, slug, size):
+            return None
+
+        def get_by_slug(self, slug):
+            return {"slug": slug}
+
+        def get(self, app_id):
+            return {"id": app_id, "state": state}
+
+    marked = []
+    monkeypatch.setattr(autoscaling_run.alerts, "mark_error", lambda repo, app_id, detail, **kw: marked.append(detail))
+
+    def _fail(row):
+        raise RuntimeError("runner down")
+
+    monkeypatch.setattr("app.api.data_apps.redeploy_current", _fail)
+    autoscaling_run._restore(_Apps(), {"id": "a1", "slug": "planner"}, "small")
+    assert bool(marked) is alerted

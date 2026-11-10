@@ -153,7 +153,9 @@ def _restore(repo: Any, row: dict, previous: str | None) -> None:
             repo.set_state(row["id"], "running")
     except Exception:
         logger.exception("autoscaling: rollback of %s to %s failed", row["slug"], previous)
-        alerts.mark_error(repo, row["id"], "autoscaling rollback failed")
+        current = repo.get(row["id"])
+        if current is None or current.get("state") != "error":
+            alerts.mark_error(repo, row["id"], "autoscaling rollback failed")
 
 
 def _stored_size(slug: str) -> str | None:
