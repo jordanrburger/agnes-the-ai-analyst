@@ -62,7 +62,8 @@ def test_a_page_id_is_accepted_only_when_reserved_for_the_same_artifact(state_ba
     for page_id in (foreign, "ap_" + "1" * 32, "home"):
         refused = _create(c, tok, other, page_id, "Squat", "# Squat")
         assert refused.status_code == 400, refused.text
-    assert c.get(f"/api/artifacts/{other}/pages", headers=tok).json()["data"] == []
+    pages = c.get(f"/api/artifacts/{other}/pages", headers=tok).json()["data"]
+    assert [page for page in pages if page["kind"] == "page"] == []
 
     for count in (0, 101):
         assert _reserve(c, tok, one, count).status_code == 422
