@@ -165,6 +165,8 @@ def bind_snowflake(c, fc, ws_id: str, model_id: str) -> None:
     for ds in c.get(f"{pbi.PBI_API}/groups/{ws_id}/datasets/{model_id}/datasources").json()["value"]:
         if ds.get("datasourceType") != "Extension" and "snowflake" not in json.dumps(ds).lower():
             continue
+        if ds.get("datasourceId") == conn:
+            continue
         body = {
             "connectionBinding": {
                 "id": conn,
