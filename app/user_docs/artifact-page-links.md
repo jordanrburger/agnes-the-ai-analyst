@@ -42,7 +42,8 @@ the same code in `data-agnes-n` and in the closing comment:
 ```
 
 `data-agnes-page` repeats the target. Write the opening tag exactly like this, on one line, with
-the attributes in this order and single spaces between them (a `title` may follow `data-agnes-n`);
+the attributes in this order and single spaces between them (a `title` of up to 200 characters may
+follow `data-agnes-n`);
 a link written any other way stays as it is. Readers then get a link to the page as it is
 now; a link to a page that was deleted or is not published shows as plain text. An HTML page
 without the tag is shown exactly as you published it. Put the same `agnes-page:` links in the
