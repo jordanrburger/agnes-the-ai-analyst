@@ -579,11 +579,14 @@ class TestAuthImportToken:
         # Existing file must be intact.
         assert json.loads(token_file.read_text()) == existing
 
-    def test_import_token_with_server_flag_persists_server_to_config_yaml(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("existing_config", [None, "server: [\n"])
+    def test_import_token_with_server_flag_persists_server_to_config_yaml(self, tmp_path, monkeypatch, existing_config):
         """Passing --server should write `server: URL` to ~/.config/agnes/config.yaml
         so the user never has to configure the server in a separate step."""
         # No AGNES_SERVER env var — rely entirely on the --server flag for persistence.
         monkeypatch.delenv("AGNES_SERVER", raising=False)
+        if existing_config is not None:
+            (tmp_path / "config" / "config.yaml").write_text(existing_config)
         token = self._make_jwt(email="dave@example.com")
 
         with self._mock_verify(200):
