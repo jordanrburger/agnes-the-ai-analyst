@@ -2104,7 +2104,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_team_hint_scope",
         purpose="rollout",
-        issue=0,
+        issue=7101,
         introduced="2026-11-10",
         config_keys=("features", "memory_team_hint_scope"),
         env_var="",
