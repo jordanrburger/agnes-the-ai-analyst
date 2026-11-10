@@ -197,3 +197,17 @@ def test_an_apply_that_raises_does_not_keep_the_reservation(world, monkeypatch):
     crit = next(d for d in decisions.added if d["app_id"] == "a1")
     assert crit["applied"] is False
     assert crit["reason"] == "apply_error"
+
+
+def test_an_apply_that_raises_after_the_resize_keeps_the_reservation(world, monkeypatch):
+    apps, decisions, _inbox, runner = world
+
+    def late_boom(row, target, size, crit):
+        apps.rows[0]["size"] = target
+        raise RuntimeError("state write failed")
+
+    monkeypatch.setattr(run, "mode", lambda: run.MODE_AUTO)
+    monkeypatch.setattr(run, "_apply", late_boom)
+    run.run_once(runner)
+    crit = next(d for d in decisions.added if d["app_id"] == "a1")
+    assert crit["applied"] is True

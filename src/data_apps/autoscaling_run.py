@@ -156,6 +156,16 @@ def _restore(repo: Any, row: dict, previous: str | None) -> None:
         repo.set_state(row["id"], "error", "autoscaling rollback failed")
 
 
+def _stored_size(slug: str) -> str | None:
+    from src.repositories import data_apps_repo
+
+    try:
+        return (data_apps_repo().get_by_slug(slug) or {}).get("size")
+    except Exception:
+        logger.exception("autoscaling: could not re-read the size of %s", slug)
+        return None
+
+
 def _apply(row: dict, target: str, expected_size: str, expected_criticality: int) -> tuple[bool, str]:
     from app.api.data_apps import (
         _await_container_ready,
@@ -335,7 +345,7 @@ def _review_app(
             applied, outcome = _apply(row, decision.target_size, size_name, criticality)
         except Exception:
             logger.exception("autoscaling: applying %s to %s raised", decision.target_size, row["slug"])
-            applied, outcome = False, "apply_error"
+            applied, outcome = _stored_size(row["slug"]) == decision.target_size, "apply_error"
         if not applied:
             reason = outcome
             try:
