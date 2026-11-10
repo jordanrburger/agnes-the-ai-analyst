@@ -326,3 +326,38 @@ def test_raise_for_status_uses_the_response_request_token(monkeypatch):
     with pytest.raises(CredentialExpired) as exc:
         _raise_for_status(r)
     assert "agnes admin service-account token bot" in str(exc.value)
+
+
+def test_buffered_stream_401_uses_the_original_request_token(monkeypatch, tmp_path):
+    import contextlib
+
+    import httpx
+
+    from cli import v2_client
+    from cli.auth_errors import CredentialExpired
+
+    person = _make_token()
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: person)
+    monkeypatch.setattr(v2_client, "_headers", lambda: {})
+    response = httpx.Response(401, json={"detail": "Invalid or expired token"}, request=_bearer_request(bot))
+
+    @contextlib.contextmanager
+    def fake_stream(*args, **kwargs):
+        yield response
+
+    monkeypatch.setattr(v2_client.httpx, "stream", fake_stream)
+    with pytest.raises(CredentialExpired) as exc:
+        v2_client.api_get_stream("/x", str(tmp_path / "out"))
+    assert "agnes admin service-account token bot" in str(exc.value)
+
+
+def test_token_create_401_follows_the_sent_token(monkeypatch):
+    import httpx
+
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: _make_token())
+    response = httpx.Response(401, json={"detail": "Invalid or expired token"}, request=_bearer_request(bot))
+    monkeypatch.setattr("cli.commands.tokens.api_post", lambda *a, **k: response)
+    result = runner.invoke(app, ["auth", "token", "create", "--name", "x"])
+    assert "agnes admin service-account token bot" in result.output + (result.stderr or "")

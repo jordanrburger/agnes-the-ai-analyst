@@ -114,6 +114,13 @@ def _sent_token(request: Any) -> str | None:
     return None
 
 
+def response_request(r: Any) -> Any:
+    try:
+        return r.request
+    except RuntimeError:
+        return None
+
+
 def _reauth_message(message: str, request: Any = None) -> str:
     from cli.config import get_token
     from cli.token_status import service_account_renewal_hint, service_account_slug

@@ -874,7 +874,10 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     if not payload["signed_in"]:
         from cli.token_status import service_account_renewal_hint, service_account_slug
 
-        sa_slug = service_account_slug(get_token())
+        try:
+            sa_slug = service_account_slug(get_token())
+        except Exception:
+            sa_slug = None
         if sa_slug:
             typer.echo(f"Signed in: no   ({service_account_renewal_hint(sa_slug)})")
         else:

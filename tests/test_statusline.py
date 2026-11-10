@@ -1122,8 +1122,8 @@ def test_auth_failure_line_for_service_account_names_admin_mint(monkeypatch):
 
     monkeypatch.setattr("cli.config.get_token", lambda: _service_account_jwt(-4))
     line = sl._auth_failure_line(_EXPIRED_RUN)
-    assert "agnes admin service-account token bot" in line
-    assert "agnes auth login" not in line
+    assert line == "Agnes: token expired — admin: agnes admin service-account token bot"
+    assert len(line) <= sl._MAX_SUMMARY_LEN
 
 
 def test_session_start_for_service_account_names_admin_mint(tmp_path, monkeypatch):

@@ -350,15 +350,21 @@ def _is_auth_failure(step: dict) -> bool:
 _CREDENTIAL_STAGES = frozenset({"workspace", "marketplace", "pull", "push", "global", "private-removal"})
 
 
-def _stored_service_account_hint() -> Optional[str]:
+def _stored_service_account_slug() -> Optional[str]:
     try:
         from cli.config import get_token
-        from cli.token_status import service_account_renewal_hint, service_account_slug
+        from cli.token_status import service_account_slug
 
-        slug = service_account_slug(get_token())
-        return service_account_renewal_hint(slug) if slug else None
+        return service_account_slug(get_token())
     except Exception:
         return None
+
+
+def _stored_service_account_hint() -> Optional[str]:
+    from cli.token_status import service_account_renewal_hint
+
+    slug = _stored_service_account_slug()
+    return service_account_renewal_hint(slug) if slug else None
 
 
 def _auth_failure_line(steps: list[dict]) -> Optional[str]:
@@ -385,8 +391,10 @@ def _auth_failure_line(steps: list[dict]) -> Optional[str]:
                 independent.append(phrase)
     head = "token expired" if expired else "sign-in rejected"
     tail = f", {failing} step{'s' if failing != 1 else ''} failing" if failing else ""
-    remedy = _stored_service_account_hint() or "run agnes auth login"
-    return _fit([f"{head}{tail} — {remedy}", *independent])
+    slug = _stored_service_account_slug()
+    if slug:
+        return _fit([f"{head} — admin: agnes admin service-account token {slug}", *independent])
+    return _fit([f"{head}{tail} — run agnes auth login", *independent])
 
 
 def _fit(parts: list[str]) -> str:

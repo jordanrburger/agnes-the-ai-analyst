@@ -968,3 +968,24 @@ def test_status_human_output_signed_out_service_account_gets_admin_hint(monkeypa
     assert result.exit_code == 0
     assert "agnes admin service-account token bot" in result.output
     assert "agnes auth login" not in result.output
+
+
+def test_status_signed_out_survives_a_token_read_failure(monkeypatch):
+    def _boom():
+        raise ValueError("malformed token file")
+
+    monkeypatch.setattr("cli.commands.auth.get_token", _boom)
+    monkeypatch.setattr(
+        "cli.commands.auth._auth_status_payload",
+        lambda: {
+            "signed_in": False,
+            "credential": None,
+            "account_id": None,
+            "instance_id": None,
+            "expires_at": None,
+            "verified": False,
+        },
+    )
+    result = runner.invoke(app, ["auth", "status"])
+    assert result.exit_code == 0
+    assert "agnes auth login" in result.output
