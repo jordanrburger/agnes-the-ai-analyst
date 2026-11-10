@@ -1344,14 +1344,15 @@ attached by link.
   `failure_detail` is never part of the key: it is free text worded
   differently in every conversation and would split every cluster. Only tool
   names Agnes itself knows reach a report: the chat runtime's built-in tools,
-  the foundation MCP tools and the tools in the tool registry
-  (`tool_registry.exposed_name`, as `mcp__agnes__…` or
-  `mcp__agnes-foundation__…`). Any other name, such as one an uploaded analyst
-  session recorded, is replaced by `unregistered_tool` before grouping: such
-  conversations still cluster, under `tool_error:unregistered_tool` or in a
-  code's tool list, but the name never leaves the instance. A name that is not
-  a plain identifier (letters, digits, `_ . : -`, up to 80 characters) is
-  still not clustered.
+  the foundation MCP tools and the tools in the tool registry, matched exactly
+  under the `agnes`, `agnes-foundation` and kai `host` MCP servers
+  (`mcp__agnes-foundation__<tool>`, `mcp__host__<tool>`,
+  `mcp__agnes__<exposed_name>`, `mcp__agnes__<source>.<exposed_name>` or
+  `mcp__agnes__<source>_<exposed_name>`). Any other name, such as one an
+  uploaded analyst session recorded, a malformed one included, is replaced by
+  `unregistered_tool` before grouping: such conversations still cluster, under
+  `tool_error:unregistered_tool` or in a code's tool list, but the name never
+  leaves the instance.
 - **One report per conversation.** A conversation attached to any open
   platform or tool-error report within the window is not attached to another,
   so a conversation whose tools errored in two places, or whose code changed
