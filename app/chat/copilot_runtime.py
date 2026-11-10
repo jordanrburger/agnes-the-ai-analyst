@@ -24,6 +24,7 @@ _MAINTENANCE_DRAIN_SECONDS = 30.0
 _MAINTENANCE_CLEANUP_SECONDS = 5.0
 _MAINTENANCE_TRACKED_ATTEMPTS = 1024
 _CONTEXT_METADATA_SECONDS = 3.0
+_PAIRING_WAIT_SECONDS = 2.0
 _DEFAULT_BACKGROUND_FRACTION = 0.8
 _SERVERS = ("agnes-foundation", "agnes")
 _ROUTING_TOOL = "request_model_tier"
@@ -358,6 +359,7 @@ class CopilotBridge:
         self.call_inputs: dict[str, str] = {}
         self.claimed_calls: set[str] = set()
         self.approved_calls: set[str] = set()
+        self.call_registered = asyncio.Event()
         self.native_session_id: str | None = None
         self.diagnostics: dict[str, int | float] = {}
         self.turn_timing: dict[str, Any] | None = None
@@ -438,6 +440,7 @@ class CopilotBridge:
             "maintenance_cancellations",
             "maintenance_uncertainties",
             "executor_retired",
+            "unpaired_tool_calls",
         ):
             self.diagnostics[key] = 0
         self.turn_id, self.model, self.effort = turn_id, model, effort
@@ -606,16 +609,15 @@ class CopilotBridge:
             or name in {"BackgroundRun", "BackgroundRunUpdate"}
             or (self.fast_conversation and data.get("toolName") == "agnes_tools_search")
         ):
-            key = self.permission_key(name, args)
-            candidates = [
-                ident for ident, value in self.call_inputs.items() if value == key and ident not in self.claimed_calls
-            ]
-            if len(candidates) != 1:
+            tool_id = await self.paired_call(self.permission_key(name, args))
+            if not tool_id:
+                self.diagnostics["unpaired_tool_calls"] = min(
+                    100_000, int(self.diagnostics.get("unpaired_tool_calls", 0)) + 1
+                )
                 return {
                     "permissionDecision": "deny",
                     "permissionDecisionReason": "The tool call cannot be uniquely paired with its registered execution",
                 }
-            tool_id = candidates[0]
             self.claimed_calls.add(tool_id)
         result = await self.gate.check({"tool_name": name, "tool_input": args}, tool_id, {})
         verdict = result.get("hookSpecificOutput", {})
@@ -630,6 +632,20 @@ class CopilotBridge:
 
     def permission_key(self, name: str, args: dict) -> str:
         return name + ":" + json.dumps(args, sort_keys=True, separators=(",", ":"))
+
+    async def paired_call(self, key: str) -> str:
+        deadline = time.monotonic() + _PAIRING_WAIT_SECONDS
+        while True:
+            ident = next(
+                (ident for ident, value in self.call_inputs.items() if value == key and ident not in self.claimed_calls),
+                "",
+            )
+            remaining = deadline - time.monotonic()
+            if ident or remaining <= 0 or self.cancelled or self.stop_signal.stop_requested.is_set():
+                return ident
+            with suppress(TimeoutError):
+                async with asyncio.timeout(remaining):
+                    await self.call_registered.wait()
 
     async def permission(self, request: Any, invocation: Any) -> Any:
         from copilot.generated.rpc import PermissionDecisionReject
@@ -985,6 +1001,8 @@ class CopilotBridge:
             self.tools[tool_id] = name
             if tool_id and name != "unauthorized_tool":
                 self.call_inputs[tool_id] = self.permission_key(name, data.get("arguments") or {})
+                self.call_registered.set()
+                self.call_registered = asyncio.Event()
             self.emit(
                 {
                     "type": "tool_call",

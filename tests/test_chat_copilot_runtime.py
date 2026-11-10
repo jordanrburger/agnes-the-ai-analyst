@@ -1091,21 +1091,39 @@ async def test_copilot_action_mode_refuses_native_and_foundation_tools(tmp_path,
 
 
 @pytest.mark.anyio
-async def test_copilot_mcp_gate_refuses_missing_or_ambiguous_call_identity(tmp_path):
+async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpaired(tmp_path, monkeypatch):
+    from app.chat import copilot_runtime
+
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 0.2)
     frames = []
-    gate = ApprovalGate(frames.append, tmp_path / "missing", timeout_seconds=0.01)
-    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 3)
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 5)
     bridge.begin("t", "claude-opus-5-5", "high")
-    payload = {"toolName": "agnes-foundation-artifact_delete", "toolArgs": {"id": "same"}}
-    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "deny"
-    for ident in ("call-1", "call-2"):
+    payload = {"toolName": "agnes-catalog", "toolArgs": {"q": "same"}}
+
+    def start(ident):
         bridge.observe(
             {
                 "type": "tool.execution_start",
                 "data": {"toolCallId": ident, "toolName": payload["toolName"], "arguments": payload["toolArgs"]},
             }
         )
+
     assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "deny"
+    assert bridge.diagnostics["unpaired_tool_calls"] == 1
+    start("call-1")
+    start("call-2")
+    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "allow"
+    assert bridge.approved_calls == {"call-1"}
+    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "allow"
+    assert bridge.approved_calls == {"call-1", "call-2"}
+    early = asyncio.create_task(bridge.pre_tool(payload, {}))
+    await asyncio.sleep(0.05)
+    assert not early.done()
+    start("call-3")
+    assert (await early)["permissionDecision"] == "allow"
+    assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
+    assert bridge.diagnostics["unpaired_tool_calls"] == 1
     assert not any(frame["type"] == "approval_request" for frame in frames)
 
 
