@@ -60488,6 +60488,11 @@ export interface components {
             screenshot_expected: boolean;
             /** Screenshot Path */
             screenshot_path?: string | null;
+            /**
+             * Session Analysis Conversations
+             * @description For a report session analysis filed without conversation links, the conversations behind it, newest first, up to `session_analysis.failure_issues.max_sessions_per_update`. Only for a caller with Transcript access; null otherwise.
+             */
+            session_analysis_conversations?: components["schemas"]["SessionAnalysisConversation"][] | null;
             /** Source Surface */
             source_surface: string;
             /** Status */
@@ -76062,6 +76067,17 @@ export interface components {
             unplaced: number;
             /** Verdict Only */
             verdict_only: number;
+        };
+        /** SessionAnalysisConversation */
+        SessionAnalysisConversation: {
+            /** Ended At */
+            ended_at: string;
+            /** Href */
+            href: string;
+            /** Source */
+            source: string;
+            /** Thread Id */
+            thread_id: string;
         };
         /** SessionAnalysisStatus */
         SessionAnalysisStatus: {

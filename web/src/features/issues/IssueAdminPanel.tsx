@@ -161,8 +161,8 @@ function SessionAnalysisConversations({ detail }: Pick<IssueAdminPanelProps, 'de
     <section className="tw:flex tw:flex-col tw:gap-2" id="iss-session-analysis" style={PANEL}>
       <h3 className="tw:text-sm tw:font-semibold">Conversations</h3>
       <p className="tw:text-muted-foreground">
-        The conversations session analysis attached to this report, newest first. Only people with Transcript access
-        see them.
+        The conversations session analysis attached to this report, newest first. Only people with
+        Transcript access see them.
       </p>
       <CollapsibleList
         label="Conversations"
