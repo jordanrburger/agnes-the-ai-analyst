@@ -279,6 +279,12 @@ show telemetry turns the model did not see.
 
 All keys live under `session_analysis:` in `instance.yaml`:
 
+The cadence, the quiet wait, concurrency, the cold-refit interval, every
+`taxonomy`, `failure_issues` and `findings` threshold, `taxonomy.model` and
+`correct_refusal.model` are tuning keys with code defaults.
+`/admin/server-config` leaves them out, but a value set in `instance.yaml` or
+with `agnes admin config apply` is still read.
+
 | Key | Default | Bounds / notes |
 |---|---|---|
 | `enabled` | `false` | Any non-true-ish string (`"false"`, `"no"`, `"off"`, `"0"`, `""`) is treated as disabled, not truthy — an `${ENV_VAR}` substitution that resolves to one of those strings does not accidentally turn the feature on. |
