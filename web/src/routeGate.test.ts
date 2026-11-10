@@ -160,6 +160,27 @@ describe('clientGate', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('asks the API again once the shared settings are stale, so a revoked admin is refused', async () => {
+    let status = 200
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ areas: [{ id: 'ai' }], settings: [], cards: [] }), {
+            status,
+          }),
+      ),
+    )
+    const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 0 } } })
+    const api = createApiClient('tok', 'http://localhost')
+    const path = '/admin/server-config/ai'
+    expect(await clientGate(boot(), api, createGateMemory(), path, '', queryClient)).toEqual(OPEN)
+    status = 403
+    expect(await clientGate(boot(), api, createGateMemory(), path, '', queryClient)).toEqual({
+      state: 'forbidden',
+    })
+  })
+
   it('sends an agents link that opens the builder to the builder', async () => {
     expect(await gate(boot(), '/agents', '?new=1')).toEqual({
       state: 'leave',

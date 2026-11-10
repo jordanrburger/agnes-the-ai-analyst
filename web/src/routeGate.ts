@@ -433,7 +433,7 @@ async function lookUp(
     return { ok: response.ok, status: response.status, data }
   }
   try {
-    const data = await queryClient.ensureQueryData({
+    const data = await queryClient.fetchQuery({
       queryKey: check.queryKey,
       queryFn: () => unwrap(check.get(api, params, search)),
       networkMode: 'always',
