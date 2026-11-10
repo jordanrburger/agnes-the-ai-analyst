@@ -3286,6 +3286,19 @@ CATALOG: dict[str, AuditEvent] = {
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
     ),
+    "data_app.identity_bound": AuditEvent(
+        "data_app.identity_bound",
+        "mutation",
+        "An admin bound a hosted App to a service account, so the App's runtime token and container git credential "
+        "belong to that account and the tokens it held before were revoked; params carry the account id, from/to "
+        "and whether the container was redeployed.",
+    ),
+    "data_app.identity_unbound": AuditEvent(
+        "data_app.identity_unbound",
+        "mutation",
+        "An admin moved a hosted App off a service account and the account's tokens for the App were revoked; "
+        "params carry the account id, from/to and whether the container was redeployed.",
+    ),
     "data_app.broad_share_risk_on_policy": AuditEvent(
         "data_app.broad_share_risk_on_policy",
         "mutation",
@@ -4563,6 +4576,12 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.access_request.decide",
         "mutation",
         "A refused or failed attempt to answer an access request, written by the audit fallback: resource names the request path, params carry the response status.",
+    ),
+    "artifact.access_request.view": AuditEvent(
+        "artifact.access_request.view",
+        "read",
+        "A signed-in person opened the Request access page of an artifact link; with the context switch on the "
+        "response names the artifact's owner (never an email).",
     ),
     "artifact.access_request.list": AuditEvent(
         "artifact.access_request.list",

@@ -139,6 +139,7 @@ class ServiceAccountEveryoneGroupForbidden(Exception):
         )
 
 
+SERVICE_ACCOUNT_EMAIL_DOMAIN = "service.local"
 SERVICE_ACCOUNTS_V2_SWITCH = "service_accounts_v2"
 OWN_GROUP_PREFIX = "svc:"
 
@@ -256,3 +257,13 @@ def _first_right_a_service_account_may_not_hold(group_id: str) -> str | None:
         if grant.get("scope") is None and not service_account_may_hold(grant["resource_type"]):
             return str(grant["resource_type"])
     return None
+
+
+def active_service_account(ref: str) -> dict | None:
+    from src.repositories import users_repo
+
+    users = users_repo()
+    account = users.get_by_id(ref) or users.get_by_email(f"{ref.lower()}@{SERVICE_ACCOUNT_EMAIL_DOMAIN}")
+    if account is None or not is_service_account(account) or not bool(account.get("active", True)):
+        return None
+    return account

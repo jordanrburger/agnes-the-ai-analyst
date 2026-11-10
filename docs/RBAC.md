@@ -1455,6 +1455,40 @@ records it; revoking the token resolves the item).
 
 ---
 
+### Hosted apps bound to a service account
+
+Behind the rollout switch `data_app_service_identity`, a hosted App's
+`data_identity` can be `service_account:<id>` (a Service app). Only an admin
+sets it, with `PATCH /api/data-apps/{slug}` `data_identity:
+service_account:<id or slug>` (`agnes app set-identity`, MCP
+`data_app_set_data_identity`, the app's page), and only an admin moves the
+App back to `owner` or `viewer`; anyone else gets `403
+data_identity_admin_only`. Binding also passes the protected-account guard,
+like minting a token for the account does.
+
+The App's runtime token (`scope: data-app:<slug>`, `surface="stack"`) and
+its container's git credential are then minted for the account, not the
+owner, so the App reads with the account's grants. The resolver accepts a
+`data-app:<slug>` token only when its holder is the App's current runtime
+principal (the bound account, otherwise the owner), so the owner's previous
+token stops at once. The tables and files routes accept the bound App's own
+token as the App; every other route judges it as the account. The account
+may clone the App's repository.
+
+Binding, unbinding and deleting the App revoke the App's runtime and git
+tokens; deactivating the account (on its service account page or as a user)
+revokes the tokens of every App bound to it, and a redeploy then answers
+`409 service_account_unavailable`. Reactivating does not re-mint: a redeploy
+or the daily credential renewal does. Transferring a bound App to another owner keeps
+it running with its tokens (its runtime identity does not change); its
+drafts, which read as the owner, are stopped as before. A draft of a bound App reads as its
+owner. Adding a Collaborator to a bound App needs
+`confirm_owner_data_access`; the broad-share confirmation stays for
+owner-mode Apps only, because the admin's bind is that consent. The App does
+not count as owned by the account, so the account reads the App's own tables
+only through a data package that holds them. Audited as
+`data_app.identity_bound` and `data_app.identity_unbound`.
+
 ## Bootstrapping the first admin
 
 `SEED_ADMIN_EMAIL` (env var, set by the infra Terraform module) points at the operator's email. The app startup hook in `app/main.py`:

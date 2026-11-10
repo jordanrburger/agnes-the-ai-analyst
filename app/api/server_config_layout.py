@@ -5206,6 +5206,15 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_access_request_context": {
+        "label": "Context on the Request access page",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The page a person lands on after opening an artifact link they cannot read shows who owns the "
+        "artifact, who the request goes to and when it was last updated, before they send the request.",
+        "control": "toggle",
+    },
     "features.artifact_watch_manager_events": {
         "label": "Read and Expiry on watch channels",
         "area": "integrations",
@@ -5382,6 +5391,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent reads one artifact's outline, decisions, comments, links, versions and live data "
         "queries in one call, limited to what the person it works for may see.",
+        "control": "toggle",
+    },
+    "features.data_app_service_identity": {
+        "label": "Service apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "An admin can bind a hosted app to a service account; the app then reads with that account's grants "
+        "instead of its owner's.",
         "control": "toggle",
     },
     "features.service_accounts_v2": {

@@ -352,6 +352,14 @@ shorter, ask them for a longer one. Passwords protect public links only; Editors
 read without it. People outside Agnes can read a public
 link but cannot comment.
 
+**Access requests.** A signed-in person who opens a link they cannot read lands
+on the web request page and asks there; when the instance enables it, the page
+shows the owner, who the request goes to and when the artifact was last updated.
+Owners and admins answer with `agnes artifact access-requests
+list|approve|decline` or the MCP tools `artifact_access_requests` and
+`artifact_access_request_decide`. An agent cannot send an access request on
+someone's behalf.
+
 ## Versions
 
 Editors publish versions. An agent with an explicit content editing grant

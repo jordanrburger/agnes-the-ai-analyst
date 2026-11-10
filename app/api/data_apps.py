@@ -102,7 +102,14 @@ from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_repor
 from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
 from src.data_apps.external_url import is_safe_operator_link_url
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, remove_app_repo, resolve_ref
-from src.data_apps.identity import data_identity_of
+from src.data_apps.identity import (
+    data_identity_of,
+    data_identity_value,
+    draft_identity_for,
+    is_data_identity,
+    runtime_principal_id,
+    service_account_of,
+)
 from src.data_apps.packages import (
     broad_share_confirmation_detail,
     broad_share_risk,
@@ -937,6 +944,17 @@ def _size_fields(row: dict) -> tuple[str, dict]:
     return name, sizes.resources(size)
 
 
+def _service_account_ref(account_id: str | None) -> dict | None:
+    if account_id is None:
+        return None
+    account = users_repo().get_by_id(account_id)
+    return {
+        "id": account_id,
+        "name": account.get("name") if account else None,
+        "active": bool(account.get("active", True)) if account else False,
+    }
+
+
 def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False) -> dict:
     cfg = cfg if cfg is not None else _effective_config()
     out = {k: v for k, v in row.items() if k not in ("secrets_enc", "service_token_id")}
@@ -963,10 +981,8 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     out["reachable"] = (
         True if kind == "linked" else (row.get("state") in REACHABLE_STATES and hosted_serving_possible())
     )
-    # Whose grants the app reads data with: 'owner' (default) | 'viewer'. A
-    # DuckDB-backed row lacks the PG-only column; the helper reads that as
-    # 'owner' so the API never shows an absent field.
     out["data_identity"] = data_identity_of(row)
+    out["service_account"] = _service_account_ref(service_account_of(row))
     # Declarative claim of which data package(s) this app is built on — IDs
     # only, NEVER expanded into package names/descriptions/table lists here:
     # `GET /api/data-packages/*` is admin-gated, this endpoint isn't, and
@@ -1249,7 +1265,7 @@ def _revoke_service_token(row: dict) -> None:
         logger.warning("failed to revoke previous service token %s for data app %s", token_id, row["slug"])
 
 
-def _revoke_container_git_tokens_for_row(row: dict) -> None:
+def _revoke_container_git_tokens_for_row(row: dict, *, holders: tuple[str | None, ...] = ()) -> None:
     """``_revoke_container_git_tokens`` with the slugs resolved off an app row.
 
     A draft clones its PARENT's repo, so the scope half of the name is the
@@ -1260,8 +1276,14 @@ def _revoke_container_git_tokens_for_row(row: dict) -> None:
         parent = data_apps_repo().get(row["parent_app_id"])
         if parent:
             repo_slug = parent["slug"]
-    if repo_slug and row.get("owner_user_id"):
-        _revoke_container_git_tokens(row["owner_user_id"], repo_slug, row.get("slug") or "")
+    if not repo_slug:
+        return
+    for holder in container_token_holders(row, *holders):
+        _revoke_container_git_tokens(holder, repo_slug, row.get("slug") or "")
+
+
+def container_token_holders(row: dict, *also: str | None) -> list[str]:
+    return [h for h in dict.fromkeys((row.get("owner_user_id"), service_account_of(row), *also)) if h]
 
 
 def _rmtree_config_dir(slug: str) -> None:
@@ -1317,7 +1339,7 @@ def _release_slug(slug: str) -> bool:
     return True
 
 
-def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
+def _mint_service_token(slug: str, holder: dict) -> tuple[str, str]:
     """Mint a PAT for this app's owner, store it via `access_token_repo().create`,
     and return the new token id.
 
@@ -1345,8 +1367,8 @@ def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
     ttl = timedelta(days=MAX_PAT_TTL_DAYS)
     expires_at = datetime.now(UTC) + ttl
     jwt_token = create_access_token(
-        user_id=owner["id"],
-        email=owner["email"],
+        user_id=holder["id"],
+        email=holder["email"],
         token_id=token_id,
         typ="pat",
         expires_delta=ttl,
@@ -1356,7 +1378,7 @@ def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
     token_hash = hashlib.sha256(jwt_token.encode()).hexdigest()
     access_token_repo().create(
         id=token_id,
-        user_id=owner["id"],
+        user_id=holder["id"],
         name=f"data-app:{slug}",
         token_hash=token_hash,
         prefix=prefix,
@@ -1506,7 +1528,7 @@ def _app_credentials(row: dict) -> list[tuple[str, dict]]:
     name = _container_git_token_name(repo_slug, row["slug"])
     result.extend(
         ("container_git", token)
-        for token in tokens.list_for_user(row["owner_user_id"], include_revoked=False)
+        for token in tokens.list_for_user(runtime_principal_id(row), include_revoked=False)
         if token.get("name") == name
     )
     return result
@@ -1883,6 +1905,50 @@ class OwnerNotFoundError(Exception):
     (400) without string-matching the exception message."""
 
 
+class ServiceAccountUnavailableError(Exception):
+    def __init__(self, account_id: str):
+        self.account_id = account_id
+        super().__init__(account_id)
+
+
+def service_account_unavailable(exc: ServiceAccountUnavailableError) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": "service_account_unavailable",
+            "service_account_id": exc.account_id,
+            "message": "The service account this app runs as is deactivated or gone. An admin turns it back on, "
+            "or binds the app to another service account or back to its owner.",
+        },
+    )
+
+
+def _runtime_identity(row: dict) -> dict:
+    from src.service_accounts import active_service_account
+
+    account_id = service_account_of(row)
+    if account_id is not None:
+        account = active_service_account(account_id)
+        if account is None:
+            raise ServiceAccountUnavailableError(account_id)
+        return account
+    owner = users_repo().get_by_id(row["owner_user_id"])
+    if not owner:
+        raise OwnerNotFoundError(row["owner_user_id"])
+    return owner
+
+
+def _refuse_if_account_left(row: dict, repo, new_token_id: str, previous_token_id: str, git_token_id: str) -> None:
+    from src.service_accounts import active_service_account
+
+    account_id = service_account_of(row)
+    if account_id is None or active_service_account(account_id) is not None:
+        return
+    _rollback_new_service_token(repo, row["id"], new_token_id, previous_token_id)
+    _revoke_quietly(git_token_id)
+    raise ServiceAccountUnavailableError(account_id)
+
+
 class DraftParentMissingError(Exception):
     """Raised by :func:`redeploy_current` when a draft row's
     ``parent_app_id`` no longer resolves to a live parent row (the parent
@@ -1969,12 +2035,10 @@ def redeploy_current(row: dict) -> None:
     if row.get("is_draft") and row.get("parent_app_id") and not repo.get(row["parent_app_id"]):
         raise DraftParentMissingError(row["parent_app_id"])
 
-    owner = users_repo().get_by_id(row["owner_user_id"])
-    if not owner:
-        raise OwnerNotFoundError(row["owner_user_id"])
+    identity = _runtime_identity(row)
 
     previous_token_id = row.get("service_token_id") or ""
-    new_token_id, jwt_token = _mint_service_token(slug, owner)
+    new_token_id, jwt_token = _mint_service_token(slug, identity)
     repo.update(row["id"], service_token_id=new_token_id)
     row = repo.get(row["id"])  # refresh — carries the new (tentative) service_token_id
 
@@ -1997,7 +2061,8 @@ def redeploy_current(row: dict) -> None:
     # required` and the container crash-loop forever. Minted against
     # `repo_slug` — a draft clones its PARENT's repo, and the scope's slug is
     # pinned to the repo being requested. See `_mint_container_git_token`.
-    git_token_id, git_token = _mint_container_git_token(repo_slug, slug, owner)
+    git_token_id, git_token = _mint_container_git_token(repo_slug, slug, identity)
+    _refuse_if_account_left(row, repo, new_token_id, previous_token_id, git_token_id)
 
     try:
         config_json = build_config_json(
@@ -2045,7 +2110,8 @@ def redeploy_current(row: dict) -> None:
     # previously-deployed container may still be running or asleep and will
     # re-clone with the old credential if it wakes. Sparing the one we just
     # handed to the runner, everything older for this repo goes.
-    _revoke_container_git_tokens(owner["id"], repo_slug, slug, keep=git_token_id)
+    for holder in container_token_holders(row):
+        _revoke_container_git_tokens(holder, repo_slug, slug, keep=git_token_id)
 
 
 class CreateDataAppRequest(BaseModel):
@@ -2094,7 +2160,12 @@ class PatchDataAppRequest(BaseModel):
     description: str | None = None
     # Whose grants the app reads Agnes data with — see
     # ``src/data_apps/identity.py`` / ``app/auth/data_app_viewer.py``.
-    data_identity: Literal["owner", "viewer"] | None = None
+    data_identity: str | None = Field(
+        default=None,
+        max_length=100,
+        description="`owner`, `viewer`, or `service_account:<id or slug>` to run the app as that service account "
+        "(an admin only).",
+    )
     # Declarative claim of which data package(s) a **linked** app is built
     # on — see ``src/data_apps/packages.py``. A hosted app sources this from
     # its own repo's ``agnes-config/tables.json`` at deploy time instead
@@ -2136,6 +2207,19 @@ class PatchDataAppRequest(BaseModel):
             if len(v) > MAX_DATA_PACKAGE_ID_LENGTH:
                 raise ValueError(f"data_package_ids: each id must be at most {MAX_DATA_PACKAGE_ID_LENGTH} chars")
         return value
+
+    @field_validator("data_identity")
+    @classmethod
+    def _known_data_identity(cls, value: str | None) -> str | None:
+        if value is None or is_data_identity(value):
+            return value
+        raise ValueError("data_identity must be owner, viewer or service_account:<id or slug>")
+
+
+class DataAppServiceAccountRef(BaseModel):
+    id: str
+    name: str | None = None
+    active: bool = Field(description="Whether the account is active; while it is not, the app cannot read data.")
 
 
 class DataAppResources(BaseModel):
@@ -2180,7 +2264,13 @@ class DataAppSerialized(BaseModel):
     description_override: str | None = None
     last_request_at: datetime | None = None
     last_deploy_at: datetime | None = None
-    data_identity: Literal["owner", "viewer"]
+    data_identity: Literal["owner", "viewer", "service_account"] = Field(
+        description="Whose grants the app reads data with: its owner's, each viewer's, or those of the service "
+        "account an admin bound it to (named in `service_account`)."
+    )
+    service_account: DataAppServiceAccountRef | None = Field(
+        default=None, description="The service account the app runs as; null when it is not bound to one."
+    )
     data_package_ids: list[str] = []
     usage_tracking: bool = False
     query_cost_enabled: bool = False
@@ -2533,7 +2623,7 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
         # `redeploy_current` already recorded state=error via
         # `_handle_runner_failure`.
         return {"triggered": True, "ok": False, "detail": f"runner_error: {exc}"}
-    except (OwnerNotFoundError, DraftParentMissingError, ValueError) as exc:
+    except (OwnerNotFoundError, ServiceAccountUnavailableError, DraftParentMissingError, ValueError) as exc:
         # These leave the row's state untouched — but a container still
         # running the old mode IS the failure here, so record it.
         await run_in_threadpool(
@@ -2560,6 +2650,8 @@ async def _propagate_data_identity_to_drafts(repo, parent: dict, data_identity: 
     outcomes: list[dict] = []
     for draft in repo.list_drafts(parent["id"]):
         draft_slug = draft["slug"]
+        if data_identity_value(draft) == data_identity:
+            continue
         acquired, holder = try_acquire_op_lease(draft_slug)
         if not acquired:
             outcomes.append(
@@ -2701,14 +2793,17 @@ async def patch_data_app(
         # either apply in full or not at all — interleaving a check with an
         # earlier field's write let the earlier write persist while the request
         # as a whole still failed (Devin Review on #2599).
+        from app.api.data_apps_identity import apply_identity_change, plan_identity_change
+
         previous_identity = data_identity_of(row)
+        identity_change = None
         if payload.data_identity is not None:
             # Only a real change redeploys, and only a redeploy re-clones the
             # app's branch — resending the current value alongside a
             # description edit changes nothing and must not need authoring.
             # Ahead of the backend check below so an unauthorised caller reads
             # 403 rather than a 501 about Postgres.
-            if payload.data_identity != previous_identity:
+            if payload.data_identity != data_identity_value(row):
                 await run_in_threadpool(_require_data_app_authoring, user)
             _reject_linked(row)
             if row.get("is_draft"):
@@ -2720,6 +2815,7 @@ async def patch_data_app(
             # setting this instance cannot hold at all (Devin Review on #2383).
             if not use_pg():
                 raise RequiresPostgresBackend("data_app.data_identity")
+            identity_change = await run_in_threadpool(plan_identity_change, user, row, payload.data_identity)
 
         if payload.data_package_ids is not None:
             # An internal-hosted app declares this in its own repo's
@@ -2752,7 +2848,7 @@ async def patch_data_app(
             from src.data_apps.packages import missing_package_grants, packages_with_row_policy
 
             previous_package_ids = declared_package_ids_of(row)
-            effective_identity = payload.data_identity if payload.data_identity is not None else previous_identity
+            effective_identity = identity_change.target_kind if identity_change is not None else previous_identity
             effective_package_ids = (
                 payload.data_package_ids if payload.data_package_ids is not None else previous_package_ids
             )
@@ -2762,8 +2858,8 @@ async def patch_data_app(
             # or a narrowed/unchanged package list introduces nothing new, and
             # demanding confirmation for a no-op made the endpoint impossible to
             # PATCH idempotently (Devin Review on #2599, round 5).
-            identity_newly_becomes_owner = payload.data_identity == "owner" and previous_identity != "owner"
-            identity_changes = payload.data_identity is not None and payload.data_identity != previous_identity
+            identity_newly_becomes_owner = effective_identity == "owner" and previous_identity != "owner"
+            identity_changes = identity_change is not None and identity_change.changes
             if identity_changes and _my_role(user, row) == "collaborator":
                 raise HTTPException(
                     status_code=403,
@@ -2857,27 +2953,8 @@ async def patch_data_app(
         # subsequent description/package write should still be allowed to land
         # on top of (they're independent columns) — order here is not a
         # validation concern anymore, just a legacy write ordering kept as-is.
-        if payload.data_identity is not None:
-            if payload.data_identity != previous_identity:
-                repo.set_data_identity(slug, payload.data_identity)  # RequiresPostgresBackend -> 501 on DuckDB
-                redeploy = await _redeploy_for_data_identity_locked(repo.get_by_slug(slug) or row)
-                draft_outcomes = await _propagate_data_identity_to_drafts(repo, row, payload.data_identity)
-                if draft_outcomes:
-                    redeploy = {**redeploy, "drafts": draft_outcomes}
-                _audit(
-                    conn,
-                    user["id"],
-                    "data_app.data_identity_changed",
-                    f"data_app:{slug}",
-                    {
-                        "from": previous_identity,
-                        "to": payload.data_identity,
-                        "redeploy": redeploy,
-                        "drafts": [outcome["slug"] for outcome in draft_outcomes],
-                    },
-                )
-            else:
-                redeploy = {"triggered": False}
+        if identity_change is not None:
+            redeploy = await apply_identity_change(repo, conn, user, row, identity_change)
 
         if payload.description is not None:
             repo.set_description_override(slug, payload.description)
@@ -3428,6 +3505,8 @@ async def _deploy_locked(
             # an image download. `_run_wake_fn` in `data_apps_proxy.py`
             # already offloads the very same callable for the wake path.
             await run_in_threadpool(redeploy_current, row)
+        except ServiceAccountUnavailableError as exc:
+            raise service_account_unavailable(exc) from exc
         except OwnerNotFoundError:
             raise HTTPException(status_code=500, detail="owner_not_found")
         except DraftParentMissingError:
@@ -3658,7 +3737,7 @@ async def create_draft(
         raise
 
     if use_pg():
-        repo.set_data_identity(draft_slug, data_identity_of(parent))
+        repo.set_data_identity(draft_slug, draft_identity_for(data_identity_value(parent)))
 
     from src.data_apps.git_repos import delete_branch, ensure_branch
 

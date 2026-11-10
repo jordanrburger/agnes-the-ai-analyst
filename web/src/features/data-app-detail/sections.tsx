@@ -65,7 +65,7 @@ import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
-import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
+import { GRANTS_WORDS, IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
   DETAIL_QUERY_KEY,
@@ -181,6 +181,27 @@ function identityNoteOwner(ownerEmail: string): string {
 }
 const IDENTITY_NOTE_VIEWER = 'Each viewer sees only what their own grants allow (admins included).'
 
+function identityNoteServiceAccount(account: {
+  id: string
+  name?: string | null
+  active: boolean
+}): string {
+  const name = account.name || account.id
+  return account.active
+    ? 'Viewers see data under the grants of the service account ' +
+        name +
+        '. Sharing this app publishes what it fetches.'
+    : 'The service account ' +
+        name +
+        ' this app runs as is deactivated, so the app cannot read data. An admin turns the account back on or moves the app off it.'
+}
+
+const SERVICE_ACCOUNT_OPTION: SelectOption = {
+  value: 'service_account',
+  label: IDENTITY_COPY.service_account.label,
+  hint: IDENTITY_COPY.service_account.oneLiner,
+}
+
 function errMessage(error: unknown): string {
   return humanError(error)
 }
@@ -193,6 +214,7 @@ interface SectionsContext {
   api: ApiClient
   canManage: boolean
   isAdmin: boolean
+  canBindServiceAccount: boolean
   form: FormSections
   canChat: boolean
   openShare?: () => void
@@ -281,19 +303,27 @@ function IdentitySection({
   api,
   app,
   canEdit,
+  isAdmin,
+  canBindServiceAccount,
   form,
 }: {
   api: ApiClient
   app: DataAppDetail
   canEdit: boolean
+  isAdmin: boolean
+  canBindServiceAccount: boolean
   form: FormSections
 }) {
   const note = (
     <p id="dda-identity-note">
-      {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
+      {app.service_account
+        ? identityNoteServiceAccount(app.service_account)
+        : app.data_identity === 'viewer'
+          ? IDENTITY_NOTE_VIEWER
+          : identityNoteOwner(app.owner_email)}
     </p>
   )
-  if (!canEdit) return note
+  if (!canEdit || (app.service_account && !isAdmin)) return note
   return (
     <>
       {note}
@@ -301,35 +331,78 @@ function IdentitySection({
         api={api}
         app={app}
         form={form}
-        intro={<p>Decides whose data grants the app reads Agnes data with. Pick one, then save.</p>}
+        serviceAccounts={isAdmin && (canBindServiceAccount || app.service_account != null)}
+        canBindServiceAccount={canBindServiceAccount}
+        intro={
+          <p>
+            Decides whose data grants the app reads Agnes data with. Pick one, then save.
+            {isAdmin &&
+              (canBindServiceAccount || app.service_account != null) &&
+              ' Binding the app to a service account, or moving it off one, redeploys it and revokes the tokens it held.'}
+          </p>
+        }
       />
     </>
   )
+}
+
+function useServiceAccountOptions(
+  api: ApiClient,
+  app: DataAppDetail,
+  enabled: boolean,
+  canBind: boolean,
+): { options: SelectOption[]; problem: string | null } {
+  const client = useMemo(() => dataAppDetailApi(api), [api])
+  const accounts = useQuery({
+    queryKey: ['admin-users', 'service-accounts'],
+    queryFn: () => client.serviceAccounts(),
+    enabled: enabled && canBind,
+  })
+  const bound = app.service_account
+  const options: SelectOption[] = canBind
+    ? (accounts.data ?? [])
+        .filter((account) => account.active || account.id === bound?.id)
+        .map((account) => ({ value: account.id, label: account.name || account.email }))
+    : []
+  if (bound && !options.some((option) => option.value === bound.id)) {
+    options.unshift({ value: bound.id, label: bound.name || bound.id })
+  }
+  const problem = accounts.isError
+    ? "Couldn't load the service accounts: " + humanError(accounts.error)
+    : canBind && accounts.isSuccess && options.length === 0
+      ? 'No active service account yet. Create one under People, then come back.'
+      : null
+  return { options, problem }
 }
 
 function IdentityForm({
   api,
   app,
   form,
+  serviceAccounts,
+  canBindServiceAccount,
   intro,
 }: {
   api: ApiClient
   app: DataAppDetail
   form: FormSections
+  serviceAccounts: boolean
+  canBindServiceAccount: boolean
   intro: ReactNode
 }) {
+  const accounts = useServiceAccountOptions(api, app, serviceAccounts, canBindServiceAccount)
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [confirmation, setConfirmation] = useState<{
     hint: string
-    identity: 'owner' | 'viewer'
+    identity: string
     resolve: (confirmed: boolean) => void
   } | null>(null)
   const [generation, setGeneration] = useState(0)
 
   const patch = useMutation({
     meta: { errorShownInline: true },
-    mutationFn: (vars: { identity: 'owner' | 'viewer'; confirmBroadShare: boolean }) =>
+    mutationFn: (vars: { identity: string; confirmBroadShare: boolean }) =>
       client.patch(app.slug, {
         data_identity: vars.identity,
         confirm_broad_share: vars.confirmBroadShare,
@@ -354,7 +427,7 @@ function IdentityForm({
     },
   })
 
-  const save = async (identity: 'owner' | 'viewer') => {
+  const save = async (identity: string) => {
     try {
       await patch.mutateAsync({ identity, confirmBroadShare: false })
     } catch (error) {
@@ -392,14 +465,19 @@ function IdentityForm({
               name: 'data_identity',
               label: 'Data identity',
               required: true,
-              options: IDENTITY_OPTIONS,
+              options: serviceAccounts
+                ? [...IDENTITY_OPTIONS, SERVICE_ACCOUNT_OPTION]
+                : IDENTITY_OPTIONS,
               tooltip: (
                 <>
                   <p>{IDENTITY_COPY.owner.long}</p>
                   <p>{IDENTITY_COPY.viewer.long}</p>
+                  {serviceAccounts && <p>{IDENTITY_COPY.service_account.long}</p>}
                 </>
               ),
               help: (values) => {
+                if (values.data_identity === 'service_account')
+                  return IDENTITY_COPY.service_account.long
                 const viewer = values.data_identity === 'viewer'
                 const copy = viewer ? IDENTITY_COPY.viewer : IDENTITY_COPY.owner
                 return (
@@ -412,10 +490,33 @@ function IdentityForm({
                 )
               },
             },
+            {
+              kind: 'select',
+              name: 'service_account',
+              label: 'Run as',
+              required: true,
+              options: accounts.options,
+              visibleWhen: (values) => values.data_identity === 'service_account',
+              help:
+                accounts.problem ??
+                (canBindServiceAccount
+                  ? 'The service account the app reads data as.'
+                  : 'Binding apps to service accounts is switched off; you can still move this app off its account.'),
+            },
           ],
-          values: { data_identity: app.data_identity },
+          values: {
+            data_identity: app.data_identity,
+            service_account: app.service_account?.id ?? '',
+          },
           submitDisabled: patch.isPending,
-          onSubmit: (values) => save(values.data_identity === 'viewer' ? 'viewer' : 'owner'),
+          onSubmit: (values) =>
+            save(
+              values.data_identity === 'service_account'
+                ? 'service_account:' + String(values.service_account)
+                : values.data_identity === 'viewer'
+                  ? 'viewer'
+                  : 'owner',
+            ),
         },
         `${app.slug}:${generation}`,
       )}
@@ -1186,18 +1287,18 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       )}
       {hosted && (
         <Block title="Data" icon={<Database aria-hidden size={14} />}>
-          <strong style={{ fontSize: 14 }}>
-            {app.data_identity === 'viewer' ? "Each viewer's own grants" : "The owner's grants"}
-          </strong>
+          <strong style={{ fontSize: 14 }}>{GRANTS_WORDS[identityKind(app.data_identity)]}</strong>
           {canChangeIdentity ? (
             <InfoTip label="What does this mean?">
-              {IDENTITY_COPY[app.data_identity === 'viewer' ? 'viewer' : 'owner'].long}
+              {IDENTITY_COPY[identityKind(app.data_identity)].long}
             </InfoTip>
           ) : (
             <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-              {app.data_identity === 'viewer'
-                ? IDENTITY_NOTE_VIEWER
-                : identityNoteOwner(app.owner_email)}
+              {app.service_account
+                ? identityNoteServiceAccount(app.service_account)
+                : app.data_identity === 'viewer'
+                  ? IDENTITY_NOTE_VIEWER
+                  : identityNoteOwner(app.owner_email)}
             </span>
           )}
           {ctx.canManage && app.my_role !== 'collaborator' && (
@@ -1295,6 +1396,8 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           api={ctx.api}
           app={app}
           canEdit={ctx.canManage && !app.is_draft}
+          isAdmin={ctx.isAdmin}
+          canBindServiceAccount={ctx.canBindServiceAccount}
           form={ctx.form}
         />
       ),

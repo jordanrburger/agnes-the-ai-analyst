@@ -4284,6 +4284,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_access_request_context",
+        purpose="rollout",
+        issue=7080,
+        introduced="2026-11-10",
+        config_keys=("features", "artifact_access_request_context"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Context on the artifact Request access page: before sending a request, a signed-in person sees who "
+            "owns the artifact, who the request goes to (the owner, or the instance administrators when the owner "
+            "cannot take requests) and when the artifact was last updated. Never the owner's email. "
+            "Off: the page shows only the form. Live, read per request."
+        ),
+    ),
+    Switch(
         name="artifact_watch_manager_events",
         purpose="rollout",
         issue=6602,
@@ -5463,6 +5482,30 @@ SWITCHES: tuple[Switch, ...] = (
             "way. Turning it on does not re-check the memberships and grants a service account acquired while it "
             "was off: an admin reviews them with `agnes admin service-account show`. Postgres only. Read on every "
             "request."
+        ),
+    ),
+    Switch(
+        name="data_app_service_identity",
+        purpose="rollout",
+        issue=7065,
+        introduced="2026-11-10",
+        config_keys=("features", "data_app_service_identity"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Service apps: an admin binds a hosted app to a service account with `PATCH /api/data-apps/{slug}` "
+            "`data_identity: service_account:<id or slug>` (`agnes app set-identity`, MCP "
+            "`data_app_set_data_identity`, the app's page). The app's runtime token and its container's git "
+            "credential then belong to the account, so its code reads with the account's grants; unbinding, "
+            "deleting the app or deactivating the account revokes them. Only an admin binds or unbinds "
+            "(`403 data_identity_admin_only`); an unknown or inactive account answers `422 service_account_unknown`. "
+            "A draft of a bound app reads as its owner. Off: binding answers `409 data_app_service_identity_disabled`; "
+            "an app already bound keeps running as its account and an admin can still unbind it. Postgres only. "
+            "Read on every request."
         ),
     ),
 )

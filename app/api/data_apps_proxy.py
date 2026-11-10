@@ -61,6 +61,7 @@ from app.api.data_apps import (
     _PREVIEW_COOKIE_NAME,
     REACHABLE_STATES,
     OwnerNotFoundError,
+    ServiceAccountUnavailableError,
     _can_view,
     _feature_gate,
     credential_due,
@@ -400,6 +401,8 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
 
     try:
         await run_in_threadpool(_call)
+    except ServiceAccountUnavailableError:
+        repo.set_state(row["id"], "error", "service_account_unavailable")
     except OwnerNotFoundError:
         await run_in_threadpool(
             lambda: app_alerts.mark_error(repo, row["id"], "owner_not_found", reported_by_deploy=True)

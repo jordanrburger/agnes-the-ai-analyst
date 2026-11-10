@@ -10586,6 +10586,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "shows the Open comments count. OFF by default. Takes effect on the next page load."
             ),
         },
+        "artifact_access_request_context": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_access_request_context", False),
+            "hint": (
+                "Request access page of an artifact link: show who owns the artifact, who the request goes to "
+                "and when it was last updated before the person sends the request. OFF by default. "
+                "Takes effect on the next page load."
+            ),
+        },
         "artifact_watch_manager_events": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_watch_manager_events", False),

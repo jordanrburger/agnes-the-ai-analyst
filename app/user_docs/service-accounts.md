@@ -102,6 +102,23 @@ without token scopes reaches everything its account may. A request
 the scopes do not cover is refused with "Token scope does not allow this
 request".
 
+## Running an app as a service account
+
+A hosted [app](/documentation/data-apps) that does a job for everyone, such
+as a nightly sync, can run as a service account instead of as the person who
+built it. Where your admin has turned on **Service apps**, an admin opens the
+app's page, picks **Service account** and the account in **Data identity**,
+and saves. {{ brand }} redeploys the app with a token that belongs to the
+account: the app reads with the account's grants and keeps working when its
+owner leaves. Only an admin binds an app or moves it back to its owner or to
+each viewer. `agnes admin service-account show` lists the apps that run as an
+account.
+
+Deactivating the account revokes the tokens of every app that runs as it, so
+those apps stop reading data. Turning the account back on does not restore
+them: an admin redeploys the app, or the app gets a new token at its next
+daily credential renewal.
+
 ## Tips
 
 - **One account per automation.** A leaked token then reaches only what one
