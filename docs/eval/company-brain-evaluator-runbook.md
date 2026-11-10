@@ -219,6 +219,9 @@ only if the answers record `elapsed_s`.
 
 ## Test B: the real sequence
 
+The November 2026 run on the wide company, with every command in order, the results archive and what went wrong, is in
+[Reproducing Test B on the wide company](test-b-wide-company-reproduce.md).
+
 Test B compares an agent with the knowledge graph against the same agent without it, so it needs a graph. These steps
 run in order; each is a separate decision about spend.
 
