@@ -277,7 +277,7 @@ class TestTimeBound:
     )
     def test_accepts_a_zoned_instant_on_every_engine(self, condition):
         sql = f"SELECT * FROM invoices WHERE {condition} AND list_contains($user_groups, cost_center)"
-        validate_policy_sql(
+        result = validate_policy_sql(
             sql,
             table_id=TABLE_ID,
             table_name=TABLE_NAME,
@@ -285,6 +285,7 @@ class TestTimeBound:
             for_remote=True,
             allow_time_bounds=True,
         )
+        assert result is None
 
     @pytest.mark.parametrize(
         "condition",
