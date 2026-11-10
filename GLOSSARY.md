@@ -274,7 +274,7 @@ A folder inside a mirrored Scope whose source permissions differ from the Scope'
 _Avoid_: Zone (unqualified), subtree, sub-scope
 
 **Parent Scope Proposal**:
-A suggestion to make a folder a Scope in place of its subfolder Scopes, made when three or more, and at least half, of its subfolders are Scopes and nothing above it is one. A Scope on the parent also covers subfolders created later. It is advice only: it never adds or removes a Scope until an admin accepts it.
+A suggestion to replace several subfolder Scopes with a Scope on their parent folder, covering future subfolders too. It changes no Scopes until an admin accepts it.
 _Avoid_: Auto-scope, scope merge, parent suggestion
 
 **Crawl**:
