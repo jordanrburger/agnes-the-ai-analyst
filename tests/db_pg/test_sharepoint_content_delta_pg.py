@@ -435,3 +435,31 @@ def test_reconcile_removes_a_bound_file_no_connection_has_a_ctag_for(env, pg_env
 
     assert result["reconciled_deleted"] == 1
     assert _rows(pg_env, "SELECT id FROM corpus_files") == []
+
+
+def test_a_peer_does_not_cover_a_file_in_a_subtree_it_excludes(env, pg_env):  # noqa: F811
+    _connect(
+        pg_env,
+        "conn2",
+        [
+            {
+                "source_scope_id": "folder-b",
+                "drive_id": DRIVE,
+                "collection_id": "col_a",
+                "excluded_subtrees": [{"kind": "folder", "item_id": "folder-private"}],
+            }
+        ],
+    )
+    env.items["folder-private"] = {
+        "id": "folder-private",
+        "name": "folder-private",
+        "parentReference": {"id": "folder-b", "path": f"/drives/{DRIVE}/root:/folder-b"},
+    }
+    _copy("col_a", "f-legacy", "graph:item-legacy", None, "folder-a")
+    crawler.save_state("conn1", {"ctags": {"graph:item-legacy": "c0"}}, shard_key=f"sp-delta:{DRIVE}")
+    env.page = [_file("item-legacy", "folder-private")]
+
+    result = content_delta.run_content_delta("conn1", DRIVE)
+
+    assert result["deleted"] == 1
+    assert _rows(pg_env, "SELECT id FROM corpus_files") == []

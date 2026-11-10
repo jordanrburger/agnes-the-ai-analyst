@@ -104,11 +104,17 @@ class _Route:
         return [self.target.root_item_id] if self.target.root_item_id else []
 
 
+@dataclass(frozen=True)
+class _PeerScope:
+    folder_id: str | None
+    excluded_folder_ids: tuple[str, ...] = ()
+
+
 @dataclass
 class _Peer:
     connection_id: str
     kinds: list[str]
-    folders: dict[str, list[str] | None]
+    folders: dict[str, list[_PeerScope]]
 
 
 @dataclass
@@ -151,31 +157,23 @@ def _crawl_kinds(connection_id: str) -> list[str]:
     return ["crawl", *state_store.list_kinds(connection_id, "crawl:")]
 
 
-def _add_folder(folders: dict[str, list[str] | None], collection_id: str, folder_id: str | None) -> None:
-    if folder_id is None:
-        folders[collection_id] = None
-        return
-    current = folders.setdefault(collection_id, [])
-    if current is not None:
-        current.append(folder_id)
-
-
-def _peer_folders(config: dict[str, Any], drive_id: str) -> dict[str, list[str] | None]:
-    folders: dict[str, list[str] | None] = {}
+def _peer_folders(config: dict[str, Any], drive_id: str) -> dict[str, list[_PeerScope]]:
+    folders: dict[str, list[_PeerScope]] = {}
     for scope in config.get("scopes") or []:
         if not isinstance(scope, dict) or not scope.get("source_scope_id") or not scope.get("collection_id"):
             continue
         scope_id = str(scope["source_scope_id"])
         kind = scope_kind(scope_id)
+        excluded = _excluded_folder_ids(scope)
         if kind == "folder" and str(scope.get("drive_id") or "") == drive_id:
-            _add_folder(folders, str(scope["collection_id"]), scope_id)
+            folders.setdefault(str(scope["collection_id"]), []).append(_PeerScope(scope_id, excluded))
         elif kind == "site" or scope_id == drive_id:
-            _add_folder(folders, str(scope["collection_id"]), None)
+            folders.setdefault(str(scope["collection_id"]), []).append(_PeerScope(None, excluded))
     for zone in config.get("acl_zones") or []:
         if not isinstance(zone, dict) or not zone.get("collection_id") or not zone.get("zone_item_id"):
             continue
         if str(zone.get("drive_id") or "") == drive_id:
-            _add_folder(folders, str(zone["collection_id"]), str(zone["zone_item_id"]))
+            folders.setdefault(str(zone["collection_id"]), []).append(_PeerScope(str(zone["zone_item_id"])))
     return folders
 
 
@@ -221,10 +219,7 @@ async def _delete_unshared(run: _Run, collection_id: str, item_id: str) -> bool:
     if owner != run.connection_id and not await _tracked_here(run, stable_id):
         return False
     for peer in run.peers:
-        if collection_id not in peer.folders:
-            continue
-        folders = peer.folders[collection_id]
-        if await run.parents.in_scope(item_id, folders or [], whole_drive=folders is None) is False:
+        if not await _peer_covers(run, peer.folders.get(collection_id, []), item_id):
             continue
         if owner in (None, peer.connection_id) or await _run_blocking(None, _peer_tracks, peer, stable_id):
             logger.info(
@@ -304,14 +299,29 @@ def _excluded_folder_ids(scope: dict[str, Any]) -> tuple[str, ...]:
     )
 
 
-async def _route_verdict(run: _Run, route: _Route, item_id: str) -> bool | None:
-    verdict = await run.parents.in_scope(item_id, route.folder_ids, whole_drive=route.whole_drive)
-    if verdict is not True or not route.excluded_folder_ids:
+async def _scope_verdict(
+    run: _Run, item_id: str, folder_ids: list[str], whole_drive: bool, excluded_folder_ids: tuple[str, ...]
+) -> bool | None:
+    verdict = await run.parents.in_scope(item_id, folder_ids, whole_drive=whole_drive)
+    if verdict is not True or not excluded_folder_ids:
         return verdict
-    excluded = await run.parents.in_scope(item_id, route.excluded_folder_ids, whole_drive=False)
+    excluded = await run.parents.in_scope(item_id, excluded_folder_ids, whole_drive=False)
     if excluded is None:
         return None
     return not excluded
+
+
+async def _route_verdict(run: _Run, route: _Route, item_id: str) -> bool | None:
+    return await _scope_verdict(run, item_id, route.folder_ids, route.whole_drive, route.excluded_folder_ids)
+
+
+async def _peer_covers(run: _Run, scopes: list[_PeerScope], item_id: str) -> bool:
+    for scope in scopes:
+        folder_ids = [scope.folder_id] if scope.folder_id else []
+        verdict = await _scope_verdict(run, item_id, folder_ids, scope.folder_id is None, scope.excluded_folder_ids)
+        if verdict is not False:
+            return True
+    return False
 
 
 def _candidate_collections(routes: list[_Route], drive_id: str) -> list[str]:
