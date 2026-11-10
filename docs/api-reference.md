@@ -8446,7 +8446,7 @@ Linked rows come from two places, and which one a row came from is the
    project from yet. These rows are refreshed (and retired) by the sync; the
    admin `description` override is the one field it will not clobber.
 
-- /api/data-apps — `GET [?kind=&q=&view=&label=&trashed=]`; `trashed=true` lists the apps in trash (the caller's own, an admin's all), each with `trashed_at`; `501 postgres_backend_required` on DuckDB app-state. Every app item and detail carries `trashed_at`. CLI `agnes app list --trashed`, MCP `data_apps_list(trashed=true)`.
+- /api/data-apps — `GET [?kind=&q=&view=&label=&trashed=]`; `trashed=true` lists the apps in trash (the caller's own, an admin's all), each with `trashed_at`; `501 postgres_backend_required` on DuckDB app-state. Every app item and detail carries `trashed_at`. CLI `agnes app list --scope trash`, MCP `data_apps_list(trashed=true)`.
 - /api/data-apps/labels — `GET` the caller's own private labels on apps with app counts (`404 data_app_labels_disabled` while the `data_app_labels` switch is off). CLI `agnes app labels`.
 - /api/data-apps/{slug}/labels — `PUT {labels?, add?, remove?}` sets the caller's private labels on an app they can view (`404 data_app_not_found` otherwise); labels are trimmed, lower-cased, 1-40 characters, at most 20 per app (`400 invalid_label`). Returns `{slug, labels}`. `GET /api/data-apps?label=` lists only apps carrying that label, and listed apps carry `my_labels`. CLI `agnes app label`, MCP `data_app_label`.
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
@@ -8782,7 +8782,7 @@ deleting the draft branch on the parent's repo; 400 `not_a_draft` if
 `draft_slug` isn't a draft of `slug`. Deleting a prod app with `DELETE
 /{slug}` cascades: any live drafts are torn down first, so a parent delete
 never leaves orphaned draft rows/branches/containers behind. `DELETE /{slug}`
-keeps the app's declared tables in the catalog unless `delete_tables=true`; with it, the
+keeps the app's declared tables in the catalog unless `delete_tables=true` while the `data_app_trash` switch is on, and deletes them unless `delete_tables=false` while it is off; when they are deleted, the
 registry rows, parquet and declarations are removed so the slug can be created again and
 declare the same table, and a table that cannot be removed (for example one that is a data
 package member) stays and is listed in the audit row's `tables_left_in_catalog`, and a

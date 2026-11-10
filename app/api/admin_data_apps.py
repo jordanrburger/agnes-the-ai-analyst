@@ -10,18 +10,19 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.api.data_apps import (
+    _delete_data_app_row,
     _feature_gate,
     _get_db,
     _get_row_or_404,
     _revoke_service_token,
     _runner,
-    delete_data_app,
     release_op_lease,
     require_op_lease,
 )
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
 from app.auth.super_admin import require_super_admin_not_agent_token
+from app.instance_config import get_data_app_trash_enabled
 from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.data_apps.identity import data_identity_of
@@ -363,6 +364,8 @@ async def collect_idle_data_apps(
     window_days = payload.idle_days
     stale: list[tuple[dict, int]] = []
     if payload.trash:
+        if not get_data_app_trash_enabled():
+            raise HTTPException(status_code=404, detail="data_app_trash_disabled")
         if not use_pg():
             raise HTTPException(status_code=501, detail="postgres_backend_required")
         from src.data_apps.trash import retention_days
@@ -410,7 +413,9 @@ async def collect_idle_data_apps(
         remaining = max(0, len(candidates) - len(to_delete))
         for candidate in to_delete:
             try:
-                await delete_data_app(candidate.slug, admin, conn, delete_tables=payload.delete_tables)
+                await _delete_data_app_row(
+                    candidate.slug, admin, conn, payload.delete_tables, require_trashed=payload.trash
+                )
                 deleted.append(candidate.slug)
             except HTTPException as exc:
                 failed.append({"slug": candidate.slug, "error": str(exc.detail)})

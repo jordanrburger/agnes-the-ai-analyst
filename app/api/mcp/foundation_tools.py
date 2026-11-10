@@ -12083,7 +12083,7 @@ def register_foundation_tools(
             label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
             trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
-        Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=&trashed=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label] [--trashed]``.
+        Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=&trashed=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label] [--scope]``.
         This tool is registered even when ``data_apps.enabled`` is off (the
         static MCP tool list has no per-instance filtering), so it returns a
         friendly ``data_apps_disabled`` payload (not an error) in that case,
@@ -13358,7 +13358,7 @@ def register_foundation_tools(
         Stops the container, revokes its credentials, deletes its drafts, files
         and secrets, the git repository Agnes hosts for it with its whole
         history and its sharing, and removes the registry row; the tables the app collected stay in the catalog for an
-        admin unless ``delete_tables`` is true. A linked app only loses
+        admin or are deleted with it, as set below. A linked app only loses
         its registry row and collaborators: the groups that can open it are
         kept and get it back only if an MCP server lists it again under the
         same slug; an app linked again by hand starts shared with nobody.
@@ -13369,19 +13369,24 @@ def register_foundation_tools(
         Args:
             slug:         The app's slug.
             confirm_slug: The same slug again, as an explicit confirmation.
-            delete_tables: Also delete the tables the app collected (default false: they stay in the catalog).
-            keep_tables:  Deprecated and ignored; the tables are kept unless ``delete_tables`` is true.
+            delete_tables: Also delete the tables the app collected.
+            keep_tables:  Keep the tables the app collected. With neither set, the instance decides: they stay in
+                          the catalog while Move to trash is on and are deleted while it is off.
 
         Returns ``{"status": "deleted"}``. Mirrors
-        ``DELETE /api/data-apps/{slug}[?delete_tables=]`` and ``agnes app delete [--delete-tables]``.
+        ``DELETE /api/data-apps/{slug}[?delete_tables=]`` and ``agnes app delete [--delete-tables|--keep-tables]``.
         """
         if confirm_slug != slug:
             raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
+        if delete_tables and keep_tables:
+            raise ValueError("data_app_delete refused: pass only one of delete_tables and keep_tables")
         async with _self_call_client() as c:
             r = await c.request(
                 "DELETE",
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}",
-                params={"delete_tables": "true"} if delete_tables else None,
+                params={"delete_tables": "true" if delete_tables else "false"}
+                if (delete_tables or keep_tables)
+                else None,
                 headers=headers_fn(),
                 timeout=120,
             )
@@ -17152,7 +17157,7 @@ def register_foundation_tools(
         if resolved and resolved != "everyone" and not available and share_undo_enabled():
             try:
                 available = await _fetch_share_groups()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("artifact_unshare: group names for the Undo could not be read", exc_info=True)
         result = await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
         return _with_share_undo(artifact_id, state, result, resolved, users, available)

@@ -2413,7 +2413,7 @@ async def list_data_apps(
 ):
     _feature_gate()
     if trashed:
-        _require_trash_backend()
+        _trash_gate()
     wanted_label: str | None = None
     if label:
         _labels_gate()
@@ -3430,7 +3430,7 @@ async def _deploy_locked(
                     limits=tables_service.TableLimits.from_config(_effective_config()),
                     may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
-            except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
+            except Exception as exc:
                 logger.exception("deploy_data_app: apply_tables_file failed for %s", slug)
                 tables_result = {"status": "error", "error": "internal_error", "error_class": type(exc).__name__}
 
@@ -3912,8 +3912,20 @@ def restore_data_app(
             status_code=409,
             detail={"error": "data_app_not_trashed", "message": "The app is not in trash."},
         )
-    data_apps_repo().restore(row["id"])
-    _audit(conn, user["id"], "data_app.restore", f"data_app:{slug}")
+    holder = require_op_lease(slug)
+    try:
+        latest = data_apps_repo().get_by_slug(slug, include_trashed=True)
+        if latest is None or latest["id"] != row["id"]:
+            raise HTTPException(status_code=404, detail="data_app_not_found")
+        if latest.get("trashed_at") is None:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "data_app_not_trashed", "message": "The app is not in trash."},
+            )
+        data_apps_repo().restore(row["id"])
+        _audit(conn, user["id"], "data_app.restore", f"data_app:{slug}")
+    finally:
+        release_op_lease(slug, holder)
     return {"slug": slug, "trashed_at": None}
 
 
@@ -3922,7 +3934,7 @@ async def delete_data_app(
     slug: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    delete_tables: bool = False,
+    delete_tables: bool | None = None,
 ):
     """Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.
 
@@ -3960,12 +3972,25 @@ async def delete_data_app(
     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
     draft down correctly.
 
-    The app-owned tables are kept by default: their data and declarations
-    stay in the catalog as orphans an admin can still read and purge, so
-    deleting the app does not delete what it collected. ``delete_tables=true``
-    deletes them with the app.
+    Without ``delete_tables`` the app-owned tables are kept while the
+    ``data_app_trash`` switch is on (their data and declarations stay in the
+    catalog as orphans an admin can still read and purge) and deleted with the
+    app while it is off. ``delete_tables=true`` or ``false`` decides either way.
     """
     _feature_gate()
+    from app.instance_config import get_data_app_trash_enabled
+
+    purge_tables = delete_tables if delete_tables is not None else not get_data_app_trash_enabled()
+    await _delete_data_app_row(slug, user, conn, purge_tables, require_trashed=False)
+
+
+async def _delete_data_app_row(
+    slug: str,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    delete_tables: bool,
+    require_trashed: bool,
+) -> None:
     # allow_hidden: a retired linked row (and its lingering grants) is exactly
     # what an admin needs to purge — see _get_row_or_404.
     row = _get_row_or_404(slug, allow_hidden=True, user=user, allow_trashed=True)
@@ -3983,15 +4008,24 @@ async def delete_data_app(
     # row under the same deterministic slug, grants intact — a harmless no-op
     # loop rather than data loss (Devin Review on #1116).
     if row.get("repo_mode") == "linked":
-        repo.delete(row["id"])
-        await run_in_threadpool(_purge_app_collaborators, row["id"])
-        _audit(
-            conn,
-            user["id"],
-            "data_app.delete",
-            f"data_app:{slug}",
-            {"linked": True, "source_ref": row.get("source_ref")},
-        )
+        linked_holder = require_op_lease(slug) if require_trashed else None
+        try:
+            if require_trashed:
+                latest = repo.get_by_slug(slug, include_trashed=True)
+                if latest is None or latest["id"] != row["id"] or latest.get("trashed_at") is None:
+                    raise HTTPException(status_code=409, detail="data_app_not_trashed")
+            repo.delete(row["id"])
+            await run_in_threadpool(_purge_app_collaborators, row["id"])
+            _audit(
+                conn,
+                user["id"],
+                "data_app.delete",
+                f"data_app:{slug}",
+                {"linked": True, "source_ref": row.get("source_ref")},
+            )
+        finally:
+            if linked_holder is not None:
+                release_op_lease(slug, linked_holder)
         return
     # Drafts live on the parent's repo and have their own containers/branches;
     # tear them down first so deleting a prod app can't strand them.
@@ -4003,6 +4037,8 @@ async def delete_data_app(
         current = repo.get_by_slug(slug, include_trashed=True)
         if current is None or current["id"] != row["id"]:
             raise HTTPException(status_code=404, detail="data_app_not_found")
+        if require_trashed and current.get("trashed_at") is None:
+            raise HTTPException(status_code=409, detail="data_app_not_trashed")
         # Best-effort: a dead runner must not block deleting the registry row
         # (there'd otherwise be no way to remove an app whose container host is
         # gone).
@@ -4440,7 +4476,7 @@ async def purge_trashed_data_apps(
         if trashed_at > cutoff:
             continue
         try:
-            await delete_data_app(row["slug"], user, conn, delete_tables=False)
+            await _delete_data_app_row(row["slug"], user, conn, False, require_trashed=True)
             deleted.append(row["slug"])
         except HTTPException as exc:
             failed.append({"slug": row["slug"], "error": str(exc.detail)})

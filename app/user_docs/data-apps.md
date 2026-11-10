@@ -218,7 +218,7 @@ trash until someone deletes them); the data it collected is never deleted that w
 
 ```bash
 agnes app trash <slug>          # move to trash
-agnes app list --trashed        # what is in trash
+agnes app list --scope trash        # what is in trash
 agnes app restore <slug>        # bring it back
 agnes app delete <slug> --yes   # delete permanently, live or in trash
 ```
@@ -249,8 +249,8 @@ The app writes the table, so its columns can change under the package.
 
 Deleting an app {{ brand }} hosts also deletes its code with the whole git history, who it
 is shared with, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
-creates an app with that name later gets an empty repository. The tables the app collected stay in the catalog unless you also choose to delete them
-(the checkbox in the delete dialog, `--delete-tables` in the CLI, `delete_tables` in the API and MCP);
+creates an app with that name later gets an empty repository. While Move to trash is on, the tables the app collected stay in the catalog unless you also choose to delete them
+(the checkbox in the delete dialog, `--delete-tables` in the CLI, `delete_tables` in the API and MCP); while it is off, they are deleted with the app unless you pass `--keep-tables` (`keep_tables` in MCP, `delete_tables=false` in the API);
 until an admin deletes a kept table, an app created later with the same name cannot declare a table of the same name. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
 
@@ -497,7 +497,7 @@ agnes app list --label q3                       # apps you labelled "q3"
 agnes app label <slug> --add q3 --remove old    # your private labels on an app (--clear empties them)
 agnes app labels                                # every label you use, with how many apps carry it
 agnes app trash <slug>                          # move an app to trash (where your admin allows it)
-agnes app list --trashed                        # the apps in trash
+agnes app list --scope trash                        # the apps in trash
 agnes app restore <slug>                        # bring an app back from trash
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address

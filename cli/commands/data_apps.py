@@ -508,13 +508,17 @@ def list_apps(
         "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
     ),
     label: str = typer.Option("", "--label", help="Only apps carrying this one of your private labels"),
-    trashed: bool = typer.Option(False, "--trashed", help="Show the apps in trash (yours; an admin sees all)"),
+    scope: str = typer.Option("auto", "--scope", help="auto | trash (trash = the apps you moved to trash)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """List the apps you can see; an admin sees every app, marked as such.
 
-    You see apps you own, collaborate on or were granted access to. --trashed lists the apps you moved to trash.
+    You see apps you own, collaborate on or were granted access to. --scope trash lists the apps you moved to trash.
     """
+    if scope not in ("auto", "trash"):
+        typer.echo("Error: --scope must be one of auto, trash", err=True)
+        raise typer.Exit(2)
+    trashed = scope == "trash"
     if view not in ("mine", "shared", "all", "instance"):
         typer.echo("Error: --view must be one of mine, shared, all, instance", err=True)
         raise typer.Exit(2)
@@ -1282,29 +1286,27 @@ def restore_app(
 def delete_app(
     slug: str = typer.Argument(..., help="App slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
-    delete_tables: bool = typer.Option(
-        False, "--delete-tables", help="Also delete the tables the app collected (default: they stay in the catalog)"
-    ),
-    keep_tables: bool = typer.Option(False, "--keep-tables", hidden=True),
+    delete_tables: bool = typer.Option(False, "--delete-tables", help="Also delete the tables the app collected"),
+    keep_tables: bool = typer.Option(False, "--keep-tables", help="Keep the tables the app collected"),
 ):
     """Delete a data app permanently, live or in trash.
 
     Removes the code Agnes hosts for it, its deployments, secrets, files and sharing.
 
-    The tables the app collected stay in the catalog unless you pass --delete-tables.
+    Without --delete-tables or --keep-tables the instance decides: its tables stay in the catalog while Move to trash is on, and are deleted while it is off.
 
     A linked app keeps the groups that can open it, which get it back only if an MCP server lists it again; an app linked again by hand starts shared with nobody.
     """
+    if delete_tables and keep_tables:
+        typer.echo("Error: pass only one of --delete-tables and --keep-tables", err=True)
+        raise typer.Exit(2)
     if not yes:
         confirmed = typer.confirm(f"Delete data app {slug}?")
         if not confirmed:
             raise typer.Abort()
 
-    resp = (
-        api_delete(f"/api/data-apps/{slug}", params={"delete_tables": "true"})
-        if delete_tables
-        else api_delete(f"/api/data-apps/{slug}")
-    )
+    tables_param = {"delete_tables": "true" if delete_tables else "false"} if (delete_tables or keep_tables) else None
+    resp = api_delete(f"/api/data-apps/{slug}", params=tables_param)
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 204:

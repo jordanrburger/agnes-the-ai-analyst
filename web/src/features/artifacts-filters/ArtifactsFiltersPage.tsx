@@ -715,8 +715,11 @@ export function ArtifactsFiltersPage({
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
   const total = rows.length
-  const appsFailed = appsPlace && apps.isError && apps.data === undefined
-  const loading = list.isPending || (appsPlace && apps.isPending)
+  const trashAppsPlace = appsMerged && appTrash && place === 'trash'
+  const trashAppsFailed = trashAppsPlace && trashedApps.isError && trashedApps.data === undefined
+  const appsFailed = (appsPlace && apps.isError && apps.data === undefined) || trashAppsFailed
+  const loading =
+    list.isPending || (appsPlace && apps.isPending) || (trashAppsPlace && trashedApps.isPending)
   const settled = !loading && !list.isPlaceholderData
   const failed = (list.isError && !list.isFetchNextPageError) || appsFailed
   const listError = list.error
@@ -1325,7 +1328,8 @@ export function ArtifactsFiltersPage({
         The artifact list could not be loaded.{' '}
         <ButtonInline
           onClick={() => {
-            if (appsFailed) void apps.refetch()
+            if (appsPlace && apps.isError) void apps.refetch()
+            if (trashAppsFailed) void trashedApps.refetch()
             void refresh()
           }}
         >

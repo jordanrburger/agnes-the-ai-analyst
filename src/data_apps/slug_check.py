@@ -1,10 +1,3 @@
-"""Where an app's slug is checked before anything is written for it.
-
-Create, link, draft and the linked-apps sync all ask here whether a slug is
-free, so a slug held by an app in trash is refused the same way at every entry
-point instead of surfacing later as a unique-constraint error or at deploy.
-"""
-
 from __future__ import annotations
 
 from typing import Any
