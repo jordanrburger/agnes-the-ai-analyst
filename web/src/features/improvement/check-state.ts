@@ -44,6 +44,7 @@ const NEEDS_PERSON: Record<NonNullable<ProposalSummary['needs_person']>, string>
   checks_never_ran: 'its checks never ran',
   revise_statement: 'it proposes the current statement unchanged',
   recheck_failed: "this applied item's check stopped passing",
+  checks_out_of_tries: 'its checks were tried three times without a result',
 }
 
 const COULD_NOT_CHECK: Record<string, string> = {

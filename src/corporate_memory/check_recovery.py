@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -15,7 +16,10 @@ NEEDS_BUDGET = "budget_too_small"
 NEEDS_CHECKS = "checks_never_ran"
 NEEDS_REVISION = "revise_statement"
 NEEDS_RECHECK = "recheck_failed"
-NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION, NEEDS_RECHECK)
+NEEDS_TRIES = "checks_out_of_tries"
+NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION, NEEDS_RECHECK, NEEDS_TRIES)
+NO_CHECKS_REASON = "no_checks"
+_TOLERANCE = 1e-9
 FAILING_CHECK_KEY = "failing_check"
 _ARMS = 2
 _OLDEST = datetime.min.replace(tzinfo=UTC)
@@ -31,6 +35,7 @@ def recovery_on() -> bool:
 class BudgetPlan:
     requeue: tuple[str, ...]
     give_up: tuple[str, ...]
+    out_of_tries: tuple[str, ...] = ()
 
 
 def plan_budget_requeue(
@@ -38,13 +43,18 @@ def plan_budget_requeue(
 ) -> BudgetPlan:
     ordered = sorted(rows, key=lambda row: (row.get("finished_at") or _OLDEST, str(row["id"])))
     give_up = tuple(str(row["id"]) for row in ordered if int(row.get("budget_days") or 0) >= max_days)
+    out_of_tries = tuple(
+        str(row["id"])
+        for row in ordered
+        if int(row.get("budget_days") or 0) < max_days and int(row.get("counted") or 0) >= max_counted
+    )
     candidates = [
         str(row["id"])
         for row in ordered
         if int(row.get("budget_days") or 0) < max_days and int(row.get("counted") or 0) < max_counted
     ]
-    room = int(remaining // each) if each > 0 and remaining > 0 else 0
-    return BudgetPlan(requeue=tuple(candidates[:room]), give_up=give_up)
+    room = math.floor(remaining / each + _TOLERANCE) if each > 0 and remaining > 0 else 0
+    return BudgetPlan(requeue=tuple(candidates[:room]), give_up=give_up, out_of_tries=out_of_tries)
 
 
 def evaluation_estimate(config: Mapping, now: datetime) -> float:
@@ -89,7 +99,9 @@ def _requeue_budget_waiting(remaining: float, each: float, stats: dict) -> float
         waiting_reason=BUDGET_REASON, reader=MemoryReader.organisation(), target_kinds=kinds
     )
     plan = plan_budget_requeue(rows, remaining=remaining, each=each, max_counted=MAX_EVALUATIONS_WAITING_ON_BUDGET)
-    stats["budget_gave_up"] = sum(1 for proposal_id in plan.give_up if _flag(proposal_id, NEEDS_BUDGET))
+    stats["budget_gave_up"] = sum(1 for proposal_id in plan.give_up if _flag(proposal_id, NEEDS_BUDGET)) + sum(
+        1 for proposal_id in plan.out_of_tries if _flag(proposal_id, NEEDS_TRIES)
+    )
     requeued = [
         proposal_id
         for proposal_id in plan.requeue
@@ -115,8 +127,8 @@ def _requeue_unchecked(proposals, proposal_id: str, now: datetime, kinds) -> boo
 
 
 def _recover_unchecked(idle_before: datetime, now: datetime, remaining: float, each: float, stats: dict) -> None:
-    from src.repositories import improvement_proposals_repo
     from src.corporate_memory.recheck_runner import RECHECK_ACTOR
+    from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import CHECKS_REQUEUED_KEY
     from src.session_analysis.skill_checks import checked_target_kinds
 
@@ -124,7 +136,10 @@ def _recover_unchecked(idle_before: datetime, now: datetime, remaining: float, e
     stats["unchecked_requeued"] = 0
     stats["unchecked_flagged"] = 0
     for row in proposals.unchecked_open(
-        idle_before=idle_before, reader=MemoryReader.organisation(), target_kinds=kinds
+        idle_before=idle_before,
+        no_checks_reason=NO_CHECKS_REASON,
+        reader=MemoryReader.organisation(),
+        target_kinds=kinds,
     ):
         payload = row.get("payload") or {}
         if same_as_item(row.get("action"), row.get("target_id"), payload.get("statement")):
@@ -132,7 +147,7 @@ def _recover_unchecked(idle_before: datetime, now: datetime, remaining: float, e
             stats["unchecked_flagged"] += _flag(row["id"], reason)
         elif payload.get(CHECKS_REQUEUED_KEY):
             stats["unchecked_flagged"] += _flag(row["id"], NEEDS_CHECKS)
-        elif remaining >= each > 0 and _requeue_unchecked(proposals, row["id"], now, kinds):
+        elif remaining + _TOLERANCE >= each > 0 and _requeue_unchecked(proposals, row["id"], now, kinds):
             stats["unchecked_requeued"] += 1
             remaining -= each
 

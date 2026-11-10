@@ -1499,17 +1499,36 @@ class ImprovementProposalsPgRepository:
             return [dict(row._mapping) for row in conn.execute(stmt)]
 
     def unchecked_open(
-        self, *, idle_before: datetime, reader: MemoryReader, target_kinds: Collection[str]
+        self,
+        *,
+        idle_before: datetime,
+        no_checks_reason: str,
+        reader: MemoryReader,
+        target_kinds: Collection[str],
     ) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
         evaluations, own = self._own_evaluations()
+        latest_reason = (
+            sa.select(evaluations.c.reason)
+            .where(own)
+            .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
+            .limit(1)
+            .correlate(proposals)
+            .scalar_subquery()
+        )
         stmt = (
             sa.select(proposals)
             .where(
                 proposals.c.target_kind.in_(list(target_kinds)),
                 proposals.c.status.in_((STATUS_UNVERIFIED, STATUS_VERIFIED)),
-                ~sa.select(evaluations.c.id).where(own).correlate(proposals).exists(),
+                sa.or_(
+                    ~sa.select(evaluations.c.id).where(own).correlate(proposals).exists(),
+                    sa.and_(
+                        proposals.c.payload[CHECKS_REQUEUED_KEY].astext.is_not(None),
+                        latest_reason == no_checks_reason,
+                    ),
+                ),
                 proposals.c.payload[NEEDS_PERSON_KEY].astext.is_(None),
                 proposals.c.updated_at < idle_before,
                 reader.proposal_clause(proposals),

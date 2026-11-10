@@ -78016,7 +78016,8 @@
                   "budget_too_small",
                   "checks_never_ran",
                   "revise_statement",
-                  "recheck_failed"
+                  "recheck_failed",
+                  "checks_out_of_tries"
                 ],
                 "type": "string"
               },
@@ -78024,7 +78025,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
             "title": "Needs Person"
           },
           "original_statement": {
@@ -78467,7 +78468,8 @@
                   "budget_too_small",
                   "checks_never_ran",
                   "revise_statement",
-                  "recheck_failed"
+                  "recheck_failed",
+                  "checks_out_of_tries"
                 ],
                 "type": "string"
               },
@@ -78475,7 +78477,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
             "title": "Needs Person"
           },
           "original_statement": {
