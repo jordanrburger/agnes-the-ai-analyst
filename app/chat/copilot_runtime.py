@@ -581,15 +581,7 @@ class CopilotBridge:
             if not root:
                 return {"permissionDecision": "deny", "permissionDecisionReason": "The root session is required"}
         confined = self.action_mode() and not runner._action_mode_tool_allowed(name)
-        if (
-            not self.active
-            or self.cancelled
-            or self.closing
-            or self.terminal
-            or self.stop_signal.stop_requested.is_set()
-            or name is None
-            or confined
-        ):
+        if self.halted() or name is None or confined:
             return {"permissionDecision": "deny", "permissionDecisionReason": "Tool is not authorized for this session"}
         self.tool_count += 1
         if self.tool_count > self.budget:
@@ -610,6 +602,11 @@ class CopilotBridge:
             or (self.fast_conversation and data.get("toolName") == "agnes_tools_search")
         ):
             tool_id = await self.paired_call(self.permission_key(name, args))
+            if self.halted():
+                return {
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "Tool is not authorized for this session",
+                }
             if not tool_id:
                 self.diagnostics["unpaired_tool_calls"] = min(
                     100_000, int(self.diagnostics.get("unpaired_tool_calls", 0)) + 1
@@ -633,19 +630,43 @@ class CopilotBridge:
     def permission_key(self, name: str, args: dict) -> str:
         return name + ":" + json.dumps(args, sort_keys=True, separators=(",", ":"))
 
+    def halted(self) -> bool:
+        return (
+            not self.active
+            or self.cancelled
+            or self.closing
+            or self.terminal
+            or self.stop_signal.stop_requested.is_set()
+        )
+
+    def wake_pairing(self) -> None:
+        self.call_registered.set()
+        self.call_registered = asyncio.Event()
+
     async def paired_call(self, key: str) -> str:
         deadline = time.monotonic() + _PAIRING_WAIT_SECONDS
-        while True:
+        while not self.halted():
             ident = next(
-                (ident for ident, value in self.call_inputs.items() if value == key and ident not in self.claimed_calls),
+                (
+                    ident
+                    for ident, value in self.call_inputs.items()
+                    if value == key and ident not in self.claimed_calls
+                ),
                 "",
             )
             remaining = deadline - time.monotonic()
-            if ident or remaining <= 0 or self.cancelled or self.stop_signal.stop_requested.is_set():
+            if ident or remaining <= 0:
                 return ident
-            with suppress(TimeoutError):
-                async with asyncio.timeout(remaining):
-                    await self.call_registered.wait()
+            waiters = {
+                asyncio.ensure_future(self.call_registered.wait()),
+                asyncio.ensure_future(self.stop_signal.stop_requested.wait()),
+            }
+            try:
+                await asyncio.wait(waiters, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for waiter in waiters:
+                    waiter.cancel()
+        return ""
 
     async def permission(self, request: Any, invocation: Any) -> Any:
         from copilot.generated.rpc import PermissionDecisionReject
@@ -837,6 +858,7 @@ class CopilotBridge:
         if not self.active or self.finalized or self.finished.is_set():
             return
         self.cancelled = True
+        self.wake_pairing()
         self.cause = self.cause or cause
         await self.settle_session(session)
 
@@ -844,6 +866,7 @@ class CopilotBridge:
         if not self.active or self.finalized or self.retired:
             return
         self.closing = True
+        self.wake_pairing()
         self.routing_pending = None
         self.routing_enabled = False
         self.routing_tier, self.routing_reason = "light", "routine"
@@ -1001,8 +1024,7 @@ class CopilotBridge:
             self.tools[tool_id] = name
             if tool_id and name != "unauthorized_tool":
                 self.call_inputs[tool_id] = self.permission_key(name, data.get("arguments") or {})
-                self.call_registered.set()
-                self.call_registered = asyncio.Event()
+                self.wake_pairing()
             self.emit(
                 {
                     "type": "tool_call",
@@ -1067,6 +1089,7 @@ class CopilotBridge:
             )
         elif kind == "session.idle":
             self.terminal = True
+            self.wake_pairing()
             self.settle()
 
     def finish(self) -> None:
