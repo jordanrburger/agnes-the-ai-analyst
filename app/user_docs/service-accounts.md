@@ -87,6 +87,9 @@ groups are granted.
 - `read:data` reads data: queries, the catalog, table schemas and samples,
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
+- `write:sync-groups` lets the Power BI sync job keep its own `pbi:` groups.
+  {{ brand }} gives it only to the job's token for one run; you cannot mint
+  it yourself.
 
 A token without token scopes reaches everything its account may. A request
 the scopes do not cover is refused with "Token scope does not allow this

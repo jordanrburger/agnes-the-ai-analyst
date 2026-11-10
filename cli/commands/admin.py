@@ -481,14 +481,28 @@ def list_users(as_json: bool = typer.Option(False, "--json")):
 
 
 @admin_app.command("remove-user", rich_help_panel=_SECTION_USERS)
-def remove_user(user_ref: str = typer.Argument(..., help="User id or email")):
+def remove_user(
+    user_ref: str = typer.Argument(..., help="User id or email"),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="For a service account that manages Power BI sync groups: also delete those groups, "
+        "with their members and the table grants on them.",
+    ),
+):
     """Remove a user."""
-    resp = api_delete(f"/api/users/{_resolve_user_id(user_ref)}")
+    params = {"delete_sync_groups": "true"} if force else None
+    resp = api_delete(f"/api/users/{_resolve_user_id(user_ref)}", params=params)
     if resp.status_code == 204:
         typer.echo("User removed.")
-    else:
-        typer.echo(f"Failed: {resp.text}", err=True)
+        return
+    detail = error_detail_object(resp)
+    if isinstance(detail, dict) and detail.get("code") == "owns_sync_groups":
+        typer.echo(f"Not removed: {detail.get('message')}", err=True)
+        typer.echo("Run again with --force to delete the account and its groups.", err=True)
         raise typer.Exit(1)
+    typer.echo(f"Failed: {resp.text}", err=True)
+    raise typer.Exit(1)
 
 
 _TABLE_ENFORCEMENT_MODES = ("inherit", "service", "passthrough")

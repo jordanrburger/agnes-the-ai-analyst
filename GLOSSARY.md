@@ -1250,6 +1250,10 @@ _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
 _Avoid_: Sync mode
 
+**Power BI sync group**:
+A Group the Power BI sync keeps, read-only in the admin: a role group (`pbi:<model ID>:<role>`, the people in one RLS role, which a table's rule matches), a model group (`pbi:<model ID>`, everyone in any role of the model, which the admin grants the model's tables to) and an all-rows group (`pbi:<model ID>::all`). Only the service account that first wrote a model's groups may change them.
+_Avoid_: PBI group, role mirror, synced role
+
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
