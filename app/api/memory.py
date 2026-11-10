@@ -411,9 +411,8 @@ def memory_pipeline(
 ) -> PipelineOut:
     """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only."""
     from app.instance_config import get_memory_config
-    from src.corporate_memory.loop_health import pipeline
-
     from app.switches import switch_value
+    from src.corporate_memory.loop_health import pipeline
 
     body = pipeline(days=days, now=datetime.now(UTC), config=get_memory_config() or {})
     body["honest_numbers"] = bool(switch_value("memory_impact_honest_numbers"))

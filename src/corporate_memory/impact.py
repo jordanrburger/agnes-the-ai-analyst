@@ -139,9 +139,7 @@ def _live_findings(findings_on: bool) -> dict[str, list[dict]]:
     if not findings_on:
         return {}
     by_node: dict[str, list[dict]] = {}
-    for finding in session_topic_findings_repo().findings(
-        statuses=LIVE_FINDINGS, include_agents=False, limit=1000
-    ):
+    for finding in session_topic_findings_repo().findings(statuses=LIVE_FINDINGS, include_agents=False, limit=1000):
         if finding.get("node_id"):
             by_node.setdefault(finding["node_id"], []).append(
                 {"id": finding["id"], "kind": finding["kind"], "metrics": dict(finding.get("metrics") or {})}
