@@ -54,9 +54,18 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
         result("1", "tests/test_b.py::test_unrelated", "failed"),
         result("2", "tests/test_b.py::test_unrelated", "failed"),
         result("1", "tests/test_c.py::test_explained", "failed"),
+        result("1", "tests/test_a.py::test_deleted", "passed", passed_on_rerun="true"),
+        result("2", "tests/test_a.py::test_deleted", "passed", passed_on_rerun="true"),
+        result("1", "tests/test_pg.py::test_other_job", "passed", passed_on_rerun="true", job="test-pg"),
+        result("2", "tests/test_pg.py::test_other_job", "passed", passed_on_rerun="true", job="test-pg"),
     ]
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_rerun(): ...\n")
+    (tmp_path / "tests" / "test_b.py").write_text("def test_unrelated(): ...\n")
+    (tmp_path / "tests" / "test_pg.py").write_text("def test_other_job(): ...\n")
     write_table(tmp_path, "test_results", results)
-    write_table(tmp_path, "test_runs", [run_row("1"), run_row("2"), run_row("3"), run_row("4", ran="0")])
+    pg_run = {**run_row("2"), "job": "test-pg"}
+    write_table(tmp_path, "test_runs", [run_row("1"), run_row("2"), run_row("3"), run_row("4", ran="0"), pg_run])
     write_table(
         tmp_path,
         "changed_files",
@@ -79,17 +88,27 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
             "0.01",
             "--quarantine",
             str(tmp_path / "missing.json"),
+            "--repo",
+            str(tmp_path),
         ]
     )
     report = json.loads(report_path.read_text())
     flagged = [item["test_id"] for item in report["top"]]
+    assert report["retired"] == ["tests/test_a.py::test_deleted"]
+    assert "tests/test_a.py::test_deleted" not in report["flaky_test_ids"]
+    runs = {item["test_id"]: item["runs"] for item in report["top"]}
+    assert runs["tests/test_pg.py::test_other_job"] == 1 < runs["tests/test_a.py::test_rerun"]
+    flagged = [test_id for test_id in flagged if test_id != "tests/test_pg.py::test_other_job"]
     assert flagged == ["tests/test_a.py::test_rerun", "tests/test_b.py::test_unrelated"]
-    assert report["top"][0]["score"] > report["top"][1]["score"]
-    assert [entry["test"] for entry in report["suggested_quarantine"]] == flagged
+    assert [entry["test"] for entry in report["suggested_quarantine"]] == [item["test_id"] for item in report["top"]]
     source, since = DirectorySource(tmp_path), window_start(1)
     by_test, index = flakiness_score.load_results(source, since), flakiness_score.load_runs(source, since)
     changed = flakiness_score.load_changed(source, since)
-    assert shadow_recall.rerun_flaky(by_test, changed, index, 2) == {"tests/test_a.py::test_rerun"}
+    assert shadow_recall.rerun_flaky(by_test, changed, index, 2) == {
+        "tests/test_a.py::test_rerun",
+        "tests/test_a.py::test_deleted",
+        "tests/test_pg.py::test_other_job",
+    }
 
 
 def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest() -> None:

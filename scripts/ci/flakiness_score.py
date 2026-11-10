@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import math
 import sys
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -103,6 +104,9 @@ class RunIndex:
 
     def complete_runs(self) -> int:
         return len({attempt.run_id for attempt in self.complete})
+
+    def runs_with_jobs(self, jobs: set[str]) -> int:
+        return len({attempt.run_id for attempt in self.complete if any(job in jobs for job, _ in attempt.jobs)})
 
 
 @dataclass
@@ -229,11 +233,11 @@ def score_tests(
     index: RunIndex,
 ) -> list[TestScore]:
     scores = []
-    runs = index.complete_runs()
     for test_id, rows in results.items():
         evidence = evidence_for(test_id, rows, changed, index)
         if not evidence:
             continue
+        runs = index.runs_with_jobs({row.job for row in rows})
         weighted = sum(EVENT_WEIGHTS[item.kind] for item in evidence)
         scores.append(TestScore(test_id, posterior_score(weighted, runs), runs, weighted, evidence))
     return sorted(scores, key=lambda item: (-item.score, item.test_id))
@@ -241,6 +245,44 @@ def score_tests(
 
 def candidates(scores: Iterable[TestScore], min_events: int, min_score: float) -> list[TestScore]:
     return [item for item in scores if item.event_count >= min_events and item.score >= min_score]
+
+
+def defined_names(path: Path) -> dict[str, set[str]] | None:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return None
+    names: dict[str, set[str]] = {"": set()}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            names[""].add(node.name)
+            names[node.name] = {
+                child.name for child in ast.walk(node) if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef)
+            }
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            names[""].add(node.name)
+    return names
+
+
+def exists_in_checkout(root: Path) -> Callable[[str], bool]:
+    cache: dict[str, dict[str, set[str]] | None] = {}
+
+    def check(test_id: str) -> bool:
+        file_part, *parts = test_id.split("::")
+        path = root / file_part
+        if not path.is_file():
+            return False
+        if file_part not in cache:
+            cache[file_part] = defined_names(path)
+        names = cache[file_part]
+        if names is None or not parts:
+            return True
+        parts[-1] = parts[-1].split("[", 1)[0]
+        if len(parts) == 1:
+            return parts[0] in names[""]
+        return parts[0] in names and parts[-1] in names[parts[0]]
+
+    return check
 
 
 def quarantined_prefixes(path: Path) -> list[str]:
@@ -273,8 +315,11 @@ def build_report(
     min_score: float,
     top: int,
     today: date,
+    exists: Callable[[str], bool] = lambda test_id: True,
 ) -> dict:
-    flaky = candidates(scores, min_events, min_score)
+    scored = candidates(scores, min_events, min_score)
+    flaky = [item for item in scored if exists(item.test_id)]
+    retired = [item.test_id for item in scored if not exists(item.test_id)]
     fresh = [item for item in flaky if not is_quarantined(item.test_id, quarantine)]
     return {
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -282,6 +327,7 @@ def build_report(
         "thresholds": {"min_events": min_events, "min_score": min_score},
         "tests_with_evidence": len(scores),
         "flaky_candidates": len(flaky),
+        "retired": retired,
         "already_quarantined": [item.test_id for item in flaky if is_quarantined(item.test_id, quarantine)],
         "top": [
             {
@@ -319,6 +365,9 @@ def render_markdown(report: dict) -> str:
             lines.append(f"| {item['score']:.3f} | `{item['test_id']}` | {item['runs']} | {shown} |")
     else:
         lines.append("No test passes the thresholds.")
+    if report.get("retired"):
+        lines += ["", f"Not in this checkout any more, so not suggested: {len(report['retired'])}."]
+        lines += [f"- `{test_id}`" for test_id in report["retired"]]
     if report["already_quarantined"]:
         lines += ["", f"Already quarantined: {len(report['already_quarantined'])}."]
     if report["suggested_quarantine"]:
@@ -340,6 +389,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-events", type=int, default=DEFAULT_MIN_EVENTS)
     parser.add_argument("--min-score", type=float, default=DEFAULT_MIN_SCORE)
     parser.add_argument("--quarantine", type=Path, default=REPO / "tests" / "quarantine.json")
+    parser.add_argument(
+        "--repo", type=Path, default=REPO, help="checkout whose test files decide which tests still exist"
+    )
     parser.add_argument("--from-dir", type=Path, help="read <table>.csv exports from this directory instead of Keboola")
     parser.add_argument("--json", type=Path, default=Path("flakiness-report.json"))
     parser.add_argument("--markdown", type=Path, default=Path("flakiness-report.md"))
@@ -359,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         args.min_score,
         args.top,
         datetime.now(UTC).date(),
+        exists_in_checkout(args.repo),
     )
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     args.markdown.write_text(render_markdown(report), encoding="utf-8")
