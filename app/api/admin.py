@@ -18368,14 +18368,11 @@ def update_table(
             _final_required_identity, _required_identity_written = required_identity_write(
                 existing, updates, _final_access_policy_sql
             )
-            _policy_body_written = _required_identity_written or (
-                ("access_policy_sql" in updates or "access_policy_note" in updates)
-                and (
-                    _norm_policy_text(_final_access_policy_sql) != _norm_policy_text(existing.get("access_policy_sql"))
-                    or _norm_policy_text(_final_access_policy_note)
-                    != _norm_policy_text(existing.get("access_policy_note"))
-                )
+            _policy_text_written = ("access_policy_sql" in updates or "access_policy_note" in updates) and (
+                _norm_policy_text(_final_access_policy_sql) != _norm_policy_text(existing.get("access_policy_sql"))
+                or _norm_policy_text(_final_access_policy_note) != _norm_policy_text(existing.get("access_policy_note"))
             )
+            _policy_body_written = _policy_text_written or _required_identity_written
             _final_policy_mapping = bool(
                 updates["policy_mapping"] if "policy_mapping" in updates else existing.get("policy_mapping")
             )
@@ -18443,7 +18440,7 @@ def update_table(
             # below: ``audit_log.params`` redacts ``access_policy_sql`` (content
             # never enters the trail), so the trail records THAT a policy changed
             # but never what it was — and restoring needs the body.
-            if _policy_body_written or _policy_mapping_flipped:
+            if _policy_text_written or _policy_mapping_flipped:
                 # Snapshot the row as PERSISTED, re-read after the setters,
                 # rather than the computed finals: a mapping-only flip leaves
                 # the body untouched, so its "final" body is whatever is

@@ -438,10 +438,8 @@ class TableRegistryPgRepository:
     ) -> None:
         """Postgres mirror of ``TableRegistryRepository.set_access_policy``.
 
-        ``sql=None`` clears every ``access_policy_*`` column, the required
-        identity included; setting a policy re-stamps
-        ``access_policy_updated_at`` to "now" and stores ``required_identity``
-        when given, keeping the stored one when omitted.
+        ``sql=None`` clears all four ``access_policy_*`` columns; setting a
+        policy re-stamps ``access_policy_updated_at`` to "now".
         """
         with self._engine.begin() as conn:
             if sql is None:

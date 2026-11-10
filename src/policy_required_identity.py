@@ -1,11 +1,3 @@
-"""The linked identity a table rule may require of every non-admin caller.
-
-Stored on the registry row as ``entra_oidc:<tenant GUID>`` in
-``access_policy_required_identity``. A caller satisfies it when their Agnes
-user's linked identity (``user_external_identities``) has that provider type
-and tenant. Postgres-only, like linked identities themselves.
-"""
-
 from __future__ import annotations
 
 import re

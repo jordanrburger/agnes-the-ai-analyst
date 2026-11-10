@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.db_pg.test_access_policy_revisions_api_pg import _pg_client, _put, _register
+from tests.db_pg.test_access_policy_revisions_api_pg import _pg_client, _put, _register, _revisions
 
 TENANT = "11111111-2222-3333-4444-555555555555"
 OTHER_TENANT = "99999999-2222-3333-4444-555555555555"
@@ -78,7 +78,9 @@ def test_switch_gates_only_setting_and_clearing_the_rule_clears_it(env):
     refused = _attach(client, token, table_id, access_policy_required_identity=required)
     assert refused.status_code == 422 and "synced_row_rules_disabled" in refused.text
     state["on"] = True
+    assert _attach(client, token, table_id).status_code == 200
     assert _attach(client, token, table_id, access_policy_required_identity=required).status_code == 200
+    assert _revisions(client, token, table_id)["count"] == 1
 
     state["on"] = False
     assert _attach(client, token, table_id, access_policy_note="edited").status_code == 200
