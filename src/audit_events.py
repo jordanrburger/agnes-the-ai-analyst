@@ -150,6 +150,11 @@ CATALOG: dict[str, AuditEvent] = {
     "query.internal": AuditEvent("query.internal", "read", "An internal/server-side query ran."),
     "query.local": AuditEvent("query.local", "read", "A local-scope query ran."),
     "query.remote": AuditEvent("query.remote", "read", "A remote-scope (BigQuery/Databricks) query ran."),
+    "service_problem.report": AuditEvent(
+        "service_problem.report",
+        "mutation",
+        "A service account reported its current problems to the admins.",
+    ),
     "session.transcript_view": AuditEvent("session.transcript_view", "read", "An admin viewed a session transcript."),
     "session_bulk_download": AuditEvent("session_bulk_download", "read", "Multiple sessions were bulk-downloaded."),
     "session_download": AuditEvent("session_download", "read", "A single session file was downloaded."),
@@ -253,6 +258,13 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin re-ran conversation-facet extraction for one conversation from the "
         "session-analysis Audit view. Cataloged like session_analysis.run: it "
         "spends money (one LLM call) and overwrites the conversation's stored verdict.",
+    ),
+    "session_analysis.capture.run": AuditEvent(
+        "session_analysis.capture.run",
+        "system",
+        "An admin sent one chat conversation's stored signals to corporate memory through the "
+        "capture the session-facets job runs. It spends money (the capture's AI calls) and "
+        "replaces the conversation's stored memory signals.",
     ),
     "session_analysis.failure_issue.filed": AuditEvent(
         "session_analysis.failure_issue.filed",
@@ -3286,6 +3298,19 @@ CATALOG: dict[str, AuditEvent] = {
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
     ),
+    "data_app.identity_bound": AuditEvent(
+        "data_app.identity_bound",
+        "mutation",
+        "An admin bound a hosted App to a service account, so the App's runtime token and container git credential "
+        "belong to that account and the tokens it held before were revoked; params carry the account id, from/to "
+        "and whether the container was redeployed.",
+    ),
+    "data_app.identity_unbound": AuditEvent(
+        "data_app.identity_unbound",
+        "mutation",
+        "An admin moved a hosted App off a service account and the account's tokens for the App were revoked; "
+        "params carry the account id, from/to and whether the container was redeployed.",
+    ),
     "data_app.broad_share_risk_on_policy": AuditEvent(
         "data_app.broad_share_risk_on_policy",
         "mutation",
@@ -4528,6 +4553,12 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.access_request.decide",
         "mutation",
         "A refused or failed attempt to answer an access request, written by the audit fallback: resource names the request path, params carry the response status.",
+    ),
+    "artifact.access_request.view": AuditEvent(
+        "artifact.access_request.view",
+        "read",
+        "A signed-in person opened the Request access page of an artifact link; with the context switch on the "
+        "response names the artifact's owner (never an email).",
     ),
     "artifact.access_request.list": AuditEvent(
         "artifact.access_request.list",

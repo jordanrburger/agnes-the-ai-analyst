@@ -35,3 +35,20 @@ def announce_count(
 
         publish_notification(user_id, dict(payload), inbox=False)
     return announced
+
+
+def announce_to_admins(payload: Mapping[str, Any], admin_ids: list[str]) -> list[str]:
+    from app.notifications import inbox_envelope, publish_notification
+    from src.repositories import notifications_inbox_repo
+
+    envelope = inbox_envelope(dict(payload))
+    if envelope is None:
+        return []
+    inbox = notifications_inbox_repo()
+    announced = []
+    for user_id in admin_ids:
+        if inbox.upsert_rolling(user_id=user_id, rearm=False, **envelope):
+            publish_notification(user_id, {**payload, **envelope}, inbox=False)
+            announced.append(user_id)
+    inbox.resolve_except(envelope["event_key"], admin_ids, "You are no longer an admin")
+    return announced

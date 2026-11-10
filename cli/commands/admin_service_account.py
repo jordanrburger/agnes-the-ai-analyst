@@ -154,7 +154,7 @@ def show(
     ref: str = typer.Argument(..., help="Service account id, slug, or email"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show a service account's owner, purpose, groups, grants and tokens.
+    """Show a service account: owner, purpose, groups, grants, tokens and apps.
 
     Server-only: service accounts, their groups, grants and tokens are server
     app-state and are never pulled locally, so there is no --scope; text
@@ -195,6 +195,7 @@ def show(
             for t in data.get("tokens") or []
         ],
     )
+    _section("Apps", [f"{a['slug']:20s} {a['name']}  {a['state_label']}" for a in data.get("bound_apps") or []])
     typer.echo("")
     typer.echo("source: server")
 

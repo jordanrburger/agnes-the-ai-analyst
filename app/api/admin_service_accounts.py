@@ -25,6 +25,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.api.data_apps_identity import revoke_account_credentials
 from app.api.server_config_layout import setting_path
 from app.api.tokens import DEFAULT_PAT_TTL_DAYS, SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
 from app.auth.access import require_admin
@@ -41,6 +42,7 @@ from src.grant_sources import resolve_source
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
+    data_apps_repo,
     data_packages_repo,
     file_corpora_repo,
     mcp_sources_repo,
@@ -51,6 +53,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import (
+    SERVICE_ACCOUNT_EMAIL_DOMAIN,
     SERVICE_ACCOUNTS_V2_SWITCH,
     default_token_ttl_days,
     is_service_account,
@@ -61,14 +64,6 @@ from src.service_accounts import (
 
 # Same shape as agents_admin.py's _SLUG_RE — lowercase, digits, hyphens.
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-
-# The synthetic-address domain for service accounts — deliberately distinct
-# from `@system.local` (app/auth/system_users.py, app/auth/scheduler_token.py),
-# which names identities INTERNAL to Agnes itself (the scheduler, the
-# semantic-drafter, the memory-curator). A service account is admin-
-# provisioned, user-visible, and independently manageable, so it gets its
-# own unroutable-by-construction domain rather than sharing the internal one.
-SERVICE_ACCOUNT_EMAIL_DOMAIN = "service.local"
 
 
 def _require_pg_backend(admin: dict = Depends(require_admin)) -> None:
@@ -163,12 +158,31 @@ class ServiceAccountToken(BaseModel):
     revoked_at: str | None = None
 
 
+class ServiceAccountBoundApp(BaseModel):
+    slug: str
+    name: str
+    state: str
+    state_label: str = Field(description="The app's state in words, as its page shows it, such as `not deployed`.")
+
+
 class ServiceAccountDetailResponse(ServiceAccountResponse):
     groups: list[ServiceAccountGroup] = Field(default_factory=list)
     rights: list[ServiceAccountRight] = Field(
         default_factory=list, description="Every grant of the groups the account is in."
     )
     tokens: list[ServiceAccountToken] = Field(default_factory=list)
+    bound_apps: list[ServiceAccountBoundApp] = Field(
+        default_factory=list, description="The hosted apps an admin bound to this account, which run as it."
+    )
+
+
+def _bound_apps(account_id: str) -> list[ServiceAccountBoundApp]:
+    from app.api.data_apps import state_label
+
+    return [
+        ServiceAccountBoundApp(slug=r["slug"], name=r["name"], state=r["state"], state_label=state_label(r["state"]))
+        for r in data_apps_repo().list_for_service_account(account_id)
+    ]
 
 
 def _text(value: Any) -> str | None:
@@ -453,6 +467,7 @@ async def update_service_account(
     if payload.active is None and not profile:
         raise HTTPException(status_code=400, detail="Nothing to change: send active, purpose or owner_group_id")
     repo = users_repo()
+    revoked_apps: list[str] = []
     if profile:
         owner_group_id = (
             _owner_group_id(payload.owner_group_id) if "owner_group_id" in profile else account.get("owner_group_id")
@@ -468,16 +483,15 @@ async def update_service_account(
             deactivated_at=datetime.now(UTC),
             deactivated_by=admin["id"],
         )
+        revoked_apps = revoke_account_credentials(account["id"])
     if payload.active is None:
         action = "user.service_account_update"
     else:
         action = "user.service_account_activate" if payload.active else "user.service_account_deactivate"
-    log_safe(
-        user_id=admin["id"],
-        action=action,
-        resource=f"user:{account['id']}",
-        params={"email": account["email"], "fields": sorted(payload.model_fields_set)},
-    )
+    params: dict[str, Any] = {"email": account["email"], "fields": sorted(payload.model_fields_set)}
+    if revoked_apps:
+        params["bound_apps"] = revoked_apps
+    log_safe(user_id=admin["id"], action=action, resource=f"user:{account['id']}", params=params)
     return _to_response(repo.get_service_account(account["id"]))
 
 
@@ -538,6 +552,7 @@ def service_account_detail(
         groups=groups,
         rights=rights,
         tokens=tokens,
+        bound_apps=_bound_apps(account["id"]),
     )
 
 

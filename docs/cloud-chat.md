@@ -2426,6 +2426,74 @@ chat:
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
 
+## LLM provider: a named provider's model (Copilot engine)
+
+On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) an
+agent can run on a model that is not Claude, with no translating gateway. It is
+behind the `copilot_model_providers` rollout switch and needs
+`llm_model_routing`, which manages named providers:
+
+```yaml
+features:
+  llm_model_routing_enabled: true
+  copilot_model_providers: true
+ai:
+  providers:
+    local:
+      provider: openai_compat
+      base_url: https://llm.example.internal/v1
+      models: [qwen-3-coder]
+      reasoning_effort: low    # optional
+```
+
+- **Which conversations.** An agent whose pinned model (`agents.model`) a
+  named provider of kind `openai_compat` lists. The agent's conversations and
+  its agent API runs then go to that provider. Everything else on the Copilot
+  engine stays on Claude through `chat.llm.provider`: conversations of an
+  agent with no pinned model, automatic model tiers, fast replies and
+  background runs. So does a pinned Claude model the engine serves itself,
+  even when a named provider lists the same id, and a model two providers
+  list is served by neither.
+- **The wire.** It follows the provider's kind: an `openai_compat` provider is
+  spoken to with the OpenAI Chat Completions API. The in-sandbox Copilot
+  runtime sends `POST /chat/completions` to the loopback relay's `/openai`
+  prefix; the relay adds the session's `main` ticket and the broker route
+  `POST /api/broker/openai/chat/completions` forwards the call to the
+  provider's `base_url` + `/chat/completions`. No other path exists on that
+  route.
+- **The key.** The provider's own vault row, `ai/providers/<name>/api_key`
+  (`agnes admin ai-key set --provider <name>` or the provider's card), read by
+  the broker on every call and sent as a bearer token. The sandbox holds a
+  placeholder key only. Only `Content-Type`, `Accept` and the key go upstream.
+- **What the broker checks.** The ticket is the session's `main` ticket of a
+  Copilot session; the request's model is exactly the agent's pinned model,
+  anything else is `403 model_not_allowed`; the agent's monthly token budget and run
+  budget, as on the Claude path. The broker turns on `stream_options.include_usage`
+  for a streamed call, so the tokens are always reported.
+- **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
+  `high`) is sent with every call for its models. Leave it out for a model
+  that takes no reasoning effort; the call then carries a temperature instead.
+  A model that requires one of the two refuses the other, and the provider's
+  refusal reaches the chat as the turn's error.
+- **No fallback.** With either switch off, no key, a `base_url` whose host is
+  not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, or `verify_ssl: false` on the
+  provider, the broker answers `503` with a code naming the cause
+  (`copilot_model_providers_disabled`, `chat_provider_key_missing`,
+  `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`)
+  and nothing goes to another provider.
+- **What is recorded.** One `llm_calls` row per call with `provider`
+  `openai_compat` and the provider's name in `upstream`, priced with
+  `ai.prices` or the bundled price snapshot; a model neither knows is priced at
+  the most expensive tier. The call counts in the turn's usage and the
+  agent's budgets.
+- **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
+  model it does not know and compacts the conversation before that.
+- **Rollout.** The sandbox image must be of the same release as the server: an
+  older image refuses the turn. With the switch off, a turn of an agent that
+  pins a model that is not Claude fails to start (the agent API answers
+  `502 outcome_unknown`), and chat still starts after a restart. Removing a model from a provider while a sandbox agent still pins it
+  is refused on save (`ai_provider_model_still_pinned`).
+
 ## Operator setup details
 
 ### Rolling out an engine upgrade (kai-agent provider)
