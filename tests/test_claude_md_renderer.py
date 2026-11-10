@@ -74,6 +74,7 @@ def test_sandbox_links_never_use_the_internal_address(conn, monkeypatch, public_
     monkeypatch.setenv("PUBLIC_URL", public_url)
     out = compute_default_claude_md(conn, user=_user(), server_url="http://app:8000", is_sandbox=True)
     assert len([line for line in out.splitlines() if "app:8000" in line]) <= 1
+    assert re.search(r"app:8000/\S", out) is None
     if public_url:
         assert f"{public_url}/admin" in out
     else:
