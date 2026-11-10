@@ -206,9 +206,19 @@ async def _tracked_here(run: _Run, stable_id: str) -> bool:
     return run.own is not None and bool(await _run_blocking(None, _peer_tracks, run.own, stable_id))
 
 
+def _copy_owner(collection_id: str, stable_id: str) -> tuple[str | None, str | None]:
+    file_id = corpus_file_sources_repo().resolve(collection_id, stable_id)
+    if not file_id:
+        return None, None
+    return file_id, sharepoint_acl_repo().binding_owner(file_id)
+
+
 async def _delete_unshared(run: _Run, collection_id: str, item_id: str) -> bool:
     stable_id = _stable_id(item_id)
-    if not await _tracked_here(run, stable_id):
+    file_id, owner = await _run_blocking(None, _copy_owner, collection_id, stable_id)
+    if file_id is None:
+        return False
+    if owner != run.connection_id and not await _tracked_here(run, stable_id):
         return False
     for peer in run.peers:
         if collection_id not in peer.folders:
@@ -216,9 +226,12 @@ async def _delete_unshared(run: _Run, collection_id: str, item_id: str) -> bool:
         folders = peer.folders[collection_id]
         if await run.parents.in_scope(item_id, folders or [], whole_drive=folders is None) is False:
             continue
-        if await _run_blocking(None, _peer_tracks, peer, stable_id):
+        if owner in (None, peer.connection_id) or await _run_blocking(None, _peer_tracks, peer, stable_id):
             logger.info(
-                "sharepoint content delta: kept %s in %s, another connection still tracks it", stable_id, collection_id
+                "sharepoint content delta: kept %s in %s, connection %s still covers it",
+                stable_id,
+                collection_id,
+                peer.connection_id,
             )
             return False
     return bool(await _run_blocking(None, run.ingestor.delete, collection_id, stable_id))

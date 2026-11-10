@@ -10,7 +10,8 @@ import sqlalchemy as sa
 from connectors.sharepoint import content_delta, crawler, graph_client
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.settings import SharePointSettings
-from src.repositories import corpus_file_sources_repo, source_connections_repo
+from src.repositories import corpus_file_sources_repo, sharepoint_acl_repo, source_connections_repo
+from src.sharepoint_access.store_types import UnverifiedBinding
 from tests.db_pg.test_graph_audience import (  # noqa: F401
     _seed_collection,
     _seed_corpus_file,
@@ -34,7 +35,7 @@ def _file(item_id: str, parent: str, ctag: str = "c1") -> dict:
         "file": {"mimeType": "application/octet-stream"},
         "parentReference": {
             "id": parent,
-            "path": f"/drives/{DRIVE}/root:/{'folder-a' if parent == 'folder-a' else 'folder-b'}",
+            "path": f"/drives/{DRIVE}/root:/{parent}",
         },
     }
 
@@ -45,6 +46,7 @@ class FakeGraph:
         self.downloads: list[str] = []
         self.next_cursor = f"{DELTA}?token=c1"
         self.delta_urls: list[str] = []
+        self.items: dict[str, dict] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = urlsplit(str(request.url)).path
@@ -69,12 +71,18 @@ class FakeGraph:
                     "name": "folder-b",
                     "parentReference": {"id": "root", "path": f"/drives/{DRIVE}/root:"},
                 },
+                "folder-c": {
+                    "id": "folder-c",
+                    "name": "folder-c",
+                    "parentReference": {"id": "root", "path": f"/drives/{DRIVE}/root:"},
+                },
                 "folder-x": {
                     "id": "folder-x",
                     "name": "folder-x",
                     "parentReference": {"id": "folder-a", "path": f"/drives/{DRIVE}/root:/folder-a"},
                 },
                 "root": {"id": "root", "root": {}},
+                **self.items,
             }
             return httpx.Response(200, json=bodies[item_id]) if item_id in bodies else httpx.Response(404)
         return httpx.Response(404)
@@ -330,3 +338,100 @@ def test_a_connection_never_deletes_a_file_another_connection_of_the_collection_
         conn.execute(sa.text("UPDATE sp_drives SET requested_gen = 9 WHERE connection_id = 'conn2'"))
     assert content_delta.run_content_delta("conn2", DRIVE)["deleted"] == 0
     assert _rows(pg_env, "SELECT id FROM corpus_files") == [("f-item-shared",)]
+
+
+def _connect(pg_env, connection_id: str, scopes: list[dict]) -> None:  # noqa: F811
+    if source_connections_repo().get(connection_id) is None:
+        source_connections_repo().create(id=connection_id, name=connection_id, source_type="sharepoint", config={})
+    source_connections_repo().update(connection_id, config={"scopes": scopes})
+    sharepoint_acl_repo().ensure_drive(connection_id, DRIVE, SITE_ID, "https://contoso.sharepoint.com/sites/x")
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE sp_drives SET delta_synced_at = now(), content_cursor = :c, requested_gen = 1, "
+                "content_read_at = now() WHERE connection_id = :cid"
+            ),
+            {"c": f"{DELTA}?token=c0", "cid": connection_id},
+        )
+
+
+def _copy(collection_id: str, file_id: str, stable_id: str, bound_to: str | None, parent: str) -> None:
+    _seed_corpus_file(corpus_id=collection_id, file_id=file_id, path=f"{parent}/{file_id}.md")
+    _link(file_id, collection_id, stable_id)
+    if bound_to:
+        item_id = stable_id.removeprefix("graph:")
+        sharepoint_acl_repo().upsert_unverified_bindings(bound_to, DRIVE, [UnverifiedBinding(file_id, item_id, parent)])
+
+
+def _two_connections_over_one_collection(pg_env) -> None:  # noqa: F811
+    _seed_collection(collection_id="col_b", created_by="uploader1")
+    _connect(
+        pg_env,
+        "conn1",
+        [
+            {"source_scope_id": "folder-a", "drive_id": DRIVE, "collection_id": "col_a"},
+            {"source_scope_id": "folder-b", "drive_id": DRIVE, "collection_id": "col_b"},
+        ],
+    )
+    _connect(
+        pg_env,
+        "conn2",
+        [
+            {"source_scope_id": "folder-b", "drive_id": DRIVE, "collection_id": "col_a"},
+            {"source_scope_id": "folder-c", "drive_id": DRIVE, "collection_id": "col_a"},
+        ],
+    )
+
+
+@pytest.mark.parametrize("other_copy_bound_to", ["conn2", None])
+def test_a_sync_keeps_the_copy_another_connection_indexed_into_a_shared_collection(
+    env,
+    pg_env,  # noqa: F811
+    other_copy_bound_to,
+):
+    _two_connections_over_one_collection(pg_env)
+    _copy("col_b", "f-42-b", "graph:item-42", "conn1", "folder-b")
+    _copy("col_a", "f-42-a", "graph:item-42", other_copy_bound_to, "folder-b")
+    crawler.save_state("conn1", {"ctags": {"graph:item-42": "c0"}}, shard_key=f"sp-delta:{DRIVE}")
+    env.page = [_file("item-42", "folder-c")]
+
+    result = content_delta.run_content_delta("conn1", DRIVE)
+
+    assert result["status"] == "done" and result["deleted"] == 1
+    assert _rows(pg_env, "SELECT corpus_id, id FROM corpus_files ORDER BY corpus_id") == [("col_a", "f-42-a")]
+
+
+def test_a_file_that_leaves_every_scope_leaves_every_collection(env, pg_env):  # noqa: F811
+    _two_connections_over_one_collection(pg_env)
+    _copy("col_b", "f-42-b", "graph:item-42", "conn1", "folder-b")
+    _copy("col_a", "f-42-a", "graph:item-42", "conn2", "folder-b")
+    crawler.save_state("conn1", {"ctags": {"graph:item-42": "c0"}}, shard_key=f"sp-delta:{DRIVE}")
+    env.items["folder-z"] = {
+        "id": "folder-z",
+        "name": "folder-z",
+        "parentReference": {"id": "root", "path": f"/drives/{DRIVE}/root:"},
+    }
+    env.page = [_file("item-42", "folder-z")]
+
+    assert content_delta.run_content_delta("conn1", DRIVE)["status"] == "done"
+    assert content_delta.run_content_delta("conn2", DRIVE)["status"] == "done"
+
+    assert _rows(pg_env, "SELECT id FROM corpus_files") == []
+
+
+def test_reconcile_removes_a_bound_file_no_connection_has_a_ctag_for(env, pg_env):  # noqa: F811
+    _copy("col_a", "f-gone", "graph:item-gone", "conn1", "folder-c")
+    env.items["item-gone"] = {
+        "id": "item-gone",
+        "name": "item-gone.docx",
+        "file": {},
+        "parentReference": {"id": "folder-c", "path": f"/drives/{DRIVE}/root:/folder-c"},
+    }
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE sp_drives SET content_cursor = NULL"))
+    env.page = []
+
+    result = content_delta.run_content_delta("conn1", DRIVE)
+
+    assert result["reconciled_deleted"] == 1
+    assert _rows(pg_env, "SELECT id FROM corpus_files") == []
