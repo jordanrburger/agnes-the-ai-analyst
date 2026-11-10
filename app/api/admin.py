@@ -51,7 +51,7 @@ from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
 from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
-from app.switches import SWITCHES
+from app.switches import SWITCHES, switch_value
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
@@ -19070,6 +19070,7 @@ def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappi
                 unreadable_mapping_tables=unreadable,
                 rewritten_mapping_names=rewritten,
                 refuse_qualified=refuse_qualified,
+                allow_time_bounds=bool(switch_value("synced_row_rules")),
             )
     except PolicyValidationError as e:
         raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e

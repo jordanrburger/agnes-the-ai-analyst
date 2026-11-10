@@ -3443,13 +3443,14 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.synced_row_rules": {
-        "label": "Rules that require SSO sign-in",
+        "label": "Rules synced from Power BI",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
         "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
-        "people without that link are refused with a hint to sign in with SSO. Off, no new requirement can be "
-        "set, and one already set stays in force.",
+        "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
+        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
+        "in force.",
         "control": "toggle",
     },
     "features.mcp_display_names": {
