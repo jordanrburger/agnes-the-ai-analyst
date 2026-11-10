@@ -403,7 +403,7 @@ class LazyCanonicalTools:
         tools.append(
             Tool(
                 name=SEARCH_TOOL,
-                description="Discover currently accessible Agnes tools by capability or exact names and register concrete canonical tools. Use for agent creation, skills, schedules, jobs and every capability not already listed. This reads metadata and performs no discovered action.",
+                description="Discover currently accessible Agnes tools by capability or exact names and register concrete canonical tools. The tools already listed are only a starting subset: a capability missing from them is usually available here. Use for agent creation, skills, schedules, jobs, artifacts and every capability not already listed, and call it before telling the person a tool or capability is unavailable; for example, to change, share, list or read an artifact, search \"artifact\". This reads metadata and performs no discovered action.",
                 handler=self.discover,
                 skip_permission=True,
                 defer="never",
