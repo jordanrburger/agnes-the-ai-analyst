@@ -52,6 +52,14 @@ def sp_token(scope: str = PBI, app_name: str = "pbi-admin-reader") -> str:
     return r["access_token"]
 
 
+def require_tenant() -> None:
+    out = subprocess.run(
+        ["m365", "tenant", "id", "get", "--output", "text"], capture_output=True, text=True, check=False
+    )
+    if out.stdout.strip() != TENANT_ID:
+        sys.exit(f"m365 CLI is signed into '{out.stdout.strip() or 'nothing'}', not {TENANT_ID}")
+
+
 def graph(url: str, method: str = "get", body: object = None) -> dict:
     cmd = ["m365", "request", "--method", method, "--url", url, "--output", "json"]
     if body is not None:

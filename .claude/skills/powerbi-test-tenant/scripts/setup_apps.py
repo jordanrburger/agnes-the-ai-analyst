@@ -23,7 +23,16 @@ def find(path: str, flt: str) -> dict | None:
 def certificate(name: str) -> tuple[str, str]:
     pem = pbi.SECRETS / f"{name}.pem"
     with tempfile.TemporaryDirectory() as tmp:
-        if not pem.exists():
+        expiring = pem.exists() and (
+            subprocess.run(
+                ["openssl", "x509", "-checkend", str(14 * 86400)],
+                input=pem.read_bytes(),
+                capture_output=True,
+                check=False,
+            ).returncode
+            != 0
+        )
+        if not pem.exists() or expiring:
             key, crt = f"{tmp}/key.pem", f"{tmp}/crt.pem"
             subprocess.run(
                 [
@@ -127,6 +136,7 @@ def ensure_app(a: dict, users: dict) -> dict:
 
 
 def main() -> None:
+    pbi.require_tenant()
     os.umask(0o077)
     s = spec.load()
     path = pbi.HOME / "directory.json"

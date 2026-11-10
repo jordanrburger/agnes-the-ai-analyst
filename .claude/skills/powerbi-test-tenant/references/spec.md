@@ -35,6 +35,10 @@ in the spec:
   "connection": "<Fabric connection display name>"}}
 ```
 
+`setup_workspace.py` recreates the connection when its host or warehouse differs from
+this file. It cannot read the stored credentials back, so after a key or user change
+delete the connection (teardown.md) and run it again.
+
 `same_rows_as` marks a table that holds the same rows as a table of another model
 (the same warehouse table read by two models). Write its rows with a YAML anchor so
 they cannot differ.

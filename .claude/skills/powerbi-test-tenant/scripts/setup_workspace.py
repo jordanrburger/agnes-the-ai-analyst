@@ -65,7 +65,8 @@ def ensure_access(c, fc, ws_id: str, ws: dict, creator: str) -> None:
             if u["principalType"] == "User":
                 r = c.delete(f"{users}/{u['identifier']}")
             else:
-                r = fc.delete(f"{pbi.FABRIC_API}/workspaces/{ws_id}/roleAssignments/{u['identifier']}")
+                principal = u.get("graphId") or u["identifier"]
+                r = fc.delete(f"{pbi.FABRIC_API}/workspaces/{ws_id}/roleAssignments/{principal}")
             if r.status_code != 200:
                 sys.exit(f"remove {u['identifier']}: HTTP {r.status_code} {r.text[:300]}")
             print(f"{u['identifier']}: removed (not in the spec)")
@@ -121,8 +122,12 @@ def ensure_model(c, fc, ws_id: str, m: dict) -> tuple[str, bool]:
 def snowflake_connection(fc) -> str:
     sf = spec.sources()["snowflake"]
     found = [x for x in fc.get(f"{pbi.FABRIC_API}/connections").json()["value"] if x["displayName"] == sf["connection"]]
-    if found:
+    path = f"{sf['host']};{sf['warehouse']}"
+    if found and found[0]["connectionDetails"].get("path", "").lower() == path.lower():
         return found[0]["id"]
+    if found:
+        fc.delete(f"{pbi.FABRIC_API}/connections/{found[0]['id']}").raise_for_status()
+        print(f"connection {sf['connection']}: {found[0]['connectionDetails'].get('path')} != {path}, recreated")
     body = {
         "connectivityType": "ShareableCloud",
         "displayName": sf["connection"],

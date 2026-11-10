@@ -218,6 +218,7 @@ def personas(s: dict, ws: dict, ws_id: str, ids: dict) -> None:
 
 
 def main() -> None:
+    pbi.require_tenant()
     s = spec.load()
     state = pbi.load_state()
     licences(s)
