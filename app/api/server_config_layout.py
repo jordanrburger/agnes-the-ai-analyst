@@ -5306,6 +5306,34 @@ FIELDS: dict[str, _Field] = {
         "queries in one call, limited to what the person it works for may see.",
         "control": "toggle",
     },
+    "features.service_accounts_v2": {
+        "label": "Service accounts for automations",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Each service account gets an owner group, a purpose and its own group, can hold only data-sharing "
+        "grants (data packages, collections, MCP servers, artifacts), takes token scopes on its tokens, and has a "
+        "detail view listing its groups, grants and tokens.",
+        "control": "toggle",
+    },
+    "service_accounts.default_token_ttl_days": {
+        "label": "Service account token lifetime",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long a service account's token lasts when it is minted without an expiry, 1 to 365 days. "
+        "Needs service accounts for automations.",
+    },
+    "service_accounts.expiry_warning_days": {
+        "label": "Warn before a service account token expires",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Admins get an inbox item this many days before a service account's token expires, 1 to 90 days. "
+        "Needs service accounts for automations.",
+    },
     "features.usage_visible_to_everyone": {
         "label": "Everyone sees everyone's sessions",
         "area": "access",

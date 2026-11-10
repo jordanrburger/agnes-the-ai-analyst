@@ -1117,10 +1117,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_service_accounts (issue #1534) ---------------------------
     "POST /api/admin/service-accounts": "user.service_account_create",
     "POST /api/admin/service-accounts/{service_account_id}/tokens": "token.create",
-    # One PATCH, two lifecycle actions (activate/deactivate by `active` in the
-    # body) — named for the primary branch, same multi-action convention as
-    # data_app.container_up above.
-    "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_deactivate",
+    "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_update",
     # Artifact audience (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "artifact.audience.update",
     # -- app.api.users ---------------------------------------------------------
@@ -2431,6 +2428,7 @@ READ_POSTURE: dict[str, str] = {
     # PAT summary (count/last_used_at/soonest expiry), the same sensitivity
     # class as the admin all-tokens listing above.
     "GET /api/admin/service-accounts": "token.list",
+    "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
@@ -3121,6 +3119,7 @@ JOB_POSTURE: dict[str, str] = {
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
+    "service-account-token-expiry": "job.run",
     "sharepoint-origin-classify": "job.run",
     "sp-acl-walk": "job.run",
     "sp-membership-refresh": "job.run",

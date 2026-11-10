@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import json as _json
 import re
-from typing import Optional
 
 import typer
 
@@ -59,28 +58,57 @@ def _resolve_service_account_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
-def _parse_ttl(ttl: Optional[str]) -> int:
-    """Parse "30d", "90d", "365d" → days. Mirrors
-    cli/commands/tokens.py's own ``_parse_ttl`` — kept as a private copy
-    rather than a shared import, since the two commands' Typer apps have no
-    other coupling and this is the only thing they'd share."""
-    m = re.fullmatch(r"(\d+)d", (ttl or "").lower().strip())
+def _resolve_group_id(ref: str) -> str:
+    resp = api_get("/api/admin/groups")
+    if resp.status_code != 200:
+        _fail(resp)
+    for group in resp.json():
+        if ref in (group["id"], group["name"]):
+            return str(group["id"])
+    typer.echo(f"Group not found: {ref}", err=True)
+    raise typer.Exit(1)
+
+
+def _section(title: str, lines: list[str]) -> None:
+    typer.echo("")
+    typer.echo(title)
+    for line in lines or ["none"]:
+        typer.echo(f"  {line}")
+
+
+def _parse_ttl(ttl: str) -> dict[str, int]:
+    m = re.fullmatch(r"(\d+)([dh])", ttl.lower().strip())
     if not m:
-        raise typer.BadParameter(f"Invalid TTL: {ttl!r}. Use e.g. 30d, 90d or 365d; tokens expire within 365d.")
-    return int(m.group(1))
+        raise typer.BadParameter(f"Invalid TTL: {ttl!r}. Use e.g. 30d, 90d, 365d or 12h; tokens expire within 365d.")
+    amount = int(m.group(1))
+    return {"expires_in_days": amount} if m.group(2) == "d" else {"ttl_seconds": amount * 3600}
 
 
 @service_account_app.command("create")
 def create(
     name: str = typer.Argument(..., help="Display name (e.g. 'CI Bot')"),
     slug: str = typer.Option(..., "--slug", help="Lowercase id for the synthetic address (e.g. 'ci-bot')"),
+    purpose: str | None = typer.Option(None, "--purpose", help="What the account is for, at most 500 characters"),
+    owner_group: str | None = typer.Option(
+        None, "--owner-group", help="Group answerable for the account, by name or id (default: Admin)"
+    ),
+    no_group: bool = typer.Option(False, "--no-group", help="Do not create the account's own group svc:<slug>"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a service account.
 
     It gets a synthetic `<slug>@service.local`
-    address, is active immediately, and is never added to the Admin group."""
-    resp = api_post("/api/admin/service-accounts", json={"name": name, "slug": slug})
+    address, is active immediately, and is never added to the Admin group.
+    With service accounts v2 on it also gets its own group svc:<slug>, with
+    itself as the only member, unless --no-group is given."""
+    body: dict = {"name": name, "slug": slug}
+    if purpose is not None:
+        body["purpose"] = purpose
+    if owner_group is not None:
+        body["owner_group_id"] = _resolve_group_id(owner_group)
+    if no_group:
+        body["create_group"] = False
+    resp = api_post("/api/admin/service-accounts", json=body)
     if resp.status_code != 201:
         _fail(resp)
     data = resp.json()
@@ -90,8 +118,14 @@ def create(
     typer.echo(f"Created service account {data['id']}")
     typer.echo(f"  name:  {data['name']}")
     typer.echo(f"  email: {data['email']}")
+    if data.get("owner_group_name"):
+        typer.echo(f"  owner: {data['owner_group_name']}")
+    own_group = "svc:" + data["email"].split("@", 1)[0]
+    if data.get("group_id"):
+        typer.echo(f"  group: {own_group}")
     typer.echo("")
-    typer.echo(f"Grant it a group, then mint a token:  agnes admin service-account token {data['id']} --name ci")
+    target = f"{own_group} what it needs" if data.get("group_id") else "it a group"
+    typer.echo(f"Grant {target}, then mint a token:  agnes admin service-account token {data['id']} --name ci")
 
 
 @service_account_app.command("list")
@@ -115,19 +149,114 @@ def list_accounts(as_json: bool = typer.Option(False, "--json")):
         )
 
 
+@service_account_app.command("show")
+def show(
+    ref: str = typer.Argument(..., help="Service account id, slug, or email"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show a service account's owner, purpose, groups, grants and tokens.
+
+    Server-only: service accounts, their groups, grants and tokens are server
+    app-state and are never pulled locally, so there is no --scope; text
+    output ends with `source: server`."""
+    account_id = _resolve_service_account_id(ref)
+    resp = api_get(f"/api/admin/service-accounts/{account_id}")
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    typer.echo(f"{data['email']}  {data.get('name') or ''}".rstrip())
+    typer.echo(f"  id:      {data['id']}")
+    typer.echo(f"  active:  {data['active']}")
+    typer.echo(f"  owner:   {data.get('owner_group_name') or '-'}")
+    typer.echo(f"  purpose: {data.get('purpose') or '-'}")
+    _section(
+        "Groups",
+        [f"{g['name']}{'  (its own group)' if g['is_own_group'] else ''}" for g in data.get("groups") or []],
+    )
+    _section(
+        "Grants",
+        [
+            f"{r['resource_type']:20s} {r.get('display_name') or r['resource_id']}"
+            f"  via {r.get('group_name') or r['group_id']}"
+            for r in data.get("rights") or []
+        ],
+    )
+    _section(
+        "Tokens",
+        [
+            f"{t['name']:20s} {t['id']}  scope {t.get('scope') or '-'}"
+            f"  scopes {', '.join(t.get('scopes') or []) or '-'}  expires {t.get('expires_at') or 'never'}"
+            f"  last used {t.get('last_used_at') or 'never'}"
+            f"{' from ' + t['last_used_ip'] if t.get('last_used_ip') else ''}"
+            f"{'  revoked ' + t['revoked_at'] if t.get('revoked_at') else ''}"
+            for t in data.get("tokens") or []
+        ],
+    )
+    typer.echo("")
+    typer.echo("source: server")
+
+
+@service_account_app.command("update")
+def update(
+    ref: str = typer.Argument(..., help="Service account id, slug, or email"),
+    purpose: str | None = typer.Option(None, "--purpose", help="What the account is for; an empty value clears it"),
+    owner_group: str | None = typer.Option(
+        None, "--owner-group", help="Group answerable for the account, by name or id; an empty value gives it to Admin"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change a service account's purpose or owner group."""
+    body: dict = {}
+    if purpose is not None:
+        body["purpose"] = purpose
+    if owner_group is not None:
+        body["owner_group_id"] = _resolve_group_id(owner_group) if owner_group.strip() else None
+    if not body:
+        raise typer.BadParameter("Pass --purpose, --owner-group or both.")
+    account_id = _resolve_service_account_id(ref)
+    resp = api_patch(f"/api/admin/service-accounts/{account_id}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    typer.echo(f"Updated {ref}")
+    typer.echo(f"  owner:   {data.get('owner_group_name') or '-'}")
+    typer.echo(f"  purpose: {data.get('purpose') or '-'}")
+
+
 @service_account_app.command("token")
 def mint_token(
     ref: str = typer.Argument(..., help="Service account id, slug, or email"),
     name: str = typer.Option(..., "--name", help="Human label for the token"),
-    ttl: str = typer.Option("90d", "--ttl", help="Lifetime, at most 365d (e.g. 30d, 90d, 365d)"),
+    ttl: str | None = typer.Option(
+        None,
+        "--ttl",
+        help="Lifetime, at most 365d (e.g. 30d, 90d, 12h); default: the instance's service account token lifetime",
+    ),
+    scope: list[str] = typer.Option(
+        [],
+        "--scope",
+        help="Token scope the token is limited to, repeatable: read:data",
+    ),
     raw: bool = typer.Option(False, "--raw", help="Print only the raw token (for CI)"),
 ):
     """Create a personal access token for a service account.
 
     Requires an interactive admin
-    session — a PAT-authenticated admin gets a typed 403 here too (#1292)."""
+    session — a PAT-authenticated admin gets a typed 403 here too (#1292).
+    With --scope the token reaches only the routes its token scopes admit,
+    and never more than the account's own grants."""
     account_id = _resolve_service_account_id(ref)
-    body = {"name": name, "expires_in_days": _parse_ttl(ttl)}
+    body: dict = {"name": name}
+    if ttl is not None:
+        body.update(_parse_ttl(ttl))
+    if scope:
+        body["scopes"] = scope
     resp = api_post(f"/api/admin/service-accounts/{account_id}/tokens", json=body)
     if resp.status_code != 201:
         _fail(resp)
@@ -141,6 +270,7 @@ def mint_token(
     typer.echo("")
     typer.echo(f"id:      {data['id']}")
     typer.echo(f"name:    {data['name']}")
+    typer.echo(f"scopes:  {', '.join(data.get('scopes') or []) or '-'}")
     typer.echo(f"expires: {data.get('expires_at') or 'never'}")
 
 

@@ -71,6 +71,7 @@ _NON_CREDENTIAL_NAMES: frozenset[str] = frozenset(
         "rules_budget_tokens",
         "credential_refresh_days",
         "credential_expiry_warning_days",
+        "default_token_ttl_days",
     }
 )
 

@@ -5333,6 +5333,37 @@ SWITCHES: tuple[Switch, ...] = (
             "already stored is always enforced, also with the switch off. Read on every request."
         ),
     ),
+    Switch(
+        name="service_accounts_v2",
+        purpose="rollout",
+        issue=7052,
+        introduced="2026-11-10",
+        config_keys=("features", "service_accounts_v2"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Service accounts for automations: an admin names an owner group and a purpose for a service account, "
+            "a new service account gets its own group `svc:<slug>` with itself as the only member, a service "
+            "account can hold only data packages, collections and the files in them, MCP servers and artifacts "
+            "(adding it to a group with any other right, or granting such a right to a group it is in, is refused "
+            "with `409 service_account_right_forbidden`), and `GET /api/admin/service-accounts/{id}` and "
+            "`agnes admin service-account show` list its owner, groups, grants and tokens. An admin may also mint "
+            "a token with token scopes (`read:data`) that narrow it to the routes they admit; a service-account "
+            "token minted without an expiry lasts `service_accounts.default_token_ttl_days`, and the daily "
+            "`service-account-token-expiry` job gives every admin one inbox item "
+            "`service_accounts.expiry_warning_days` before a token expires. Off: owner group, purpose and token "
+            "scopes are refused with `409 service_accounts_v2_disabled`, no group is created, any right may be "
+            "granted to a group with a service account in it, the detail route answers the same 409, tokens "
+            "default to 90 days and no expiry warning is raised; scopes already on a token are enforced either "
+            "way. Turning it on does not re-check the memberships and grants a service account acquired while it "
+            "was off: an admin reviews them with `agnes admin service-account show`. Postgres only. Read on every "
+            "request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

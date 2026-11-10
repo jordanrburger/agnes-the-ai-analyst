@@ -5,6 +5,7 @@ Mirrors ``src/repositories/access_tokens.py``.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -28,13 +29,16 @@ class AccessTokenPgRepository:
         *,
         agent_id: str | None = None,
         surface: str = "all",
+        token_scopes: list[str] | None = None,
     ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     """INSERT INTO personal_access_tokens
-                       (id, user_id, name, token_hash, prefix, scopes, created_at, expires_at, agent_id, surface)
-                       VALUES (:id, :user_id, :name, :token_hash, :prefix, :scopes, :now, :expires_at, :agent_id, :surface)"""
+                       (id, user_id, name, token_hash, prefix, scopes, created_at, expires_at, agent_id, surface,
+                        token_scopes)
+                       VALUES (:id, :user_id, :name, :token_hash, :prefix, :scopes, :now, :expires_at, :agent_id, :surface,
+                               CAST(:token_scopes AS JSONB))"""
                 ),
                 {
                     "id": id,
@@ -47,6 +51,7 @@ class AccessTokenPgRepository:
                     "expires_at": expires_at,
                     "agent_id": agent_id,
                     "surface": surface,
+                    "token_scopes": json.dumps(list(token_scopes)) if token_scopes else None,
                 },
             )
 
@@ -194,3 +199,36 @@ class AccessTokenPgRepository:
                 sa.text("UPDATE personal_access_tokens SET last_used_at = :now, last_used_ip = :ip WHERE id = :id"),
                 {"now": datetime.now(UTC), "ip": ip, "id": token_id},
             )
+
+    def list_service_account_tokens_to_warn(self, now: datetime, until: datetime) -> list[dict[str, Any]]:
+        from src.service_accounts import SERVICE_ACCOUNT_KIND
+
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT t.id, t.name, t.scopes, t.token_scopes, t.expires_at, t.last_used_at,
+                                  t.last_used_ip, u.id AS user_id, u.email AS user_email, u.name AS user_name
+                             FROM personal_access_tokens t
+                             JOIN users u ON u.id = t.user_id
+                            WHERE u.kind = :kind AND u.active
+                              AND t.revoked_at IS NULL AND t.expiry_warned_at IS NULL
+                              AND t.expires_at > :now AND t.expires_at <= :until
+                            ORDER BY t.expires_at, t.id"""
+                    ),
+                    {"kind": SERVICE_ACCOUNT_KIND, "now": now, "until": until},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def mark_expiry_warned(self, token_id: str, at: datetime | None = None) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE personal_access_tokens SET expiry_warned_at = :at WHERE id = :id AND expiry_warned_at IS NULL"
+                ),
+                {"at": at or datetime.now(UTC), "id": token_id},
+            )
+        return bool(result.rowcount)

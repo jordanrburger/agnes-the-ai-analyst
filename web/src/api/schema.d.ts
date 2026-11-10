@@ -8115,8 +8115,13 @@ export interface paths {
         /**
          * Create Service Account
          * @description Create a headless identity: `kind='service'`, `active=true`, a
-         *     synthetic `<slug>@service.local` address, NEVER in the Admin group (its
-         *     own guard lives in `user_group_members(_pg).add_member`, not here).
+         *     synthetic `<slug>@service.local` address, never in the Admin group, owned
+         *     by the Admin group unless `owner_group_id` names another group.
+         *
+         *     With service accounts v2 on, it also gets its own group `svc:<slug>` with
+         *     itself as the only member (`create_group: false` skips it; an existing
+         *     group of that name answers `409 group_name_taken`). With it off, sending
+         *     `purpose` or `owner_group_id` answers `409 service_accounts_v2_disabled`.
          */
         post: operations["create_service_account_api_admin_service_accounts_post"];
         delete?: never;
@@ -8132,7 +8137,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Service Account Detail
+         * @description One service account: its owner group and purpose, the groups it is in,
+         *     every grant those groups hold, and its tokens with their scope, expiry
+         *     and last use. Needs
+         *     service accounts v2 (`409 service_accounts_v2_disabled` while it is off).
+         */
+        get: operations["service_account_detail_api_admin_service_accounts__service_account_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8140,10 +8152,12 @@ export interface paths {
         head?: never;
         /**
          * Update Service Account
-         * @description Flip `users.active` — the SAME primitive
-         *     `POST /api/users/{id}/deactivate` uses. `pat_resolver`'s existing
-         *     `active` check then kills every one of the account's PATs with zero new
-         *     code; re-activation clears `deactivated_at`/`deactivated_by`.
+         * @description Change a service account. `active: false` deactivates it, which stops
+         *     every token it holds at once, and `active: true` turns it back on.
+         *     `purpose` and `owner_group_id` need service accounts v2 (`409
+         *     service_accounts_v2_disabled` while it is off); `owner_group_id: null`
+         *     gives the account back to the Admin group, and naming Everyone
+         *     answers `422 owner_group_invalid`.
          */
         patch: operations["update_service_account_api_admin_service_accounts__service_account_id__patch"];
         trace?: never;
@@ -8193,6 +8207,13 @@ export interface paths {
          *     `"pat"` (nothing here needs a new token kind: pat_resolver's whole
          *     validity chain — revoked/expired/hash-mismatch/active-check — already
          *     treats any `users` row as a first-class PAT holder regardless of `kind`).
+         *
+         *     With service accounts v2 on, `scopes` narrows the token to the routes
+         *     those token scopes admit (an unknown or malformed one answers `422
+         *     token_scope_invalid` naming it; repeats are folded), and a token minted
+         *     without `expires_in_days` or `ttl_seconds` expires after
+         *     `service_accounts.default_token_ttl_days`. With it off, `scopes` answers
+         *     `409 service_accounts_v2_disabled`.
          */
         post: operations["mint_service_account_token_api_admin_service_accounts__service_account_id__tokens_post"];
         delete?: never;
@@ -51666,8 +51687,14 @@ export interface components {
         };
         /** CreateServiceAccountRequest */
         CreateServiceAccountRequest: {
+            /** Create Group */
+            create_group?: boolean | null;
             /** Name */
             name: string;
+            /** Owner Group Id */
+            owner_group_id?: string | null;
+            /** Purpose */
+            purpose?: string | null;
             /** Slug */
             slug: string;
         };
@@ -51728,6 +51755,11 @@ export interface components {
              */
             scope: string;
             /**
+             * Scopes
+             * @description Token scopes: the routes the token may call, never wider than its account's grants (`read:data`). Only a service account's token takes them; on `POST /auth/tokens` any scope answers `422 token_scopes_service_accounts_only`.
+             */
+            scopes?: string[] | null;
+            /**
              * Surface
              * @default all
              */
@@ -51747,6 +51779,11 @@ export interface components {
             name: string;
             /** Prefix */
             prefix: string;
+            /**
+             * Scopes
+             * @description The token scopes; empty when the token has none.
+             */
+            scopes?: string[];
             /** Token */
             token: string;
         };
@@ -66498,6 +66535,33 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** MintServiceAccountTokenRequest */
+        MintServiceAccountTokenRequest: {
+            /**
+             * Expires In Days
+             * @description Days the token lasts, at most 365. Leave it out for the instance's service account token lifetime (`service_accounts.default_token_ttl_days`, 90 days by default); `null` with `scope: telemetry` never expires.
+             */
+            expires_in_days?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Scope
+             * @default general
+             */
+            scope: string;
+            /**
+             * Scopes
+             * @description Token scopes: the routes the token may call, never wider than its account's grants (`read:data`). Only a service account's token takes them; on `POST /auth/tokens` any scope answers `422 token_scopes_service_accounts_only`.
+             */
+            scopes?: string[] | null;
+            /**
+             * Surface
+             * @default all
+             */
+            surface: string;
+            /** Ttl Seconds */
+            ttl_seconds?: number | null;
+        };
         /** MissedCreate */
         MissedCreate: {
             /**
@@ -75630,6 +75694,60 @@ export interface components {
              */
             warnings: string[];
         };
+        /** ServiceAccountDetailResponse */
+        ServiceAccountDetailResponse: {
+            /** Active */
+            active: boolean;
+            /** Created At */
+            created_at: string;
+            /** Deactivated At */
+            deactivated_at?: string | null;
+            /** Email */
+            email: string;
+            /** Group Id */
+            group_id?: string | null;
+            /** Groups */
+            groups?: components["schemas"]["ServiceAccountGroup"][];
+            /** Id */
+            id: string;
+            /** Last Used At */
+            last_used_at?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Owner Group Id */
+            owner_group_id?: string | null;
+            /** Owner Group Name */
+            owner_group_name?: string | null;
+            /** Purpose */
+            purpose?: string | null;
+            /**
+             * Rights
+             * @description Every grant of the groups the account is in.
+             */
+            rights?: components["schemas"]["ServiceAccountRight"][];
+            /** Soonest Expiry */
+            soonest_expiry?: string | null;
+            /**
+             * Token Count
+             * @default 0
+             */
+            token_count: number;
+            /** Tokens */
+            tokens?: components["schemas"]["ServiceAccountToken"][];
+        };
+        /** ServiceAccountGroup */
+        ServiceAccountGroup: {
+            /** Added At */
+            added_at?: string | null;
+            /** Id */
+            id: string;
+            /** Is Own Group */
+            is_own_group: boolean;
+            /** Name */
+            name: string;
+            /** Source */
+            source?: string | null;
+        };
         /** ServiceAccountResponse */
         ServiceAccountResponse: {
             /** Active */
@@ -75640,12 +75758,20 @@ export interface components {
             deactivated_at?: string | null;
             /** Email */
             email: string;
+            /** Group Id */
+            group_id?: string | null;
             /** Id */
             id: string;
             /** Last Used At */
             last_used_at?: string | null;
             /** Name */
             name?: string | null;
+            /** Owner Group Id */
+            owner_group_id?: string | null;
+            /** Owner Group Name */
+            owner_group_name?: string | null;
+            /** Purpose */
+            purpose?: string | null;
             /** Soonest Expiry */
             soonest_expiry?: string | null;
             /**
@@ -75653,6 +75779,60 @@ export interface components {
              * @default 0
              */
             token_count: number;
+        };
+        /** ServiceAccountRight */
+        ServiceAccountRight: {
+            /** Assigned At */
+            assigned_at?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Group Id */
+            group_id: string;
+            /** Group Name */
+            group_name?: string | null;
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Type */
+            resource_type: string;
+            /**
+             * Resource Type Display
+             * @description The right's name as the Access page shows it, such as `Data packages`.
+             */
+            resource_type_display: string;
+            /** Source */
+            source?: string | null;
+            /**
+             * Source Label
+             * @description Which writer made the grant when it was not made by hand on the Access page, such as `Mirrored from SharePoint permissions`; empty for a grant made there.
+             */
+            source_label?: string | null;
+        };
+        /** ServiceAccountToken */
+        ServiceAccountToken: {
+            /** Created At */
+            created_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Id */
+            id: string;
+            /** Last Used At */
+            last_used_at?: string | null;
+            /** Last Used Ip */
+            last_used_ip?: string | null;
+            /** Name */
+            name: string;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /**
+             * Scope
+             * @description The token's tag: `general`, or `telemetry` for a token that reaches only the telemetry ingest.
+             */
+            scope?: string | null;
+            /**
+             * Scopes
+             * @description The token scopes; empty when the token reaches everything the account's grants allow.
+             */
+            scopes?: string[];
         };
         /** ServingProcess */
         ServingProcess: {
@@ -82568,13 +82748,15 @@ export interface components {
         };
         /**
          * UpdateServiceAccountRequest
-         * @description Activation is a state change on the resource (`{"active": bool}`),
-         *     not a verb segment — tests/test_api_design_rules.py, same rework the
-         *     share-request lifecycle went through.
+         * @description What to change on a service account; a field left out stays as it is.
          */
         UpdateServiceAccountRequest: {
             /** Active */
-            active: boolean;
+            active?: boolean | null;
+            /** Owner Group Id */
+            owner_group_id?: string | null;
+            /** Purpose */
+            purpose?: string | null;
         };
         /** UpdateTableRequest */
         UpdateTableRequest: {
@@ -104372,6 +104554,53 @@ export interface operations {
             };
         };
     };
+    service_account_detail_api_admin_service_accounts__service_account_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountDetailResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_service_account_api_admin_service_accounts__service_account_id__patch: {
         parameters: {
             query?: never;
@@ -104534,7 +104763,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateTokenRequest"];
+                "application/json": components["schemas"]["MintServiceAccountTokenRequest"];
             };
         };
         responses: {
