@@ -13,7 +13,7 @@ from app.api.data_apps import (
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import log_safe
-from src.data_apps.identity import data_identity_of
+from src.data_apps.identity import service_account_of, viewer_mode
 from src.repositories import data_app_collaborators_repo, user_groups_repo, users_repo
 from src.service_accounts import HUMAN_KIND
 
@@ -139,16 +139,23 @@ def set_data_app_collaborators(
     repo = data_app_collaborators_repo()
     current = {(r["principal_type"], r["principal_id"]) for r in repo.list_for_app(row["id"])}
     newly_added = [p for p in wanted if p not in current]
-    owner_mode_exposed = row.get("repo_mode") != "linked" and data_identity_of(row) == "owner" and bool(newly_added)
+    owner_mode_exposed = row.get("repo_mode") != "linked" and not viewer_mode(row) and bool(newly_added)
     if owner_mode_exposed and not payload.confirm_owner_data_access:
+        bound = service_account_of(row)
+        account_name = (users_repo().get_by_id(bound) or {}).get("name") if bound is not None else None
+        exposure = (
+            f"This app runs as the service account {account_name or bound}. A collaborator can deploy their own code to it and so "
+            "read, and publish to its viewers, any data that account can reach. "
+            if bound is not None
+            else "This app runs with its owner's data access. A collaborator can deploy their own code "
+            "to it and so read, and publish to its viewers, any data the owner can reach. "
+        )
         raise HTTPException(
             status_code=409,
             detail={
                 "error": "collaborator_needs_confirmation",
                 "message": (
-                    "This app runs with its owner's data access. A collaborator can deploy their own code "
-                    "to it and so read, and publish to its viewers, any data the owner can reach. "
-                    "Resend with confirm_owner_data_access=true to add them, or switch the app to "
+                    exposure + "Resend with confirm_owner_data_access=true to add them, or switch the app to "
                     "data_identity='viewer' first."
                 ),
                 "new_principals": [{"type": t, "id": i} for t, i in newly_added],

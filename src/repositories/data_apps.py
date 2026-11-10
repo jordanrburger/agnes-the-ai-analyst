@@ -424,6 +424,11 @@ class DataAppsRepository:
 
         raise RequiresPostgresBackend("data_app.data_identity")
 
+    def list_for_service_account(self, account_id: str) -> builtins.list[dict[str, Any]]:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.data_identity")
+
     def set_criticality(self, slug: str, value: int) -> bool:
         from src.repository_errors import RequiresPostgresBackend
 

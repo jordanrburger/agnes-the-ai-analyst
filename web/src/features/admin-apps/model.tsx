@@ -10,7 +10,14 @@ import {
   type StatusMarkProps,
 } from '../../patterns'
 import type { AdminAppRow } from './api'
+import { identityKind, type IdentityKind } from '../data-app-detail/identityCopy'
 import { pluralize } from '../../patterns/pluralize'
+
+const IDENTITY_WORDS: Record<IdentityKind, string> = {
+  owner: 'owner',
+  viewer: 'viewer',
+  service_account: 'service account',
+}
 
 export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
   {
@@ -117,5 +124,9 @@ export const COLUMNS: Column<AdminAppRow>[] = [
     headTitle: 'Total opens / people who opened it',
     cell: (row) => <OpensCell row={row} />,
   },
-  { id: 'identity', header: 'Data identity', cell: (row) => row.data_identity },
+  {
+    id: 'identity',
+    header: 'Data identity',
+    cell: (row) => IDENTITY_WORDS[identityKind(row.data_identity)],
+  },
 ]
