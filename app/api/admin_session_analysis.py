@@ -412,7 +412,7 @@ class ReextractResult(BaseModel):
 
 class CaptureResult(BaseModel):
     status: Literal["off", "stored", "stale", "pending", "abandoned"]
-    signals_offered: int
+    stored_signals: int
 
 
 class TopicRun(BaseModel):
@@ -1530,8 +1530,8 @@ def capture(
 
     Runs the capture the session-facets job runs, on the signals of the stored facet row, for a
     conversation the job does not capture again because it has not changed since its last capture,
-    such as after a re-extraction. Returns the capture status and how many signals were offered,
-    never content. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+    such as after a re-extraction. Returns the capture status and how many memory signals the stored row
+    held, never content. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
     `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
     comes from a prompt without memory signals, or when the conversation has continued since the
     row was written; `404` when there is no stored row or the conversation can no longer be read.
@@ -1582,7 +1582,7 @@ def capture(
         arrived_at=record.conversation_end,
         deadline=time.monotonic() + CAPTURE_SECONDS,
     )
-    return {"status": status.value, "signals_offered": len(refs)}
+    return {"status": status.value, "stored_signals": len(refs)}
 
 
 def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | None, str | None]:

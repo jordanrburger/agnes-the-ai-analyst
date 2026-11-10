@@ -1215,7 +1215,7 @@ def test_capture_runs_the_jobs_capture_on_the_stored_signals(seeded_app, monkeyp
     monkeypatch.setattr(mod, "manual_capture_enabled", lambda: True)
     resp = seeded_app["client"].post(url, headers=headers)
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"status": "stored", "signals_offered": 1}
+    assert resp.json() == {"status": "stored", "stored_signals": 1}
     assert calls == [("th-1", refs, ended)]
 
     monkeypatch.setattr(worker, "chat_capture_records", lambda ids: {"th-1": replace(record, conversation_end=None)})

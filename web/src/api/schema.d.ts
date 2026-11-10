@@ -8370,8 +8370,8 @@ export interface paths {
          *
          *     Runs the capture the session-facets job runs, on the signals of the stored facet row, for a
          *     conversation the job does not capture again because it has not changed since its last capture,
-         *     such as after a re-extraction. Returns the capture status and how many signals were offered,
-         *     never content. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+         *     such as after a re-extraction. Returns the capture status and how many memory signals the stored row
+         *     held, never content. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
          *     `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
          *     comes from a prompt without memory signals, or when the conversation has continued since the
          *     row was written; `404` when there is no stored row or the conversation can no longer be read.
@@ -47133,13 +47133,13 @@ export interface components {
         };
         /** CaptureResult */
         CaptureResult: {
-            /** Signals Offered */
-            signals_offered: number;
             /**
              * Status
              * @enum {string}
              */
             status: "off" | "stored" | "stale" | "pending" | "abandoned";
+            /** Stored Signals */
+            stored_signals: number;
         };
         /** CardFilter */
         CardFilter: {

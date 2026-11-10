@@ -1074,7 +1074,7 @@ version, carries a signal's consumed state over to the one with the same kind an
 subject, and withdraws or re-points proposal evidence the same way a new version
 does; personal notes already written are not written twice. It answers with the
 capture status (`stored`, `pending`, `abandoned`, `stale` or `off`) and how many
-signals it offered, never content. Each call spends one capture's AI calls
+memory signals the stored row held, never content. Each call spends one capture's AI calls
 (purposes `memory_signal` and `personal_signal_pass`). It needs admin, and
 Transcript access with super admin mode on.
 
