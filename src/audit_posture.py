@@ -2565,7 +2565,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments/mentionable": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
     "GET /api/artifacts/access-requests": "artifact.access_request.list",
-    "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
+    "GET /api/artifacts/access-requests/mine": "artifact.access_request.view",
     "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": "artifact.action.read",

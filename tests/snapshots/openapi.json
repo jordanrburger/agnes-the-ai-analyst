@@ -1157,6 +1157,49 @@
         "title": "AccessRequestBody",
         "type": "object"
       },
+      "AccessRequestContext": {
+        "properties": {
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's display name; null when it is missing or looks like an email.",
+            "title": "Owner Name"
+          },
+          "recipient": {
+            "description": "Who can answer the request: the owner, or the instance administrators when the owner cannot.",
+            "enum": [
+              "owner",
+              "admins"
+            ],
+            "title": "Recipient",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the artifact was last updated.",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "recipient"
+        ],
+        "title": "AccessRequestContext",
+        "type": "object"
+      },
       "AccessRequestCreate": {
         "properties": {
           "message": {
@@ -1372,6 +1415,17 @@
       },
       "AccessRequestMine": {
         "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRequestContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner, recipient and last update of the artifact; null while the rollout switch `artifact_access_request_context` is off and when state is `has_access`."
+          },
           "reader_url": {
             "anyOf": [
               {

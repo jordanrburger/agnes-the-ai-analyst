@@ -4265,6 +4265,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_access_request_context",
+        purpose="rollout",
+        issue=7080,
+        introduced="2026-11-10",
+        config_keys=("features", "artifact_access_request_context"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Context on the artifact Request access page: before sending a request, a signed-in person sees who "
+            "owns the artifact, who the request goes to (the owner, or the instance administrators when the owner "
+            "cannot take requests) and when the artifact was last updated. Never the owner's email. "
+            "Off: the page shows only the form. Live, read per request."
+        ),
+    ),
+    Switch(
         name="artifact_watch_manager_events",
         purpose="rollout",
         issue=6602,

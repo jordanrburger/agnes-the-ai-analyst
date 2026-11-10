@@ -39212,6 +39212,25 @@ export interface components {
             /** Source Id */
             source_id: string;
         };
+        /** AccessRequestContext */
+        AccessRequestContext: {
+            /**
+             * Owner Name
+             * @description The owner's display name; null when it is missing or looks like an email.
+             */
+            owner_name?: string | null;
+            /**
+             * Recipient
+             * @description Who can answer the request: the owner, or the instance administrators when the owner cannot.
+             * @enum {string}
+             */
+            recipient: "owner" | "admins";
+            /**
+             * Updated At
+             * @description When the artifact was last updated.
+             */
+            updated_at?: string | null;
+        };
         /** AccessRequestCreate */
         AccessRequestCreate: {
             /**
@@ -39301,6 +39320,8 @@ export interface components {
         };
         /** AccessRequestMine */
         AccessRequestMine: {
+            /** @description Owner, recipient and last update of the artifact; null while the rollout switch `artifact_access_request_context` is off and when state is `has_access`. */
+            context?: components["schemas"]["AccessRequestContext"] | null;
             /** Reader Url */
             reader_url?: string | null;
             request?: components["schemas"]["AccessRequestRef"] | null;

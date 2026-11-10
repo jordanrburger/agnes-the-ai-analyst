@@ -4542,6 +4542,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A refused or failed attempt to answer an access request, written by the audit fallback: resource names the request path, params carry the response status.",
     ),
+    "artifact.access_request.view": AuditEvent(
+        "artifact.access_request.view",
+        "read",
+        "A signed-in person opened the Request access page of an artifact link; with the context switch on the "
+        "response names the artifact's owner (never an email).",
+    ),
     "artifact.access_request.list": AuditEvent(
         "artifact.access_request.list",
         "read",
