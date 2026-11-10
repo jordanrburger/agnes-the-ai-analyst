@@ -269,6 +269,10 @@ _Avoid_: Data source (that means a table source), source
 The part of a Connection, a drive or a folder, whose Documents Document Intake brings into exactly one Collection. One Collection can be fed by several Scopes, from one Connection or several.
 _Avoid_: Source scope, mapping
 
+**Token scope**:
+A limit an admin puts on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants.
+_Avoid_: Permission, role, token role, grant
+
 **Permission Zone**:
 A folder inside a mirrored Scope whose source permissions differ from the Scope's, found automatically and given its own Collection so each Collection keeps one set of permissions. Permission Zones can nest; the deepest one wins.
 _Avoid_: Zone (unqualified), subtree, sub-scope
@@ -933,6 +937,10 @@ _Avoid_: Subscription, license, account
 **Access Usage**:
 The record of each call made through a Purchased Access: who called which tool, when, and how it ended. It counts calls, not money.
 _Avoid_: Consumption, spend (call counts are not costs)
+
+**Service account**:
+An account a program uses instead of a person, such as a nightly sync or a CI job, which holds only the data-sharing grants of the groups an admin puts it in (its own group first), names an owner group answerable for it and a purpose, and authenticates only with tokens an admin mints for it; it is never an admin, never signs in, is not reached by a grant to everyone, and never holds a right that opens other people's content.
+_Avoid_: Bot account, machine user, technical user, API user, robot
 
 **Service Discovery**:
 Searching the x402 Catalog for paid services the Agent Wallet can pay; a listing is not an endorsement.

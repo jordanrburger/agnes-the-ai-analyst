@@ -106,3 +106,44 @@ def test_device_token_cap_ignores_expired_rows(seeded_app_both):
     assert _device_token("telemetry · d1", cap=2)[1] == 0
     assert _device_token("telemetry · d2", cap=2)[1] == 0
     assert _device_token("telemetry · d3", cap=2)[1] is None
+
+
+def test_token_scopes_and_the_expiry_warning_are_postgres_only(seeded_app_both):
+    import pytest
+
+    from src.repositories import access_token_repo, use_pg, users_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo = access_token_repo()
+    now = datetime.now(UTC)
+    window = now + timedelta(days=14)
+
+    def token(token_id: str, user_id: str, days: int, token_scopes: list[str] | None = None) -> None:
+        repo.create(
+            id=token_id,
+            user_id=user_id,
+            name=token_id,
+            token_hash=uuid.uuid4().hex,
+            prefix=token_id[:8],
+            expires_at=now + timedelta(days=days),
+            token_scopes=token_scopes,
+        )
+
+    if not use_pg():
+        with pytest.raises(RequiresPostgresBackend):
+            token("t-scoped", "analyst1", 3, ["read:data"])
+        with pytest.raises(RequiresPostgresBackend):
+            repo.list_service_account_tokens_to_warn(now, window)
+        with pytest.raises(RequiresPostgresBackend):
+            repo.mark_expiry_warned("t-scoped")
+        return
+
+    users_repo().create_service_account(id="svc-t", email="svc-t@service.local", name="Svc")
+    token("t-scoped", "svc-t", 3, ["read:data"])
+    token("t-later", "svc-t", 30)
+    token("t-person", "analyst1", 3)
+
+    assert repo.get_by_id("t-scoped")["token_scopes"] == ["read:data"]
+    assert [t["id"] for t in repo.list_service_account_tokens_to_warn(now, window)] == ["t-scoped"]
+    assert (repo.mark_expiry_warned("t-scoped"), repo.mark_expiry_warned("t-scoped")) == (True, False)
+    assert repo.list_service_account_tokens_to_warn(now, window) == []

@@ -1399,6 +1399,59 @@ DuckDB has no `kind` column (frozen post-A3 schema): every admin
 service-account endpoint answers a typed `501 requires_postgres_backend`
 there. Guards 1–2 are no-ops because a service account cannot exist there.
 
+### Service accounts for automations (`service_accounts_v2`)
+
+Behind the rollout switch `service_accounts_v2` (default off):
+
+- **Owner group and purpose.** `users.owner_group_id` (FK to `user_groups`,
+  `ON DELETE SET NULL`; existing service accounts were given the Admin group)
+  and `users.purpose`, set on create or with `PATCH`. Everyone cannot
+  be named as the owner (`422 owner_group_invalid`).
+- **Own group.** Create also makes `svc:<slug>` with the account as its only
+  member, linked by `users.own_group_id` (`create_group: false` skips it; a
+  taken name is `409 group_name_taken`).
+- **Allowed rights.** `ResourceTypeSpec.service_account_allowed` marks the
+  types a service account may hold: data packages, collections, corpus files,
+  MCP sources and artifacts. `src.service_accounts.refuse_service_account_right`
+  runs inside `add_member` (both repository sides) and in the grant writers
+  (`resource_grants(_pg).create`, the SharePoint consolidation), so adding a
+  service account to a group that holds any other right, or granting such a
+  right to a group a service account is in, is `409
+  service_account_right_forbidden`. A grant with an everyone `scope` is not
+  checked, because the everyone scope never reaches a service account. A
+  service account can never join the Everyone group (`409
+  service_account_everyone_forbidden`), next to the Admin refusal above.
+  Turning the switch on does not re-check what an account acquired while it
+  was off.
+- **Detail.** `GET /api/admin/service-accounts/{id}` (`agnes admin
+  service-account show`) lists the owner, purpose, groups, every grant those
+  groups hold and the tokens with their token scopes.
+
+#### Token scopes
+
+A service account's token can carry token scopes (`scopes` on `POST
+/api/admin/service-accounts/{id}/tokens`, CLI `--scope`), stored in
+`personal_access_tokens.token_scopes` and in the JWT claim `scopes`. On every
+request `resolve_token_to_user` checks the claim before anything else about
+the token: a path no scope admits is refused `401 pat_scope_forbidden`, and
+a caller that passes no request (git smart-HTTP, MCP over HTTP) is refused
+too, so a scoped token reaches only REST routes its scopes name. Scopes only
+narrow: RBAC still runs on the account's own grants.
+
+| Token scope | Admits |
+|---|---|
+| `read:data` | reads only (`GET`, plus `POST` on the query and scan endpoints) on the hosted-app read surface without the app's own tables and files: `/api/query`, the catalog, v2 catalog, scan, schema and sample, data downloads, metrics, glossary, read-only semantic-model members |
+
+Only `read:data` can be minted; anything else is `422 token_scope_invalid`,
+and `scopes` on `POST /auth/tokens` (a person's own token) is `422
+token_scopes_service_accounts_only`. Audit rows of a request made with a
+scoped token carry `token_scopes` in `params`. A service account's token
+minted without an expiry lasts `service_accounts.default_token_ttl_days`
+(90, 1–365), and the daily `service-account-token-expiry` job gives every
+admin one inbox item `service_accounts.expiry_warning_days` (14, 1–90)
+before such a token expires (`personal_access_tokens.expiry_warned_at`
+records it; revoking the token resolves the item).
+
 ---
 
 ## Bootstrapping the first admin

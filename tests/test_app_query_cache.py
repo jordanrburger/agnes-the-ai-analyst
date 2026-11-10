@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import threading
 
-from app.api.app_query_cache import AppQueryCache, analyse_statement, app_scope, table_versions
+from app.api import app_query_cache
+from app.api.app_query_cache import AppQueryCache, analyse_statement, app_scope, run_for_app, table_versions
 from app.auth.session_principal import DataAppViewerPrincipal
 from tests._wait import wait_until
 
@@ -125,3 +126,37 @@ def test_a_statement_is_only_reused_when_it_is_deterministic_and_reads_plain_tab
     assert analyse_statement("SELECT * FROM read_parquet('x.parquet')")[1] is None
     assert analyse_statement("SELECT * FROM bq.ds.leads")[1] is None
     assert analyse_statement("SELECT 1; SELECT 2") == (False, None)
+
+
+def test_a_table_whose_rule_has_a_future_time_bound_is_never_served_from_the_cache(monkeypatch):
+    rule = "SELECT * FROM leads WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '2999-01-01 00:00:00+00:00'"
+    monkeypatch.setattr(app_query_cache, "app_query_cache", AppQueryCache())
+    monkeypatch.setattr(app_query_cache, "table_versions", lambda tables: (("leads", "v1"),))
+    monkeypatch.setattr(app_query_cache, "_registry_by_name", lambda: {"leads": {"access_policy_sql": rule}})
+    calls = []
+
+    def compute():
+        calls.append(1)
+        return _Result([(len(calls),)])
+
+    run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
+    run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
+    assert len(calls) == 2
+
+
+def test_a_changed_rule_is_not_answered_from_the_cache(monkeypatch):
+    registry = {"leads": {"access_policy_sql": "SELECT * FROM leads WHERE unit = 'a'"}}
+    monkeypatch.setattr(app_query_cache, "app_query_cache", AppQueryCache())
+    monkeypatch.setattr(app_query_cache, "table_versions", lambda tables: (("leads", "v1"),))
+    monkeypatch.setattr(app_query_cache, "_registry_by_name", lambda: registry)
+    calls = []
+
+    def compute():
+        calls.append(1)
+        return _Result([(len(calls),)])
+
+    run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
+    run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
+    registry["leads"] = {"access_policy_sql": "SELECT * FROM leads WHERE unit = 'b'"}
+    run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
+    assert len(calls) == 2

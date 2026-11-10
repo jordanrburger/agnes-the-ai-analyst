@@ -1203,7 +1203,17 @@ its own group grants and its own independently-revocable PATs, never an
 interactive session and never Admin-group-eligible.
 
 - `POST /api/admin/service-accounts` — create (`name`, `slug`); the row gets
-  a synthetic `<slug>@service.local` address.
+  a synthetic `<slug>@service.local` address. With `service_accounts_v2` on
+  it also takes `purpose` (at most 500 characters), `owner_group_id` (default
+  the Admin group; Everyone is `422 owner_group_invalid`, an unknown
+  id `404 group_not_found`) and `create_group` (default true: a `svc:<slug>`
+  group with the account as its only member, `409 group_name_taken` when the
+  name exists); with it off, `purpose` or `owner_group_id` is `409
+  service_accounts_v2_disabled`.
+- `GET /api/admin/service-accounts/{service_account_id}` — the account with
+  its owner group, purpose, groups (`is_own_group`), every grant those groups
+  hold (`rights`) and its tokens with their token scopes. `409
+  service_accounts_v2_disabled` while the switch is off.
 - `GET /api/admin/service-accounts` — list, with a per-account PAT summary
   (count, `last_used_at`, soonest `expires_at`).
 - `POST /api/admin/service-accounts/{service_account_id}/tokens` — mint a
@@ -1212,12 +1222,20 @@ interactive session and never Admin-group-eligible.
   default), `bootstrap-analyst` or `telemetry`; any other scope is `400`. A
   `telemetry` token expires after 90 days unless the body sets
   `expires_in_days` (`null` for no expiry); `ttl_seconds` is `400` for it.
+  With `service_accounts_v2` on, `scopes` (`["read:data"]`) limits the token
+  to the routes its token scopes admit (`422 token_scope_invalid` for any
+  other value; `409 service_accounts_v2_disabled` while the switch is off),
+  and a token minted without `expires_in_days` or `ttl_seconds` lasts
+  `service_accounts.default_token_ttl_days`. The response carries `scopes`.
   With super admin mode on, a service account that holds Transcript access
   or Audit log access is a
   protected account: minting for it and the `PATCH` below need a super admin
   (`403 super_admin_required`).
 - `PATCH /api/admin/service-accounts/{service_account_id}` — body
-  `{"active": bool}`; the same `users.active` flip
+  `{"active"?: bool, "purpose"?: str, "owner_group_id"?: str | null}`, at
+  least one; `purpose` and `owner_group_id` need `service_accounts_v2` (`409
+  service_accounts_v2_disabled`), `owner_group_id: null` gives the account
+  back to Admin. `active` is the same `users.active` flip
   `POST /api/users/{user_id}/deactivate` uses (deactivating stops every PAT
   the account holds; re-activation clears `deactivated_at`/`deactivated_by`).
 - Revoking one of its tokens reuses the existing

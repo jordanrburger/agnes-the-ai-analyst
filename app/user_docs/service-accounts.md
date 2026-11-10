@@ -1,0 +1,121 @@
+---
+title: "Admin guide: service accounts"
+summary: The accounts your automations run as, the only rights they may hold, and how to limit their tokens.
+section: For admins
+order: 25
+requires: service_accounts_v2
+audience: admin
+---
+
+A service account is an account a program uses instead of a person: a
+nightly sync, a CI job, an integration. It never signs in, is never an
+admin, and is not reached by grants to everyone. It reaches only what the
+groups you put it in are granted, and its tokens keep working when the
+person who set it up leaves.
+
+## Create one
+
+On [People](/admin/users), choose **+ New service account** and give it a
+name and a slug, or use the CLI (below). Its address becomes
+`<slug>@service.local`.
+
+{{ brand }} also creates a group named `svc:<slug>` with the account as its
+only member (`--no-group` on the CLI skips it). Grant that group what the
+automation needs on [Access](/admin/access), so everything the account can
+reach is on one line. You can still add the account to other groups, for
+example when a sync should read what a team reads.
+
+Each service account names an **owner group**, the team answerable for it,
+and a **purpose**, a sentence on what it is for. Set both with the CLI when
+you create the account, and change them later with
+`agnes admin service-account update`. The owner group is Admin unless you
+choose another; Everyone cannot be chosen as the owner. If the owner
+group is deleted, the account has no owner until you set a new one.
+
+`agnes admin service-account show <slug>` lists, for one account, its owner
+group and purpose, the groups it is in (its own group marked), everything
+those groups are granted, and its tokens with their token scopes, expiry and
+last use.
+
+## What a service account may hold
+
+A service account may hold only data-sharing grants:
+
+- data packages,
+- collections and the files in them,
+- MCP servers,
+- artifacts.
+
+Every other right is refused, among them Transcript access, Audit log
+access, memory curation, Build apps and the Agent Wallet. Adding a service
+account to a group that holds such a right is refused, and so is granting
+such a right to a group a service account is in; the refusal names the
+account, the group and the right. Remove the account from the group, or
+grant the right to a group without it. A service account cannot join the
+Admin or the Everyone group either: a grant to everyone never reaches it, so
+grant what it needs to its own group.
+
+These checks apply while **Service accounts for automations** is on in
+Instance settings. Turning it on does not re-check what an account was given
+while it was off, so run `agnes admin service-account show` for each account
+then and review its groups and grants.
+
+## Tokens
+
+Mint a token on the account's row on [People](/admin/users), or with
+`agnes admin service-account token`. A token is minted only from your
+signed-in session, never with another token. It is shown once, so copy it
+into the automation's secret store right away. Deactivating the account
+stops every token it holds at once.
+
+A token lasts 90 days unless you set an expiry when you mint it (at most a
+year). Change the 90 days for every new token with **Service account token
+lifetime** in [Instance settings](/admin/server-config). Every admin gets an
+item in Needs you 14 days before a token expires, naming the account, the
+token and when and from which address it was last used, so you can replace
+it in time: mint the new token, put it in the automation's secret store,
+then revoke the old one. Change the 14 days with **Warn before a service
+account token expires**.
+
+## Token scopes
+
+A token can do less than its account. Mint it with **token scopes** and it
+reaches only the routes they name, so a copy that leaks from a CI system
+cannot do anything else. A token scope never gives the account more than its
+groups are granted.
+
+- `read:data` reads data: queries, the catalog, table schemas and samples,
+  downloads, metrics and the glossary. Nothing else, not even its own
+  account details.
+
+A token without token scopes reaches everything its account may. A request
+the scopes do not cover is refused with "Token scope does not allow this
+request".
+
+## Tips
+
+- **One account per automation.** A leaked token then reaches only what one
+  job needs, and the audit trail names the job.
+- **Grant to its own group.** Add a service account to a team's group only
+  when the automation really should read everything that team reads.
+- **Write the purpose.** Whoever finds the account in a year reads there
+  what it is for and which team to ask.
+
+## From the CLI (technical)
+
+```bash
+agnes admin service-account create "Warehouse sync" --slug sync-dw \
+  --purpose "Nightly warehouse load" --owner-group "Data team"
+agnes admin service-account show sync-dw
+agnes admin service-account update sync-dw --purpose "Nightly load and checks"
+agnes admin service-account update sync-dw --owner-group ""
+agnes admin service-account token sync-dw --name github-actions \
+  --scope read:data --ttl 90d --raw
+agnes admin service-account revoke-token <token id>
+agnes admin service-account deactivate sync-dw
+```
+
+`--scope` can be given several times; `--ttl` takes days or hours (`30d`,
+`12h`) and, when left out, the lifetime from Instance settings.
+`--owner-group` takes a group's name or id; an empty value gives the account
+back to Admin.

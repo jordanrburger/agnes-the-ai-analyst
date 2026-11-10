@@ -194,6 +194,7 @@ class ResourceTypeSpec:
     id_format: str
     list_blocks: ListBlocksFn
     offered_on_access: bool = True
+    service_account_allowed: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -1328,6 +1329,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         description="An admin-curated set of data tables.",
         id_format="<package_id>",
         list_blocks=_data_package_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.SEMANTIC_MODEL: ResourceTypeSpec(
         key=ResourceType.SEMANTIC_MODEL,
@@ -1485,6 +1487,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<corpus_id>",
         list_blocks=_collection_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.KNOWLEDGE_DIGEST: ResourceTypeSpec(
         key=ResourceType.KNOWLEDGE_DIGEST,
@@ -1518,6 +1521,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<corpus_file_id>",
         list_blocks=_corpus_file_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.AGENT: ResourceTypeSpec(
         key=ResourceType.AGENT,
@@ -1560,6 +1564,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<mcp_source_id>",
         list_blocks=_mcp_source_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.ARTIFACT: ResourceTypeSpec(
         key=ResourceType.ARTIFACT,
@@ -1577,6 +1582,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         # generation); `POST /api/admin/grants` refuses the type, so the
         # picker does not offer it. Existing rows still render and revoke.
         offered_on_access=False,
+        service_account_allowed=True,
     ),
     ResourceType.DESIGN_SYSTEM: ResourceTypeSpec(
         key=ResourceType.DESIGN_SYSTEM,

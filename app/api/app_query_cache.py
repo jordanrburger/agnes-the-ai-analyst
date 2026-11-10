@@ -15,6 +15,7 @@ from fastapi import Request
 from sqlglot import exp
 
 from app.instance_config import get_value
+from src.access_policy_time import has_future_bound
 from src.result_rows import max_result_bytes
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,18 @@ def table_versions(tables: frozenset[str]) -> tuple[tuple[str, str], ...] | None
         return None
 
 
+def table_rules(tables: frozenset[str]) -> tuple[str, ...] | None:
+    try:
+        registry = _registry_by_name()
+        rules = tuple((registry.get(name) or {}).get("access_policy_sql") or "" for name in sorted(tables))
+    except Exception:
+        logger.warning("app query cache: could not read table access rules; skipping the cache", exc_info=True)
+        return None
+    if any(has_future_bound(rule) for rule in rules):
+        return None
+    return tuple(hashlib.sha256(rule.encode()).hexdigest()[:20] if rule else "" for rule in rules)
+
+
 @dataclass
 class _Flight:
     event: threading.Event = field(default_factory=threading.Event)
@@ -268,5 +281,6 @@ def run_for_app(
     if not deterministic:
         return alone()
     versions = table_versions(tables) if tables else None
-    key = (scope, sql, limit, max_result_bytes(), versions)
-    return app_query_cache.run(key, ttl, versions is not None, compute)
+    rules = table_rules(tables) if tables else None
+    key = (scope, sql, limit, max_result_bytes(), versions, rules)
+    return app_query_cache.run(key, ttl, versions is not None and rules is not None, compute)
