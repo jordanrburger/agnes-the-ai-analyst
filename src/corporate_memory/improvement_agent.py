@@ -61,7 +61,7 @@ from src.corporate_memory.policy import (
     OWNER_ACTIONS,
     SCOPE_HELD_KEY,
     SCOPE_KEEPING_ACTIONS,
-    TEAM_SUPPORT_KEY,
+    TEAM_EVIDENCE_KEY,
 )
 from src.corporate_memory.proposal_combine import (
     COMBINABLE_ACTION,
@@ -359,27 +359,17 @@ class _Run:
         )
         self.stats["outside_listed_groups"] += 1
 
-    def _supporters(self, proposal_id: str) -> set[str]:
-        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
-        return {str(e["user_id"]) for e in proposal.get("evidence") or [] if e.get("user_id")}
-
-    def _track_team_support(self, proposal_id: str, signal: dict, author: AuthorScope, earlier: set[str]) -> None:
-        user = signal.get("user_id")
-        if not self.team_hint_scope or _target_kind(signal) != TARGET_KIND_MEMORY or not user:
+    def _mark_team_evidence(self, proposal_id: str, signal: dict, author: AuthorScope) -> None:
+        if not author.team_hint:
             return
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         payload = proposal.get("payload") or {}
         if str(payload.get("scope") or ALL) != ALL:
             return
-        team_only = set(payload.get(TEAM_SUPPORT_KEY) or [])
-        if author.team_hint and user not in earlier:
-            updated = team_only | {user}
-        elif not author.team_hint:
-            updated = team_only - {user}
-        else:
-            return
-        if updated != team_only:
-            self.proposals.set_payload_value(proposal_id, TEAM_SUPPORT_KEY, sorted(updated))
+        marked = [list(pair) for pair in payload.get(TEAM_EVIDENCE_KEY) or []]
+        pair = [str(signal.get("source") or ""), str(signal.get("thread_id") or "")]
+        if pair not in marked:
+            self.proposals.set_payload_value(proposal_id, TEAM_EVIDENCE_KEY, [*marked, pair])
 
     def _hold_outside_team(self, proposal_id: str, signal: dict) -> None:
         if not self.team_hint_scope or _target_kind(signal) != TARGET_KIND_MEMORY:
@@ -402,7 +392,6 @@ class _Run:
         if author.held_reason and not author.team_hint:
             self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True)
         self._bring_definition_hold(proposal_id, signal)
-        earlier = self._supporters(proposal_id) if self.team_hint_scope else set()
         try:
             self.proposals.add_evidence(proposal_id, [_evidence(signal)])
         except ValueError as exc:
@@ -412,7 +401,7 @@ class _Run:
         if author.outside_listed:
             self._note_author_outside_groups(proposal_id)
         self._hold_outside_team(proposal_id, signal)
-        self._track_team_support(proposal_id, signal, author, earlier)
+        self._mark_team_evidence(proposal_id, signal, author)
         self.stats["attached"] += 1
         self._touch(proposal_id)
         self._after_write(proposal_id)

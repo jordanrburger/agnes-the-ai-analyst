@@ -18,7 +18,7 @@ ALREADY_KNOWN_BAR = 1.0
 PROMOTION_EVIDENCE = "promotion"
 DEFINED_TERMS_KEY = "defined_terms"
 SCOPE_HELD_KEY = "scope_held"
-TEAM_SUPPORT_KEY = "team_only_supporters"
+TEAM_EVIDENCE_KEY = "team_hinted_evidence"
 OUTSIDE_LISTED_GROUPS_KEY = "outside_listed_groups"
 
 
@@ -84,9 +84,31 @@ def widened_scope(proposal: dict[str, Any], target_scope: str | None) -> str | N
     return target_scope if widens(target_scope, proposed) else None
 
 
+def _supports(evidence: dict[str, Any]) -> bool:
+    from src.repositories.improvement_proposals_pg import NOT_SUPPORT_KINDS, SOURCE_GAP_SIGNAL
+
+    return (
+        bool(evidence.get("user_id"))
+        and evidence.get("confirmed_by_user") is not False
+        and evidence.get("withdrawn_at") is None
+        and evidence.get("evidence_kind") not in NOT_SUPPORT_KINDS
+        and evidence.get("signal_kind") != SOURCE_GAP_SIGNAL
+    )
+
+
 def counted_support(proposal: dict[str, Any]) -> int:
-    team_only = (proposal.get("payload") or {}).get(TEAM_SUPPORT_KEY) or []
-    return max(0, int(proposal.get("support_distinct_users") or 0) - len(team_only))
+    from src.corporate_memory.knowledge_scope import team_hint_scope_on
+
+    support = int(proposal.get("support_distinct_users") or 0)
+    team = {tuple(pair) for pair in (proposal.get("payload") or {}).get(TEAM_EVIDENCE_KEY) or []}
+    if not team or not team_hint_scope_on():
+        return support
+    people = {
+        str(e["user_id"])
+        for e in proposal.get("evidence") or []
+        if _supports(e) and (str(e.get("source") or ""), str(e.get("thread_id") or "")) not in team
+    }
+    return min(support, len(people))
 
 
 def policy_decision(

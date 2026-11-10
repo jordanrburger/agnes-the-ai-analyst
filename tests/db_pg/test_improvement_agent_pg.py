@@ -1056,7 +1056,10 @@ def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(s
     assert payload["scope"] == f"group:{team_groups['Sales']}" and payload["scope_held"] is True
 
 
-def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_proposal(store, team_groups):
+def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_proposal(
+    store, team_groups, monkeypatch
+):
+    from app import switches
     from src.corporate_memory.policy import counted_support, policy_decision
 
     signals, proposals, _ = store
@@ -1069,15 +1072,20 @@ def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_
 
     lesson = _lessons(proposals)[statement]
     assert lesson["payload"]["scope"] == "all" and "scope_held" not in lesson["payload"]
-    assert lesson["payload"]["team_only_supporters"] == ["sales_user"]
+    assert lesson["payload"]["team_hinted_evidence"] == [["chat", "c2"]]
     assert (lesson["support_distinct_users"], counted_support(lesson)) == (2, 1)
     assert policy_decision({**lesson, "status": "verified"}, config) == "review"
+    withdrawn = {**lesson, "evidence": [{**e, "withdrawn_at": T0} for e in lesson["evidence"]]}
+    assert counted_support(withdrawn) == 0
 
     _capture(signals, "c3", [_signal(0, statement=statement, user="sales_user2")])
     _run(Scripted())
     lesson = _lessons(proposals)[statement]
     assert counted_support(lesson) == 2
     assert policy_decision({**lesson, "status": "verified"}, config) == "auto"
+    on = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and on(name))
+    assert counted_support({**lesson, "support_distinct_users": 3}) == 3
 
 
 def test_a_team_lesson_counts_only_listed_groups_while_group_scoping_is_off(store, team_groups, monkeypatch):
