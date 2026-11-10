@@ -3329,7 +3329,7 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.comment.action": f"status.{status}"},
         )
-        return updated
+        return self._with_author_names([updated])[0]
 
     def delete_thread(self, *, actor: Any, artifact_id: str, thread_id: str) -> None:
         """Delete a thread and its replies (cascade) — an Editor, or the
