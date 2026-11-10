@@ -1,7 +1,7 @@
 """token_scopes_expiry: the token scopes of a personal access token and when its expiry was warned of.
 
-Revision ID: 0513_token_scopes_expiry
-Revises: 0512_service_account_owner
+Revision ID: 0514_token_scopes_expiry
+Revises: 0513_service_account_owner
 Create Date: 2026-11-10
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0513_token_scopes_expiry"
-down_revision: str | Sequence[str] | None = "0512_service_account_owner"
+revision: str = "0514_token_scopes_expiry"
+down_revision: str | Sequence[str] | None = "0513_service_account_owner"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

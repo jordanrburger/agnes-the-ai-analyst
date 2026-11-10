@@ -1,7 +1,7 @@
 """service_account_owner: the owner group, purpose and own group of a service account.
 
-Revision ID: 0512_service_account_owner
-Revises: 0511_facets_correct_refusal
+Revision ID: 0513_service_account_owner
+Revises: 0512_policy_required_identity
 Create Date: 2026-11-10
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0512_service_account_owner"
-down_revision: str | Sequence[str] | None = "0511_facets_correct_refusal"
+revision: str = "0513_service_account_owner"
+down_revision: str | Sequence[str] | None = "0512_policy_required_identity"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
