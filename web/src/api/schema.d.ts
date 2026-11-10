@@ -3405,6 +3405,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/group-sources/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Google Source
+         * @description Settings, key presence and health of the Google Workspace group source: `managed` says whether the settings come from instance.yaml or from the environment variables, `environment` shows the environment values, `key_client_email` is the stored service account's address. Never returns key material.
+         */
+        get: operations["get_google_source_api_admin_group_sources_google_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/google/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Google Config
+         * @description Save the Workspace admin address, optional service account (keyless path), group prefix and optional admin group (a Workspace group email: its members get the Admin role). Writes only instance.yaml and never `enabled`, so an instance on the environment variables stays on them until the source is turned on. Changing the admin address while the source is managed and on turns it off, without removing memberships. An omitted `admin_group` stays as it is; an empty one clears it.
+         */
+        put: operations["put_google_config_api_admin_group_sources_google_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/google/service-account-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Google Service Account Key
+         * @description Store or rotate the service account's JSON key in the vault. Write-only; the value is never returned. The key must be a service-account key file.
+         */
+        put: operations["set_google_service_account_key_api_admin_group_sources_google_service_account_key_put"];
+        post?: never;
+        /**
+         * Clear Google Service Account Key
+         * @description Remove the stored service-account key. The source falls back to the keyless path on GCP and is not turned off.
+         */
+        delete: operations["clear_google_service_account_key_api_admin_group_sources_google_service_account_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/google/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Google Source State
+         * @description Turn the source on or off. On runs the test for the caller's own address with the saved settings (blank ones copied from the environment while the instance has not taken over) and enables only if it passes; from then on the instance.yaml settings replace the environment variables. Off removes every `google_sync` membership while groups and their grants stay, and the group-prefix sign-in gate no longer applies; the source stays off until turned on again.
+         */
+        put: operations["set_google_source_state_api_admin_group_sources_google_state_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/google/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Google Source
+         * @description List the groups of one address with the saved settings and the stored key, each marked with whether it matches the group prefix, plus a report on the admin group. Settings not saved yet fall back to the environment values while the instance has not taken over. Writes nothing.
+         */
+        post: operations["test_google_source_api_admin_group_sources_google_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/group-sources/okta": {
         parameters: {
             query?: never;
@@ -30490,7 +30594,7 @@ export interface paths {
         put?: never;
         /**
          * Change Agent Settings
-         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
+         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
          */
         post: operations["change_agent_settings_api_v1_agent_settings_changes_post"];
         delete?: never;
@@ -57901,6 +58005,136 @@ export interface components {
              */
             state: "gone";
         };
+        /** GoogleAdminGroupReport */
+        GoogleAdminGroupReport: {
+            /** Email */
+            email: string;
+            /** Error Code */
+            error_code: string;
+            /** Hint */
+            hint: string;
+            /** In Groups */
+            in_groups: boolean;
+            /** Matches Prefix */
+            matches_prefix: boolean;
+        };
+        /** GoogleConfigBody */
+        GoogleConfigBody: {
+            /** Admin Group */
+            admin_group?: string | null;
+            /**
+             * Group Prefix
+             * @default
+             */
+            group_prefix: string;
+            /**
+             * Sa Email
+             * @default
+             */
+            sa_email: string;
+            /** Subject */
+            subject: string;
+        };
+        /** GoogleEnvironment */
+        GoogleEnvironment: {
+            /** Active */
+            active: boolean;
+            /** Admin Group */
+            admin_group: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Group Prefix */
+            group_prefix: string;
+            /** Sa Email */
+            sa_email: string;
+            /** Subject */
+            subject: string;
+        };
+        /** GoogleKeyBody */
+        GoogleKeyBody: {
+            /** Value */
+            value: string;
+        };
+        /** GoogleSourceStatus */
+        GoogleSourceStatus: {
+            /** Admin Group */
+            admin_group: string;
+            /** Enabled */
+            enabled: boolean;
+            environment: components["schemas"]["GoogleEnvironment"];
+            /** Google Memberships */
+            google_memberships: number;
+            /** Group Prefix */
+            group_prefix: string;
+            /** It Request */
+            it_request: string;
+            /** Key Client Email */
+            key_client_email: string | null;
+            /** Key Present */
+            key_present: boolean;
+            /** Last Failure At */
+            last_failure_at: string | null;
+            /** Last Failure Outcome */
+            last_failure_outcome: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Managed */
+            managed: boolean;
+            /** Sa Email */
+            sa_email: string;
+            /** Subject */
+            subject: string;
+            /** Synced Users */
+            synced_users: number;
+            /** Vault Ready */
+            vault_ready: boolean;
+        };
+        /** GoogleStateBody */
+        GoogleStateBody: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** GoogleStateResult */
+        GoogleStateResult: {
+            /** Enabled */
+            enabled: boolean;
+            /** Removed Memberships */
+            removed_memberships: number;
+            test: components["schemas"]["GoogleTestResult"] | null;
+        };
+        /** GoogleTestBody */
+        GoogleTestBody: {
+            /** Login */
+            login?: string | null;
+        };
+        /** GoogleTestGroup */
+        GoogleTestGroup: {
+            /** Email */
+            email: string;
+            /** Matches Prefix */
+            matches_prefix: boolean;
+        };
+        /** GoogleTestResult */
+        GoogleTestResult: {
+            admin_group?: components["schemas"]["GoogleAdminGroupReport"] | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Error Code */
+            error_code: string;
+            /** Groups */
+            groups: components["schemas"]["GoogleTestGroup"][];
+            /** Hint */
+            hint: string;
+            /** Login */
+            login: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Would Deny Sign In
+             * @default false
+             */
+            would_deny_sign_in: boolean;
+        };
         /** GrantBatchItem */
         GrantBatchItem: {
             /** Grant Id */
@@ -79728,6 +79962,8 @@ export interface components {
         TableRegistryRow: {
             /** Access Policy Note */
             access_policy_note?: string | null;
+            /** Access Policy Required Identity */
+            access_policy_required_identity?: string | null;
             /** Access Policy Sql */
             access_policy_sql?: string | null;
             /** Access Policy Updated At */
@@ -82343,6 +82579,11 @@ export interface components {
         UpdateTableRequest: {
             /** Access Policy Note */
             access_policy_note?: string | null;
+            /**
+             * Access Policy Required Identity
+             * @description Linked identity the table's access rule requires of every non-admin reader, as 'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules switch to set; null clears it. Postgres app-state only.
+             */
+            access_policy_required_identity?: string | null;
             /** Access Policy Sql */
             access_policy_sql?: string | null;
             /** Bq Fqn */
@@ -92742,6 +92983,288 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntraTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_google_source_api_admin_group_sources_google_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleSourceStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_google_config_api_admin_group_sources_google_config_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleConfigBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleSourceStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_google_service_account_key_api_admin_group_sources_google_service_account_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_google_service_account_key_api_admin_group_sources_google_service_account_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_google_source_state_api_admin_group_sources_google_state_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleStateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleStateResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_google_source_api_admin_group_sources_google_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleTestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleTestResult"];
                 };
             };
             /** @description Not authenticated */

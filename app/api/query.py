@@ -2270,8 +2270,8 @@ def _policy_errors_as_http(sql: str, conn, user, allowed):
             status_code=400,
             detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
         )
-    except PolicyIdentityUnresolvable:
-        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyIdentityUnresolvable as identity_exc:
+        raise HTTPException(status_code=403, detail=identity_exc.detail())
     except PolicyError as exc:
         _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
@@ -2635,8 +2635,8 @@ def run_catalog_query(
                     "fix": "rename your CTE",
                 },
             )
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             # Never fall back to the unfiltered table (§17). The raw
             # engine/parse detail is deliberately not surfaced (§16) — a
@@ -2673,8 +2673,8 @@ def run_catalog_query(
                     status_code=400,
                     detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
                 )
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
@@ -2822,8 +2822,8 @@ def run_catalog_query(
                         status_code=400,
                         detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
                     )
-                except PolicyIdentityUnresolvable:
-                    raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+                except PolicyIdentityUnresolvable as identity_exc:
+                    raise HTTPException(status_code=403, detail=identity_exc.detail())
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
                 columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
@@ -2891,8 +2891,8 @@ def run_catalog_query(
                                 "fix": "rename your CTE",
                             },
                         )
-                    except PolicyIdentityUnresolvable:
-                        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+                    except PolicyIdentityUnresolvable as identity_exc:
+                        raise HTTPException(status_code=403, detail=identity_exc.detail())
                     except PolicyError as exc:
                         _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
                     columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
@@ -5757,8 +5757,8 @@ def _materialize_databricks_select(
                 status_code=400,
                 detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
             )
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
         if policy_info is not None:
@@ -5860,8 +5860,8 @@ def _estimate_remote_select(
                     status_code=400,
                     detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
                 )
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             query_parameters = bq_query_parameters_from_policy_params(policy_params)
@@ -6550,8 +6550,8 @@ def run_remote_select_to_arrow(
                     "fix": "rename your CTE",
                 },
             )
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
@@ -6739,8 +6739,8 @@ def run_remote_select_to_arrow(
                             "fix": "rename your CTE",
                         },
                     )
-                except PolicyIdentityUnresolvable:
-                    raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+                except PolicyIdentityUnresolvable as identity_exc:
+                    raise HTTPException(status_code=403, detail=identity_exc.detail())
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             else:

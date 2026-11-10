@@ -514,14 +514,55 @@ def bound_connection(conn: sa.Connection) -> Iterator[None]:
         _bound_connection.reset(token)
 
 
+_after_commit: contextvars.ContextVar[list[Callable[[], None]] | None] = contextvars.ContextVar(
+    "agnes_pg_after_commit", default=None
+)
+
+
+@contextlib.contextmanager
+def bound_transaction() -> Iterator[None]:
+    if _after_commit.get() is not None:
+        with get_engine().begin() as conn, bound_connection(conn):
+            yield
+        return
+    callbacks: list[Callable[[], None]] = []
+    token = _after_commit.set(callbacks)
+    try:
+        with get_engine().begin() as conn, bound_connection(conn):
+            yield
+    finally:
+        _after_commit.reset(token)
+    for callback in callbacks:
+        try:
+            callback()
+        except Exception:
+            logging.getLogger(__name__).warning("db_pg: an after-commit callback failed", exc_info=True)
+
+
+def after_commit(callback: Callable[[], None]) -> None:
+    pending = _after_commit.get()
+    if pending is None:
+        callback()
+    else:
+        pending.append(callback)
+
+
 class _Borrowed:
     def __init__(self, conn: sa.Connection) -> None:
         self._conn = conn
+        self._savepoint: sa.NestedTransaction | None = None
 
     def __enter__(self) -> sa.Connection:
+        self._savepoint = self._conn.begin_nested()
         return self._conn
 
-    def __exit__(self, *exc: object) -> bool:
+    def __exit__(self, exc_type: type[BaseException] | None, *exc: object) -> bool:
+        savepoint, self._savepoint = self._savepoint, None
+        if savepoint is not None and savepoint.is_active:
+            if exc_type is None:
+                savepoint.commit()
+            else:
+                savepoint.rollback()
         return False
 
     def close(self) -> None:
@@ -532,11 +573,27 @@ class _Borrowed:
 
 
 class _BoundAwareEngine(sa.Engine):
-    def connect(self):
+    def _bound(self) -> sa.Connection | None:
         bound = _bound_connection.get()
         if bound is not None and bound.engine is self and not bound.closed:
+            return bound
+        return None
+
+    def connect(self):
+        bound = self._bound()
+        if bound is not None:
             return _Borrowed(bound)
         return super().connect()
+
+    @contextlib.contextmanager
+    def begin(self) -> Iterator[sa.Connection]:
+        bound = self._bound()
+        if bound is None:
+            with super().begin() as conn:
+                yield conn
+            return
+        with bound.begin_nested():
+            yield bound
 
 
 def _install_bound_awareness(engine: sa.Engine) -> None:
