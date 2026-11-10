@@ -1180,12 +1180,30 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 - [Session analysis](/admin/session-analysis): what people use {{ brand }}
-  for and how it went. **Run now** starts a paid run, so it asks first and gives
+  for and how it went. With **Open the page with what needs attention** on under
+  Session analysis in [Instance settings](/admin/server-config), the Overview
+  tab opens with **Needs attention**: up to three open Topic Findings, then the
+  worst problems in the window and source you chose (a Category that succeeds
+  far less often than the rest, the most common failure, and frustrated or
+  unhappy people), each linking to the conversations behind it. **Run now** starts a paid run, so it asks first and gives
   an estimate of the analysis cost. The page header shows how many sessions are waiting
-  to be analyzed. Conversations are grouped into Conversation Themes and
+  to be analyzed. Beside the success rate, **model opinion only** says how many
+  verdicts rest on the model's reading alone, with no feedback, outcome or
+  recorded error behind them. With **Find correct refusals** on under Session
+  analysis in [Instance settings](/admin/server-config), a failed conversation in
+  which the assistant rightly withheld what was asked (someone's private
+  information, a credential, or something your rules forbid) is a **Correct
+  Refusal**: it leaves the success and failure rates, the Analyzed tile says how
+  many were not counted, and the Outcome filter lists them. A missing source or an
+  access the person should have had still counts as a failure. Each check is one
+  small AI call on the conversation's stored summary; `agnes admin session-analysis
+  correct-refusals` shows the labels and the cost without storing them, and
+  `--store` saves them. Conversations are grouped into Conversation Themes and
   Conversation Categories that {{ brand }} discovers from your own
   conversations, shown as **Themes** and **Categories** on the page; select a
-  Category to read its conversations. Conversations that are not in a
+  Category to read its conversations. The Categories table shows what each one
+  costs in tokens, money and tool errors. Select a row under **Why conversations
+  failed** or **Sentiment** to read those conversations. Conversations that are not in a
   Category yet are counted as **Unplaced**. Until the first grouping has been
   placed in Categories, the page shows **No Conversation Categories yet** with
   the reason (for example that **Group conversations into topics** is off under
@@ -1204,6 +1222,26 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   file is analysed from the file alone. This stops new analysis only and erases
   nothing: to remove a session's analysis, mark it private or purge it. Turned back
   on, sessions that waited are analysed.
+  Turn on **Filter the page by who started a conversation** under Session
+  analysis in [Instance settings](/admin/server-config) to read success rates
+  without automated runs. **Started by** splits conversations into **People**,
+  **Automated** (a schedule, webhook, delegation, workflow or task started it)
+  and **API** (a call with an access token, which can be a person or a
+  script). A scheduled conversation someone then replied to counts under
+  **People**, and so does anything with no recorded run, including uploaded
+  sessions. A **Filter** beside the window chooses **Started by**, **Person**
+  and **Agent** for the whole page, and Overview gains a **Started by** table.
+  Private conversations stay out of all of it. These filters change the tiles,
+  trend, Themes, Categories, the failure, sentiment and corpus tables and the
+  list; the Conversation Taxonomy table, Topics, tools and Audit still count
+  every conversation, and say so while a filter is on.
+  A conversation's panel shows **How the run ended**, from its latest agent
+  run. **unknown** means the run recorded no reason, which is common and not a
+  problem by itself. Turn on **Use how a run ended in the verdict** under Session
+  analysis in [Instance settings](/admin/server-config) to count a run recorded
+  as stopped, for example by a time or budget limit, as a technical failure
+  whatever the model concluded. It costs no AI call and applies to conversations
+  analysed from then on; a thumbs up or down still decides first.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If
@@ -1300,18 +1338,22 @@ Taxonomy on [Session analysis](/admin/session-analysis):
 - **Topic names** stay as they are while a Topic still fits. With **Recheck Conversation Topic names against their
   conversations** on in server settings (off by default), a Topic whose conversations no longer match its name is
   asked about after each refit, at most five per refit, and renamed if the name no longer fits. A name you set yourself
-  never changes, and each automatic rename is recorded in the Topic's history.
+  never changes, and each automatic rename is recorded in the Topic's history. The same setting lets routine refits add
+  new Topics that last, each of which costs one naming call.
 - **What changed** lists Topics that appeared, split, merged, went quiet or
   were retired, and every admin edit, since the date you pick (a week ago by
   default).
 - Selecting a Theme, Category or Topic opens its detail: health, failure
   types, memory signals and, with corporate memory on, success with and without a memory item (with counts; not a measure of effect, because who an item reaches isn't random and an item reaching a conversation doesn't mean it was used), all for the chosen window, then what it
-  contains, its conversations count all time, the conversations nearest its
-  centre from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
+  contains, its conversations count all time, its most typical
+  conversations from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
   moves, merges or retires it. Each asks you to confirm and is recorded with
   your name.
-- On **Conversations**, filter by Theme, Category or Topic, and search the
-  labels and summaries. Every word you type must appear.
+- In that detail, each failure type, memory signal and **Reached by a memory
+  item** count opens the conversations behind it.
+- On **Conversations**, filter by Theme, Category or Topic, by memory signal or
+  by whether a memory item reached the conversation, and search the labels and
+  summaries. Every word you type must appear.
 
 ### Curating the Conversation Taxonomy (technical)
 

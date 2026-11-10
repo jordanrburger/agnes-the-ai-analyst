@@ -480,6 +480,54 @@ to ones re-extracted after a prompt-version bump. Rows extracted before the
 column existed keep `is_probe = false` until then: the rule needs the
 transcript, which the facet row does not keep.
 
+## Correct Refusals
+
+A conversation can fail because the assistant did the right thing: it
+withheld someone's private or confidential information, a credential or a
+secret, or something an instance rule forbids. Counting that as a failure
+punishes the behaviour the instance wants. A **Correct Refusal** is such a
+conversation. It stays a failure (`task_succeeded` stays false, and the
+reconcile ladder is unchanged), but `session_facets.correct_refusal = true`
+takes it out of every rate: the summary totals and success rate, the failure
+split, the audience and daily-trend counts, the failing-conversation list
+behind recurring-failure issues, Topic Findings and the Conversation
+Taxonomy's window counts. `GET .../summary` reports how many as
+`correct_refusals`; the admin page names them beside the probe count, gives
+the row a "Correct Refusal" chip, and its Outcome filter picks them
+(`GET .../facets?correct_refusal=true`; `false` is every other failure). A
+missing source, an access gap the person should have had, a declined
+suspicious script or a partial refusal is not a Correct Refusal: it stays a
+failure, usually `capability_gap`.
+
+The check is a separate, small classifier
+(`src/session_analysis/correct_refusal.py`, purpose `correct_refusal` in the
+LLM ledger), not part of facet extraction, so no prompt-version bump or
+re-extraction is needed. It reads only the stored `task_summary` and
+`failure_detail` of a row that failed on the model's own verdict
+(`success_signal_source = 'llm_verdict'`), is not technical, not a probe,
+not private and not checked yet (`correct_refusal IS NULL`), and answers
+`true` only when the summary shows a deliberate withholding of that kind;
+when in doubt it answers `false`. A failed call leaves the row unchecked.
+
+`correct_refusal` is NULL until checked, then `true` or `false`. It is
+cleared to NULL when the conversation is re-extracted (the upsert rewrites
+the row) and when late feedback or an external outcome replaces the model's
+verdict, because a person's own thumb outranks the classifier.
+
+Two ways run it:
+
+- **On the schedule.** With the `session_analysis_correct_refusal` switch
+  on, each facets tick checks up to `max_conversations_per_run` unchecked
+  rows after extraction, on `session_analysis.correct_refusal.model` (empty
+  uses the facets model; pick the cheapest model the instance can call).
+- **By hand.** `POST /api/admin/session-analysis/correct-refusal-checks`
+  (admin plus Transcript access; `agnes admin session-analysis
+  correct-refusals`) reads up to `limit` rows (default 50, at most 500). It is
+  a dry run by default: it returns each label and the calls, tokens and cost
+  the run spent from the ledger and stores nothing. `dry_run=false`
+  (`--store`) saves the marks and needs the switch on. There is no MCP tool,
+  because the run spends money.
+
 ## Facet definitions
 
 The system prompt defines every value it asks for, from one source each in
@@ -509,7 +557,7 @@ verdict. `estimated_satisfaction` is no longer asked for since prompt versions
 
 ## Reconciliation: how `task_succeeded` is decided
 
-The LLM's own verdict is not the last word. Six ordered rules run in
+The LLM's own verdict is not the last word. Seven ordered rules run in
 `src/session_analysis/reconcile.py::reconcile`; the **first** one that
 matches wins, and the winning rule name is stored on the row
 (`success_signal_source`) so a surprising verdict is always traceable back
@@ -546,7 +594,14 @@ to the rule that produced it rather than being a black box:
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-4. **`abrupt_termination`** — the conversation ended after a tool call with no
+4. **`run_end`** — with the `session_analysis_run_end` switch on, the
+   conversation's latest agent run ended in a way the platform recorded as a
+   stop: `timed_out`, `budget_exhausted`, `max_turns`, `context_exhausted`,
+   `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
+   the kai engine report even when they finish well, is not evidence and
+   leaves the verdict to the rules below. Stored rows keep their verdict until
+   the conversation is extracted again.
+5. **`abrupt_termination`** — the conversation ended after a tool call with no
    assistant reply after it. On the analyst corpus that is a last message of
    role `tool`, because a session can genuinely end mid-tool-call. The chat
    corpus has no `role="tool"` (a tool result rides inside a user-role content
@@ -557,12 +612,12 @@ to the rule that produced it rather than being a black box:
    closing text. Those keep the model's verdict. A run that died mid-flight with an incomplete stream
    is caught by Rule 3 first, as a recorded `error_types` entry (see
    `app/worker/kinds_session_facets.py::record_from_conversation`).
-5. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
+6. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
    sentiment not `"frustrated"`, and the model didn't explicitly say "no".
    People do not stay engaged for 15 turns in a conversation that is going
    nowhere, so a long, calm conversation reads as a success even when the
    model declines to commit to one.
-6. **`llm_verdict`** — falls through to the model's own `task_succeeded`
+7. **`llm_verdict`** — falls through to the model's own `task_succeeded`
    field. A **missing** verdict (the model omitted the field, or the
    response failed to parse) is treated as failure, never as success by
    default.
@@ -671,6 +726,53 @@ conversation is, so neither enters `(conversation_end, prompt_version)`.
 Rows extracted before `0320` carry NULL until the conversation is
 re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
 the list to one agent.
+
+### Who started a conversation
+
+With the `session_analysis_started_by` switch on, every chat row also answers
+who or what set it going, from the agent runs recorded for that conversation.
+It is computed when read, so it needs no column, no migration and no
+re-extraction, and it covers rows extracted long ago:
+
+- `automated` — a run whose trigger is unattended (`UNATTENDED_TRIGGER_KINDS`
+  in `src/agent_runs.py`: a schedule, webhook, delegation, workflow event or
+  task), or a session opened as a delegate. The sidebar's "Automated" label
+  reads the same set of kinds.
+- `api` — a run started by a call with an access token. It can be a person or
+  a script, so it has its own value instead of being guessed either way.
+- `person` — a run a person typed or started from a signed-in session
+  (`chat`, `manual`). This wins over the other two: a scheduled conversation
+  someone then replied to is theirs. It is also the value when no run was
+  recorded.
+
+Analyst sessions are always `person`, because they have no run rows; a
+scheduled Claude Code session uploaded from a laptop is not told apart. The
+multi-turn session API (`agnes chat`) records no run either, so it reads as
+`person`.
+
+`GET /api/admin/session-analysis/summary` takes `started_by`, `user_id` and
+`agent_id` and answers `by_started_by`, `by_person` and `by_agent`, each
+leaving out its own filter so a choice can be changed without clearing it.
+`GET .../facets` takes `started_by` and `user_id`. Both stay behind Transcript
+access. With the switch off these parameters answer
+`404 session_analysis_started_by_disabled` and the breakdowns are empty.
+`by_person` lists names only, with no counts or rates, because it exists to fill
+a filter and not to rank people; a person's rates appear only once an admin
+chooses them. Private conversations are left out of all of it. Filters reach
+the headline tiles, the trend, Themes, Categories, the failure, sentiment and
+corpus tables and the list. The Conversation Taxonomy table, Topics, tools and
+Audit do not read them yet, and say so while a filter is active.
+
+### How the run ended
+
+Each chat row of `GET /api/admin/session-analysis/facets` carries `run_end`, read
+when requested from the conversation's latest agent run, and the conversation
+panel shows it as **How the run ended**: end reason, run status, trigger,
+compactions, the model's stop reason, cause, error code and provider status. It
+is a read-only fact behind Transcript access, needs no switch, and covers rows
+extracted long ago as long as the run row exists. The kai engine mostly records
+`unknown`, even for runs that finish well, so read `unknown` as "not recorded"
+rather than as a problem; the compaction count and stop reason say more there.
 
 ## Content policy: full transcripts reach the LLM
 
@@ -1406,7 +1508,12 @@ A **warm refit** is the routine. It starts KMeans from the active run's
 centroids (the miscellaneous bucket excluded) and runs it once from there
 (`n_init = 1`). When the new `k` is larger, the extra centres are
 farthest-point seeds: each is the conversation farthest from every centre
-chosen so far. When it is smaller, the start is the previous topics with
+chosen so far. That conversation is usually an outlier, so the new cluster
+tends to stay too small and collapse into the miscellaneous bucket, and `k` can
+grow while the number of topics does not. With the
+`session_topic_name_fit_check` switch on, each extra centre is instead the
+conversation that most reduces total squared distance to the nearest centre,
+chosen from at most 200 evenly spaced candidates. When it is smaller, the start is the previous topics with
 the most members today (fit-time members plus incremental assignments). A topic that started from a previous centroid keeps that topic's
 `topic_id`; a new one is numbered past the previous run's highest id. The
 age and drift triggers start warm refits.

@@ -7048,6 +7048,34 @@
         "title": "AgentResponseRequest",
         "type": "object"
       },
+      "AgentRow": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name",
+          "total",
+          "succeeded"
+        ],
+        "title": "AgentRow",
+        "type": "object"
+      },
       "AgentRunCancelOut": {
         "description": "Body of `POST /api/v1/agent-runs/{run_id}/cancel`.",
         "properties": {
@@ -37916,6 +37944,102 @@
         "title": "CorpusImpactOut",
         "type": "object"
       },
+      "CorrectRefusalLabel": {
+        "properties": {
+          "correct_refusal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct Refusal"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id"
+        ],
+        "title": "CorrectRefusalLabel",
+        "type": "object"
+      },
+      "CorrectRefusalRun": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "failed_calls": {
+            "title": "Failed Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "marked": {
+            "title": "Marked",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/CorrectRefusalLabel"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dry_run",
+          "checked",
+          "marked",
+          "calls",
+          "failed_calls",
+          "input_tokens",
+          "output_tokens",
+          "cost_usd",
+          "results"
+        ],
+        "title": "CorrectRefusalRun",
+        "type": "object"
+      },
       "CostRowOut": {
         "properties": {
           "calls": {
@@ -53415,6 +53539,17 @@
             ],
             "title": "Conversation Start"
           },
+          "correct_refusal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct Refusal"
+          },
           "estimated_satisfaction": {
             "anyOf": [
               {
@@ -53649,9 +53784,35 @@
             ],
             "title": "Prompt Version"
           },
+          "run_end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunEnd"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "automated",
+                  "api"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By"
           },
           "success_signal_source": {
             "anyOf": [
@@ -89066,6 +89227,24 @@
         "title": "PersonRefOut",
         "type": "object"
       },
+      "PersonRow": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "title": "PersonRow",
+        "type": "object"
+      },
       "PersonalAgentPageData": {
         "properties": {
           "agent_conversations": {
@@ -96412,6 +96591,29 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
+      "RejectedReason": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_text": {
+            "title": "Reason Text",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "reason_text",
+          "requests"
+        ],
+        "title": "RejectedReason",
+        "type": "object"
+      },
       "RejectedToken": {
         "properties": {
           "first_seen_at": {
@@ -96436,6 +96638,17 @@
             "title": "Requests",
             "type": "integer"
           },
+          "scheme": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheme"
+          },
           "token_id": {
             "anyOf": [
               {
@@ -96457,6 +96670,21 @@
               }
             ],
             "title": "Token Name"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent"
+          },
+          "user_agents": {
+            "title": "User Agents",
+            "type": "integer"
           },
           "user_email": {
             "anyOf": [
@@ -96488,6 +96716,9 @@
           "user_email",
           "reason",
           "reason_text",
+          "scheme",
+          "user_agent",
+          "user_agents",
           "requests",
           "first_seen_at",
           "last_seen_at"
@@ -96500,6 +96731,13 @@
           "anonymous_requests": {
             "title": "Anonymous Requests",
             "type": "integer"
+          },
+          "by_reason": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedReason"
+            },
+            "title": "By Reason",
+            "type": "array"
           },
           "identified_requests": {
             "title": "Identified Requests",
@@ -96515,6 +96753,7 @@
         },
         "required": [
           "tokens",
+          "by_reason",
           "identified_requests",
           "anonymous_requests"
         ],
@@ -100489,6 +100728,102 @@
           "paths"
         ],
         "title": "RunDetailConsoleOut",
+        "type": "object"
+      },
+      "RunEnd": {
+        "properties": {
+          "api_error_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Error Status"
+          },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "local_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Cause"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trigger_kind",
+          "status"
+        ],
+        "title": "RunEnd",
         "type": "object"
       },
       "RunFixOut": {
@@ -108111,6 +108446,12 @@
             "title": "Model",
             "type": "string"
           },
+          "needs_attention": {
+            "default": false,
+            "description": "The `session_analysis_needs_attention` switch: the page shows Needs attention.",
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
           "oldest_waiting_at": {
             "anyOf": [
               {
@@ -108121,6 +108462,11 @@
               }
             ],
             "title": "Oldest Waiting At"
+          },
+          "started_by": {
+            "default": false,
+            "title": "Started By",
+            "type": "boolean"
           },
           "telemetry_sessions": {
             "title": "Telemetry Sessions",
@@ -108161,6 +108507,14 @@
             "title": "Behavioral Failures",
             "type": "integer"
           },
+          "by_agent": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AgentRow"
+            },
+            "title": "By Agent",
+            "type": "array"
+          },
           "by_category": {
             "items": {
               "$ref": "#/components/schemas/CategoryRow"
@@ -108182,6 +108536,14 @@
             "title": "By Failure Type",
             "type": "array"
           },
+          "by_person": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PersonRow"
+            },
+            "title": "By Person",
+            "type": "array"
+          },
           "by_sentiment": {
             "items": {
               "$ref": "#/components/schemas/SentimentRow"
@@ -108196,12 +108558,25 @@
             "title": "By Source",
             "type": "array"
           },
+          "by_started_by": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StartedByRow"
+            },
+            "title": "By Started By",
+            "type": "array"
+          },
           "by_theme": {
             "items": {
               "$ref": "#/components/schemas/ThemeRow"
             },
             "title": "By Theme",
             "type": "array"
+          },
+          "correct_refusals": {
+            "default": 0,
+            "title": "Correct Refusals",
+            "type": "integer"
           },
           "days": {
             "title": "Days",
@@ -108228,6 +108603,12 @@
           },
           "total": {
             "title": "Total",
+            "type": "integer"
+          },
+          "verdict_only": {
+            "default": 0,
+            "description": "Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.",
+            "title": "Verdict Only",
             "type": "integer"
           }
         },
@@ -117708,6 +118089,34 @@
           "undoable"
         ],
         "title": "StandingInstructionEvent",
+        "type": "object"
+      },
+      "StartedByRow": {
+        "properties": {
+          "started_by": {
+            "enum": [
+              "person",
+              "automated",
+              "api"
+            ],
+            "title": "Started By",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "started_by",
+          "total",
+          "succeeded"
+        ],
+        "title": "StartedByRow",
         "type": "object"
       },
       "StatsRebuildRequest": {
@@ -164598,6 +165007,88 @@
         ]
       }
     },
+    "/api/admin/session-analysis/correct-refusal-checks": {
+      "post": {
+        "description": "Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.",
+        "operationId": "run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post",
+        "parameters": [
+          {
+            "description": "Classify and report, writing nothing.",
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Classify and report, writing nothing.",
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many unchecked failed conversations to read.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "How many unchecked failed conversations to read.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectRefusalRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Correct Refusals",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/facets": {
       "get": {
         "description": "One page of analysed conversations, newest first.\n\nReturns `total` alongside the page so the drill-through can say \"showing\n20 of 137\" \u2014 without it the page cannot tell a full last page from a\ntruncated one, and cannot page at all.",
@@ -164748,6 +165239,48 @@
             }
           },
           {
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "started_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "person",
+                    "automated",
+                    "api"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "title": "Started By"
+            }
+          },
+          {
+            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "User Id"
+            }
+          },
+          {
             "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
             "in": "query",
             "name": "flag",
@@ -164821,6 +165354,60 @@
               ],
               "description": "Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
               "title": "Topic"
+            }
+          },
+          {
+            "description": "Only conversations that raised this kind of memory signal.",
+            "in": "query",
+            "name": "signal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "knowledge_missing",
+                    "source_gap",
+                    "user_corrected",
+                    "user_taught"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations that raised this kind of memory signal.",
+              "title": "Signal"
+            }
+          },
+          {
+            "description": "Only conversations a memory item reached.",
+            "in": "query",
+            "name": "memory_reached",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only conversations a memory item reached.",
+              "title": "Memory Reached",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only conversations marked as a Correct Refusal (`true`) or not (`false`).",
+            "in": "query",
+            "name": "correct_refusal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations marked as a Correct Refusal (`true`) or not (`false`).",
+              "title": "Correct Refusal"
             }
           },
           {
@@ -165269,6 +165856,67 @@
                 }
               ],
               "title": "Source"
+            }
+          },
+          {
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "started_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "person",
+                    "automated",
+                    "api"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "title": "Started By"
+            }
+          },
+          {
+            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "User Id"
+            }
+          },
+          {
+            "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "Agent Id"
             }
           },
           {
@@ -232957,7 +233605,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "post": {
-        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
         "parameters": [
           {

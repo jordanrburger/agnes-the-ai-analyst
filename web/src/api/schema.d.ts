@@ -8152,6 +8152,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/correct-refusal-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Correct Refusals
+         * @description Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.
+         */
+        post: operations["run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/facets": {
         parameters: {
             query?: never;
@@ -30471,7 +30491,7 @@ export interface paths {
         put?: never;
         /**
          * Change Agent Settings
-         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
+         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
          */
         post: operations["change_agent_settings_api_v1_agent_settings_changes_post"];
         delete?: never;
@@ -41113,6 +41133,17 @@ export interface components {
              */
             timeout_s: number;
         };
+        /** AgentRow */
+        AgentRow: {
+            /** Agent Id */
+            agent_id: string;
+            /** Name */
+            name: string;
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
+        };
         /**
          * AgentRunCancelOut
          * @description Body of `POST /api/v1/agent-runs/{run_id}/cancel`.
@@ -50938,6 +50969,38 @@ export interface components {
              */
             corpus: "chat" | "analyst";
         };
+        /** CorrectRefusalLabel */
+        CorrectRefusalLabel: {
+            /** Correct Refusal */
+            correct_refusal?: boolean | null;
+            /** Source */
+            source: string;
+            /** Thread Id */
+            thread_id: string;
+        };
+        /** CorrectRefusalRun */
+        CorrectRefusalRun: {
+            /** Calls */
+            calls: number;
+            /** Checked */
+            checked: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Failed Calls */
+            failed_calls: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Marked */
+            marked: number;
+            /** Model */
+            model?: string | null;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Results */
+            results: components["schemas"]["CorrectRefusalLabel"][];
+        };
         /** CostRowOut */
         CostRowOut: {
             /** Calls */
@@ -56107,6 +56170,8 @@ export interface components {
             conversation_language?: string | null;
             /** Conversation Start */
             conversation_start?: string | null;
+            /** Correct Refusal */
+            correct_refusal?: boolean | null;
             /** Estimated Satisfaction */
             estimated_satisfaction?: number | null;
             /** Explicit Feedback */
@@ -56176,8 +56241,11 @@ export interface components {
             placement?: string | null;
             /** Prompt Version */
             prompt_version?: number | null;
+            run_end?: components["schemas"]["RunEnd"] | null;
             /** Source */
             source: string;
+            /** Started By */
+            started_by?: ("person" | "automated" | "api") | null;
             /** Success Signal Source */
             success_signal_source?: string | null;
             /**
@@ -68721,6 +68789,13 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** PersonRow */
+        PersonRow: {
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id: string;
+        };
         /** PersonalAgentPageData */
         PersonalAgentPageData: {
             /** Agent Conversations */
@@ -71383,6 +71458,15 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** RejectedReason */
+        RejectedReason: {
+            /** Reason */
+            reason: string;
+            /** Reason Text */
+            reason_text: string;
+            /** Requests */
+            requests: number;
+        };
         /** RejectedToken */
         RejectedToken: {
             /**
@@ -71401,10 +71485,16 @@ export interface components {
             reason_text: string;
             /** Requests */
             requests: number;
+            /** Scheme */
+            scheme: string | null;
             /** Token Id */
             token_id: string | null;
             /** Token Name */
             token_name: string | null;
+            /** User Agent */
+            user_agent: string | null;
+            /** User Agents */
+            user_agents: number;
             /** User Email */
             user_email: string | null;
             /** User Id */
@@ -71414,6 +71504,8 @@ export interface components {
         RejectedTokens: {
             /** Anonymous Requests */
             anonymous_requests: number;
+            /** By Reason */
+            by_reason: components["schemas"]["RejectedReason"][];
             /** Identified Requests */
             identified_requests: number;
             /** Tokens */
@@ -72820,6 +72912,27 @@ export interface components {
             steps: {
                 [key: string]: unknown;
             }[];
+        };
+        /** RunEnd */
+        RunEnd: {
+            /** Api Error Status */
+            api_error_status?: number | null;
+            /** Compactions */
+            compactions?: number | null;
+            /** End Reason */
+            end_reason?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Local Cause */
+            local_cause?: string | null;
+            /** Status */
+            status: string;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
         };
         /**
          * RunFixOut
@@ -75371,8 +75484,19 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
+            /**
+             * Needs Attention
+             * @description The `session_analysis_needs_attention` switch: the page shows Needs attention.
+             * @default false
+             */
+            needs_attention: boolean;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
+            /**
+             * Started By
+             * @default false
+             */
+            started_by: boolean;
             /** Telemetry Sessions */
             telemetry_sessions: boolean;
             /** Waiting Count */
@@ -75382,18 +75506,38 @@ export interface components {
         SessionAnalysisSummary: {
             /** Behavioral Failures */
             behavioral_failures: number;
+            /**
+             * By Agent
+             * @default []
+             */
+            by_agent: components["schemas"]["AgentRow"][];
             /** By Category */
             by_category: components["schemas"]["CategoryRow"][];
             /** By Day */
             by_day: components["schemas"]["DailyTrendRow"][];
             /** By Failure Type */
             by_failure_type: components["schemas"]["FailureTypeRow"][];
+            /**
+             * By Person
+             * @default []
+             */
+            by_person: components["schemas"]["PersonRow"][];
             /** By Sentiment */
             by_sentiment: components["schemas"]["SentimentRow"][];
             /** By Source */
             by_source: components["schemas"]["SourceRow"][];
+            /**
+             * By Started By
+             * @default []
+             */
+            by_started_by: components["schemas"]["StartedByRow"][];
             /** By Theme */
             by_theme: components["schemas"]["ThemeRow"][];
+            /**
+             * Correct Refusals
+             * @default 0
+             */
+            correct_refusals: number;
             /** Days */
             days: number;
             /** Enabled */
@@ -75407,6 +75551,12 @@ export interface components {
             technical_failures: number;
             /** Total */
             total: number;
+            /**
+             * Verdict Only
+             * @description Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.
+             * @default 0
+             */
+            verdict_only: number;
         };
         /** SessionAnnotation */
         SessionAnnotation: {
@@ -78615,6 +78765,18 @@ export interface components {
             undoable: boolean;
             /** Undone */
             undone: boolean;
+        };
+        /** StartedByRow */
+        StartedByRow: {
+            /**
+             * Started By
+             * @enum {string}
+             */
+            started_by: "person" | "automated" | "api";
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
         };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {
@@ -103983,6 +104145,56 @@ export interface operations {
             };
         };
     };
+    run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post: {
+        parameters: {
+            query?: {
+                /** @description Classify and report, writing nothing. */
+                dry_run?: boolean;
+                /** @description How many unchecked failed conversations to read. */
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectRefusalRun"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     facets_api_admin_session_analysis_facets_get: {
         parameters: {
             query?: {
@@ -104000,6 +104212,10 @@ export interface operations {
                 thread_id?: string | null;
                 /** @description Only conversations driven by this agent profile (`agents.id`). */
                 agent_id?: string | null;
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                started_by?: ("person" | "automated" | "api") | null;
+                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                user_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
                 /** @description Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch. */
@@ -104008,6 +104224,12 @@ export interface operations {
                 theme?: string | null;
                 /** @description Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch. */
                 topic?: string | null;
+                /** @description Only conversations that raised this kind of memory signal. */
+                signal?: ("knowledge_missing" | "source_gap" | "user_corrected" | "user_taught") | null;
+                /** @description Only conversations a memory item reached. */
+                memory_reached?: boolean;
+                /** @description Only conversations marked as a Correct Refusal (`true`) or not (`false`). */
+                correct_refusal?: boolean | null;
                 limit?: number;
                 offset?: number;
             };
@@ -104292,6 +104514,12 @@ export interface operations {
             query?: {
                 days?: number;
                 source?: string | null;
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                started_by?: ("person" | "automated" | "api") | null;
+                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                user_id?: string | null;
+                /** @description Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch. */
+                agent_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

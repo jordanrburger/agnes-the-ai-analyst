@@ -59,8 +59,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config
+from app.switches import switch_value
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
-from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -466,6 +467,19 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     )
 
 
+def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
+    if not switch_value("session_analysis_run_end"):
+        return records
+    try:
+        runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
+    except RequiresPostgresBackend:
+        return records
+    return [
+        replace(record, run_end_reason=end_reason(runs[record.thread_id])) if record.thread_id in runs else record
+        for record in records
+    ]
+
+
 def with_unattended(records: list[ConversationRecord]) -> list[ConversationRecord]:
     try:
         unattended = agent_runs_repo().session_ids_for_trigger_kinds(
@@ -523,7 +537,10 @@ def run_session_facets(payload: dict) -> dict:
     if cfg is None:
         return _skipped("session_analysis disabled")
     if "chat" not in cfg["corpora"]:
-        return _skipped("chat corpus not enabled")
+        return {
+            **_skipped("chat corpus not enabled"),
+            "correct_refusals_checked": _sweep_correct_refusals(time.monotonic() + TICK_BUDGET_SECONDS),
+        }
     knowledge_signals = get_memory_config() is not None
     personal_signals = knowledge_signals and _personal_capture_on()
     version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
@@ -640,6 +657,7 @@ def run_session_facets(payload: dict) -> dict:
                 feedback_repo=chat_message_feedback_repo(),
                 watermarks=watermarks,
             ),
+            "correct_refusals_checked": _sweep_correct_refusals(deadline),
         }
 
     # The keyset position of the LAST row on the page — taken from the raw
@@ -648,7 +666,7 @@ def run_session_facets(payload: dict) -> dict:
     last_key = raw_page[-1][1]
 
     page = [record_from_conversation(conv) for conv, _key in raw_page]
-    page = with_unattended([r for r in page if r.thread_id and r.has_conversation])
+    page = with_run_ends(with_unattended([r for r in page if r.thread_id and r.has_conversation]))
 
     # Taken from the SAME export record the verdict is computed from, never
     # re-queried afterwards — a later read could return feedback this record
@@ -837,10 +855,60 @@ def run_session_facets(payload: dict) -> dict:
         "signals_recaptured": recaptured,
         "budget_exhausted": exhausted,
         "feedback_refreshed": refreshed,
+        "correct_refusals_checked": _sweep_correct_refusals(deadline),
     }
 
 
 CAPTURE_SWEEP_LIMIT = 20
+
+
+def correct_refusal_extractor() -> tuple[Any, str]:
+    from app.instance_config import get_value
+    from src.session_analysis.correct_refusal import PURPOSE
+    from src.session_analysis.llm_model import extractor_model
+
+    model = (
+        str(get_value("session_analysis", "correct_refusal", "model", default="") or "").strip()
+        or str(get_value("session_analysis", "model", default="") or "").strip()
+        or None
+    )
+    extractor = session_analysis_extractor(model, PURPOSE)
+    return extractor, extractor_model(extractor) or model or "unknown"
+
+
+def check_correct_refusals(*, limit: int, dry_run: bool, deadline: float | None = None) -> dict[str, Any]:
+    from src.session_analysis.correct_refusal import classify
+
+    facets_repo = session_facets_repo()
+    rows = facets_repo.pending_correct_refusal_checks(limit)
+    if not rows:
+        return {"model": None, "checked": 0, "marked": 0, "results": []}
+    extractor, model = correct_refusal_extractor()
+    results: list[dict[str, Any]] = []
+    marked = 0
+    for row in rows:
+        if deadline is not None and deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
+            break
+        timeout_s = None if deadline is None else max(MIN_CALL_TIMEOUT_SECONDS, deadline - time.monotonic())
+        verdict = classify(extractor, row, timeout_s=timeout_s)
+        if verdict is not None and not dry_run:
+            stored = facets_repo.mark_correct_refusal(
+                row["source"], row["thread_id"], verdict, extracted_at=row["extracted_at"]
+            )
+            marked += int(stored and verdict)
+        results.append({"source": row["source"], "thread_id": row["thread_id"], "correct_refusal": verdict})
+    return {"model": model, "checked": len(results), "marked": marked, "results": results}
+
+
+def _sweep_correct_refusals(deadline: float) -> int:
+    cfg = get_session_analysis_config()
+    if cfg is None or not switch_value("session_analysis_correct_refusal"):
+        return 0
+    try:
+        outcome = check_correct_refusals(limit=cfg["max_conversations_per_run"], dry_run=False, deadline=deadline)
+    except RequiresPostgresBackend:
+        return 0
+    return outcome["checked"]
 
 
 def _sweep_pending_captures(extractor, *, model: str, deadline: float, max_concurrent: int, labels: dict) -> int:

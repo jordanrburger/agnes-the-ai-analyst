@@ -90,7 +90,9 @@ async def send_ephemeral(
     if blocks is not None:
         payload["blocks"] = blocks
     async with httpx.AsyncClient(timeout=10) as client:
-        await client.post(response_url, json=payload)
+        resp = await client.post(response_url, json=payload)
+    if resp.status_code != 200:
+        logger.warning("response_url ephemeral rejected: %s %s", resp.status_code, resp.text[:200])
 
 
 async def open_im(slack_user_id: str) -> str | None:
@@ -121,7 +123,7 @@ async def open_im(slack_user_id: str) -> str | None:
     return data.get("channel", {}).get("id")
 
 
-async def send_ephemeral_to_user(channel: str, slack_user_id: str, text: str) -> None:
+async def send_ephemeral_to_user(channel: str, slack_user_id: str, text: str, *, thread_ts: str = "") -> bool:
     """Post an ephemeral message visible only to ``slack_user_id`` in
     ``channel`` via chat.postEphemeral. Used for all mention denials so we
     never leak channel-enablement or thread ownership into the channel.
@@ -132,13 +134,25 @@ async def send_ephemeral_to_user(channel: str, slack_user_id: str, text: str) ->
     token = slack_secret("SLACK_BOT_TOKEN")
     if not token:
         logger.error("SLACK_BOT_TOKEN missing — cannot post ephemeral")
-        return
-    async with httpx.AsyncClient(timeout=10) as client:
-        await client.post(
-            "https://slack.com/api/chat.postEphemeral",
-            headers={"Authorization": f"Bearer {token}"},
-            json={"channel": channel, "user": slack_user_id, "text": text},
-        )
+        return False
+    payload: dict = {"channel": channel, "user": slack_user_id, "text": text}
+    if thread_ts:
+        payload["thread_ts"] = thread_ts
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(
+                "https://slack.com/api/chat.postEphemeral",
+                headers={"Authorization": f"Bearer {token}"},
+                json=payload,
+            )
+        data = resp.json()
+    except (httpx.HTTPError, ValueError):
+        logger.warning("chat.postEphemeral failed for channel %s", channel, exc_info=True)
+        return False
+    if not data.get("ok"):
+        logger.warning("chat.postEphemeral rejected in channel %s: %s", channel, data.get("error"))
+        return False
+    return True
 
 
 async def post_thread_reply_with_blocks(

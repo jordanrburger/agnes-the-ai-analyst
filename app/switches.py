@@ -256,7 +256,9 @@ SWITCHES: tuple[Switch, ...] = (
             "After each refit, Conversation Topics whose name no longer matches their conversations are asked "
             "whether the name still fits, and renamed when it does not. At most "
             "session_analysis.taxonomy.max_name_fit_checks_per_run LLM calls per refit; pinned names never change. "
-            "Off: only Topics whose centroid moved are rechecked."
+            "Warm refits also start each extra cluster where it cuts total distance the most, rather than on the "
+            "farthest conversation, so new Topics survive. Off: only Topics whose centroid moved are rechecked, and "
+            "extra clusters start on the farthest conversation."
         ),
     ),
     Switch(
@@ -333,6 +335,24 @@ SWITCHES: tuple[Switch, ...] = (
             "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
             "and delete sit in a row menu, New agent asks for a name, and templates open from there. Off: the "
             "grouped list with its views, filters and Templates tab. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="quick_search",
+        purpose="rollout",
+        issue=6992,
+        introduced="2026-11-09",
+        config_keys=("features", "quick_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ctrl/Cmd K and the rail's search open one palette that finds the agents you can use (by name and "
+            "role), your conversations with them (by agent and last message) and words from your earlier "
+            "plain chats with Agnes, and opens the one you pick. Off: they open the classic search. Read on every page load."
         ),
     ),
     Switch(
@@ -1652,6 +1672,86 @@ SWITCHES: tuple[Switch, ...] = (
             "Requires the `agnes[embeddings]` extra, which the standard image ships, for the "
             "embedding model and scikit-learn; without it every job skips and the page says so. "
             "It makes no LLM calls of its own."
+        ),
+    ),
+    Switch(
+        name="session_analysis_needs_attention",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "needs_attention", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A Needs attention section at the top of the Overview tab on /admin/session-analysis: "
+            "open Topic Findings and the worst problems in the selected window, each linking to its "
+            "conversations, finding, proposal or memory review. Computed in the page from existing "
+            "routes; it adds no route and makes no LLM call. Off: the page is unchanged. Needs "
+            "`session_analysis` on. Read on every request."
+        ),
+    ),
+    Switch(
+        name="session_analysis_run_end",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "run_end", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A verdict rule that files a chat conversation as a technical failure when the platform "
+            "recorded its latest agent run as stopped, instead of taking the model's opinion. It can "
+            "turn a success into a failure. `unknown` is not evidence. No LLM call and no prompt change; "
+            "it applies to conversations extracted from now on. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="session_analysis_started_by",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "started_by", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Started by, Person and Agent filters on /admin/session-analysis, so success rates can be "
+            "read without automated conversations, which a schedule, webhook, delegation, workflow or "
+            "task set going, or conversations started by a call with an access token (the "
+            "`started_by`, `user_id` and `agent_id` parameters of /summary and `started_by` and "
+            "`user_id` of /facets). Needs `session_analysis` on. Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="session_analysis_correct_refusal",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "correct_refusal", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Reads failed conversations for a Correct Refusal: the assistant rightly withheld what was "
+            "asked, such as one person's salary or a credential. Each failed conversation costs one small "
+            "AI call from stored text, with no transcript and no re-extraction, using "
+            "`session_analysis.correct_refusal.model`. A Correct Refusal stays visible and leaves failure "
+            "rates. Needs `session_analysis` on. Postgres-only. Read on every run."
         ),
     ),
     Switch(

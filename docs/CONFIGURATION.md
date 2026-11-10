@@ -1154,7 +1154,10 @@ request, an address matching `allowed_domain` gets an account created on
 the spot (mirroring what Google/Microsoft OAuth already do) and a real
 link sent; an address outside the domain — or on an instance that leaves
 `allowed_domain` unset — gets the same generic "check your email" response
-but no account and no mail, exactly as before. Google OAuth is optional —
+but no account and no mail, exactly as before. While a group prefix gates
+sign-in (`AGNES_GOOGLE_GROUP_PREFIX`, or `AGNES_MICROSOFT_GROUP_PREFIX` with
+Entra group sync on), the magic link creates no new accounts either: the
+link cannot check group membership. Google OAuth is optional —
 if not configured, only password sign-in is available by default; the
 email magic link is opt-in only (`auth.providers: [..., email]`). Opening the
 emailed link shows a page and the person confirms with **Sign In**, so a mail
@@ -1336,6 +1339,7 @@ When the `mcp_edge_identity` switch is on (see [`feature-flags.md`](feature-flag
 |---|---|---|---|
 | Assertion header | `mcp_edge_identity.header` | `Cf-Access-Jwt-Assertion` | `app.auth.mcp_edge_identity.load` |
 | Request id header | `mcp_edge_identity.request_id_header` | `Cf-Ray` | same |
+| Client IP header | `mcp_edge_identity.client_ip_header` | `Cf-Connecting-Ip` | same |
 | Signing keys URL | `mcp_edge_identity.jwks_url` | empty (feature inert) | same |
 | Issuer | `mcp_edge_identity.issuer` | empty (feature inert) | same |
 | Audience | `mcp_edge_identity.audience` | empty (feature inert) | same |

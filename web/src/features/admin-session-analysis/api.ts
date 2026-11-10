@@ -12,6 +12,8 @@ export type FailureTypeRow = Schemas['FailureTypeRow']
 export type SentimentRow = Schemas['SentimentRow']
 export type SourceRow = Schemas['SourceRow']
 export type FacetRow = Schemas['FacetRow']
+export type StartedBy = NonNullable<FacetRow['started_by']>
+export type StartedByRow = Schemas['StartedByRow']
 export type FacetFlag = NonNullable<FacetRow['flags']>[number]
 export type FacetPage = Schemas['FacetPage']
 export type Audit = Schemas['SessionAnalysisAudit']
@@ -38,6 +40,15 @@ export type TaxonomyConversation = Schemas['TaxonomyConversation']
 export type TaxonomyEvent = Schemas['TaxonomyEvent']
 export type TaxonomyEditResult = Schemas['TaxonomyEditResult']
 export type RebuildResult = Schemas['RebuildResult']
+export type LiveFindings = Schemas['TopicFindings']
+
+export const MEMORY_SIGNALS = [
+  'knowledge_missing',
+  'source_gap',
+  'user_corrected',
+  'user_taught',
+] as const
+export type MemorySignalKind = (typeof MEMORY_SIGNALS)[number]
 
 export const WINDOWS = ['7', '30', '90'] as const
 export type Window = (typeof WINDOWS)[number]
@@ -55,6 +66,7 @@ export interface FacetQuery {
   source?: string
   category?: string
   succeeded?: boolean
+  correct_refusal?: boolean
   sentiment?: string
   failure_type?: string
   flag?: 'any' | FacetFlag
@@ -62,8 +74,19 @@ export interface FacetQuery {
   q?: string
   theme?: string
   topic?: string
+  started_by?: StartedBy
+  user_id?: string
+  agent_id?: string
+  signal?: MemorySignalKind
+  memory_reached?: boolean
   limit: number
   offset: number
+}
+
+export interface Audience {
+  started_by?: StartedBy
+  user_id?: string
+  agent_id?: string
 }
 
 function corpusParam(corpus: Corpus): string | undefined {
@@ -72,10 +95,10 @@ function corpusParam(corpus: Corpus): string | undefined {
 
 export function sessionAnalysisApi(api: ApiClient) {
   return {
-    summary: (days: number, corpus: Corpus): Promise<Summary> =>
+    summary: (days: number, corpus: Corpus, audience: Audience = {}): Promise<Summary> =>
       unwrap(
         api.GET('/api/admin/session-analysis/summary', {
-          params: { query: { days, source: corpusParam(corpus) } },
+          params: { query: { days, source: corpusParam(corpus), ...audience } },
         }),
       ),
     tools: (days: number, corpus: Corpus): Promise<ToolUsageRow[]> =>
@@ -182,6 +205,12 @@ export function sessionAnalysisApi(api: ApiClient) {
           params: { path: { node_id: nodeId } },
         }),
       ),
+    liveFindings: (): Promise<LiveFindings['findings']> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy/findings', {
+          params: { query: { status: ['open', 'acted'], limit: 200 } },
+        }),
+      ).then((response) => response.findings),
     rebuild: (): Promise<RebuildResult> =>
       unwrap(api.POST('/api/admin/session-analysis/taxonomy/rebuilds')),
   }

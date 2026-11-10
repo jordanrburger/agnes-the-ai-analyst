@@ -34,6 +34,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type {
+  MemorySignalKind,
   SessionAnalysisApi,
   TaxonomyConversation,
   TaxonomyEvent,
@@ -318,7 +319,9 @@ function taxonomyColumns(
     },
     {
       id: 'signals',
-      header: 'Signals / conversation',
+      header: 'Memory signals',
+      headTitle:
+        'Times people taught or corrected the assistant, or needed knowledge nobody wrote down',
       cell: signalsPerConversation,
       compact: 'hide',
       hideBelow: 1100,
@@ -376,10 +379,10 @@ export function taxonomyFacts(index: TaxonomyIndex, topics: TopicsOverview | und
   const { placement, run } = index.tree
   return [
     {
-      label: 'Fitted',
+      label: 'Last grouped',
       value: run?.completed_at ? <Timestamp value={run.completed_at} /> : 'never',
     },
-    { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
+    { label: 'How', value: run ? fitModeLabel(run.fit_mode) : '—' },
     { label: 'Topics', value: fmtN(index.level('topic').length) },
     ...(topics?.available ? runFacts(topics).slice(4) : []),
     { label: 'Placed, all time', value: fmtN(placement.placed) },
@@ -433,7 +436,9 @@ export function TaxonomyActions({
     mutationFn: () => client.refit(true),
     onSuccess: (result) => {
       if (result.status === 'enqueued')
-        toast.success('Cold refit queued. Topics are matched to the taxonomy when it finishes.')
+        toast.success(
+          'Refit from scratch queued. Topics are matched to the taxonomy when it finishes.',
+        )
       else toast.info(result.reason || 'Refit skipped.')
       done()
     },
@@ -470,7 +475,7 @@ export function TaxonomyActions({
       <ConfirmAction
         open={confirming === 'refit'}
         title="Refit Topics from scratch?"
-        body="A cold refit clusters every analyzed conversation again instead of starting from the current topics. The new topics are matched to the existing ones, so names that still fit are kept."
+        body="A refit from scratch groups every analyzed conversation again instead of starting from the current Topics. The new topics are matched to the existing ones, so names that still fit are kept."
         confirmLabel="Refit"
         busyLabel="Queuing…"
         busy={refit.isPending}
@@ -955,26 +960,63 @@ function healthFacts(node: TaxonomyNode): Fact[] {
     { label: 'People', value: health ? fmtN(health.users) : '—' },
     { label: 'Success', value: <NodeSuccess node={node} /> },
     { label: 'Behavioral failures', value: behavioralFailures(node) },
-    { label: 'Signals per conversation', value: signalsPerConversation(node) },
+    { label: 'Memory signals per conversation', value: signalsPerConversation(node) },
     { label: '4-week trend', value: trendText(node) },
     { label: 'Conversations, all time', value: fmtN(node.conversations) },
   ]
 }
 
-function countFacts(counts: Record<string, number>): Fact[] {
-  return Object.entries(counts)
-    .filter(([, count]) => count > 0)
-    .map(([kind, count]) => ({ label: sentenceWord(kind), value: fmtN(count) }))
+function conversationsHref(node: TaxonomyNode, search: SaSearch, filter: SaSearch): string {
+  return hrefFor({
+    view: 'conversations',
+    days: search.days,
+    [node.level]: node.id,
+    ...filter,
+  })
 }
 
-function memoryFacts(node: TaxonomyNode): Fact[] {
+function countFacts(
+  counts: Record<string, number>,
+  href: (kind: string) => string,
+  hint: string,
+): Fact[] {
+  return Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => ({
+      label: sentenceWord(kind),
+      value: (
+        <AppLink href={href(kind)} title={hint}>
+          {fmtN(count)}
+        </AppLink>
+      ),
+    }))
+}
+
+function failureFacts(node: TaxonomyNode, search: SaSearch): Fact[] {
+  return countFacts(
+    node.health?.failure_types ?? {},
+    (failure) => conversationsHref(node, search, { failure }),
+    'Show these conversations',
+  )
+}
+
+function memoryFacts(node: TaxonomyNode, search: SaSearch): Fact[] {
   const health = node.health
   if (!health) return []
+  const reached = rateText(health.attributed_conversations, health.conversations)
   return [
-    ...countFacts(health.signals),
+    ...countFacts(
+      health.signals,
+      (signal) => conversationsHref(node, search, { signal: signal as MemorySignalKind }),
+      'Show the conversations that raised these signals',
+    ),
     {
       label: 'Reached by a memory item',
-      value: rateText(health.attributed_conversations, health.conversations),
+      value: health.attributed_conversations ? (
+        <AppLink href={conversationsHref(node, search, { memory: 'reached' })}>{reached}</AppLink>
+      ) : (
+        reached
+      ),
     },
   ]
 }
@@ -1076,7 +1118,7 @@ function NodeConversations({
   const days = search.days ?? 30
   return (
     <SidePanelSection
-      title={node.level === 'topic' ? 'Nearest the centre' : 'Conversations'}
+      title={node.level === 'topic' ? 'Most typical conversations' : 'Conversations'}
       description="From all time, not only this window."
       end={
         total > 0 ? (
@@ -1249,17 +1291,17 @@ export function NodePanel({
           >
             <FactList layout="columns" facts={healthFacts(node)} />
           </SidePanelSection>
-          {node.health && countFacts(node.health.failure_types).length > 0 && (
+          {failureFacts(node, search).length > 0 && (
             <SidePanelSection title={`Failures by type, last ${days} days`}>
-              <FactList layout="columns" facts={countFacts(node.health.failure_types)} />
+              <FactList layout="columns" facts={failureFacts(node, search)} />
             </SidePanelSection>
           )}
-          {memoryFacts(node).length > 0 && (
+          {memoryFacts(node, search).length > 0 && (
             <SidePanelSection
               title="Memory"
               description={`Memory signals the conversations here raised in the last ${days} days, by kind.`}
             >
-              <FactList layout="columns" facts={memoryFacts(node)} />
+              <FactList layout="columns" facts={memoryFacts(node, search)} />
             </SidePanelSection>
           )}
           {memoryReachFacts(node).length > 0 && (

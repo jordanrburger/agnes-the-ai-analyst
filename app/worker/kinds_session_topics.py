@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_taxonomy_policy
+from app.switches import switch_value
 from src.ingest.embeddings import (
     embed_texts,
     embedding_available,
@@ -37,7 +38,13 @@ from src.repositories import (
     session_topics_repo,
 )
 from src.session_analysis.facet_text import EMBEDDING_VERSION, compose_facet_text, text_sha256
-from src.session_analysis.fit import clustering_available, kmeans_fit, nearest_centroid, warm_start_centres
+from src.session_analysis.fit import (
+    clustering_available,
+    kmeans_fit,
+    nearest_centroid,
+    split_start_centres,
+    warm_start_centres,
+)
 from src.session_analysis.topics import (
     MISC_TOPIC_ID,
     carry_topic_ids,
@@ -534,7 +541,8 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
             max_topics=cfg["max_topics"],
         )
         if fit_mode == "warm":
-            init = warm_start_centres([t["centroid"] for t in previous], vectors, k)
+            seed_centres = split_start_centres if switch_value("session_topic_name_fit_check") else warm_start_centres
+            init = seed_centres([t["centroid"] for t in previous], vectors, k)
             result = kmeans_fit(vectors, k, seed=cfg["random_seed"], init=init)
             topic_ids = carry_topic_ids(
                 result.labels,
