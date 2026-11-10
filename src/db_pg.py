@@ -514,10 +514,34 @@ def bound_connection(conn: sa.Connection) -> Iterator[None]:
         _bound_connection.reset(token)
 
 
+_after_commit: contextvars.ContextVar[list[Callable[[], None]] | None] = contextvars.ContextVar(
+    "agnes_pg_after_commit", default=None
+)
+
+
 @contextlib.contextmanager
 def bound_transaction() -> Iterator[None]:
-    with get_engine().begin() as conn, bound_connection(conn):
-        yield
+    if _after_commit.get() is not None:
+        with get_engine().begin() as conn, bound_connection(conn):
+            yield
+        return
+    callbacks: list[Callable[[], None]] = []
+    token = _after_commit.set(callbacks)
+    try:
+        with get_engine().begin() as conn, bound_connection(conn):
+            yield
+    finally:
+        _after_commit.reset(token)
+    for callback in callbacks:
+        callback()
+
+
+def after_commit(callback: Callable[[], None]) -> None:
+    pending = _after_commit.get()
+    if pending is None:
+        callback()
+    else:
+        pending.append(callback)
 
 
 class _Borrowed:
