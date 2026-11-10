@@ -277,6 +277,10 @@ _Avoid_: Permission, role, token role, grant
 A folder inside a mirrored Scope whose source permissions differ from the Scope's, found automatically and given its own Collection so each Collection keeps one set of permissions. Permission Zones can nest; the deepest one wins.
 _Avoid_: Zone (unqualified), subtree, sub-scope
 
+**Uncovered Folder**:
+A folder next to two or more folder Scopes of the same parent that is in no Scope itself, so no Crawl ever reads it. Typically a folder created after the Scopes were confirmed; a Scope on the parent folder would cover it.
+_Avoid_: Unscoped folder, missing folder, skipped folder
+
 **Crawl**:
 One execution of Document Intake for a Connection.
 _Avoid_: Extraction run, run
@@ -1166,6 +1170,10 @@ _Avoid_: Test (alone), noise, junk, spam
 A failed conversation in which the assistant rightly withheld what was asked: someone's private or confidential information, a credential or secret, or something an instance rule forbids. It stays failed but is left out of success and failure rates, and is counted and listed on its own. A missing source or an access the person should have had is not one; that is a capability gap.
 _Avoid_: Refusal (alone), safe failure, policy block, false failure
 
+**Failure Signature**:
+A Conversation Facet naming one of Agnes's own known errors in a conversation, such as an approval nobody could answer or a link to a host a browser cannot open, with the tools that returned it. Some file a failure report; the rest are only counted.
+_Avoid_: Error signature, error code (alone), failure cause
+
 **Topic Finding**:
 A recorded observation that a Conversation Topic or Category stands out: it fails more often than the instance as a whole (low success), keeps running into missing knowledge, or keeps having people teach the agent the same things (repeated teaching). A daily check finds it and closes it (resolved) once the condition has stayed clear for a whole window; an admin can dismiss it. A Category is not flagged when one of its Topics already holds the same finding with the same count. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use. An **agent finding** is the same record about one named agent instead of a Topic: its conversations succeed well below the rest of the instance on the same Topics (agent low success). It records whether it qualifies for an Instruction Proposal, and never carries one person's conversations to the agent's owner.
 _Avoid_: Alert, insight, problem topic, finding (alone, which on the Improvement page also means a semantic-layer finding)
@@ -1221,6 +1229,10 @@ _Avoid_: Resolved notification, dismissed notification, closed notification
 **Admin queue notification**:
 The Notification each admin gets for one item waiting in an admin queue, such as a blocked store submission or an open issue report; an admin queue is one of the decisions waiting on the admin overview. It opens that one item, counts once on the bell, and becomes a Handled notification for every admin as soon as any admin handles the item, saying how it ended. It comes back as unread if the item re-enters the queue. Items already waiting when a queue first switched to this behaviour are not announced one by one but summarised in a single backlog Notification per queue, which shrinks as the backlog is worked through and is Handled once none remain.
 _Avoid_: Admin alert, digest, admin task, queue notification
+
+**Service problem notification**:
+The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a Power BI role it left out. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. The first problem of an outage is also posted once to the instance alert webhook, when one is set.
+_Avoid_: Admin alert, job alert, sync alert
 
 **Push notification**:
 A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent and one fixed line, never quotes the content, and is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
@@ -1949,7 +1961,7 @@ An estimate of what one kind of AI work would have cost on another model, from t
 _Avoid_: cost forecast, cost simulation, projection
 
 **Named Provider**:
-An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
 
 **LLM Gateway**:

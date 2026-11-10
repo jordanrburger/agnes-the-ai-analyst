@@ -1557,6 +1557,8 @@ def _record_completion(
     stream_ended_by: Optional[str] = None,
     bytes_forwarded: Optional[int] = None,
     call_id: str | None = None,
+    provider: str | None = None,
+    external_rates: bool = False,
 ) -> Optional[LlmCallRecord]:
     """Build, price and buffer the ``llm_calls`` row for one completion.
 
@@ -1571,6 +1573,7 @@ def _record_completion(
     overflowed — the tokens and price are still real (spec 3.1).
     """
     try:
+        provider = provider or ("gcp.vertex_ai" if upstream == "vertex" else "anthropic")
         trace_id, span_id = _otel.span_ids(span) if span is not None else (None, None)
         stream_error_type = summary.stream_error_type
         failed = error is not None or (status_code is not None and status_code >= 400) or stream_error_type is not None
@@ -1588,7 +1591,7 @@ def _record_completion(
             logger.warning(
                 "broker: streamed completion cut (provider=%s, model=%s, bytes_forwarded=%s, "
                 "classification=%s, upstream_error_type=%s)",
-                "gcp.vertex_ai" if upstream == "vertex" else "anthropic",
+                provider,
                 _loggable_model((usage or {}).get("model") or summary.model or model_requested),
                 bytes_forwarded,
                 incomplete_error_type,
@@ -1610,7 +1613,7 @@ def _record_completion(
             call_id=call_id,
             kind="completion",
             context=context,
-            provider="gcp.vertex_ai" if upstream == "vertex" else "anthropic",
+            provider=provider,
             upstream=upstream,
             model_requested=model_requested,
             model_response=(usage or {}).get("model") or summary.model,
@@ -1647,6 +1650,7 @@ def _record_completion(
             response_truncated=response_truncated,
             trace_id=trace_id,
             span_id=span_id,
+            external_rates=external_rates,
         )
         usage_accumulator.add_call(record.to_row())
         return record
@@ -1850,6 +1854,53 @@ async def _routing_authority(request: Request, raw_body: bytes, chat_cfg: Any) -
                 headers={"x-should-retry": "false", "x-agnes-budget-refusal": error},
             )
     return fresh_row, agent, caller
+
+
+async def _agent_policy_gate(
+    row: Dict[str, Any],
+    agent_row: Dict[str, Any],
+    session: Any,
+    chat_cfg: Any,
+    model_error: Optional[str],
+) -> Dict[str, str]:
+    budget_ttl_s = getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
+    budget = agent_row.get("token_budget_monthly")
+    month_total: Optional[int] = None
+    budget_headers: Dict[str, str] = {}
+    if budget is not None:
+        month_total = await asyncio.to_thread(cached_month_total, agent_row["id"], budget_ttl_s)
+        budget_headers = {
+            "x-agnes-budget-limit": str(budget),
+            "x-agnes-budget-used": str(month_total),
+        }
+    if model_error:
+        raise HTTPException(status_code=403, detail={"code": model_error}, headers=budget_headers or None)
+    if month_total is not None:
+        budget_err = check_budget(agent_row, month_total)
+        if budget_err:
+            await asyncio.to_thread(mark_budget_refused, row.get("session_id"), budget_err)
+            raise HTTPException(
+                status_code=429,
+                detail={"code": budget_err},
+                headers={**budget_headers, "x-should-retry": "false", "x-agnes-budget-refusal": budget_err},
+            )
+    run_state = await asyncio.to_thread(run_budget_state, agent_row["id"], row.get("session_id"), session)
+    run_err = check_run_budget(run_state)
+    if run_err:
+        budget_limit, spent = run_state  # type: ignore[misc]
+        await asyncio.to_thread(mark_budget_refused, row.get("session_id"), run_err)
+        raise HTTPException(
+            status_code=429,
+            detail={"code": run_err},
+            headers={
+                **budget_headers,
+                "x-should-retry": "false",
+                "x-agnes-budget-refusal": run_err,
+                "x-agnes-run-budget-usd": f"{budget_limit:.4f}",
+                "x-agnes-run-spent-usd": f"{spent:.4f}",
+            },
+        )
+    return budget_headers
 
 
 @router.post("/anthropic", name="anthropic_proxy_bare")
@@ -2112,62 +2163,13 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         )
     if agent_row is not None:
         utility_models = getattr(chat_cfg, "agent_api_utility_models", []) or []
-        budget_ttl_s = getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
-        budget = agent_row.get("token_budget_monthly")
-        month_total: Optional[int] = None
-        if budget is not None:
-            # Off the event loop for the same reason: a coordination `kv_get`
-            # plus, on a cache miss, an aggregate over the `llm_usage` ledger.
-            month_total = await asyncio.to_thread(cached_month_total, agent_row["id"], budget_ttl_s)
-            budget_headers = {
-                "x-agnes-budget-limit": str(budget),
-                "x-agnes-budget-used": str(month_total),
-            }
-        # Vertex native paths carry the model in the URL, not the body; both
-        # forms compare canonically, so pinned models in either spelling work.
         if vertex_target is not None:
             model_err = check_model_value(vertex_target.model, agent_row, utility_models)
         else:
             model_err = check_model(raw_body, agent_row, utility_models)
-        if model_err:
-            raise HTTPException(status_code=403, detail={"code": model_err}, headers=budget_headers or None)
-        if month_total is not None:
-            budget_err = check_budget(agent_row, month_total)
-            if budget_err:
-                # NO Retry-After header — SDKs must not auto-retry a budget
-                # exhaustion (spec §3); `budget_headers` carries only the
-                # x-agnes-budget-* pair, never Retry-After.
-                await asyncio.to_thread(mark_budget_refused, row.get("session_id"), budget_err)
-                raise HTTPException(
-                    status_code=429,
-                    detail={"code": budget_err},
-                    headers={**budget_headers, "x-should-retry": "false", "x-agnes-budget-refusal": budget_err},
-                )
-        # Per-RUN spend cap (agent execution profile, §E of the 2026-09-23
-        # autonomous-coding-agents design): the priced `llm_calls` spend of
-        # THIS chat session against the agent's `run_budget_usd`. Refused
-        # only once spend has reached the cap — the completion that crosses
-        # it is allowed, the next one is not. Same no-Retry-After rule as the
-        # monthly budget above: an SDK must not auto-retry an exhaustion.
-        # Off the event loop (1-2 repo reads); `None` on the DuckDB backend.
-        run_state = await asyncio.to_thread(
-            run_budget_state, agent_row["id"], row.get("session_id"), llm_scope_session or row.get("_session")
+        budget_headers = await _agent_policy_gate(
+            row, agent_row, llm_scope_session or row.get("_session"), chat_cfg, model_err
         )
-        run_err = check_run_budget(run_state)
-        if run_err:
-            budget_limit, spent = run_state  # type: ignore[misc]
-            await asyncio.to_thread(mark_budget_refused, row.get("session_id"), run_err)
-            raise HTTPException(
-                status_code=429,
-                detail={"code": run_err},
-                headers={
-                    **budget_headers,
-                    "x-should-retry": "false",
-                    "x-agnes-budget-refusal": run_err,
-                    "x-agnes-run-budget-usd": f"{budget_limit:.4f}",
-                    "x-agnes-run-spent-usd": f"{spent:.4f}",
-                },
-            )
 
     # Opt-in LLM dispatcher (token-arbitrage PoC). When LLM_DISPATCHER_URL is
     # set, chat completions (POST /v1/messages) forward to the dispatcher
@@ -3255,3 +3257,7 @@ router.include_router(_build_git_router(require_broker_ticket))
 from app.api.broker_knowledge_repository import build_router as _build_knowledge_repository_router  # noqa: E402
 
 router.include_router(_build_knowledge_repository_router(require_broker_ticket))
+
+from app.api.broker_openai import build_router as _build_openai_router  # noqa: E402
+
+router.include_router(_build_openai_router(require_broker_ticket))

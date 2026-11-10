@@ -1452,6 +1452,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
     },
+    "artifacts.limits.max_versions_per_day": {
+        "label": "Versions per artifact per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one person may publish to one artifact per UTC day, its pages included, "
+        "1 to 100,000. A publish over it is refused until midnight UTC.",
+    },
+    "artifacts.limits.max_live_versions": {
+        "label": "Versions kept per artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one artifact keeps, 1 to 100,000; for a page, every revision of that page "
+        "counts. A publish at the cap is refused; lowering it never deletes versions.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
@@ -1774,6 +1790,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Use the cheapest model this instance can call.",
+    },
+    "session_analysis.manual_capture.enabled": {
+        "label": "Let admins send one conversation to memory",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turns on an admin route that sends one chat conversation's stored signals to "
+        "corporate memory now, for a conversation re-extracted after it was captured. Each call "
+        "spends one capture's AI calls. Off by default.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -5868,6 +5893,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
         "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
+    },
+    "features.copilot_model_providers": {
+        "label": "Copilot on named providers",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI-compatible named provider: pin "
+        "the model on the agent and list it under that provider. Needs Route AI calls by task, the provider's key "
+        "and an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
+        "default.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",

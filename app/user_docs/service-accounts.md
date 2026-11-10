@@ -95,6 +95,10 @@ groups are granted.
 - `write:sync-groups` lets the Power BI sync job keep its own `pbi:` groups.
   {{ brand }} gives it only to the job's token for one run; you cannot mint
   it yourself.
+- `write:service-problems` lets a job tell every admin about a problem it
+  cannot fix itself, such as a failed run or a Power BI role it left out.
+  {{ brand }} gives it only to the job's token for one run; you cannot mint
+  it yourself.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
 gets `read:data`; untick it only when the automation needs more. A token

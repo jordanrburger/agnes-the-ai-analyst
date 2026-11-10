@@ -1299,6 +1299,30 @@ such groups is `409 owns_sync_groups` (with `group_count`) unless
 `delete_sync_groups=true`, which deletes the groups, their members and grants
 first.
 
+### `/api/service-problems` — Service problems
+
+Machine endpoint of a service app job. The caller must be a service account
+whose token carries the `write:service-problems` token scope; anything else is
+`403 token_scope_required`. Agnes mints that scope only for a job run: the
+hand-mint path refuses it with `422 token_scope_invalid`. Needs the
+`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
+and Postgres app-state.
+
+- `PUT /api/service-problems` — body `{problems: [{key, title, body?}],
+  complete}`. Every admin gets one **Service problem** item in Needs you per
+  `key`, titled `<account name>: <title>` and opening the account's page; a
+  repeat of an open problem adds nothing. With `complete` (default `true`) the
+  list is every current problem, so an open one not in it is marked Handled
+  ("No longer reported"); with `false` nothing is closed, for a run that did
+  not check everything. When the account had no open problem before, one post
+  goes to the instance alert webhook (`notifications.alert_webhook_url`), if
+  set. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
+  listed once; `title` is 1-200 characters, `body` up to 500; newlines and tabs
+  fold into single spaces, any other control character is refused;
+  otherwise `422 service_problem_invalid` and nothing changes. Answers
+  `{open, new, handled}`, each a list of keys. Problems are kept per
+  account: one account cannot close another's.
+
 ### `/api/admin/users` — User management
 
 With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` needs a super admin when the target is a protected account.
@@ -2039,6 +2063,18 @@ and upserts its `session_facets` row — the per-row counterpart to `run`
 above, for a single `stale` row rather than a batch. It costs one LLM call. With
 `session_analysis_telemetry_sessions` off it answers `409` for an analyst session
 that has telemetry.
+`facets/chat/{thread_id}/capture`, behind the `session_analysis_manual_capture`
+switch (`404` while it is off), sends one chat conversation's stored memory
+signals to corporate memory now, through the capture the session-facets job runs, for a
+conversation the job does not capture again because it has not changed. It
+answers `{status, stored_signals}`, the capture status and how many memory
+signals the stored row held (`unchanged` when nothing was written: the capture
+failed or ran out of time and the stored set was kept, or a newer capture came
+first; calling again is safe): `409` while session analysis, its chat
+corpus or corporate memory is off, when the stored row comes from a prompt
+without memory signals, or when the conversation has continued since its row was
+written; `404` when no row is stored or the conversation can no longer be read.
+It spends one capture's AI calls.
 
 The `topics` routes (design 2026-09-16) read/drive the clustering tier built
 on top of `session_facets`. `GET topics` reports the active run, its topic
@@ -2215,6 +2251,7 @@ switch is off. `409` while session analysis is off. It needs Transcript access a
 - /api/admin/session-analysis/prompt-disclosure
 - /api/admin/session-analysis/facets/{source}/{thread_id}/extraction
 - /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
+- /api/admin/session-analysis/facets/chat/{thread_id}/capture
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit
@@ -3778,6 +3815,16 @@ but every missing document has a recorded reason), `"missing"` (an
 unexplained gap), or `"unknown"` (expected itself could not be resolved).
 Any attribution shortcut taken for this particular connection is named in
 the response's own `caveats` list, never silent.
+
+`uncovered_folders` lists folders the crawl never reaches although they sit
+next to confirmed scopes: for every parent folder that holds at least two
+confirmed folder scopes and is not itself inside a scope, each child folder
+that is not a scope, as `{drive_id, parent_id, parent_path, item_id, name,
+path, scoped_siblings, nested_scopes}` (`nested_scopes` counts scopes deeper
+inside that folder, which are crawled). The parents come from the same Graph
+item lookup that resolves each folder scope's `web_url`, plus one children
+listing per qualifying parent. At most 1,000 entries; a longer list is named
+in `caveats`.
 
 `min_modified` (`YYYY-MM-DD`, `400 invalid_min_modified` otherwise) defaults
 to the connection's own resolved crawl cutoff (`resolve_min_modified` — same
@@ -9273,6 +9320,23 @@ would expose the caller's whole non-admin `/api/*` replay surface to the
 sandbox. The real credential is injected there, model-gated, budgeted and
 metered server-side.
 
+- /api/broker/openai/chat/completions — `POST`, authenticated by the `main`
+  broker ticket of a Copilot chat session, behind the `copilot_model_providers`
+  switch. The body is an OpenAI Chat Completions request from the in-sandbox
+  Copilot runtime, which reaches the route through the relay's `/openai`
+  prefix. The broker forwards it to the `base_url` of the `openai_compat`
+  named provider that lists the model, with that provider's key from the vault,
+  and streams the answer back. The model must be the session agent's pinned
+  model (`403 model_not_allowed`); the agent's monthly token budget and run
+  budget apply (`429` with `x-agnes-budget-refusal`); a session that is not a
+  Copilot session is `403 copilot_model_scope_mismatch`; a body that is not a
+  JSON object naming a model is `400 provider_body_invalid`. With the switch or
+  model routing off, no key, a host that is not allowed or `verify_ssl: false`
+  the answer is `503` with a code naming the cause, and nothing is forwarded;
+  an unreachable provider is `503 llm_upstream_unreachable`. Every call is one
+  `llm_calls` row with the provider's name in `upstream`. No other path under
+  `/api/broker/openai` exists.
+
 ### `/api/knowledge` — Unified knowledge search
 
 - /api/knowledge/memory-items — behind the `knowledge` switch (404 while off): the memory items the caller sees in Knowledge. A member gets the items that reach them (dismissed ones marked `dismissed`); a curator also gets every item, whatever its status, in the areas they curate; an admin gets every item. Each row carries `applies_to` (who it reaches, in words: `Company`, a group's name, `Just you` or `Only <person>`), `domain_names`, `evidence_count`, `disputed`, `verification` with `checked_at`, `conflicts_with` (other items the caller can see, plus a waiting statement for reviewers who can see its proposal), `settled_by` (the company decision retiring the item, only when the caller can see that decision), and for reviewers `review_proposal_id`, `needs_action` and `can_retire`. Newest first, at most 1000 (`truncated`).
@@ -12888,7 +12952,7 @@ ID --to USER`.
 
 ### Chat message length (SR-M21)
 
-`chat.max_message_chars` limits each submitted chat message to 100,000 characters by default. It is a positive integer, editable in `/admin/server-config`, read per call without a restart; invalid saves return `422`. Over-limit WebSocket messages are refused before persistence; the connection stays open. An empty or whitespace-only WebSocket message is refused with `kind` `message_empty` instead of `message_too_long`; a missing, `null` or non-string `text` counts as empty. For either refusal, the local-manager gate emits an `error` frame and the WebSocket handler sends a `user_message_nack` with `reason: sender_limit` when the frame carries a `client_msg_id`. A forwarding producer raises the same refusal without a local error callback; the WebSocket handler still sends the nack. No refused message is stored or sent to the chat provider. Slack chat ingress uses the same live limit. Telegram notification commands are outside the chat-message limit. Agent jobs rejected after a live-limit change expose `message_too_long`; waiting durable response calls return `422`. An agent job whose prompt renders blank (a webhook trigger template over a payload without the referenced fields) fails with `message_empty`.
+`chat.max_message_chars` limits each submitted chat message to 100,000 characters by default. It is a positive integer, editable in `/admin/server-config`, read per call without a restart; invalid saves return `422`. Over-limit WebSocket messages are refused before persistence; the connection stays open. An empty or whitespace-only WebSocket message is refused with `kind` `message_empty` instead of `message_too_long`; a missing, `null` or non-string `text` counts as empty. For either refusal, the local-manager gate emits an `error` frame and the WebSocket handler sends a `user_message_nack` with `reason: sender_limit` when the frame carries a `client_msg_id`. A forwarding producer raises the same refusal without a local error callback; the WebSocket handler still sends the nack. No refused message is stored or sent to the chat provider, and either refusal is decided before a paused or cold conversation's sandbox is resumed or spawned. Each refused message counts against the socket's refusal budget: after eight in a row within a minute the next one is answered `rate_limit` until the window passes or a sendable message goes through. Slack chat ingress uses the same live limit. Telegram notification commands are outside the chat-message limit. Agent jobs rejected after a live-limit change expose `message_too_long`; waiting durable response calls return `422`. An agent job whose prompt renders blank (a webhook trigger template over a payload without the referenced fields) fails with `message_empty`.
 
 `POST /api/v1/sessions/{session_id}/messages` and `POST /api/v1/agents/{slug}/responses` reject over-limit `input` with HTTP 422 and a validation error of type `message_too_long`. Structured-output instructions count toward the delivered message's limit; if expansion or a concurrent settings change exceeds it at dispatch, the response is HTTP 422 with `detail.code: message_too_long`. Other recognized session sender-limit refusals return HTTP 429 with their reason in `detail.code`. No refused message is persisted. Use file uploads for long documents.
 

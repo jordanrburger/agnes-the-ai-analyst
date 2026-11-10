@@ -8355,6 +8355,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Capture
+         * @description Send one chat conversation's stored signals to corporate memory now, synchronously.
+         *
+         *     Runs the capture the session-facets job runs, on the signals of the stored facet row, for a
+         *     conversation the job does not capture again because it has not changed since its last capture,
+         *     such as after a re-extraction. Returns the capture status and how many memory signals the stored row
+         *     held, never content. `unchanged` means nothing was written: the capture failed or ran out of time
+         *     and the stored set was kept, or a newer capture of the conversation came first. It is not queued
+         *     for the job; calling again is safe, and a conversation that has continued is refused. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+         *     `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
+         *     comes from a prompt without memory signals, or when the conversation has continued since the
+         *     row was written; `404` when there is no stored row or the conversation can no longer be read.
+         */
+        post: operations["capture_api_admin_session_analysis_facets_chat__thread_id__capture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": {
         parameters: {
             query?: never;
@@ -16992,6 +17022,26 @@ export interface paths {
          * @description Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox.
          */
         post: operations["broker_knowledge_repository_git_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/broker/openai/chat/completions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Chat Completions
+         * @description Forward one Chat Completions call of a Copilot chat session to the named provider that lists its model.
+         */
+        post: operations["broker_openai_chat_completions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -28024,6 +28074,26 @@ export interface paths {
          */
         get: operations["get_semantic_model_overview_api_semantic_models__slug__overview_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/service-problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report Service Problems
+         * @description Tell every admin about this account's current problems, once per problem; closes the ones no longer reported.
+         */
+        put: operations["report_service_problems_api_service_problems_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -47243,6 +47313,16 @@ export interface components {
             remaining_files: number;
             /** Waiting Notes */
             waiting_notes: number;
+        };
+        /** CaptureResult */
+        CaptureResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "off" | "stored" | "unchanged" | "pending" | "abandoned";
+            /** Stored Signals */
+            stored_signals: number;
         };
         /** CardFilter */
         CardFilter: {
@@ -76380,6 +76460,44 @@ export interface components {
              * @description The token scopes; empty when the token reaches everything the account's grants allow.
              */
             scopes?: string[];
+        };
+        /** ServiceProblem */
+        ServiceProblem: {
+            /**
+             * Body
+             * @description Details shown to admins.
+             */
+            body?: string | null;
+            /**
+             * Key
+             * @description Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.
+             */
+            key: string;
+            /**
+             * Title
+             * @description One line shown to admins.
+             */
+            title: string;
+        };
+        /** ServiceProblemsReport */
+        ServiceProblemsReport: {
+            /**
+             * Complete
+             * @description True: this is every current problem, so any other open one is closed. False: the run did not check everything, so nothing is closed.
+             * @default true
+             */
+            complete: boolean;
+            /** Problems */
+            problems: components["schemas"]["ServiceProblem"][];
+        };
+        /** ServiceProblemsResult */
+        ServiceProblemsResult: {
+            /** Handled */
+            handled: string[];
+            /** New */
+            new: string[];
+            /** Open */
+            open: string[];
         };
         /** ServingProcess */
         ServingProcess: {
@@ -105748,6 +105866,53 @@ export interface operations {
             };
         };
     };
+    capture_api_admin_session_analysis_facets_chat__thread_id__capture_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     extraction_api_admin_session_analysis_facets__source___thread_id__extraction_get: {
         parameters: {
             query?: never;
@@ -122871,6 +123036,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    broker_openai_chat_completions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's completion, passed through as it arrives */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -145761,6 +145960,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SemanticModelOverview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_service_problems_api_service_problems_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceProblemsReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceProblemsResult"];
                 };
             };
             /** @description Not authenticated */

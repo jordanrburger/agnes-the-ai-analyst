@@ -153,7 +153,11 @@ them, while the browser pages still show an admin everything.
    `agnes admin sharepoint completeness <connection-id>` compares the number of
    documents in SharePoint with the number indexed, and `agnes admin
    sharepoint breakdown <connection-id>` lists what is missing by file type and
-   reason. Then sign in as a person who is not an admin (an admin reads every
+   reason. The completeness report (also **Completeness** on the source card)
+   lists **uncovered folders**: a folder next to two or more folder scopes
+   that is not a scope itself. Agnes never crawls it. This is how a
+   folder created after you confirmed the scopes shows up; add it as a scope
+   to crawl it. Then sign in as a person who is not an admin (an admin reads every
    collection) and ask the questions your users will ask.
 7. **Optional: the *Document* read model.** Check the app's permissions
    with `agnes admin sharepoint access consent-check <connection-id>` and
@@ -238,6 +242,13 @@ them, while the browser pages still show an admin everything.
   crawl without one completing.
 - **More folders, other groups.** The source card's **Add folders** adds
   scopes, and **Edit sharing** changes the groups.
+- **New folders are not added by themselves.** A crawl reads only inside
+  the scopes you confirmed. If you confirmed one scope per folder (for
+  example one per customer folder), a folder created next to them later is
+  never crawled. **Completeness** on the source card, or `agnes admin
+  sharepoint completeness <connection-id>`, lists these as **uncovered
+  folders**. Add the ones you want with **Add folders**. A scope on
+  the parent folder covers every new subfolder instead.
 
 ## Removing a connection
 

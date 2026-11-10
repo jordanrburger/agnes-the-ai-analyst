@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from src.session_analysis.deterministic import compute_deterministic, is_probe
-from src.session_analysis.record import ConversationRecord, Message
+from src.session_analysis.deterministic import compute_deterministic, failure_signatures, is_probe
+from src.session_analysis.record import ConversationRecord, Message, ToolResult
 
 
 def _record(**overrides):
@@ -170,3 +170,50 @@ def test_is_probe_requires_a_single_turn_with_no_tools_feedback_or_error():
     assert is_probe(_single_turn("hi", last_run_status="error")) is False
     two_turns = _record(messages=(Message("user", "hi"), Message("assistant", "Hello."), Message("user", "hi")))
     assert is_probe(two_turns) is False
+
+
+def test_failure_signatures_name_the_code_and_the_tool_that_returned_it():
+    record = _record(
+        tool_results=(
+            ToolResult(
+                "unauthorized_tool",
+                "Denied by preToolUse hook: The tool call cannot be uniquely paired with its registered execution",
+            ),
+            ToolResult(
+                "mcp__agnes__slack_search",
+                'Connection to MCP source "Slack" failed: your sign-in for this source was rejected (HTTP 401). Reconnect it',
+            ),
+            ToolResult(
+                "Bash", "Outbound network to 'example.org' is not in the Agnes egress allowlist. Allowed: 127.0.0.1"
+            ),
+        ),
+        messages=(Message("user", "open it"), Message("assistant", "Open http://app:8000/chat/abc to see it.")),
+        public_host="agnes.example.com",
+    )
+    assert failure_signatures(record) == {
+        "unpaired_tool_call": ("unauthorized_tool",),
+        "source_401": ("mcp__agnes__slack_search",),
+        "foreign_link_host": (),
+        "egress_denied": ("Bash",),
+    }
+
+
+def test_links_on_the_public_host_or_the_internet_are_not_foreign_and_analyst_runs_are_not_checked():
+    messages = (
+        Message("user", "where"),
+        Message("assistant", "See https://agnes.example.com/chat/1, https://docs.python.org and http://<your-host>/x."),
+    )
+    assert failure_signatures(_record(messages=messages, public_host="agnes.example.com")) == {}
+    local = (Message("user", "where"), Message("assistant", "It runs on http://localhost:3000"))
+    assert failure_signatures(_record(source="analyst", messages=local)) == {}
+
+
+def test_a_missing_upload_read_counts_only_when_the_path_is_under_uploads():
+    missing = "File does not exist. Note: your current working directory is /work."
+    record = _record(
+        tool_results=(
+            ToolResult("Read", missing, input='{"file_path": "/work/uploads/report.xlsx"}'),
+            ToolResult("Glob", missing, input='{"file_path": "/work/notes.md"}'),
+        )
+    )
+    assert failure_signatures(record) == {"upload_missing": ("Read",)}

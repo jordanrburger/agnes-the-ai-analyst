@@ -257,6 +257,7 @@ apiBroker -> anthropic "Forwards the prompt with a server-side key or federated 
 apiBroker -> vertex "Forwards the prompt with a Google access token" "HTTPS"
 apiBroker -> llmDispatcher "Forwards /v1/messages when a dispatcher is configured" "HTTPS"
 apiBroker -> llmGateway "Forwards Messages calls and token counts with the gateway's vault key when chat runs on a gateway" "HTTPS"
+apiBroker -> openaiCompat "Forwards a Copilot session's chat completions with the named provider's vault key when the agent pins one of its models" "HTTPS"
 apiBroker -> gitHosts "Git smart HTTP with the agent's git credential; mints a GitHub App installation token when the credential is an App" "HTTPS"
 apiBroker -> otlpCollector "Relays the engine sandbox's OTLP batches" "HTTPS"
 apiBroker -> coordination "Per-turn usage counters and the monthly budget cache" "Redis"

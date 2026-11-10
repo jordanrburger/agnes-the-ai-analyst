@@ -511,6 +511,20 @@ def test_the_daily_version_counter_rejects_and_stays_at_the_cap(make_svc):
         assert exc.value.code == "quota_exceeded" and exc.value.status == 429
 
 
+def test_a_cap_lowered_below_the_count_keeps_versions_and_refuses_the_next_publish(make_svc):
+    svc = make_svc(limits=_limits(max_live_versions=5))
+    pub = _create(svc)
+    _submit(svc, pub)
+    _submit(svc, pub, base_version=2)
+    svc.limits["max_live_versions"] = 1
+    for number in (1, 2, 3):
+        assert svc.repo.get_version(pub["id"], number)["state"] == "live"
+        assert svc.read_html_text(pub["id"], number)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=3)
+    assert exc.value.code == "retention_full" and exc.value.status == 409
+
+
 def test_the_version_counter_is_charged_per_actor(make_svc):
     svc = make_svc(limits=_limits(max_versions_per_day=1))
     pub = _create(svc)

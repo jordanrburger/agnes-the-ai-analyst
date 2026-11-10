@@ -1442,8 +1442,9 @@ narrow: RBAC still runs on the account's own grants.
 |---|---|
 | `read:data` | reads only (`GET`, plus `POST` on the query and scan endpoints) on the hosted-app read surface without the app's own tables and files: `/api/query`, the catalog, v2 catalog, scan, schema and sample, data downloads, metrics, glossary, read-only semantic-model members |
 | `write:sync-groups` | `/api/sync/groups` and below: the Power BI sync job keeps the `pbi:` groups of the models it owns (see `docs/api-reference.md`). Server-minted only (`SERVER_MINTED_SCOPES`): the hand-mint path refuses it, and the route also requires the caller to be a service account carrying it |
+| `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). Server-minted only (`SERVER_MINTED_SCOPES`), like `write:sync-groups` |
 
-Only `read:data` can be minted by hand; anything else, `write:sync-groups` included, is `422 token_scope_invalid`,
+Only `read:data` can be minted by hand; anything else, the server-minted scopes included, is `422 token_scope_invalid`,
 and `scopes` on `POST /auth/tokens` (a person's own token) is `422
 token_scopes_service_accounts_only`. Audit rows of a request made with a
 scoped token carry `token_scopes` in `params`. A service account's token

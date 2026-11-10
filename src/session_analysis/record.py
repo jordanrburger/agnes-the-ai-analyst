@@ -8,8 +8,10 @@ so the derivation is written and tested exactly once rather than per driver.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 #: Corpus discriminator. Part of the primary key, so a chat thread and an
 #: analyst session can never collide on id.
@@ -149,6 +151,21 @@ class Message:
 
 
 @dataclass(frozen=True)
+class ToolResult:
+    tool_name: str
+    output: str
+    input: str = ""
+
+
+def tool_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+@dataclass(frozen=True)
 class ConversationRecord:
     """One conversation, normalized from either corpus.
 
@@ -193,6 +210,8 @@ class ConversationRecord:
     unattended: bool = False
     last_turn_tool_names: tuple[str, ...] = ()
     run_end_reason: str | None = None
+    tool_results: tuple[ToolResult, ...] = ()
+    public_host: str | None = None
 
     @property
     def has_error(self) -> bool:
