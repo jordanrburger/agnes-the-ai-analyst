@@ -25569,6 +25569,31 @@
         "title": "CaptureProgress",
         "type": "object"
       },
+      "CaptureResult": {
+        "properties": {
+          "signals_offered": {
+            "title": "Signals Offered",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "off",
+              "stored",
+              "stale",
+              "pending",
+              "abandoned"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "signals_offered"
+        ],
+        "title": "CaptureResult",
+        "type": "object"
+      },
       "CardFilter": {
         "properties": {
           "origin": {
@@ -167392,6 +167417,71 @@
           }
         },
         "summary": "Facets",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": {
+      "post": {
+        "description": "Send one chat conversation's stored signals to corporate memory now, synchronously.\n\nRuns the capture the session-facets job runs, on the signals of the stored facet row, for a\nconversation the job does not capture again because it has not changed since its last capture,\nsuch as after a re-extraction. Returns the capture status and how many signals were offered,\nnever content. Needs the `session_analysis_manual_capture` switch (`404` while it is off).\n`409` while session analysis, its chat corpus or corporate memory is off, when the stored row\ncomes from a prompt without memory signals, or when the conversation has continued since the\nrow was written; `404` when there is no stored row or the conversation can no longer be read.",
+        "operationId": "capture_api_admin_session_analysis_facets_chat__thread_id__capture_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capture",
         "tags": [
           "admin-session-analysis"
         ]

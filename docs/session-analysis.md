@@ -1045,6 +1045,25 @@ driver leaves the session unprocessed so the runner offers it again. A capture
 the analyst driver cannot record, or whose state it cannot read, leaves the
 session unprocessed for the next tick; facets are always stored first, so a
 broken signal store never costs a facet row. See `src/corporate_memory/capture.py`.
+
+The sweep never captures a conversation again while its `conversation_end` stays
+where its completed capture left it, so a chat conversation re-extracted without
+changing, whose stored signals changed, keeps its old memory signals. With the
+`session_analysis_manual_capture` switch on (off by default),
+`POST /api/admin/session-analysis/facets/chat/{thread_id}/capture` runs the sweep's
+own capture for one such conversation, synchronously: it reads the stored facet
+row's `knowledge_signals`, reads the conversation the way the sweep does, and calls
+`retry_capture` with the memory model. It answers `409` when the conversation has
+continued since the row was written, because the walk re-extracts and captures it
+then, and it never moves `conversation_end`. A capture at the same
+`conversation_end` replaces that conversation's stored signals at the signals
+version, carries a signal's consumed state over to the one with the same kind and
+subject, and withdraws or re-points proposal evidence the same way a new version
+does; personal notes already written are not written twice. It answers with the
+capture status (`stored`, `pending`, `abandoned`, `stale` or `off`) and how many
+signals it offered, never content. Each call spends one capture's AI calls
+(purposes `memory_signal` and `personal_signal_pass`). It needs admin, and
+Transcript access with super admin mode on.
 Deleting a chat or an account, and transcript retention, delete a
 conversation's signals and capture state together with its facets. So do
 session-store retention and account purge for a session received over

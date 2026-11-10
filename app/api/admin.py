@@ -7847,6 +7847,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "manual_capture": {
+            "kind": "object",
+            "hint": (
+                "An admin route that sends one chat conversation's stored signals to corporate memory "
+                "now, for a conversation re-extracted after it was captured."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "manual_capture", "enabled"), False),
+                    "hint": "Off by default. Each call spends one capture's AI calls.",
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (

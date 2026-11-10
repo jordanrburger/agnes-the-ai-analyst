@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -407,6 +408,11 @@ ExtractionDisclosure = FaithfulExtraction | StaleExtraction | GoneExtraction
 
 class ReextractResult(BaseModel):
     row: FacetRow | None
+
+
+class CaptureResult(BaseModel):
+    status: Literal["off", "stored", "stale", "pending", "abandoned"]
+    signals_offered: int
 
 
 class TopicRun(BaseModel):
@@ -1505,6 +1511,78 @@ def reextract(
         )
     fresh = _facet_row(source, thread_id)
     return {"row": _with_run_ends([fresh])[0] if fresh else None}
+
+
+CAPTURE_SECONDS = 240.0
+
+
+def manual_capture_enabled() -> bool:
+    return bool(switch_value("session_analysis_manual_capture"))
+
+
+@router.post("/facets/chat/{thread_id}/capture", response_model=CaptureResult)
+def capture(
+    thread_id: str,
+    _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
+    """Send one chat conversation's stored signals to corporate memory now, synchronously.
+
+    Runs the capture the session-facets job runs, on the signals of the stored facet row, for a
+    conversation the job does not capture again because it has not changed since its last capture,
+    such as after a re-extraction. Returns the capture status and how many signals were offered,
+    never content. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+    `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
+    comes from a prompt without memory signals, or when the conversation has continued since the
+    row was written; `404` when there is no stored row or the conversation can no longer be read.
+    """
+    if not manual_capture_enabled():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "session_analysis_manual_capture_disabled",
+                "message": "capturing one conversation needs the session_analysis_manual_capture switch on",
+            },
+        )
+    cfg = get_session_analysis_config()
+    if cfg is None:
+        raise HTTPException(status_code=409, detail="session_analysis is disabled")
+    if "chat" not in cfg["corpora"]:
+        raise HTTPException(status_code=409, detail="the chat corpus is not enabled for session_analysis")
+    if get_memory_config() is None:
+        raise HTTPException(status_code=409, detail="corporate memory is off")
+
+    from app.worker.kinds_session_facets import chat_capture_records
+    from src.corporate_memory.capture import FACET_VERSIONS, retry_capture
+    from src.corporate_memory.llm_client import build_memory_extractor
+
+    row = _facet_row("chat", thread_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="no facets are stored for this conversation")
+    if row.get("prompt_version") not in FACET_VERSIONS:
+        raise HTTPException(
+            status_code=409,
+            detail="the stored facets come from a prompt without memory signals; re-extract the conversation first",
+        )
+    record = chat_capture_records([thread_id]).get(thread_id)
+    if record is None or not record.has_conversation:
+        raise HTTPException(status_code=404, detail="the conversation can no longer be read; cannot capture")
+    if record.conversation_end != row.get("conversation_end"):
+        raise HTTPException(
+            status_code=409,
+            detail="the conversation has continued since its facets were stored; the next run analyses and captures it",
+        )
+    refs = row.get("knowledge_signals") or []
+    extractor = build_memory_extractor()
+    status = retry_capture(
+        record,
+        refs,
+        extractor,
+        model=extractor_model(extractor) or "unknown",
+        arrived_at=record.conversation_end,
+        deadline=time.monotonic() + CAPTURE_SECONDS,
+    )
+    return {"status": status.value, "signals_offered": len(refs)}
 
 
 def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | None, str | None]:

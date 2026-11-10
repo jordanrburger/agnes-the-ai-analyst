@@ -31,6 +31,7 @@ TRANSCRIPT_ROUTES: list[tuple[str, str]] = [
     ("GET", "/api/admin/session-analysis/prompt-disclosure"),
     ("GET", "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction"),
     ("POST", "/api/admin/session-analysis/facets/{source}/{thread_id}/reextract"),
+    ("POST", "/api/admin/session-analysis/facets/chat/{thread_id}/capture"),
     ("GET", "/api/admin/session-analysis/topics"),
     ("GET", "/api/admin/session-analysis/topics/{topic_id}"),
     ("POST", "/api/admin/session-analysis/topics/refit"),
