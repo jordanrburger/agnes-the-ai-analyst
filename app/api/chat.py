@@ -4531,8 +4531,10 @@ async def _compose_user_msg(
                 {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
             )
         return None
-    if budget is not None:
+    if budget is not None and content_refusal(composed) is None:
         budget.note_accepted()
+    elif budget is not None:
+        budget.note_refused()
     if grounded is not None:
         # Verdict, lengths and counts only — a text selection's quote, a
         # pick's keys and rows are content and never enter ``params`` (each
