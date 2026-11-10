@@ -491,8 +491,8 @@ def remove_user(
     ),
 ):
     """Remove a user."""
-    params = {"delete_sync_groups": "true"} if force else None
-    resp = api_delete(f"/api/users/{_resolve_user_id(user_ref)}", params=params)
+    path = f"/api/users/{_resolve_user_id(user_ref)}"
+    resp = api_delete(path, params={"delete_sync_groups": "true"}) if force else api_delete(path)
     if resp.status_code == 204:
         typer.echo("User removed.")
         return
