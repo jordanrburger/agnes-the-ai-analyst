@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -96,7 +97,7 @@ def delete_groups(owner_id: str, read_at: datetime, names: Sequence[str]) -> lis
     with repo.transaction() as conn:
         existing = _open_write(conn, owner_id, read_at, names)
         outcomes = []
-        for name in dict.fromkeys(names):
+        for name in names:
             outcome = GroupOutcome(name)
             row = existing.get(name)
             if row is not None:
@@ -126,6 +127,9 @@ def delete_all_for_owner(owner_id: str, actor_id: str) -> int:
 
 def _open_write(conn: Connection, owner_id: str, read_at: datetime, names: Sequence[str]) -> dict[str, dict[str, Any]]:
     parsed = [_parse(name) for name in names]
+    repeated = sorted(name for name, count in Counter(names).items() if count > 1)
+    if repeated:
+        raise SyncGroupRefused(422, "sync_group_name_repeated", "Each group may appear once per call.", names=repeated)
     try:
         sync_writer_watermarks_repo().claim_read_time(conn, owner_id, read_at)
     except StaleReadTime as exc:

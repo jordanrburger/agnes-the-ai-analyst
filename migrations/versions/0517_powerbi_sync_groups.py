@@ -1,10 +1,3 @@
-"""powerbi_sync_groups: the Power BI sync's model owners, its read-time watermark and the reserved pbi: group names.
-
-Revision ID: 0517_powerbi_sync_groups
-Revises: 0516_data_app_scaling_decisions
-Create Date: 2026-11-10
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

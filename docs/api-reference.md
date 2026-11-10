@@ -1264,7 +1264,8 @@ and Postgres app-state.
 
 Group names are `pbi:<model GUID>` (the model group), `pbi:<model GUID>::all`
 (the all-rows group) or `pbi:<model GUID>:<role>` (a role group; the role does
-not start with `:`); any other name is `422 sync_group_name_invalid`. The first
+not start with `:`); any other name is `422 sync_group_name_invalid`, and a
+name listed twice in one call is `422 sync_group_name_repeated`. The first
 service account that writes a model's groups owns every name of that model;
 another account gets `409 sync_group_not_owned`. Nobody else can create or
 rename a group into the `pbi:` prefix, and the admin cannot change these groups

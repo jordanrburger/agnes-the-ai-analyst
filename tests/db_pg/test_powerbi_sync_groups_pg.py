@@ -121,6 +121,9 @@ def test_phases_stale_writes_and_ownership(tmp_path, monkeypatch, pg_engine):
     taken = _write(client, other, "add-members", t1, [(ROLE, ["0a"])])
     assert taken.status_code == 409 and taken.json()["detail"]["error"] == "sync_group_not_owned", taken.text
 
+    repeated = _write(client, job, "add-members", t1, [(MODEL_GROUP, []), (MODEL_GROUP, ["0a"])])
+    assert repeated.status_code == 422 and repeated.json()["detail"]["error"] == "sync_group_name_repeated"
+
     for name in ("entra:abc", "Admin", f"pbi:{MODEL}::other", f"pbi:{MODEL}:"):
         bad = _write(client, job, "add-members", t1, [(name, [])])
         assert bad.status_code == 422 and bad.json()["detail"]["error"] == "sync_group_name_invalid", name
