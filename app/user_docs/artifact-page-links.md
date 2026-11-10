@@ -31,8 +31,7 @@ See the [onboarding checklist](agnes-page:ap_0123456789abcdef0123456789abcdef) o
 to the [overview](agnes-page:home).
 ```
 
-In an HTML page, links to other pages work once your administrator has turned on links in HTML
-pages. Put a `<meta name="agnes-page-links">` tag with a code of 16 characters (digits and the
+In an HTML page, put a `<meta name="agnes-page-links">` tag with a code of 16 characters (digits and the
 letters a to f) of your choosing near the top of `<head>`, and write each link in this form, with
 the same code in `data-agnes-n` and in the closing comment:
 
@@ -49,13 +48,3 @@ now; a link to a page that was deleted or is not published shows as plain text. 
 without the tag is shown exactly as you published it. Put the same `agnes-page:` links in the
 page's Markdown companion: that is where backlinks are read from.
 
-## Publishing many linked pages
-
-A page gets its id when it is created, so pages that link to each other are usually published
-twice: once to create each page, then again with the links filled in. Every page version counts
-toward the daily version limit, which applies per artifact and per person and resets at midnight
-UTC (200 versions by default). An artifact of 90 interlinked pages needs about 180 versions on
-the first day. If you reach the limit, publishing answers that the daily version limit was
-reached; try again the next day, or ask an administrator to raise **Versions per artifact per
-day** (`artifacts.limits.max_versions_per_day`) in [Instance settings](/admin/server-config).
-The change applies at once, without a restart.

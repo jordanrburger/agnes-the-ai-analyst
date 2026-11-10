@@ -5366,27 +5366,6 @@ SWITCHES: tuple[Switch, ...] = (
             "request."
         ),
     ),
-    Switch(
-        name="artifact_html_page_links",
-        purpose="rollout",
-        issue=2982,
-        introduced="2026-11-10",
-        config_keys=("features", "artifact_html_page_links"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Links between the pages of an artifact inside HTML pages: the reader turns an "
-            '`<a href="agnes-page:...">` link in the marker form (a `<meta name="agnes-page-links">` nonce in the '
-            "head, the same marker Markdown pages are built with) into a link to that page's current reader URL, "
-            "so it survives a share link rotation, and a link to a deleted or unpublished page into plain text. "
-            "Applies to the homepage and to HTML Pages; Pages need artifact_space_reader. Off: HTML pages are "
-            "served exactly as published. Read on every request."
-        ),
-    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

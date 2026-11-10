@@ -268,7 +268,6 @@ SWEEP: dict[str, SweptFlag] = {
     "slack_rich_replies": SweptFlag(("features", "slack_rich_replies")),
     "mcp_display_names": SweptFlag(("features", "mcp_display_names")),
     "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
-    "artifact_html_page_links": SweptFlag(("features", "artifact_html_page_links")),
     "quick_search": SweptFlag(("features", "quick_search")),
     "teams_bot": SweptFlag(
         ("teams", "enabled"),

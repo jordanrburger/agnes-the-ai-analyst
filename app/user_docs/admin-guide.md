@@ -560,14 +560,6 @@ reaches it sooner than you might expect; readers then see that the report hit
 its daily limit until the next day (UTC). Raise it for such reports, or set 0
 for no cap. The change applies from the next refresh without a restart.
 
-**Versions per artifact per day** (`artifacts.limits.max_versions_per_day`,
-default 200), in the same place, caps how many versions one person may publish
-to one artifact in a UTC day. Homepage and page versions count together, so an
-artifact of many interlinked pages, each published once to create it and again
-with its links, can need twice as many versions as it has pages. Raise it
-(1 to 100,000) when a large artifact hits the limit; the change applies to the
-next publish without a restart.
-
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is
