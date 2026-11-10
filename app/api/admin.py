@@ -10508,7 +10508,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "After each refit, Conversation Topics whose name no longer matches their conversations are "
                 "asked whether the name still fits, and renamed when it does not. Pinned names never change. "
-                "OFF by default."
+                "Warm refits also start new clusters where they help most, so more new Topics survive. OFF by default."
             ),
         },
         "personal_memory_capture": {
