@@ -6,6 +6,7 @@ import { decisionsApi } from '../decisions/api'
 import { fromDecision } from './decisionGroups'
 import { MEMORY_QUERY_KEY, knowledgeMemoryApi } from './memory'
 import { fromMemoryItem } from './memoryGroups'
+import { learnedChecksOn } from './learnedChecks'
 import { decisionsAvailable } from './tabs'
 import { assembleTopics, type Topic, type TopicShape } from './topics'
 import { unwrap } from '../../api/errors'
@@ -48,7 +49,11 @@ export function useTopics(
         .map((d) => fromDecision(d, viewerId)),
     [decisions.data, viewerId],
   )
-  const memoryRows = useMemo(() => (memory.data?.items ?? []).map(fromMemoryItem), [memory.data])
+  const checks = learnedChecksOn(bootstrap)
+  const memoryRows = useMemo(
+    () => (memory.data?.items ?? []).map((item) => fromMemoryItem(item, { checks })),
+    [memory.data, checks],
+  )
   const topics = useMemo<Topic[]>(
     () =>
       assembleTopics(shapes.data ?? [], {

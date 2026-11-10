@@ -2647,7 +2647,7 @@ studio:
 #     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
 #     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
-#     max_html_bytes: 31457280
+#     max_html_bytes: 31457280   # editable in Server config, 1048576 to 104857600
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
 #     form_response_max_bytes: 32768

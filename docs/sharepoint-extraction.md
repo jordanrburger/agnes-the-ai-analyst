@@ -1496,6 +1496,28 @@ type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
 in the pass report. The extraction prompt already asks for this; the check
 makes it hold when the model ignores it.
 
+## Parent folder suggestion
+
+One scope per subfolder never reaches a subfolder created later; a scope on
+the parent folder does, since a folder scope crawls its whole subtree and
+the remainder shard picks up anything created after planning. With the
+`sharepoint_parent_scope_proposal` rollout switch on, Agnes suggests the
+parent when three or more, and at least half, of its subfolders are scopes
+and neither the parent nor any folder above it is a scope:
+
+- The connect flow's Scope step adds a note per such parent, from the
+  folders the tree has loaded, with **Use … instead** (confirms the
+  parent, anonymized when any of the subfolder scopes was, then removes the
+  subfolder scopes) and **Not now**.
+- `POST …/scopes/bulk` returns `parent_scope_proposals` for the parents of
+  the paths it created or skipped, and `agnes admin sharepoint scope
+  bulk-add` prints each as a suggestion line.
+
+Nothing is confirmed automatically. Nested scopes are not deduplicated by
+the shard planner, so a parent added next to its subfolder scopes crawls
+those subfolders twice until the subfolder scopes are removed; the connect
+flow's swap removes them, and the CLI suggestion says to.
+
 ## Verifying completeness
 
 "Did we really get everything?" is a live Graph Search count compared
@@ -1529,6 +1551,15 @@ crawl is active still answers, just labeled `provisional: true` — a
 snapshot mid-crawl, not a settled number. `agnes admin sharepoint
 completeness <connection_id> [--min-modified YYYY-MM-DD] [--refresh]
 [--json]` is the same check from a terminal.
+
+**Uncovered folders.** The crawler, the delta walk and webhooks only
+see items inside a confirmed scope. A connection confirmed as many folder
+scopes under one parent (one scope per customer folder, say) never crawls a
+folder created next to them later. The report lists such folders as
+`uncovered_folders`: for each parent that holds two or more folder scopes and
+is not inside a scope itself, every child folder that is not a scope. Add the
+ones you want as scopes; exclude paths do not help, because they only apply
+to fact extraction, not to the crawl.
 
 Answers on both app-state backends (crawl state, `corpus_files` and the job
 queue are all backend-agnostic — unlike run history above, this does NOT

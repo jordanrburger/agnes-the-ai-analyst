@@ -26,6 +26,7 @@ from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
 from src.corporate_memory.check_judge import ClaimJudge, Judge, JudgeError
+from src.corporate_memory.check_recovery import recover, recovery_on
 from src.corporate_memory.checks import request_item_rechecks, requeue_budget_waiting, requeue_now_checkable
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
@@ -298,8 +299,12 @@ def _open_or_resume(
     stats: dict,
     proposal_ids: Sequence[str] | None,
     budget: CheckBudget,
+    moment: datetime,
 ) -> list[tuple[dict, dict]]:
     checks, proposals = memory_checks_repo(), improvement_proposals_repo()
+    recovering = proposal_ids is None and recovery_on()
+    if recovering:
+        stats.update(recover(budget, config, now=moment, idle_before=moment - STALE_AFTER))
     work: list[tuple[dict, dict]] = []
     for evaluation in _leasable_for(proposal_ids):
         if not checks.lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS):
@@ -321,7 +326,7 @@ def _open_or_resume(
         stats["requeued"] = len(requeue_now_checkable(room, max_evaluations=MAX_EVALUATIONS_PER_PROPOSAL))
     if budget.spent():
         return work
-    if proposal_ids is None:
+    if proposal_ids is None and not recovering:
         stats["requeued"] += len(requeue_budget_waiting(room))
     for proposal in proposals.claim_for_evaluation(
         limit=room, proposal_ids=proposal_ids, target_kinds=checked_target_kinds()
@@ -1061,7 +1066,7 @@ def _tick(
     if not _room_for_an_attempt(deadline):
         return stats
     budget = CheckBudget(config)
-    work = _open_or_resume(config, owner, stats, proposal_ids, budget)
+    work = _open_or_resume(config, owner, stats, proposal_ids, budget, moment)
     checks = memory_checks_repo()
     try:
         for proposal, evaluation in work:

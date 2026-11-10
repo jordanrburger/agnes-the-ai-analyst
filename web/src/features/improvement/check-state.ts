@@ -36,6 +36,15 @@ type CheckWait = NonNullable<ProposalSummary['check_wait']>
 export type CheckSubject = Pick<ProposalSummary, 'status' | 'target_kind'> & {
   evaluation?: { status: string; reason?: string | null; worse_from?: string | null } | null
   check_wait?: CheckWait | null
+  needs_person?: ProposalSummary['needs_person']
+}
+
+const NEEDS_PERSON: Record<NonNullable<ProposalSummary['needs_person']>, string> = {
+  budget_too_small: 'it did not fit in the daily check budget for 7 days',
+  checks_never_ran: 'its checks never ran',
+  revise_statement: 'it proposes the current statement unchanged',
+  recheck_failed: "this applied item's check stopped passing",
+  checks_out_of_tries: 'its checks were tried three times without a result',
 }
 
 const COULD_NOT_CHECK: Record<string, string> = {
@@ -109,6 +118,15 @@ export const checkState = (subject: CheckSubject): CheckState => {
   if (subject.target_kind !== 'memory' && !skillChecked(subject)) return plain('not_checked')
   if (subject.status === 'evaluating' || evaluation?.status === 'running')
     return plain('checking', subject.check_wait ? checkWaitText(subject.check_wait) : undefined)
+  if (subject.needs_person === 'recheck_failed' && !DECIDED_WITHOUT[subject.status])
+    return { ...plain('failed'), reason: NEEDS_PERSON.recheck_failed, failed: true }
+  if (subject.needs_person && !DECIDED_WITHOUT[subject.status])
+    return {
+      kind: 'could_not_check',
+      label: CHECK_WORDS.could_not_check,
+      reason: NEEDS_PERSON[subject.needs_person],
+      ...NOT_DECIDED,
+    }
   const decidedWithout = DECIDED_WITHOUT[subject.status]
   if (decidedWithout && (!evaluation || evaluation.status === 'abandoned'))
     return {

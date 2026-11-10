@@ -1298,6 +1298,12 @@ def get_unsaved_changes_guard_enabled() -> bool:
     return bool(switch_value("unsaved_changes_guard"))
 
 
+def get_learned_check_results_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("learned_check_results"))
+
+
 def get_admin_apps_status_marks_enabled() -> bool:
     from app.switches import switch_value
 

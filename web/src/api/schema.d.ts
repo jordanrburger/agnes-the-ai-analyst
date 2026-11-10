@@ -8355,6 +8355,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Capture
+         * @description Send one chat conversation's stored signals to corporate memory now, synchronously.
+         *
+         *     Runs the capture the session-facets job runs, on the signals of the stored facet row, for a
+         *     conversation the job does not capture again because it has not changed since its last capture,
+         *     such as after a re-extraction. Returns the capture status and how many memory signals the stored row
+         *     held, never content. `unchanged` means nothing was written: the capture failed or ran out of time
+         *     and the stored set was kept, or a newer capture of the conversation came first. It is not queued
+         *     for the job; calling again is safe, and a conversation that has continued is refused. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+         *     `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
+         *     comes from a prompt without memory signals, or when the conversation has continued since the
+         *     row was written; `404` when there is no stored row or the conversation can no longer be read.
+         */
+        post: operations["capture_api_admin_session_analysis_facets_chat__thread_id__capture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": {
         parameters: {
             query?: never;
@@ -10722,13 +10752,12 @@ export interface paths {
          *     before that point is still persisted (already-report paths are not
          *     rolled back by a later path's outage).
          *
-         *     ``drive_id`` is required unless this connection already has at least
-         *     one scope with one set (reused from the first match) — a brand-new
-         *     connection with zero scopes (:func:`clone_connection`'s own starting
-         *     point) must supply it explicitly (``400 drive_id_required``
-         *     otherwise); a malformed one is a typed ``422`` (see
-         *     :func:`_validate_graph_id`), same as ``POST …/scopes``'s own
-         *     ``drive_id``.
+         *     ``drive_id`` is required unless this connection already has a scope
+         *     with one set (reused from the first match): ``400 drive_id_required``
+         *     otherwise, a typed ``422`` when malformed (:func:`_validate_graph_id`).
+         *
+         *     With ``sharepoint_parent_scope_proposal`` on, ``parent_scope_proposals``
+         *     lists parents of these paths where most subfolders are now scopes.
          *
          *     ``collection_id``/``collection`` (mutually exclusive — ``400
          *     both_collection_id_and_collection``) route every scope THIS call
@@ -15793,6 +15822,23 @@ export interface paths {
         put?: never;
         /** Create Page */
         post: operations["create_page_api_artifacts__artifact_id__pages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/pages/reserved-ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reserve Page Ids */
+        post: operations["reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -27924,6 +27970,26 @@ export interface paths {
          */
         get: operations["get_semantic_model_overview_api_semantic_models__slug__overview_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/service-problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report Service Problems
+         * @description Tell every admin about this account's current problems, once per problem; closes the ones no longer reported.
+         */
+        put: operations["report_service_problems_api_service_problems_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -47144,6 +47210,16 @@ export interface components {
             /** Waiting Notes */
             waiting_notes: number;
         };
+        /** CaptureResult */
+        CaptureResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "off" | "stored" | "unchanged" | "pending" | "abandoned";
+            /** Stored Signals */
+            stored_signals: number;
+        };
         /** CardFilter */
         CardFilter: {
             /** Origin */
@@ -64927,6 +65003,16 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** MemoryFailingCheckOut */
+        MemoryFailingCheckOut: {
+            /** Question */
+            question: string;
+            /**
+             * Result
+             * @description The last re-check's result, such as `1/3 passes`.
+             */
+            result?: string | null;
+        };
         /** MemoryItemDetailOut */
         MemoryItemDetailOut: {
             /**
@@ -64946,6 +65032,11 @@ export interface components {
             entities: string[];
             /** Evidence */
             evidence: components["schemas"]["MemoryEvidenceOut"][];
+            /**
+             * Failing Proposal Id
+             * @description The open proposal that asks a person to revise or retire this item because its check stopped passing. Null while the memory_check_recovery switch is off.
+             */
+            failing_proposal_id?: string | null;
             /** Id */
             id: string;
             /** Legacy Required */
@@ -65429,6 +65520,8 @@ export interface components {
              * @default false
              */
             evidence_withheld: boolean;
+            /** @description For recheck_failed: the item's check that stopped passing and its last result. */
+            failing_check?: components["schemas"]["MemoryFailingCheckOut"] | null;
             /**
              * Gap Kind
              * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
@@ -65446,6 +65539,11 @@ export interface components {
              * @description For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.
              */
             merged_into?: string | null;
+            /**
+             * Needs Person
+             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.
+             */
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -65584,6 +65682,8 @@ export interface components {
              * @description When the proposal's last live evidence was withdrawn, while it has none left; such a proposal is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.
              */
             evidence_withdrawn_at?: string | null;
+            /** @description For recheck_failed: the item's check that stopped passing and its last result. */
+            failing_check?: components["schemas"]["MemoryFailingCheckOut"] | null;
             /**
              * Gap Kind
              * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
@@ -65601,6 +65701,11 @@ export interface components {
              * @description For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.
              */
             merged_into?: string | null;
+            /**
+             * Needs Person
+             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.
+             */
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -68819,6 +68924,8 @@ export interface components {
             markdown?: string | null;
             /** Markdown Source */
             markdown_source?: string | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Parent Page Id */
             parent_page_id?: string | null;
             /** Properties */
@@ -68836,6 +68943,14 @@ export interface components {
             code: string;
             /** Message */
             message: string;
+        };
+        /** PageIdReserve */
+        PageIdReserve: {
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
         };
         /** PageInfo */
         PageInfo: {
@@ -69603,6 +69718,8 @@ export interface components {
              * @description Distinct memory proposals created in the window that are still open, each counted once.
              */
             proposals_open: number;
+            /** @description What is open for review and what waits on whom; null while the memory_check_recovery switch is off. */
+            review_work?: components["schemas"]["ReviewWorkOut"] | null;
             signals: components["schemas"]["SignalVolumeOut"];
             /** Stages */
             stages: components["schemas"]["StageOut"][];
@@ -72557,6 +72674,11 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** ReservedPageIds */
+        ReservedPageIds: {
+            /** Page Ids */
+            page_ids: string[];
+        };
         /** ResetPasswordResponse */
         ResetPasswordResponse: {
             /** Email */
@@ -72884,6 +73006,39 @@ export interface components {
             secret?: string | null;
             /** Url */
             url?: string | null;
+        };
+        /** ReviewBucketOut */
+        ReviewBucketOut: {
+            /** Count */
+            count: number;
+            /**
+             * Oldest At
+             * @description Since when the longest-waiting proposal in this group has waited.
+             */
+            oldest_at?: string | null;
+        };
+        /** ReviewWorkOut */
+        ReviewWorkOut: {
+            /**
+             * Open
+             * @description Every proposal still open for review, of any age: the number Review shows as Waiting.
+             */
+            open: number;
+            /**
+             * Open By Kind
+             * @description The same open proposals by target kind: memory, semantic_model and, when skill proposals are on, skill.
+             */
+            open_by_kind: {
+                [key: string]: number;
+            };
+            /** @description Memory proposals whose checks stopped because the daily check budget ran out. Age is since that run stopped. */
+            stuck_on_budget: components["schemas"]["ReviewBucketOut"];
+            /** @description Memory proposals whose checks passed but which wait for a neighbouring item's re-check before they can be applied automatically, at most 3 days. Age is since their checks finished. Null while fair check scoring is off. */
+            stuck_on_neighbour_recheck?: components["schemas"]["ReviewBucketOut"] | null;
+            /** @description Memory proposals with no checks and none queued. Age is since the proposal last changed. */
+            stuck_unchecked: components["schemas"]["ReviewBucketOut"];
+            /** @description Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is since the proposal was made. */
+            waiting_on_person: components["schemas"]["ReviewBucketOut"];
         };
         /**
          * RevisionDetail
@@ -76151,6 +76306,44 @@ export interface components {
              * @description The token scopes; empty when the token reaches everything the account's grants allow.
              */
             scopes?: string[];
+        };
+        /** ServiceProblem */
+        ServiceProblem: {
+            /**
+             * Body
+             * @description Details shown to admins.
+             */
+            body?: string | null;
+            /**
+             * Key
+             * @description Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.
+             */
+            key: string;
+            /**
+             * Title
+             * @description One line shown to admins.
+             */
+            title: string;
+        };
+        /** ServiceProblemsReport */
+        ServiceProblemsReport: {
+            /**
+             * Complete
+             * @description True: this is every current problem, so any other open one is closed. False: the run did not check everything, so nothing is closed.
+             * @default true
+             */
+            complete: boolean;
+            /** Problems */
+            problems: components["schemas"]["ServiceProblem"][];
+        };
+        /** ServiceProblemsResult */
+        ServiceProblemsResult: {
+            /** Handled */
+            handled: string[];
+            /** New */
+            new: string[];
+            /** Open */
+            open: string[];
         };
         /** ServingProcess */
         ServingProcess: {
@@ -105519,6 +105712,53 @@ export interface operations {
             };
         };
     };
+    capture_api_admin_session_analysis_facets_chat__thread_id__capture_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     extraction_api_admin_session_analysis_facets__source___thread_id__extraction_get: {
         parameters: {
             query?: never;
@@ -119470,6 +119710,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageIdReserve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReservedPageIds"];
                 };
             };
             /** @description Not authenticated */
@@ -145180,6 +145471,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SemanticModelOverview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_service_problems_api_service_problems_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceProblemsReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceProblemsResult"];
                 };
             };
             /** @description Not authenticated */

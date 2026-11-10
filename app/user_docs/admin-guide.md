@@ -1198,7 +1198,15 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
-  many were not counted, and the Outcome filter lists them. A missing source or an
+  many were not counted, and the Outcome filter lists them. Each analysed chat
+  conversation also records {{ brand }}'s own errors found in it (Failure
+  Signatures), with no AI call. Conversations analysed before that was recorded
+  get theirs when you start the backfill by hand: `POST /api/jobs` with
+  `{"kind": "session-failure-signatures-backfill"}` (add
+  `"payload": {"limit": 5000}` to take more than 1,000 conversations a run).
+  Each run continues where the last one stopped and reports how many
+  conversations it checked, how many had moved on since they were analysed, and
+  how many are left. A missing source or an
   access the person should have had still counts as a failure. Each check is one
   small AI call on the conversation's stored summary; `agnes admin session-analysis
   correct-refusals` shows the labels and the cost without storing them, and
@@ -1251,6 +1259,21 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   has waited. A session waits once it has had no new event for 30 minutes. If
   the number grows from one day to the next, the schedule does not keep up:
   run it more often, or raise the number of conversations per run.
+  Corporate Memory takes a chat conversation's Memory Signals once, and again
+  only when the conversation continues. After you re-analyse a conversation
+  that has not changed, its new Memory Signals stay out of Corporate Memory.
+  With **Let admins send one conversation to memory** on under Session analysis
+  in [Instance settings](/admin/server-config), an admin with Transcript access
+  can send them with
+  `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`. It runs
+  the same capture Corporate Memory runs on its own and answers `stored`, or
+  `unchanged` when nothing was written: the capture failed or ran out of time,
+  or a newer capture of the conversation came first. Trying again is safe; a
+  conversation that has continued since is refused. Memory Signals Corporate
+  Memory already used stay used. Each call spends a few AI calls. Improvement
+  proposals that come out of it are checked and approved under your Corporate
+  Memory settings like any others, which can mean without anyone reviewing them
+  first.
 - [Issue reports](/admin/issues): problems people reported, their
   conversation, status and who holds each one. How reports reach your teams
   or a support team, which settings to turn on and what to agree with your

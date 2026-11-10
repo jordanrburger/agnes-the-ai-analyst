@@ -29,7 +29,7 @@ way, so existence never leaks. Handle both codes.
 | `invalid_state` | 409 | Wrong state for this call (for example trashed) | Restore it first, or stop. |
 | `retention_full` | 409 | Version cap reached | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
 | `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over. For the daily version limit an admin can also raise it in Server config. |
-| `too_large` | 413 | Built HTML over the size cap, or a diff side over its cap | Reference `/_static/` libraries instead of inlining; shrink images. |
+| `too_large` | 413 | Built HTML over the size cap, or a diff side over its cap | Reference `/_static/` libraries instead of inlining; shrink images; or ask an admin to raise `artifacts.limits.max_html_bytes` in Server config. |
 | `invalid_content` | 400 | Neither or both of `html`/`markdown`, empty content, a summary or keyword over its limit, or a password under 8 characters | Fix the payload; ask the user for a longer password. |
 | `build_failed` | 422 | The document could not be built | Check the HTML/Markdown is well-formed. |
 | `design_system_invalid` | 422 | `design_system` is not `<ref>@<n>`, or names a missing system/version | Resolve it with `design_system_get`. |
@@ -52,7 +52,7 @@ way, so existence never leaks. Handle both codes.
 
 | What | Default |
 |---|---|
-| Built HTML per version | 30 MB |
+| Built HTML per version | 30 MiB by default (`artifacts.limits.max_html_bytes`, an admin can change it in Server config from 1 to 100 MiB) |
 | Versions kept per artifact | 9999 by default, `artifacts.limits.max_live_versions` (a publish at the cap is refused; an admin can raise it in Server config) |
 | Versions published per Editor per artifact per UTC day | 200 (`artifacts.limits.max_versions_per_day`, an admin can raise it in Server config) |
 | Comments and replies per person per artifact per UTC hour | 100 |
