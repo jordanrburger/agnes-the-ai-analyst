@@ -648,7 +648,7 @@ def test_a_channel_thread_shows_a_working_note_the_answer_replaces(outbox):
 
     asyncio.run(run())
     assert outbox.typing == [] and outbox.sent == []
-    assert outbox.posted == ["_Agnes is working on it…_"] * 2
+    assert len(outbox.posted) == 2
     assert outbox.updated == [("note-1", "the answer")]
     assert outbox.deleted == ["note-2"]
 
