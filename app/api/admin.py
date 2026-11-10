@@ -9949,6 +9949,49 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "console UTF-8 setup the full CLI performs."
             ),
         },
+        "data_app_autoscaling_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_autoscaling_enabled", False),
+            "hint": (
+                "The background agent that reviews hosted apps and their logs on a "
+                "schedule and resizes a backend that is too small or needlessly large, "
+                "telling admins what it changed. Off by default while it proves itself: "
+                "turning it on starts in the mode set by data_app_autoscaling_mode, which "
+                "itself defaults to dry_run, so nothing is resized until an admin opts in."
+            ),
+        },
+        "data_app_autoscaling_mode": {
+            "kind": "select",
+            "options": ["dry_run", "notify_only", "auto"],
+            "default": _switch_default_path(("features", "data_app_autoscaling_mode"), "dry_run"),
+            "hint": (
+                "What the autoscaling agent does with a decision: dry_run records "
+                "and reports what it would change, notify_only also tells admins and "
+                "suggests the new size, auto applies the resize and tells admins. Read only "
+                "while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_autoscaling_interval_minutes": {
+            "kind": "int",
+            "default": 1440,
+            "hint": (
+                "Minutes between autoscaling runs (5-1440). Read by the scheduler on every tick. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_autoscaling_cooldown_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": (
+                "Minutes an app is left alone after the agent resized it (0-1440). Read on every run. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_autoscaling_daily_cap": {
+            "kind": "int",
+            "default": 2,
+            "hint": (
+                "Most resizes the agent makes to one app per day (1-10). Read on every run. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
         "issue_reports_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reports_enabled", False),

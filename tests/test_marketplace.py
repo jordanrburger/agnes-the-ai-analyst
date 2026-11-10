@@ -332,8 +332,7 @@ def test_token_expiry_states():
 
     far = now + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS + 30)
     assert token_expiry({"token_expires_at": far}, now)["status"] == "ok"
-    far_from_today = datetime.now(UTC) + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS + 30)
-    assert token_warning({"token_expires_at": far_from_today.isoformat()}) is None
+    assert token_warning({"token_expires_at": (datetime.now(UTC) + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS + 30)).isoformat()}) is None
 
     soon = now + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS, hours=-1)
     state = token_expiry({"token_expires_at": soon.isoformat()}, now)

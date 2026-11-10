@@ -1,7 +1,9 @@
 {
   "apply": [
     "0513_service_account_owner",
-    "0514_token_scopes_expiry"
+    "0514_token_scopes_expiry",
+    "0515_data_app_criticality",
+    "0516_data_app_scaling_decisions"
   ],
-  "stamp": "0515_data_app_owner_alerts"
+  "stamp": "0517_data_app_owner_alerts"
 }

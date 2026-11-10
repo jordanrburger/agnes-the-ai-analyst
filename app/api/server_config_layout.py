@@ -2978,6 +2978,57 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.data_app_autoscaling_enabled": {
+        "label": "Autoscale hosted app backends",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Turns on the background agent that reviews hosted apps and their logs on a schedule and resizes a "
+        "backend that is too small or needlessly large, telling admins what it changed. It starts in the mode "
+        "chosen below, which defaults to dry run, so nothing is resized until you opt in. Needs a Postgres-backed "
+        "instance. Off by default.",
+        "control": "toggle",
+    },
+    "features.data_app_autoscaling_mode": {
+        "label": "What the autoscaling agent does",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Dry run records what it would change, notify only also tells admins and suggests the new size, "
+        "auto applies the resize and tells admins. Used only while autoscaling is on.",
+        "control": "radio",
+        "option_labels": {
+            "dry_run": ["Dry run", "Record decisions only"],
+            "notify_only": ["Notify only", "Tell admins what to change"],
+            "auto": ["Automatic", "Resize and tell admins"],
+        },
+    },
+    "features.data_app_autoscaling_interval_minutes": {
+        "label": "Autoscaling run interval",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "minutes",
+        "control": "number",
+        "help": "Minutes between autoscaling runs, 5 to 1440. Applies without a restart.",
+    },
+    "features.data_app_autoscaling_cooldown_minutes": {
+        "label": "Autoscaling cooldown",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "minutes",
+        "control": "number",
+        "help": "Minutes an app is left alone after the agent resized it, 0 to 1440. Applies without a restart.",
+    },
+    "features.data_app_autoscaling_daily_cap": {
+        "label": "Autoscaling resizes per app per day",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Most resizes the agent makes to one app per day, 1 to 10. Applies without a restart.",
+    },
     "features.data_app_labels_enabled": {
         "label": "My labels on apps",
         "area": "integrations",
