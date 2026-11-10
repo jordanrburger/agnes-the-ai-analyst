@@ -788,23 +788,28 @@ Rows extracted before the column existed are filled by a backfill that makes
 no LLM call and runs only when an admin starts it: `POST /api/jobs` with
 `{"kind": "session-failure-signatures-backfill", "payload": {"limit": 1000}}`
 (`limit` 1-20000, default 1000). It has no scheduler row and nothing enqueues
-it on deploy. It runs only while the `session_analysis_failure_issues` switch is
-on and the chat corpus is analysed, and otherwise skips (`disabled`,
+it on deploy. It runs while session analysis is on and the chat corpus is
+analysed, whether or not failure reports are filed: the signatures are worth
+having first, and the page counts them. Otherwise it skips (`disabled`,
 `chat_corpus_excluded`). Each run reads the next `limit` chat rows whose
 `failure_signatures` is `NULL`, rebuilds each conversation from the
 conversation export and writes only that column. The ledger is the
 `session_failure_signatures_backfill:chat` watermark, so a second run continues
-where the first stopped. The result counts, per run:
+where the first stopped; the watermark only moves forward, so a run that
+overlaps another never sets it back. The result counts, per run:
 
 - `checked`: rows written, `with_codes` of them with at least one code;
-- `without_tool_output`: rows with tool calls none of which carries any output,
-  mostly calls kept only in the legacy positionless `tool_calls` column, so only
-  the link and no-tool checks could run on them;
+- `without_tool_output`, of `checked`: rows whose tool calls kept no output at
+  all (the legacy positionless `tool_calls` column), so no tool-output code
+  could be found and only the link and no-tool checks ran; their `{}` does not
+  mean "no platform error";
 - `changed_since_extraction`: rows whose conversation has moved on since the
   row was extracted (the export's end differs from the row's). They stay
   `NULL`, since signatures from newer messages would describe another version
   of the conversation; the next extraction of the changed conversation writes
-  the column itself;
+  the column itself. The write is also guarded on the row's
+  `conversation_end`, so an extraction that replaces the row while the run is
+  reading it is never given the older result;
 - `conversation_gone`: rows whose conversation the export no longer returns
   (retracted or purged); they stay `NULL` and are not retried;
 

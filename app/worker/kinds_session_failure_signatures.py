@@ -5,11 +5,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.instance_config import (
-    get_public_url,
-    get_session_analysis_config,
-    get_session_analysis_failure_issues_config,
-)
+from app.instance_config import get_public_url, get_session_analysis_config
 from src.repositories import RequiresPostgresBackend, export_watermarks_repo, session_facets_repo
 from src.session_analysis.deterministic import failure_signatures
 
@@ -27,9 +23,14 @@ def _limit(payload: dict) -> int:
     return max(1, min(raw, MAX_LIMIT))
 
 
+def _kept_no_output(conv: dict) -> bool:
+    calls = [call for call in conv.get("tool_calls_json") or [] if isinstance(call, dict)]
+    return bool(calls) and all(call.get("output") is None for call in calls)
+
+
 def run(payload: dict) -> dict[str, Any]:
     cfg = get_session_analysis_config()
-    if cfg is None or get_session_analysis_failure_issues_config() is None:
+    if cfg is None:
         return {"status": "skipped", "reason": "disabled"}
     if "chat" not in cfg["corpora"]:
         return {"status": "skipped", "reason": "chat_corpus_excluded"}
@@ -56,32 +57,36 @@ def run(payload: dict) -> dict[str, Any]:
         rows = facets.rows_without_failure_signatures("chat", after, min(_BATCH, limit - seen))
         if not rows:
             break
-        records = {
-            str(conv.get("thread_id") or ""): record_from_conversation(conv)
-            for conv in _chat_records([row["thread_id"] for row in rows])
-        }
+        convs = {str(conv.get("thread_id") or ""): conv for conv in _chat_records([row["thread_id"] for row in rows])}
         for row in rows:
-            record = records.get(row["thread_id"])
-            if record is None:
+            conv = convs.get(row["thread_id"])
+            if conv is None:
                 counts["conversation_gone"] += 1
                 continue
+            record = record_from_conversation(conv)
             if record.conversation_end != row["conversation_end"]:
                 counts["changed_since_extraction"] += 1
                 continue
             if host:
                 record = replace(record, public_host=host)
             found = failure_signatures(record)
-            facets.set_failure_signatures(
-                "chat", row["thread_id"], {code: list(tools) for code, tools in found.items()}
+            written = facets.set_failure_signatures(
+                "chat",
+                row["thread_id"],
+                {code: list(tools) for code, tools in found.items()},
+                conversation_end=row["conversation_end"],
             )
+            if not written:
+                counts["changed_since_extraction"] += 1
+                continue
             counts["checked"] += 1
             counts["with_codes"] += bool(found)
-            counts["without_tool_output"] += bool(record.tool_results) and not any(
-                r.output for r in record.tool_results
-            )
+            counts["without_tool_output"] += _kept_no_output(conv)
         seen += len(rows)
         after = (rows[-1]["extracted_at"], rows[-1]["thread_id"])
-        watermarks.set(WATERMARK_NAME, after[0], after[1])
+        current = watermarks.get(WATERMARK_NAME)
+        if current is None or after > current:
+            watermarks.set(WATERMARK_NAME, after[0], after[1])
     return {
         "status": "ok",
         "chat": counts,
