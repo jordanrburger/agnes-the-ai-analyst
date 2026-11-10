@@ -13444,8 +13444,7 @@ class ChatManager:
             live.turn_buffer.clear()
 
     def _interrupted_turn_id(self, live: LiveSession) -> str | None:
-        executing = _executing_turn_id(live)
-        return executing if self._durable.tracks(live, executing) else live.turn_id
+        return _executing_turn_id(live)
 
     async def _append_assistant(
         self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any

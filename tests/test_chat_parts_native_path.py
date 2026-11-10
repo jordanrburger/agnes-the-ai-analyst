@@ -226,3 +226,24 @@ def test_a_follow_up_sent_mid_answer_keeps_the_running_answers_parts(native):
     session = asyncio.run(drive())
     parts = [m for m in repo.list_messages(session.id) if m.role == "assistant"][-1].parts
     assert [p["type"] for p in parts] == ["text", "tool", "text", "tool", "text"]
+
+
+def test_a_crash_with_a_follow_up_queued_saves_the_answer_under_its_own_message(native):
+    mgr, repo = native
+
+    async def drive():
+        handle = FakeHandle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        session = await mgr.create_session(user_email="u@x.com", surface=Surface.WEB)
+        attach = asyncio.create_task(mgr.attach(session.id, FakeWS()))
+        assert await _wait_until(lambda: session.id in mgr._live)
+        await mgr.send_user_message(session.id, "Check the catalog", sender_email="u@x.com", turn_id="turn-first")
+        for frame in _NATIVE_TURN[:3]:
+            handle.emit(frame)
+        assert await _wait_until(lambda: len(mgr._live[session.id].turn_buffer) == 3)
+        await mgr.send_user_message(session.id, "Also the failing table", sender_email="u@x.com", turn_id="turn-second")
+        interrupted_as = mgr._interrupted_turn_id(mgr._live[session.id])
+        attach.cancel()
+        return interrupted_as
+
+    assert asyncio.run(drive()) == "turn-first"
