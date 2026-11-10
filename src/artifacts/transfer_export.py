@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import hashlib
 import json
@@ -1107,12 +1108,13 @@ def _write_export(
     export_id: str,
     exported_at: datetime,
 ) -> ExportResult:
+    limits = dataclasses.replace(limits, max_file_bytes=max(limits.max_file_bytes, MAX_HTML_BYTES_CEILING))
     path, handle = create_locked_temp()
     try:
         with ArchiveWriter(
             handle,
             max_bytes=limits.max_transfer_bytes,
-            max_file_bytes=max(limits.max_file_bytes, MAX_HTML_BYTES_CEILING),
+            max_file_bytes=limits.max_file_bytes,
             max_manifest_bytes=limits.max_manifest_bytes,
         ) as writer:
             manifest = _build_manifest(

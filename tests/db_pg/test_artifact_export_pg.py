@@ -511,9 +511,12 @@ def test_a_version_larger_than_a_lowered_html_limit_still_exports(state_backend,
     html = "<p>" + "x" * 5000 + "</p>"
     aid = c.post("/api/artifacts", json={"html": html, "title": "Big"}, headers=tok).json()["id"]
     monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_html_bytes", 1000)
-    zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
+    response = c.get(f"/api/artifacts/{aid}/archive", headers=tok)
+    zf, manifest = _archive(response)
+    assert zf.testzip() is None
     entry = _home(manifest)[0]
     assert zf.read(entry["files"]["html"]["path"]) == html.encode()
+    assert len(html) > 1000
 
 
 class _FailingDownload:
