@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
@@ -6,7 +6,9 @@ import {
   ChartTile,
   FactList,
   KpiTiles,
+  ListSearch,
   LongList,
+  NothingFound,
   StateView,
   Timestamp,
   type Fact,
@@ -79,14 +81,7 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
       {paths.length > 0 && (
         <section aria-label="Opens per page" style={{ display: 'grid', gap: 8 }}>
           <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Pages</h3>
-          <LongList
-            rows={paths}
-            noun={{ one: 'page', other: 'pages' }}
-            searchFrom={QUICK_FILTER_THRESHOLD}
-            matches={(fact, term) => matchesAllTerms(fact.label, term)}
-          >
-            {(visible) => <FactList facts={visible} />}
-          </LongList>
+          <PagesList paths={paths} />
         </section>
       )}
       {viewers.length > 0 && (
@@ -95,6 +90,33 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
           <FactList facts={viewers} />
         </section>
       )}
+    </>
+  )
+}
+
+function PagesList({ paths }: { paths: Fact[] }) {
+  const [term, setTerm] = useState('')
+  const noun = { one: 'page', other: 'pages' }
+  return (
+    <>
+      {paths.length > QUICK_FILTER_THRESHOLD && (
+        <ListSearch count={paths.length} noun={noun} value={term} onChange={setTerm} />
+      )}
+      <LongList
+        rows={paths}
+        term={term}
+        noun={noun}
+        searchFrom={QUICK_FILTER_THRESHOLD}
+        matches={(fact, query) => matchesAllTerms(fact.label, query)}
+      >
+        {(visible, state) =>
+          state === 'nothing_found' ? (
+            <NothingFound term={term} filtered={false} where="in this app's pages" onClear={() => setTerm('')} />
+          ) : (
+            <FactList facts={visible} />
+          )
+        }
+      </LongList>
     </>
   )
 }
