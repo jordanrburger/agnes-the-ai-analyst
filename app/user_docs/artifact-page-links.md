@@ -47,4 +47,3 @@ a link written any other way stays as it is. Readers then get a link to the page
 now; a link to a page that was deleted or is not published shows as plain text. An HTML page
 without the tag is shown exactly as you published it. Put the same `agnes-page:` links in the
 page's Markdown companion: that is where backlinks are read from.
-

@@ -5961,8 +5961,8 @@ Pages. The rewrite is opt-in per document: it starts only when
 `<a href="agnes-page:<ref>" data-agnes-page="<ref>" data-agnes-n="<nonce>">`
 (optionally ` title="…"`) up to `</a><!--/agnes-page:<nonce>-->`, with the
 target's current reader URL from `PageLinkResolver`, or a `<span>` when the
-target is not a live page. So a document without the meta, which includes every HTML
-document published before this change, is served unchanged, and the link
+target is not a live page. So a document without the meta is served
+unchanged, and the link
 follows `rotate-link` because the URL is resolved at read time. Backlinks
 come from the Markdown companion as before (`artifact_revision_links`), so
 an HTML page's links count once the companion carries the same
