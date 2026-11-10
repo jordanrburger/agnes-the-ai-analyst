@@ -1,0 +1,302 @@
+import { Badge, Button } from '@keboola/design'
+import {
+  IndexBody,
+  Note,
+  ResourceChip,
+  ResourceName,
+  StateView,
+  StatusMark,
+  Timestamp,
+  TitleCell,
+  type Column,
+  type DetailSection,
+  type StripFact,
+} from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
+import { accessHref, membershipSourceLabel } from '../admin-user-detail/sections'
+import { TOKEN_STATUS, computeStatus } from '../tokens/status'
+import type { TokenStatus } from '../tokens/types'
+import {
+  READ_DATA_SCOPE,
+  type AccountGroup,
+  type AccountRight,
+  type AccountToken,
+  type ServiceAccountDetail,
+} from './types'
+
+export function accountName(account: { name?: string | null; email: string }): string {
+  return account.name || account.email
+}
+
+export function scopeWords(scope: string): string {
+  return scope === READ_DATA_SCOPE ? 'Read data' : scope
+}
+
+function tokenStatus(token: AccountToken, now: number): TokenStatus {
+  return computeStatus(
+    { revoked_at: token.revoked_at ?? null, expires_at: token.expires_at ?? null },
+    now,
+  )
+}
+
+export function activeTokens(account: ServiceAccountDetail, now: number): number {
+  return (account.tokens ?? []).filter((token) => {
+    const status = tokenStatus(token, now)
+    return status === 'active' || status === 'expiring'
+  }).length
+}
+
+function GroupChip({ id, name }: { id: string; name?: string | null }) {
+  return <ResourceChip kind="group" size="sm" name={name || id} href={accessHref(id)} />
+}
+
+export function headerFacts(account: ServiceAccountDetail, now: number): StripFact[] {
+  return [
+    { label: 'Address', value: account.email },
+    {
+      label: 'Owner group',
+      value: account.owner_group_id ? (
+        <GroupChip id={account.owner_group_id} name={account.owner_group_name} />
+      ) : (
+        'No owner'
+      ),
+    },
+    { label: 'Created', value: <Timestamp value={account.created_at} /> },
+    {
+      label: 'Last used',
+      value: <Timestamp value={account.last_used_at} now={new Date(now)} empty="Never" />,
+    },
+  ]
+}
+
+export function AccountNotes({
+  account,
+  now,
+  activating,
+  onActivate,
+}: {
+  account: ServiceAccountDetail
+  now: number
+  activating: boolean
+  onActivate: () => void
+}) {
+  if (account.active) return null
+  return (
+    <Note
+      tone="warn"
+      heading="This service account is deactivated"
+      actions={[{ label: activating ? 'Activating…' : 'Activate', onClick: onActivate }]}
+    >
+      {account.deactivated_at && (
+        <>
+          Deactivated <Timestamp value={account.deactivated_at} now={new Date(now)} />.{' '}
+        </>
+      )}
+      None of its tokens work. Its groups and tokens stay as they are, so activating it makes them
+      work again.
+    </Note>
+  )
+}
+
+const groupColumns: Column<AccountGroup>[] = [
+  {
+    id: 'group',
+    header: 'Group',
+    cell: (group) => (
+      <TitleCell
+        href={accessHref(group.id)}
+        title={group.name}
+        badge={group.is_own_group ? <Badge color="gray-inverse">Own group</Badge> : undefined}
+      />
+    ),
+  },
+  {
+    id: 'how',
+    header: 'How it is in it',
+    cell: (group) => (group.source ? membershipSourceLabel(group.source) : '—'),
+  },
+  { id: 'since', header: 'Since', cell: (group) => <Timestamp value={group.added_at} /> },
+]
+
+const grantColumns: Column<AccountRight>[] = [
+  {
+    id: 'grant',
+    header: 'Grant',
+    cell: (grant) => <Badge color="gray-inverse">{grant.resource_type_display}</Badge>,
+  },
+  {
+    id: 'resource',
+    header: 'Resource',
+    cell: (grant) => (
+      <ResourceName
+        title={grant.display_name || grant.resource_id}
+        meta={grant.display_name ? grant.resource_id : undefined}
+      />
+    ),
+  },
+  {
+    id: 'through',
+    header: 'Through',
+    cell: (grant) => <GroupChip id={grant.group_id} name={grant.group_name} />,
+  },
+  { id: 'source', header: 'Source', cell: (grant) => grant.source_label || 'Granted on Access' },
+]
+
+function reachText(token: AccountToken): string {
+  if (token.scope === 'telemetry') return 'Send session telemetry only'
+  const scopes = token.scopes ?? []
+  if (scopes.length === 0) return 'Everything the account may'
+  return scopes.map(scopeWords).join(', ')
+}
+
+function TokenState({ token, now }: { token: AccountToken; now: number }) {
+  const status = TOKEN_STATUS[tokenStatus(token, now)]
+  return (
+    <>
+      <StatusMark tone={status.tone} label={status.label} />
+      {token.revoked_at && (
+        <>
+          {' · '}
+          <Timestamp value={token.revoked_at} now={new Date(now)} />
+        </>
+      )}
+    </>
+  )
+}
+
+function tokenColumns(now: number): Column<AccountToken>[] {
+  return [
+    { id: 'name', header: 'Name', cell: (token) => token.name },
+    { id: 'reach', header: 'Can do', cell: (token) => reachText(token) },
+    {
+      id: 'expires',
+      header: 'Expires',
+      cell: (token) => <Timestamp value={token.expires_at} now={new Date(now)} empty="Never" />,
+    },
+    {
+      id: 'used',
+      header: 'Last used',
+      cell: (token) => (
+        <>
+          <Timestamp value={token.last_used_at} now={new Date(now)} empty="Never" />
+          {token.last_used_ip ? ` · from ${token.last_used_ip}` : null}
+        </>
+      ),
+    },
+    { id: 'status', header: 'Status', cell: (token) => <TokenState token={token} now={now} /> },
+  ]
+}
+
+function countMeta(count: number, one: string, many: string): string | undefined {
+  return count > 0 ? pluralize(count, one, many) : undefined
+}
+
+export interface SectionInputs {
+  account: ServiceAccountDetail
+  now: number
+  busy: boolean
+  onMint: () => void
+  onRevoke: (token: AccountToken) => void
+}
+
+export function accountSections({
+  account,
+  now,
+  busy,
+  onMint,
+  onRevoke,
+}: SectionInputs): DetailSection[] {
+  const groups = account.groups ?? []
+  const grants = account.rights ?? []
+  const tokens = account.tokens ?? []
+  return [
+    {
+      id: 'groups',
+      title: 'Groups',
+      meta: countMeta(groups.length, 'group', 'groups'),
+      description: 'The groups it is in. Every grant below comes through one of them.',
+      body:
+        groups.length > 0 ? (
+          <IndexBody
+            columns={groupColumns}
+            rows={groups}
+            rowKey={(group) => group.id}
+            state="ready"
+            tableClassName="ds-table"
+            messages={{ loading: 'Loading groups', empty: 'No groups' }}
+          />
+        ) : (
+          <StateView
+            state="empty"
+            message="It is in no group, so it reaches nothing. Add it to a group on Access."
+          />
+        ),
+    },
+    {
+      id: 'grants',
+      title: 'Grants',
+      meta: countMeta(grants.length, 'grant', 'grants'),
+      description:
+        'Everything its groups are granted. A service account may hold only data-sharing grants.',
+      body:
+        grants.length > 0 ? (
+          <IndexBody
+            columns={grantColumns}
+            rows={grants}
+            rowKey={(grant) => `${grant.group_id}:${grant.resource_type}:${grant.resource_id}`}
+            state="ready"
+            tableClassName="ds-table"
+            messages={{ loading: 'Loading grants', empty: 'No grants' }}
+          />
+        ) : (
+          <StateView
+            state="empty"
+            message="Its groups are granted nothing yet. On Access, grant its own group what the automation needs."
+          />
+        ),
+    },
+    {
+      id: 'tokens',
+      title: 'Tokens',
+      meta: account.active
+        ? countMeta(activeTokens(account, now), 'active token', 'active tokens')
+        : countMeta(tokens.length, 'token', 'tokens'),
+      description: 'What the automation signs in with. A token is shown once, when it is minted.',
+      actions: (
+        <Button variant="secondary" size="small" disabled={busy} onClick={onMint}>
+          Mint token
+        </Button>
+      ),
+      body:
+        tokens.length > 0 ? (
+          <IndexBody
+            columns={tokenColumns(now)}
+            rows={tokens}
+            rowKey={(token) => token.id}
+            state="ready"
+            tableClassName="ds-table"
+            messages={{ loading: 'Loading tokens', empty: 'No tokens' }}
+            rowActions={{
+              label: (token) => `Actions for ${token.name}`,
+              menu: (token) =>
+                token.revoked_at
+                  ? []
+                  : [
+                      {
+                        label: 'Revoke',
+                        danger: true,
+                        disabled: busy,
+                        onSelect: () => onRevoke(token),
+                      },
+                    ],
+            }}
+          />
+        ) : (
+          <StateView
+            state="empty"
+            message="No tokens yet. Mint one for the automation that runs as this account."
+          />
+        ),
+    },
+  ]
+}

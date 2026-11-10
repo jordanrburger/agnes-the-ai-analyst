@@ -4,10 +4,8 @@ import type {
   AdminGroup,
   AdminUser,
   ArtifactAudience,
-  CreatedToken,
   ResetPasswordResult,
   ServiceAccount,
-  TokenKind,
   UsersFilter,
   UsersSummary,
 } from './types'
@@ -60,8 +58,6 @@ export function adminUsersApi(api: ApiClient) {
       unwrap(api.POST('/api/admin/groups', { body: { name, description: null } })),
     serviceAccounts: (): Promise<ServiceAccount[]> =>
       unwrap(api.GET('/api/admin/service-accounts')),
-    createServiceAccount: (body: { name: string; slug: string }): Promise<ServiceAccount> =>
-      unwrap(api.POST('/api/admin/service-accounts', { body })),
     setServiceAccountActive: (service_account_id: string, active: boolean): Promise<unknown> =>
       unwrap(
         api.PATCH('/api/admin/service-accounts/{service_account_id}', {
@@ -80,18 +76,6 @@ export function adminUsersApi(api: ApiClient) {
         api.PUT('/api/admin/service-accounts/{service_account_id}/artifact-audience', {
           params: { path: { service_account_id } },
           body: { group_ids },
-        }),
-      ),
-    mintToken: (service_account_id: string, name: string, kind: TokenKind): Promise<CreatedToken> =>
-      unwrap(
-        api.POST('/api/admin/service-accounts/{service_account_id}/tokens', {
-          params: { path: { service_account_id } },
-          body: {
-            name,
-            surface: 'all',
-            scope: kind,
-            expires_in_days: kind === 'telemetry' ? null : 90,
-          },
         }),
       ),
   }
