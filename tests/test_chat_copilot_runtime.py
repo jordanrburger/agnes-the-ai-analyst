@@ -1,6 +1,7 @@
 import asyncio
 import os
 import signal
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -1091,21 +1092,53 @@ async def test_copilot_action_mode_refuses_native_and_foundation_tools(tmp_path,
 
 
 @pytest.mark.anyio
-async def test_copilot_mcp_gate_refuses_missing_or_ambiguous_call_identity(tmp_path):
+async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpaired(tmp_path, monkeypatch):
+    from app.chat import copilot_runtime
+
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 0.05)
     frames = []
-    gate = ApprovalGate(frames.append, tmp_path / "missing", timeout_seconds=0.01)
-    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 3)
+    stop = TurnStopSignal()
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 6)
     bridge.begin("t", "claude-opus-5-5", "high")
-    payload = {"toolName": "agnes-foundation-artifact_delete", "toolArgs": {"id": "same"}}
+    payload = {"toolName": "agnes-catalog", "toolArgs": {"q": "same"}}
+
+    def event(ident):
+        return {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": ident, "toolName": payload["toolName"], "arguments": payload["toolArgs"]},
+        }
+
+    def start(ident):
+        bridge.observe(event(ident))
+
     assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "deny"
-    for ident in ("call-1", "call-2"):
-        bridge.observe(
-            {
-                "type": "tool.execution_start",
-                "data": {"toolCallId": ident, "toolName": payload["toolName"], "arguments": payload["toolArgs"]},
-            }
-        )
-    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "deny"
+    assert bridge.diagnostics["unpaired_tool_calls"] == 1
+    start("call-1")
+    start("call-2")
+    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "allow"
+    assert bridge.approved_calls == {"call-1"}
+    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "allow"
+    assert bridge.approved_calls == {"call-1", "call-2"}
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 30)
+    loop = asyncio.get_running_loop()
+    reader = threading.Timer(0.05, lambda: loop.call_soon_threadsafe(bridge.observe, event("call-3")))
+    early = asyncio.create_task(bridge.pre_tool(payload, {}))
+    reader.start()
+    assert (await early)["permissionDecision"] == "allow"
+    reader.join()
+    assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
+    assert bridge.diagnostics["unpaired_tool_calls"] == 1
+    held = asyncio.create_task(bridge.pre_tool(payload, {}))
+    await asyncio.sleep(0)
+    assert not held.done()
+    stop.request_stop()
+    async with asyncio.timeout(5):
+        stopped = await held
+    assert stopped["permissionDecisionReason"] == "Tool is not authorized for this session"
+    start("call-4")
+    assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
+    assert bridge.diagnostics["unpaired_tool_calls"] == 1
     assert not any(frame["type"] == "approval_request" for frame in frames)
 
 
