@@ -491,3 +491,17 @@ def test_rows_computed_before_a_time_bound_of_the_rule_are_withheld_after_it(wor
     _age(world["cache"], 3600)
     snapshot = live.snapshot(ARTIFACT, "payroll", viewer=VIEWER)
     assert snapshot["rows"] == [] and "time limit" in snapshot["last_error"]
+
+
+def test_a_prepared_action_input_is_denied_once_a_time_bound_of_the_rule_passed(world, registry):
+    bound = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    rule = f"SELECT * FROM friendly_report WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '{bound}'"
+    registry.rows = [{**r, "access_policy_sql": rule} if r["id"] == "warehouse_report" else r for r in registry.rows]
+    live = world["build"]()
+    binding = {
+        "tables": ["warehouse_report"],
+        "policies": {"warehouse_report": None},
+        "computed_at": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
+    }
+    assert "time limit" in (live.entitlement_denial(VIEWER, binding) or "")
+    assert live.entitlement_denial(VIEWER, {**binding, "computed_at": datetime.now(UTC).isoformat()}) is None

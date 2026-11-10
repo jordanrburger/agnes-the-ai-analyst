@@ -1,12 +1,3 @@
-"""Time bounds in table access rules.
-
-A rule may compare ``CURRENT_TIMESTAMP`` with a zoned instant,
-``CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'``, so its answer
-changes when the clock passes that instant (docs/adr/0018). The validator
-accepts only that shape, and every cache or stored result asks this module
-whether a bound lies between the moment its rows were computed and now.
-"""
-
 from __future__ import annotations
 
 import functools
