@@ -123,6 +123,7 @@ builds your `report.html`. They stop at the first failing step.
 set -euo pipefail
 : "${AGNES_SERVER:?}" "${AGNES_TOKEN:?}"
 AGNES_CONFIG_DIR=$(mktemp -d) || exit 1
+trap 'rm -rf "$AGNES_CONFIG_DIR"' EXIT
 export AGNES_CONFIG_DIR AGNES_NO_UPDATE_CHECK=1
 ARTIFACT_ID=your-artifact-id
 base=$(agnes artifact versions "$ARTIFACT_ID" --json \
@@ -133,7 +134,8 @@ agnes artifact update "$ARTIFACT_ID" --html report.html \
 ```
 
 The CLI takes the server from `AGNES_SERVER` and the token from `AGNES_TOKEN`;
-the empty `AGNES_CONFIG_DIR` makes sure no saved login is used instead.
+the empty `AGNES_CONFIG_DIR`, removed when the script ends, makes sure no
+saved login is used instead.
 `AGNES_NO_UPDATE_CHECK=1` keeps the job from trying to update the CLI itself.
 Install the CLI on the machine or runner that runs the job, in the version your
 instance serves.
@@ -246,7 +248,8 @@ expired token" and the report stops updating. Readers keep seeing the last versi
 - **People who maintain the report** should have **Editor** through a team
   group. They can then publish a fix, pin readers to an earlier version with
   `agnes artifact head <id> <n>` and back with `agnes artifact head <id>
-  latest`, and change the sharing, without the service account's token.
+  latest`, without the service account's token. Changing who it is shared with
+  stays with the owner (the service account's token) or an admin.
 - **Hand it over** by moving it to another owner with `agnes admin artifacts
   transfer <id> --to <user id>` (where super admin mode is on, a super admin
   does this). Shares stay. The old service account stops being the owner and
