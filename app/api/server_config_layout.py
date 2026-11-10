@@ -509,6 +509,16 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 21,
     },
+    "features.sharepoint_parent_scope_proposal": {
+        "label": "Suggest the parent folder as a SharePoint scope",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "advanced",
+        "help": "When most of a folder's subfolders are scopes, the connect flow and a bulk scope add suggest the "
+        "parent folder instead, so subfolders created later are crawled too. Nothing changes until an admin "
+        "accepts. Off, no suggestion.",
+        "control": "toggle",
+    },
     "sharepoint.access.rate_limit_ru_per_minute": {
         "label": "SharePoint permission reads per minute",
         "area": "privacy",
@@ -1443,6 +1453,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many versions one person may publish to one artifact per UTC day, its pages included, "
         "1 to 100,000. A publish over it is refused until midnight UTC.",
+    },
+    "artifacts.limits.max_html_bytes": {
+        "label": "Largest page",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one artifact or page version may hold, built HTML or Markdown source, 1 MiB to "
+        "100 MiB. A publish or import over it is refused; lowering it never changes stored versions. A reverse "
+        "proxy in front of Agnes needs a request body limit above about 6 x this value + 1 MiB.",
     },
     "artifacts.limits.max_live_versions": {
         "label": "Versions kept per artifact",

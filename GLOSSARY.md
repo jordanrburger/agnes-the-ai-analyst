@@ -277,6 +277,10 @@ _Avoid_: Permission, role, token role, grant
 A folder inside a mirrored Scope whose source permissions differ from the Scope's, found automatically and given its own Collection so each Collection keeps one set of permissions. Permission Zones can nest; the deepest one wins.
 _Avoid_: Zone (unqualified), subtree, sub-scope
 
+**Parent Scope Proposal**:
+A suggestion to replace several subfolder Scopes with a Scope on their parent folder, covering future subfolders too. It changes no Scopes until an admin accepts it.
+_Avoid_: Auto-scope, scope merge, parent suggestion
+
 **Uncovered Folder**:
 A folder next to two or more folder Scopes of the same parent that is in no Scope itself, so no Crawl ever reads it. Typically a folder created after the Scopes were confirmed; a Scope on the parent folder would cover it.
 _Avoid_: Unscoped folder, missing folder, skipped folder

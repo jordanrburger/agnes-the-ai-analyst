@@ -2151,6 +2151,7 @@ def build_bootstrap(
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
+        "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
     }
