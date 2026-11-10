@@ -5015,7 +5015,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="facts_extract_since",
         purpose="rollout",
-        issue=0,
+        issue=7126,
         introduced="2026-11-10",
         config_keys=("features", "facts_extract_since"),
         env_var="",
