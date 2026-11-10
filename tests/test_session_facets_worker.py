@@ -93,6 +93,9 @@ def _enable(monkeypatch, mod, memory=False, **cfg_overrides):
         def rows_for_threads(self, source, thread_ids):
             return {t: self.rows[t] for t in thread_ids if t in self.rows}
 
+        def pending_correct_refusal_checks(self, limit):
+            return []
+
         def update_reconciliation(
             self, *, source, thread_id, expected_conversation_end, expected_prompt_version, extracted_at, **verdict
         ):
