@@ -263,7 +263,7 @@ export function attentionSection(ctx: AttentionContext): DetailSection {
       ) : undefined,
     footer:
       ctx.findings?.length && narrowed(ctx)
-        ? `Findings come from a daily check over the last ${findingsDays(ctx)} days across chat and analyst, so they don't follow the window, source, Started by, Person or Agent chosen above. The other rows do.`
+        ? `Findings come from a daily check over the last ${findingsDays(ctx)} days across chat and analyst, so they don't follow the window, source, Started by, Person or Agent chosen above. The Category, failure and sentiment rows do.`
         : undefined,
     body:
       rows.length === 0 ? (

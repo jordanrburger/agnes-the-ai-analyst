@@ -72,7 +72,8 @@ function SessionAnalysisRoute() {
     queryFn: () => client.status(),
   })
   const startedBy = status.data?.started_by ?? false
-  const search = useMemo(() => scopeAudience(urlSearch, startedBy), [urlSearch, startedBy])
+  const audienceOn = status.data ? startedBy : true
+  const search = useMemo(() => scopeAudience(urlSearch, audienceOn), [urlSearch, audienceOn])
   const audienceKnown = status.isFetched || !hasAudience(urlSearch)
   const resolved = resolve(search)
   const currentList = listKey(search)
