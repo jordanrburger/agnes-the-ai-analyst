@@ -616,13 +616,15 @@ def _whoami_sandbox() -> None:
         typer.echo("Admin: no")
 
 
-def _detail_message(detail: object) -> str | None:
+def _refusal(detail: object) -> tuple[str, str | None]:
     readable = credential_refusal_text(detail) or super_admin_refusal_text(detail)
-    if readable is not None:
-        return readable
-    if isinstance(detail, dict) and isinstance(detail.get("message"), str) and detail["message"].strip():
-        return detail["message"]
-    return None
+    if not isinstance(detail, dict):
+        return "request_failed", readable
+    code = next((v for v in (detail.get("error"), detail.get("code")) if isinstance(v, str) and v), "request_failed")
+    message = detail.get("message")
+    if readable is None and isinstance(message, str) and message.strip():
+        readable = message
+    return code, readable or (code if code != "request_failed" else None)
 
 
 def _emit_typed_error(code: str, message: str, *, as_json: bool) -> None:
@@ -915,16 +917,20 @@ def sharepoint_refresh(as_json: bool = typer.Option(False, "--json", help="Machi
     resp = api_post("/api/me/sharepoint-access/membership-refresh")
     if resp.status_code != 202:
         detail = error_detail_object(resp)
-        code = (detail.get("error") or detail.get("code")) if isinstance(detail, dict) else None
+        code, server_message = _refusal(detail)
         if resp.status_code == 429 and isinstance(detail, dict):
             message = f"Refreshed a moment ago. Try again in {detail.get('retry_after_seconds')} s."
         elif code == "no_linked_entra_identity":
             message = "Your account has no linked Microsoft Entra ID sign-in, so there is nothing to refresh."
         elif code == "document_read_model_off":
             message = "SharePoint documents on this instance are not filtered per person; nothing to refresh."
+        elif code == "no_sharepoint_connection_for_tenant":
+            message = (
+                "No SharePoint connection on this instance covers your Microsoft Entra ID tenant; nothing to refresh."
+            )
         else:
-            message = _detail_message(detail) or f"Failed: {error_detail(resp)}"
-        _emit_typed_error(code or "request_failed", message, as_json=as_json)
+            message = server_message or f"Failed: {error_detail(resp)}"
+        _emit_typed_error(code, message, as_json=as_json)
         raise typer.Exit(1)
     if as_json:
         import json as _json
@@ -1109,11 +1115,10 @@ def refresh_groups(
         _emit_typed_error("server_moved", moved, as_json=json_out)
         raise typer.Exit(1)
     if resp.status_code != 200:
-        detail = error_detail_object(resp)
-        code = (detail.get("error") or detail.get("code")) if isinstance(detail, dict) else None
-        message = _detail_message(detail) or error_detail(resp)
+        code, server_message = _refusal(error_detail_object(resp))
+        message = server_message or error_detail(resp)
         if json_out:
-            _emit_typed_error(code or "request_failed", message, as_json=True)
+            _emit_typed_error(code, message, as_json=True)
         else:
             typer.echo(f"Refresh failed (HTTP {resp.status_code}): {message}", err=True)
         raise typer.Exit(1)
