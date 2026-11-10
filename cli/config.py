@@ -243,7 +243,12 @@ def save_token(token: str, email: str, role: Optional[str] = None, server: Optio
         record["server"] = server
     _write_token_file(record)
     if server:
-        saved = (load_config() or {}).get("server")
+        import yaml
+
+        try:
+            saved = (load_config() or {}).get("server")
+        except yaml.YAMLError:
+            saved = None
         if not saved or not _same_server(str(saved), server):
             save_config({"server": server})
 

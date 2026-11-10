@@ -1070,9 +1070,7 @@ def import_token(
         raise typer.Exit(1)
 
     # 6) Persist in the canonical on-disk format used by cli/config.py.
-    if server:
-        save_config({"server": server})
-    save_token(token, resolved_email)
+    save_token(token, resolved_email, server=server)
     typer.echo(f"Imported token for {resolved_email}.")
 
 
