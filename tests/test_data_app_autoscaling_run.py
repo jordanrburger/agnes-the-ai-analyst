@@ -46,7 +46,12 @@ class FakeDecisions:
 
     def add(self, **kwargs):
         self.added.append(kwargs)
-        return "id"
+        return f"id{len(self.added)}"
+
+    def update_outcome(self, decision_id, *, applied, reason):
+        index = int(decision_id[2:]) - 1
+        self.added[index]["applied"] = applied
+        self.added[index]["reason"] = reason
 
 
 class FakeInbox:
@@ -133,7 +138,7 @@ def test_one_failing_app_does_not_stop_the_pass(world, monkeypatch):
 def test_auto_applies_one_step_and_redeploys(world, monkeypatch):
     apps, decisions, _inbox, runner = world
     monkeypatch.setattr(run, "mode", lambda: run.MODE_AUTO)
-    monkeypatch.setattr(run, "_apply", lambda row, target: (apps.set_size(row["slug"], target) or True, "applied"))
+    monkeypatch.setattr(run, "_apply", lambda row, target, size, crit: (apps.set_size(row["slug"], target) or True, "applied"))
     result = run.run_once(runner)
     assert result["applied"] == 1
     assert apps.sizes == {"crit": "small"}
@@ -145,3 +150,36 @@ def test_disabled_does_nothing(world, monkeypatch):
     monkeypatch.setattr(run, "enabled", lambda: False)
     assert run.run_once(runner) == {"ran": False, "reason": "disabled"}
     assert decisions.added == []
+
+
+def test_a_failed_apply_flips_the_reserved_decision_back(world, monkeypatch):
+    _apps, decisions, _inbox, runner = world
+    monkeypatch.setattr(run, "mode", lambda: run.MODE_AUTO)
+    monkeypatch.setattr(run, "_apply", lambda row, target, size, crit: (False, "redeploy_failed"))
+    run.run_once(runner)
+    crit = next(d for d in decisions.added if d["app_id"] == "a1")
+    assert crit["applied"] is False
+    assert crit["reason"] == "redeploy_failed"
+
+
+def test_a_pending_size_change_is_not_overwritten(world):
+    apps, decisions, _inbox, runner = world
+    runner._stats["crit"]["mem_limit_bytes"] = 4 * 1024**3
+    run.run_once(runner)
+    crit = next(d for d in decisions.added if d["app_id"] == "a1")
+    assert crit["action"] == "none"
+    assert crit["reason"] == "size_change_pending"
+
+
+def test_an_unchanged_log_tail_is_not_new_evidence():
+    tail = "Traceback (most recent call last)\n" * 4
+    runner = FakeRunner({"x": {"running": True, "started_at": "t"}})
+    runner.logs = lambda slug, tail_=0, **kw: tail
+    history = {
+        "resizes_today": 0,
+        "seconds_since_last_resize": None,
+        "consecutive_pressure_runs": 0,
+        "last_signals": {"started_at": "t", "log_fingerprint": __import__("hashlib").sha1(tail.encode()).hexdigest()},
+    }
+    row = {"id": "x", "slug": "x", "state": "running", "size": "small"}
+    assert run._collect(row, runner, history).error_log_hits == 0

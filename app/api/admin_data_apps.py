@@ -477,6 +477,8 @@ async def list_autoscaling_decisions(
     from src.repositories import data_app_scaling_decisions_repo
 
     _feature_gate()
+    if not switch_value("data_app_autoscaling"):
+        raise HTTPException(status_code=404, detail="Autoscaling is not enabled on this instance")
     rows = await run_in_threadpool(lambda: data_app_scaling_decisions_repo().list(app_slug=app, limit=limit))
     decisions = [ScalingDecision(**{k: v for k, v in row.items() if k not in ("id", "app_id")}) for row in rows]
     return ScalingDecisionsResponse(decisions=decisions, total=len(decisions))

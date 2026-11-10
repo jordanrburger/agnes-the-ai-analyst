@@ -2102,7 +2102,6 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         | {
             "data_app_link",
             "admin_data_apps_usage",
-            "admin_data_app_scaling_decisions",
             "admin_data_app_transfer",
             "admin_data_apps_gc",
         },
@@ -2111,6 +2110,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         "AGNES_DATA_APPS_ENABLED",
         False,
     ),
+    (frozenset({"admin_data_app_scaling_decisions"}), "features", "data_app_autoscaling_enabled", "", False),
     (
         ARTIFACT_TOOL_NAMES | PERSONAL_ARTIFACT_AGENT_TOOL_NAMES,
         "artifacts",

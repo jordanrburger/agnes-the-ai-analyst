@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import uuid
@@ -60,14 +61,34 @@ def _int_setting(name: str, default: int, low: int, high: int) -> int:
 
 
 def _views_7d(app_id: str) -> int | None:
+    from app.switches import switch_value
     from src.repositories import data_app_usage_repo
 
+    if not switch_value("open_counts"):
+        return None
     try:
         summary = data_app_usage_repo().summary(app_id, since=datetime.now(UTC).date() - timedelta(days=7))
     except Exception:
         logger.warning("autoscaling: usage lookup failed for app %s", app_id, exc_info=True)
         return None
     return int(summary.get("opens", 0))
+
+
+def _memory_bytes(value: str) -> int | None:
+    match = re.match(r"^([0-9]+)([mg])$", str(value).lower())
+    if not match:
+        return None
+    return int(match.group(1)) * (1024**3 if match.group(2) == "g" else 1024**2)
+
+
+def _size_pending(row: dict, stats: dict[str, Any]) -> bool:
+    _, size = sizes.resolve(row)
+    wanted = _memory_bytes(size.mem_limit)
+    actual = stats.get("mem_limit_bytes")
+    if wanted is not None and actual and int(actual) != wanted:
+        return True
+    cpus = stats.get("cpus")
+    return bool(cpus) and abs(float(cpus) - size.cpus) > 0.01
 
 
 def _collect(row: dict, runner: RunnerClient, history: dict[str, Any]) -> autoscaling.Signals | None:
@@ -90,17 +111,21 @@ def _collect(row: dict, runner: RunnerClient, history: dict[str, Any]) -> autosc
     started_again = previous.get("started_at") != stats.get("started_at")
     oom_new = bool(stats.get("oom_killed")) and (not previous or restart_delta > 0 or started_again)
     log_hits = len(_ERROR_LOG_RE.findall(tail or ""))
+    fingerprint = hashlib.sha1((tail or "").encode("utf-8", "replace")).hexdigest()
+    tail_unchanged = previous.get("log_fingerprint") == fingerprint
     return autoscaling.Signals(
         running=bool(stats.get("running")),
         oom_kills=1 if oom_new else 0,
         restarts=restart_delta,
         mem_used_pct=stats.get("mem_used_pct"),
         cpu_used_pct=stats.get("cpu_used_pct"),
-        error_log_hits=log_hits if log_hits >= _LOG_HITS_THRESHOLD else 0,
+        error_log_hits=log_hits if log_hits >= _LOG_HITS_THRESHOLD and not tail_unchanged else 0,
+        log_fingerprint=fingerprint,
         restart_count=restart_count,
         started_at=stats.get("started_at"),
         views_7d=_views_7d(row["id"]),
         deploying=row.get("state") in ("deploying", "building"),
+        size_pending=_size_pending(row, stats),
         **_history_fields(history),
     )
 
@@ -131,7 +156,7 @@ def _restore(repo: Any, row: dict, previous: str | None) -> None:
         repo.set_state(row["id"], "error", "autoscaling rollback failed")
 
 
-def _apply(row: dict, target: str) -> tuple[bool, str]:
+def _apply(row: dict, target: str, expected_size: str, expected_criticality: int) -> tuple[bool, str]:
     from app.api.data_apps import (
         _await_container_ready,
         _deploy_wait_seconds,
@@ -149,6 +174,11 @@ def _apply(row: dict, target: str) -> tuple[bool, str]:
         fresh = repo.get_by_slug(row["slug"])
         if not fresh or fresh.get("state") != "running":
             return False, "not_running"
+        if (
+            sizes.resolve(fresh)[0] != expected_size
+            or (fresh.get("criticality") or autoscaling.DEFAULT_CRITICALITY) != expected_criticality
+        ):
+            return False, "settings_changed"
         previous = fresh.get("size")
         repo.set_size(row["slug"], target)
         try:
@@ -288,24 +318,28 @@ def _review_app(
 
     applied = False
     reason = decision.reason
-    if decision.action in (autoscaling.ACTION_SCALE_UP, autoscaling.ACTION_SCALE_DOWN) and current_mode == MODE_AUTO:
-        applied, outcome = _apply(row, decision.target_size)
-        if not applied:
-            reason = outcome
-
-    decisions.add(
+    record = dict(
         app_id=row["id"],
         run_id=run_id,
         mode=current_mode,
         criticality=criticality,
         classification=decision.classification,
         action=decision.action,
-        reason=reason,
         from_size=decision.current_size,
         to_size=decision.target_size,
-        applied=applied,
         signals=_signals_dict(signals),
     )
+    if decision.action in (autoscaling.ACTION_SCALE_UP, autoscaling.ACTION_SCALE_DOWN) and current_mode == MODE_AUTO:
+        decision_id = decisions.add(**record, reason=reason, applied=True)
+        applied, outcome = _apply(row, decision.target_size, size_name, criticality)
+        if not applied:
+            reason = outcome
+            try:
+                decisions.update_outcome(decision_id, applied=False, reason=reason)
+            except Exception:
+                logger.exception("autoscaling: could not record the outcome of %s for %s", outcome, row["slug"])
+    else:
+        decisions.add(**record, reason=reason, applied=False)
     if applied:
         log_safe(
             user_id=None,
@@ -343,4 +377,5 @@ def _signals_dict(signals: autoscaling.Signals) -> dict[str, Any]:
         "cpu_used_pct": signals.cpu_used_pct,
         "error_log_hits": signals.error_log_hits,
         "views_7d": signals.views_7d,
+        "log_fingerprint": signals.log_fingerprint,
     }

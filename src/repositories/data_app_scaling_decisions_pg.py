@@ -63,6 +63,13 @@ class DataAppScalingDecisionsPgRepository:
             )
         return decision_id
 
+    def update_outcome(self, decision_id: str, *, applied: bool, reason: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE data_app_scaling_decisions SET applied = :applied, reason = :reason WHERE id = :id"),
+                {"id": decision_id, "applied": applied, "reason": reason},
+            )
+
     def list(self, *, app_slug: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         clause = "WHERE a.slug = :slug" if app_slug else ""
         with self._engine.connect() as conn:

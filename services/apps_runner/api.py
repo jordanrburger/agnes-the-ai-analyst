@@ -566,6 +566,8 @@ def stats(slug: str, x_runner_token: str | None = Header(default=None)):
         "started_at": state.get("StartedAt"),
         "mem_used_pct": None,
         "cpu_used_pct": None,
+        "mem_limit_bytes": int(host_config.get("Memory") or 0) or None,
+        "cpus": round((host_config.get("NanoCpus") or 0) / 1e9, 3) or None,
     }
     if c.status != "running":
         return out

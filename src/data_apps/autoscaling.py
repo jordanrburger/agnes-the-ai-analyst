@@ -46,6 +46,8 @@ class Signals:
     seconds_since_last_resize: float | None = None
     resizes_today: int = 0
     deploying: bool = False
+    size_pending: bool = False
+    log_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,8 +92,6 @@ def classify(signals: Signals) -> str:
         return CLASS_CPU_PRESSURE
     if signals.restarts > 0 or signals.error_log_hits > 0:
         return CLASS_CRASHING
-    if signals.views_7d == 0:
-        return CLASS_IDLE
     if (
         signals.mem_used_pct is not None
         and signals.cpu_used_pct is not None
@@ -99,6 +99,8 @@ def classify(signals: Signals) -> str:
         and signals.cpu_used_pct <= OVERSIZED_CPU_PCT
     ):
         return CLASS_OVERSIZED
+    if signals.views_7d == 0:
+        return CLASS_IDLE
     return CLASS_HEALTHY
 
 
@@ -107,6 +109,8 @@ def decide(size: str, criticality: int, signals: Signals, policy: Policy) -> Dec
         return Decision(CLASS_UNKNOWN, ACTION_NONE, "custom_size", size)
     if signals.deploying:
         return Decision(CLASS_UNKNOWN, ACTION_NONE, "deploy_in_progress", size)
+    if signals.size_pending:
+        return Decision(CLASS_UNKNOWN, ACTION_NONE, "size_change_pending", size)
     if criticality not in CRITICALITIES:
         criticality = DEFAULT_CRITICALITY
 
