@@ -915,7 +915,7 @@ def sharepoint_refresh(as_json: bool = typer.Option(False, "--json", help="Machi
     resp = api_post("/api/me/sharepoint-access/membership-refresh")
     if resp.status_code != 202:
         detail = error_detail_object(resp)
-        code = detail.get("error") if isinstance(detail, dict) else None
+        code = (detail.get("error") or detail.get("code")) if isinstance(detail, dict) else None
         if resp.status_code == 429 and isinstance(detail, dict):
             message = f"Refreshed a moment ago. Try again in {detail.get('retry_after_seconds')} s."
         elif code == "no_linked_entra_identity":
@@ -1110,7 +1110,7 @@ def refresh_groups(
         raise typer.Exit(1)
     if resp.status_code != 200:
         detail = error_detail_object(resp)
-        code = detail.get("error") if isinstance(detail, dict) else None
+        code = (detail.get("error") or detail.get("code")) if isinstance(detail, dict) else None
         message = _detail_message(detail) or error_detail(resp)
         if json_out:
             _emit_typed_error(code or "request_failed", message, as_json=True)
