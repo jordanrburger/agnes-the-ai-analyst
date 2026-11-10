@@ -1056,21 +1056,28 @@ def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(s
     assert payload["scope"] == f"group:{team_groups['Sales']}" and payload["scope_held"] is True
 
 
-def test_team_evidence_on_an_organization_wide_proposal_holds_it(store, team_groups):
-    from src.corporate_memory.policy import policy_decision
+def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_proposal(store, team_groups):
+    from src.corporate_memory.policy import counted_support, policy_decision
 
     signals, proposals, _ = store
     statement = "Tickets close after a week."
+    config = {"approval_policy": "auto", "min_distinct_users": 2, "auto_audience_hints": ["org-wide", "team"]}
     _capture(signals, "c1", [_signal(0, statement=statement, user="lone_user")])
     _run(Scripted(_create(statement)))
-    assert "scope_held" not in _lessons(proposals)[statement]["payload"]
-
     _capture(signals, "c2", [_team(0, statement, "sales_user")])
     assert _run(Scripted())["attached"] == 1
+
     lesson = _lessons(proposals)[statement]
-    assert lesson["payload"]["scope"] == "all" and lesson["payload"]["scope_held"] is True
-    config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide", "team"]}
-    assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
+    assert lesson["payload"]["scope"] == "all" and "scope_held" not in lesson["payload"]
+    assert lesson["payload"]["team_only_supporters"] == ["sales_user"]
+    assert (lesson["support_distinct_users"], counted_support(lesson)) == (2, 1)
+    assert policy_decision({**lesson, "status": "verified"}, config) == "review"
+
+    _capture(signals, "c3", [_signal(0, statement=statement, user="sales_user2")])
+    _run(Scripted())
+    lesson = _lessons(proposals)[statement]
+    assert counted_support(lesson) == 2
+    assert policy_decision({**lesson, "status": "verified"}, config) == "auto"
 
 
 def test_a_team_lesson_counts_only_listed_groups_while_group_scoping_is_off(store, team_groups, monkeypatch):

@@ -18,6 +18,7 @@ ALREADY_KNOWN_BAR = 1.0
 PROMOTION_EVIDENCE = "promotion"
 DEFINED_TERMS_KEY = "defined_terms"
 SCOPE_HELD_KEY = "scope_held"
+TEAM_SUPPORT_KEY = "team_only_supporters"
 OUTSIDE_LISTED_GROUPS_KEY = "outside_listed_groups"
 
 
@@ -83,6 +84,11 @@ def widened_scope(proposal: dict[str, Any], target_scope: str | None) -> str | N
     return target_scope if widens(target_scope, proposed) else None
 
 
+def counted_support(proposal: dict[str, Any]) -> int:
+    team_only = (proposal.get("payload") or {}).get(TEAM_SUPPORT_KEY) or []
+    return max(0, int(proposal.get("support_distinct_users") or 0) - len(team_only))
+
+
 def policy_decision(
     proposal: dict[str, Any],
     config: dict[str, Any] | None,
@@ -123,7 +129,7 @@ def policy_decision(
         return "review"
     if proposal.get("status") != "verified":
         return "review"
-    if int(proposal.get("support_distinct_users") or 0) < int(config.get("min_distinct_users") or 2):
+    if counted_support(proposal) < int(config.get("min_distinct_users") or 2):
         return "review"
     if proposal.get("directive_findings"):
         return "review"

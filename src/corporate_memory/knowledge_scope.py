@@ -68,11 +68,6 @@ def team_scope_reason(group: str) -> str:
     return f"It was hinted as one team's knowledge, so it reaches only {group}. Only a person can widen it."
 
 
-TEAM_EVIDENCE_REASON = (
-    "Evidence hinted as one team's knowledge was added, so a person decides whether everyone should receive this."
-)
-
-
 def outside_team_reason(group: str) -> str:
     return (
         f"Evidence now also comes from someone outside {group}, the team it was kept to, so a person decides "
