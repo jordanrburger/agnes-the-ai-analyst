@@ -15,6 +15,7 @@ from cli.config import (
     save_config,
     save_token,
 )
+from cli.error_render import credential_refusal_text, super_admin_refusal_text
 from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
 from cli.server_moved import is_redirect, moved_server_message
 
@@ -616,6 +617,9 @@ def _whoami_sandbox() -> None:
 
 
 def _detail_message(detail: object) -> str | None:
+    readable = credential_refusal_text(detail) or super_admin_refusal_text(detail)
+    if readable is not None:
+        return readable
     if isinstance(detail, dict) and isinstance(detail.get("message"), str) and detail["message"].strip():
         return detail["message"]
     return None
@@ -1086,8 +1090,7 @@ def refresh_groups(
     """
     token = get_token()
     if not token:
-        typer.echo("Not logged in. Run: agnes auth login", err=True)
-        raise typer.Exit(1)
+        emit(NotSignedIn(), as_json=json_out)
 
     server = get_server_url().rstrip("/")
     try:
@@ -1098,11 +1101,12 @@ def refresh_groups(
         ) as client:
             resp = client.post("/auth/refresh-groups")
     except Exception as e:
-        typer.echo(f"Could not reach server {server}: {e}", err=True)
+        _emit_typed_error("server_unreachable", f"Could not reach server {server}: {e}", as_json=json_out)
         raise typer.Exit(1)
 
     if is_redirect(resp.status_code):
-        typer.echo(moved_server_message(resp.status_code, resp.headers.get("Location", ""), server), err=True)
+        moved = moved_server_message(resp.status_code, resp.headers.get("Location", ""), server)
+        _emit_typed_error("server_moved", moved, as_json=json_out)
         raise typer.Exit(1)
     if resp.status_code != 200:
         detail = error_detail_object(resp)
