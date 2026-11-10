@@ -8313,6 +8313,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
             ),
         },
+        "impact_honest_numbers": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Health & impact: counts that agree, rates only from 10 conversations on each side, a flag where "
+                "conversations an item reached do worse, and automatic approvals shown apart from a reviewer's."
+            ),
+        },
     },
     "wallet": {
         "enabled": {
