@@ -27,6 +27,10 @@ const activation = (isActive: boolean | undefined) => {
   })
 }
 
+const focusOn = (node: Element | null) => {
+  Object.defineProperty(document, 'activeElement', { configurable: true, get: () => node })
+}
+
 const post = (source: Window | null, data: unknown) => {
   act(() => {
     window.dispatchEvent(new MessageEvent('message', { data, source }))
@@ -44,8 +48,11 @@ const setup = (options: { enabled?: boolean; readerOrigin?: string } = {}) => {
   act(() => {
     hook.result.current.frameRef('a', 'src-1')(frame)
   })
+  focusOn(frame)
   return { hook, frame, source: frame.contentWindow as Window }
 }
+
+const later = (ms = 5000) => vi.setSystemTime(Date.now() + ms)
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -57,28 +64,100 @@ afterEach(() => {
   vi.useRealTimers()
   document.body.innerHTML = ''
   activation(undefined)
+  Reflect.deleteProperty(document, 'activeElement')
 })
 
 describe('useEmbedPlayer', () => {
-  it('opens and mounts the player at once when the reader just interacted', () => {
+  it('mounts the player at once after a click inside the frame itself', () => {
     const { hook, source } = setup()
     post(source, request())
     expect(hook.result.current.state?.request.provider).toBe('youtube')
     expect(hook.result.current.state?.staged).toBe(false)
   })
 
-  it('opens staged, with no player yet, when there was no recent interaction', () => {
-    activation(false)
+  it('opens staged when the last click was elsewhere in the page, such as a chat input', () => {
     const { hook, source } = setup()
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    focusOn(input)
     post(source, request())
     expect(hook.result.current.state?.staged).toBe(true)
-    act(() => hook.result.current.play())
+  })
+
+  it('opens staged when there was no recent interaction or no activation API', () => {
+    const quiet = setup()
+    activation(false)
+    post(quiet.source, request())
+    expect(quiet.hook.result.current.state?.staged).toBe(true)
+    act(() => quiet.hook.result.current.play())
+    expect(quiet.hook.result.current.state?.staged).toBe(false)
+    document.body.innerHTML = ''
+    const missing = setup()
+    activation(undefined)
+    post(missing.source, request())
+    expect(missing.hook.result.current.state?.staged).toBe(true)
+  })
+
+  it('stages every later request from a frame whose player the reader dismissed', () => {
+    const { hook, frame, source } = setup()
+    post(source, request())
+    act(() => hook.result.current.close())
+    expect(hook.result.current.state).toBeNull()
+    focusOn(frame)
+    later()
+    post(source, request())
+    expect(hook.result.current.state?.staged).toBe(true)
+  })
+
+  it('stages a request that follows a click on the dialog Close button', () => {
+    const { hook, source } = setup()
+    post(source, request())
+    const close = document.createElement('button')
+    document.body.appendChild(close)
+    focusOn(close)
+    act(() => hook.result.current.close())
+    later(1500)
+    post(source, request())
+    expect(hook.result.current.state?.staged).toBe(true)
+  })
+
+  it('trusts the frame again after its document reloads, even at the same address', () => {
+    const { hook, frame, source } = setup()
+    post(source, request())
+    act(() => hook.result.current.close())
+    act(() => {
+      frame.dispatchEvent(new Event('load'))
+    })
+    focusOn(frame)
+    later()
+    post(source, request())
     expect(hook.result.current.state?.staged).toBe(false)
   })
 
-  it('opens staged when the activation API is missing', () => {
-    activation(undefined)
-    const { hook, source } = setup()
+  it('trusts the frame again when it is loaded from another source', () => {
+    const { hook, frame, source } = setup()
+    post(source, request())
+    act(() => hook.result.current.close())
+    act(() => {
+      hook.result.current.frameRef('a', 'src-2')(frame)
+    })
+    focusOn(frame)
+    later()
+    post(source, request())
+    expect(hook.result.current.state?.staged).toBe(false)
+  })
+
+  it('keeps the dismissal across a re-render that registers the same frame again', () => {
+    const { hook, frame, source } = setup()
+    post(source, request())
+    act(() => hook.result.current.close())
+    act(() => {
+      const again = hook.result.current.frameRef('a', 'src-1')
+      again(null)
+      again(frame)
+    })
+    focusOn(frame)
+    later()
     post(source, request())
     expect(hook.result.current.state?.staged).toBe(true)
   })
@@ -92,26 +171,26 @@ describe('useEmbedPlayer', () => {
     expect(hook.result.current.state).toBeNull()
   })
 
-  it('ignores a frame that left the document', () => {
-    const { hook, frame, source } = setup()
-    frame.remove()
-    post(source, request())
-    expect(hook.result.current.state).toBeNull()
+  it('ignores a frame whose reference was cleared or that left the document', () => {
+    const cleared = setup()
+    const ref = cleared.hook.result.current.frameRef('a', 'src-1')
+    act(() => {
+      ref(cleared.frame)
+      ref(null)
+    })
+    post(cleared.source, request())
+    expect(cleared.hook.result.current.state).toBeNull()
+    const gone = setup()
+    gone.frame.remove()
+    post(gone.source, request())
+    expect(gone.hook.result.current.state).toBeNull()
   })
 
-  it('forgets a dismissal when the frame is loaded from another source', () => {
-    const { hook, frame, source } = setup()
-    post(source, request())
-    act(() => hook.result.current.close())
-    vi.setSystemTime(Date.now() + 5000)
-    activation(false)
+  it('stops listening when the component unmounts', () => {
+    const { hook, source } = setup()
+    hook.unmount()
     post(source, request())
     expect(hook.result.current.state).toBeNull()
-    act(() => {
-      hook.result.current.frameRef('a', 'src-2')(frame)
-    })
-    post(source, request())
-    expect(hook.result.current.state?.staged).toBe(true)
   })
 
   it('rejects the Google provider', () => {
@@ -121,11 +200,12 @@ describe('useEmbedPlayer', () => {
     expect(hook.result.current.state).toBeNull()
   })
 
-  it('rejects an oversized title, extra fields and a malformed field', () => {
+  it('rejects an oversized title, extra fields, a malformed field and a trailing newline', () => {
     const { hook, source } = setup()
     post(source, request({ title: 'x'.repeat(201) }))
     post(source, request({ fields: { id: YT, extra: 'a' } }))
     post(source, request({ fields: { id: 'nope' } }))
+    post(source, request({ fields: { id: `${YT}\n` } }))
     post(source, request({ v: 2 }))
     post(source, request({ type: 'other' }))
     post(source, 'agnes:embed-play')
@@ -136,35 +216,20 @@ describe('useEmbedPlayer', () => {
   it('shows one player at a time and ignores further requests while it is open', () => {
     const { hook, source } = setup()
     post(source, request())
-    vi.setSystemTime(Date.now() + 5000)
+    later()
     post(source, request({ provider: 'loom', fields: { id: '0123456789abcdef'.repeat(2) } }))
     expect(hook.result.current.state?.request.provider).toBe('youtube')
   })
 
-  it('ignores a frame that asks again without interaction after the reader dismissed the player', () => {
-    const { hook, source } = setup()
-    post(source, request())
-    act(() => hook.result.current.close())
-    expect(hook.result.current.state).toBeNull()
-    vi.setSystemTime(Date.now() + 5000)
-    activation(false)
-    post(source, request())
-    expect(hook.result.current.state).toBeNull()
-    vi.setSystemTime(Date.now() + 5000)
-    activation(true)
-    post(source, request())
-    expect(hook.result.current.state).not.toBeNull()
-  })
-
   it('accepts at most one request per second from a frame', () => {
-    const { hook, source } = setup()
+    const { hook, frame, source } = setup()
     post(source, request({ fields: { id: 'aaaaaaaaaaa' } }))
     act(() => hook.result.current.close())
-    activation(true)
+    focusOn(frame)
     vi.setSystemTime(Date.now() + 200)
     post(source, request())
     expect(hook.result.current.state).toBeNull()
-    vi.setSystemTime(Date.now() + 1500)
+    later(1500)
     post(source, request())
     expect(hook.result.current.state?.request.fields.id).toBe(YT)
   })

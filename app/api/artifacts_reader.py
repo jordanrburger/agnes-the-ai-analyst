@@ -1274,6 +1274,14 @@ always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches).
 {"Final marks a completed creation phase; ordinary edit permissions still apply, and updates keep the Final status." if switch_value("artifact_settings_redesign") else 'Stop if the artifact status is "final" (its versions are frozen).'}
 """
+    if embed_support.embeds_enabled():
+        body += (
+            "\nEmbeds: in an HTML page, mark a link with the bare attribute data-agnes-embed, "
+            '<a href="PROVIDER URL" data-agnes-embed>Title</a>, and never write an iframe. YouTube, Vimeo, Loom '
+            "and Figma links become a card that plays outside the page; Google Sheets and Docs links "
+            "(/spreadsheets/d/ID, /document/d/ID) show inline only on a static page, that is one without "
+            "live data and without form responses, and are a plain link otherwise. Anything else stays a link.\n"
+        )
     response = PlainTextResponse(body)
     apply_chrome_headers(response)
     return response
@@ -3198,7 +3206,7 @@ def embed_player(request: Request) -> Response:
         raise NotFound("not found")
     provider = embeds.PROVIDERS[ref.provider]
     response = HTMLResponse(pages.embed_player_page(ref))
-    apply_player_headers(response, player_origin=provider.player_origin, parent_origin=main_origin())
+    apply_player_headers(response, player_origins=provider.frame_origins, parent_origin=main_origin())
     return response
 
 

@@ -39,6 +39,13 @@
     return value;
   }
 
+  function decodeKey(name) {
+    return name.replace(/%([0-9a-fA-F]{2})/g, function (whole, hex) {
+      var code = parseInt(hex, 16);
+      return code < 128 ? String.fromCharCode(code) : whole;
+    });
+  }
+
   function param(query, key) {
     var found = [];
     var parts = query.split("&");
@@ -47,7 +54,7 @@
       if (!part) { continue; }
       var at = part.indexOf("=");
       var name = at < 0 ? part : part.slice(0, at);
-      if (name === key) { found.push(at < 0 ? "" : part.slice(at + 1)); }
+      if (decodeKey(name) === key) { found.push(at < 0 ? "" : part.slice(at + 1)); }
     }
     if (found.length > 1) { throw REJECT; }
     return found.length ? found[0] : null;
@@ -250,17 +257,18 @@
   var mode = attr("data-mode");
   if (mode !== "framed" && mode !== "inert") { mode = "top"; }
   var googleOn = attr("data-google") === "on";
+  var googleOff = attr("data-google-off") === "preview" ? "preview" : "live-data";
   var parentOrigin = attr("data-parent-origin");
   var playerBase = /^https?:\/\/[^\/?#\s]+\/_embed\/play$/.test(attr("data-player")) ? attr("data-player") : "";
 
   var CSS = [
     ".agnes-embed-card { box-sizing: border-box; display: block; max-width: 340px; margin: 12px 0; border: 1px solid var(--agnes-embed-line, #d9dde4); border-radius: 12px; overflow: hidden; background: var(--agnes-embed-paper, #ffffff); color: var(--agnes-embed-fg, #1b1f27); font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; text-align: left; }",
-    ".agnes-embed-card[role='button'] { cursor: pointer; }",
-    ".agnes-embed-card[role='button']:hover, .agnes-embed-card[role='button']:focus-visible { border-color: var(--agnes-embed-accent, #2f5bd3); box-shadow: 0 0 0 3px var(--agnes-embed-accent-soft, #e8eefc); outline: none; }",
-    ".agnes-embed-poster { aspect-ratio: 16 / 9; display: grid; place-items: center; position: relative; color: #fff; }",
-    ".agnes-embed-play { width: 52px; height: 52px; border-radius: 50%; background: rgba(0, 0, 0, .55); display: grid; place-items: center; }",
-    ".agnes-embed-play::before { content: ''; border-left: 16px solid #fff; border-top: 10px solid transparent; border-bottom: 10px solid transparent; margin-left: 4px; }",
-    ".agnes-embed-provider { position: absolute; left: 10px; top: 10px; font-size: 12px; font-weight: 600; background: rgba(0, 0, 0, .35); padding: 2px 8px; border-radius: 999px; }",
+    ".agnes-embed-open { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }",
+    ".agnes-embed-open:hover, .agnes-embed-open:focus-visible { outline: 3px solid var(--agnes-embed-accent-soft, #e8eefc); outline-offset: -3px; }",
+    ".agnes-embed-poster { aspect-ratio: 16 / 9; display: grid; place-items: center; position: relative; color: var(--agnes-embed-on-poster, #ffffff); }",
+    ".agnes-embed-play { width: 52px; height: 52px; border-radius: 50%; background: var(--agnes-embed-play-bg, rgba(0, 0, 0, .55)); display: grid; place-items: center; }",
+    ".agnes-embed-play::before { content: ''; border-left: 16px solid var(--agnes-embed-on-poster, #ffffff); border-top: 10px solid transparent; border-bottom: 10px solid transparent; margin-left: 4px; }",
+    ".agnes-embed-provider { position: absolute; left: 10px; top: 10px; font-size: 12px; font-weight: 600; background: var(--agnes-embed-pill-bg, rgba(0, 0, 0, .35)); padding: 2px 8px; border-radius: 999px; }",
     ".agnes-embed-youtube { background: linear-gradient(135deg, var(--agnes-embed-yt-a, #3a0a12), var(--agnes-embed-yt-b, #ff0033)); }",
     ".agnes-embed-vimeo { background: linear-gradient(135deg, var(--agnes-embed-vimeo-a, #07384a), var(--agnes-embed-vimeo-b, #1ab7ea)); }",
     ".agnes-embed-loom { background: linear-gradient(135deg, var(--agnes-embed-loom-a, #1e1a5c), var(--agnes-embed-loom-b, #625df5)); }",
@@ -269,14 +277,15 @@
     ".agnes-embed-title { font-weight: 600; overflow-wrap: anywhere; }",
     ".agnes-embed-sub { font-size: 12px; color: var(--agnes-embed-muted, #5b6372); }",
     ".agnes-embed-links { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 4px 12px 12px; font-size: 13px; }",
-    ".agnes-embed-links a { color: var(--agnes-embed-accent, #2f5bd3); text-decoration: none; }",
+    ".agnes-embed-links a, .agnes-embed-open-link { color: var(--agnes-embed-accent, #2f5bd3); text-decoration: none; }",
     ".agnes-embed-links a:hover, .agnes-embed-links a:focus-visible { text-decoration: underline; }",
+    ".agnes-embed-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }",
     ".agnes-embed-frame { margin: 12px 0 4px; border: 1px solid var(--agnes-embed-line, #d9dde4); border-radius: 10px; overflow: hidden; background: var(--agnes-embed-paper, #ffffff); }",
     ".agnes-embed-frame iframe { display: block; width: 100%; height: 480px; border: 0; }",
     ".agnes-embed-note { margin: 4px 0 12px; font-size: 12px; color: var(--agnes-embed-muted, #5b6372); }",
     "@media (prefers-color-scheme: dark) {",
     ".agnes-embed-card { border-color: var(--agnes-embed-line, #2c313a); background: var(--agnes-embed-paper, #181c23); color: var(--agnes-embed-fg, #e8eaee); }",
-    ".agnes-embed-card[role='button']:hover, .agnes-embed-card[role='button']:focus-visible { border-color: var(--agnes-embed-accent, #7a9cff); box-shadow: 0 0 0 3px var(--agnes-embed-accent-soft, #1f2a44); }",
+    ".agnes-embed-open:hover, .agnes-embed-open:focus-visible { outline-color: var(--agnes-embed-accent-soft, #1f2a44); }",
     ".agnes-embed-sub, .agnes-embed-note { color: var(--agnes-embed-muted, #9aa2b1); }",
     ".agnes-embed-links a { color: var(--agnes-embed-accent, #7a9cff); }",
     ".agnes-embed-frame { border-color: var(--agnes-embed-line, #2c313a); background: var(--agnes-embed-paper, #181c23); }",
@@ -307,7 +316,7 @@
   function titleOf(link, info) {
     var text = String(link.textContent || "").replace(/\s+/g, " ").trim();
     if (!text) { text = info.name + (info.noun ? " " + info.noun : ""); }
-    return text.length > MAX_TITLE ? text.slice(0, MAX_TITLE - 1) + "…" : text;
+    return text.length > MAX_TITLE ? text.slice(0, MAX_TITLE - 1) + "\u2026" : text;
   }
 
   function playUrl(ref) {
@@ -337,66 +346,66 @@
     window.open(url, "_blank", wideAndPrecise() ? "popup,width=960,height=600,noopener" : "noopener");
   }
 
-  function insideLink(node, boundary) {
-    while (node && node !== boundary) {
-      if (node.nodeType === 1 && node.tagName === "A") { return true; }
-      node = node.parentNode;
-    }
-    return false;
+  function newTabLink(link, text) {
+    link.textContent = text;
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer");
+    link.appendChild(el("span", "agnes-embed-sr", " (opens in a new tab)"));
   }
 
   function buildCard(link, ref, info) {
     var title = titleOf(link, info);
     var card = el("div", "agnes-embed-card");
-    var poster = el("div", "agnes-embed-poster agnes-embed-" + ref.provider);
+    var poster = el("span", "agnes-embed-poster agnes-embed-" + ref.provider);
     poster.appendChild(el("span", "agnes-embed-provider", info.name));
-    poster.appendChild(el("span", "agnes-embed-play"));
-    var body = el("div", "agnes-embed-body");
+    var body = el("span", "agnes-embed-body");
     body.appendChild(el("span", "agnes-embed-title", title));
-    body.appendChild(el("span", "agnes-embed-sub", info.name + (info.noun ? " " + info.noun : "")));
     var links = el("div", "agnes-embed-links");
-    card.appendChild(poster);
-    card.appendChild(body);
+
+    if (mode === "inert") {
+      var still = el("div", "agnes-embed-open");
+      still.appendChild(poster);
+      still.appendChild(body);
+      body.appendChild(el("span", "agnes-embed-sub", "Open the artifact to play"));
+      card.appendChild(still);
+    } else {
+      poster.appendChild(el("span", "agnes-embed-play"));
+      body.appendChild(el("span", "agnes-embed-sub", info.name + (info.noun ? " " + info.noun : "")));
+      var open = el("button", "agnes-embed-open");
+      open.setAttribute("type", "button");
+      open.setAttribute(
+        "aria-label",
+        "Play " + title + " (" + info.name + ")" + (mode === "top" ? ", opens in a new window" : "")
+      );
+      open.appendChild(poster);
+      open.appendChild(body);
+      open.addEventListener("click", function (event) {
+        if (event.defaultPrevented || event.button !== 0) { return; }
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { return; }
+        event.preventDefault();
+        event.stopPropagation();
+        play(ref, title);
+      });
+      card.appendChild(open);
+    }
     card.appendChild(links);
 
-    link.textContent = "Open on " + info.name + " ↗";
+    newTabLink(link, "Open on " + info.name + " \u2197");
 
     if (mode === "top") {
       var url = playUrl(ref);
       if (url) {
-        var fallback = el("a", "", "Open player ↗");
+        var fallback = el("a", "");
         fallback.setAttribute("href", url);
-        fallback.setAttribute("target", "_blank");
-        fallback.setAttribute("rel", "noopener");
+        newTabLink(fallback, "Open player \u2197");
         links.appendChild(fallback);
       }
     }
-
-    if (mode === "inert") {
-      card.setAttribute("aria-disabled", "true");
-      return { card: card, links: links };
-    }
-
-    card.setAttribute("role", "button");
-    card.setAttribute("tabindex", "0");
-    card.setAttribute("aria-label", "Play " + title + " (" + info.name + ")");
-
-    card.addEventListener("click", function (event) {
-      if (event.defaultPrevented || event.button !== 0) { return; }
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { return; }
-      if (insideLink(event.target, card)) { return; }
-      event.preventDefault();
-      event.stopPropagation();
-      play(ref, title);
-    });
-    card.addEventListener("keydown", function (event) {
-      if (event.target !== card) { return; }
-      if (event.key !== "Enter" && event.key !== " ") { return; }
-      event.preventDefault();
-      event.stopPropagation();
-      play(ref, title);
-    });
     return { card: card, links: links };
+  }
+
+  function noteText() {
+    return mode === "inert" || googleOff === "preview" ? "Open the artifact to see it" : "Shown as a link on pages with live data";
   }
 
   function convert(link) {
@@ -409,7 +418,7 @@
       ensureStyle();
       if (!googleOn) {
         link.setAttribute("data-agnes-embed-done", "");
-        parent.insertBefore(el("div", "agnes-embed-note", "Shown as a link on pages with live data"), link.nextSibling);
+        parent.insertBefore(el("div", "agnes-embed-note", noteText()), link.nextSibling);
         return;
       }
       if (frames >= MAX_GOOGLE_FRAMES) { return; }
@@ -421,7 +430,7 @@
       frame.setAttribute("title", info.name + ": " + title);
       frame.setAttribute("loading", "lazy");
       wrap.appendChild(frame);
-      link.textContent = "Open in " + info.name + " ↗";
+      newTabLink(link, "Open on " + info.name + " \u2197");
       link.setAttribute("data-agnes-embed-done", "");
       parent.insertBefore(wrap, link);
       return;

@@ -118,3 +118,29 @@ def test_marker_scan_is_bounded():
     late = "".join('<a href="https://example.com" data-agnes-embed>x</a>' for _ in range(embeds.MAX_MARKERS))
     sheet = f'<a href="https://docs.google.com/document/d/{"1" * 44}" data-agnes-embed>d</a>'
     assert embeds.has_google_embed(late + sheet) is False
+
+
+def test_marker_scan_ignores_the_case_of_tag_and_attribute_names():
+    html = f'<A HREF="https://docs.google.com/spreadsheets/d/{"1" * 44}/edit" DATA-AGNES-EMBED>x</A>'
+    assert [ref.provider for ref in embeds.embed_refs(html)] == ["google_sheets"]
+    assert embeds.has_google_embed(html) is True
+
+
+def test_marker_scan_reads_the_first_href_like_a_browser():
+    sheet = f"https://docs.google.com/spreadsheets/d/{'1' * 44}/edit"
+    video = f"https://youtu.be/{YT}"
+    video_first = f'<a href="{video}" href="{sheet}" data-agnes-embed>x</a>'
+    sheet_first = f'<a href="{sheet}" href="{video}" data-agnes-embed>x</a>'
+    assert [ref.provider for ref in embeds.embed_refs(video_first)] == ["youtube"]
+    assert [ref.provider for ref in embeds.embed_refs(sheet_first)] == ["google_sheets"]
+
+
+def test_a_query_key_written_with_percent_escapes_still_counts_as_a_duplicate():
+    assert embeds.parse_embed_url(f"https://www.youtube.com/watch?v={YT}&%76=aaaaaaaaaaa") is None
+    assert embeds.parse_embed_url(f"https://www.youtube.com/watch?%76={YT}").fields == {"id": YT}
+
+
+def test_figma_player_frames_both_figma_hosts():
+    provider = embeds.PROVIDERS["figma"]
+    assert provider.frame_origins == ("https://embed.figma.com", "https://www.figma.com")
+    assert embeds.PROVIDERS["youtube"].frame_origins == ("https://www.youtube-nocookie.com",)

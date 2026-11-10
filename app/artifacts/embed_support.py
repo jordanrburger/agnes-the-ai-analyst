@@ -48,6 +48,7 @@ def embed_plan(
     tag = pages.embeds_script_tag(
         mode=INERT if inert else mode,
         google=google,
+        google_off="preview" if inert else "live-data",
         parent_origin=parent_origin,
         player=f"{reader_origin}/_embed/play",
     )

@@ -26,6 +26,7 @@ describe('parseEmbedRequest', () => {
     ['array fields', { provider: 'youtube', fields: ['dQw4w9WgXcQ'] }],
     ['non-string field', { provider: 'vimeo', fields: { id: 76979871 } }],
     ['bad figma kind', { provider: 'figma', fields: { id: 'AbCdEfGhIjKlMnOpQr', k: 'file' } }],
+    ['trailing newline in a field', { provider: 'youtube', fields: { id: 'dQw4w9WgXcQ\n' } }],
     ['url smuggled in a field', { provider: 'youtube', fields: { id: 'https://evil.example' } }],
   ])('rejects %s', (_name, extra) => {
     expect(parseEmbedRequest({ ...base, ...extra })).toBeNull()

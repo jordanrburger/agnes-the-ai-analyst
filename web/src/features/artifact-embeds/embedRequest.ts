@@ -51,6 +51,9 @@ export const EMBED_PROVIDERS: Record<EmbedProvider, ProviderInfo> = {
   },
 }
 
+const hasControl = (value: string): boolean =>
+  [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -77,7 +80,7 @@ export function parseEmbedRequest(data: unknown): EmbedRequest | null {
       continue
     }
     const pattern = FIELD_PATTERNS[`${provider}_${key}`]
-    if (typeof value !== 'string' || !pattern?.test(value)) return null
+    if (typeof value !== 'string' || hasControl(value) || !pattern?.test(value)) return null
     fields[key] = value
   }
   return { provider, fields, title }

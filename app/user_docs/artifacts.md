@@ -142,14 +142,14 @@ What a reader sees depends on the link:
 - **YouTube, Vimeo, Loom and Figma** show as a card with the provider's name
   and your title. Pressing **Play** opens the video in a separate window (a new
   tab on a phone). Inside {{ brand }}, for example in the preview, a compare or
-  a chat, it opens in a dialog instead; if nothing in the page was just clicked,
-  the dialog first shows a **Play** button and loads nothing from the provider
-  until the reader presses it. **Open on** the provider's site is always on the
+  a chat, it opens in a dialog instead; unless the reader has just clicked inside the
+  page itself, the dialog first shows a **Play** button and loads nothing from
+  the provider until the reader presses it. **Open on** the provider's site is always on the
   card. Unlisted Vimeo links keep their hash, Figma links keep their frame
   (`node-id`).
 - **Google Sheets and Google Docs** links (`.../spreadsheets/d/ID`,
   `.../document/d/ID`, with `/edit`, `/view` or `/preview`) show inside the
-  page, with an **Open in Google Sheets** link below. This works only on a page
+  page, with an **Open on Google Sheets** link below. This works only on a page
   that has no live data and no form responses; on any other page, and in the
   small previews on the Artifacts page, the reader gets the link and a note.
   When you publish such a page the response says so (`embeds_google_hidden`).

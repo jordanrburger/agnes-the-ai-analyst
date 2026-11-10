@@ -127,12 +127,13 @@ def list_pages(
         raise _translate(exc) from exc
 
 
-@router.post("/{artifact_id}/pages", status_code=201, response_model=PageItem)
+@router.post("/{artifact_id}/pages", status_code=201, response_model=PagePublished)
 def create_page(
     artifact_id: str, body: PageCreate, user: Any = Depends(_require_read), svc: Any = Depends(_pages)
 ) -> dict:
     try:
-        return svc.create(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, **body.model_dump())
+        created = svc.create(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, **body.model_dump())
+        return {**created, "notices": publish_notices(body.html, user[1])}
     except ArtifactError as exc:
         raise _translate(exc) from exc
 

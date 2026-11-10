@@ -6580,14 +6580,21 @@ makes, never those attributes.
   request only from a frame they registered, with a strict schema (provider
   in the external set, bounded fields, title at most 200 characters), build the
   player address from their own trusted reader origin, show one player at a
-  time, accept at most one request a second per frame, and open it staged
-  (provider name, title, a Play button, nothing loaded from the provider) when
-  the reader has not just interacted. After the reader dismisses a player, the
-  same frame cannot reopen it without a fresh interaction until it reloads.
-  Browser activation proves a recent interaction somewhere in the frame, not
-  a click on that card; that is the residual risk, and staging is the answer
-  to it. Escape inside a cross-origin player does not reach the parent, so the
-  dialog has a visible Close button.
+  time and accept at most one request a second per frame. A player mounts at
+  once only when all three hold: the browser reports a recent user
+  interaction (`navigator.userActivation.isActive`), the focused element of
+  the page is exactly the requesting frame (a click inside the frame moves
+  focus to it; a click in a chat input or on the dialog's Close button does
+  not), and no player from that frame was dismissed since its current
+  document loaded. Otherwise the dialog opens staged: provider name, title, a
+  Play button and nothing loaded from the provider. After a dismissal every
+  later request from that frame is staged until the frame's document reloads.
+  The residual risk is that a click inside the frame on anything, not
+  necessarily the card, lets the page's own script open an unstaged player
+  once. Escape inside a cross-origin player does not reach the parent, so the
+  dialog has a visible Close button. In the docked pane's "pick" selection
+  mode the pane's capture of the click wins over the card on purpose: the
+  reader is choosing a passage to ask about, so selecting the card is correct.
 - *Accepted and not solved here.* The provider's own page can load other
   hosts (our policy limits only which frame we create). `youtube-nocookie.com`
   is privacy-enhanced embedding, not a promise of no tracking. A script that

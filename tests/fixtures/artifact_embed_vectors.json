@@ -755,5 +755,32 @@
   "name": "docs published form",
   "input": "https://docs.google.com/document/d/e/2PACX-1vSabcdefghijklmnopqrstuvwxyz/pub",
   "expect": null
+ },
+ {
+  "name": "youtube duplicate v through an encoded key",
+  "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&%76=aaaaaaaaaaa",
+  "expect": null
+ },
+ {
+  "name": "youtube duplicate v through an upper case encoded key",
+  "input": "https://www.youtube.com/watch?%76=dQw4w9WgXcQ&v=dQw4w9WgXcQ",
+  "expect": null
+ },
+ {
+  "name": "youtube encoded key alone",
+  "input": "https://www.youtube.com/watch?%76=dQw4w9WgXcQ",
+  "expect": {
+   "provider": "youtube",
+   "fields": {
+    "id": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "query": "p=youtube&id=dQw4w9WgXcQ"
+  }
+ },
+ {
+  "name": "vimeo duplicate h through an encoded key",
+  "input": "https://player.vimeo.com/video/76979871?h=8272103f6e&%68=8272103f6f",
+  "expect": null
  }
 ]

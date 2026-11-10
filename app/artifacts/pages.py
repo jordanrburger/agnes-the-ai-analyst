@@ -1302,11 +1302,12 @@ def ask_helper_script_tag(origin: str) -> str:
     return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
 
 
-def embeds_script_tag(*, mode: str, google: bool, parent_origin: str, player: str) -> str:
+def embeds_script_tag(*, mode: str, google: bool, google_off: str, parent_origin: str, player: str) -> str:
     return (
         '<script src="/_static/embeds.js"'
         f"{_html_attr('data-mode', mode)}"
         f"{_html_attr('data-google', 'on' if google else 'off')}"
+        f"{_html_attr('data-google-off', '' if google else google_off)}"
         f"{_html_attr('data-parent-origin', parent_origin)}"
         f"{_html_attr('data-player', player)}"
         "></script>"

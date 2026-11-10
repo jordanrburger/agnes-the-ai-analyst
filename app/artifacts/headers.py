@@ -319,23 +319,24 @@ def apply_embed_headers(response: Response, *, csp: str, parent_origin: str) -> 
     h["x-robots-tag"] = ROBOTS
 
 
-def player_csp(player_origin: str, parent_origin: str) -> str:
+def player_csp(player_origins: tuple[str, ...], parent_origin: str) -> str:
     ancestors = f"'self' {parent_origin}" if parent_origin else "'self'"
     return (
-        f"default-src 'none'; frame-src {player_origin}; style-src 'unsafe-inline'; img-src data:; "
+        f"default-src 'none'; frame-src {' '.join(player_origins)}; style-src 'unsafe-inline'; img-src data:; "
         f"script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors {ancestors}"
     )
 
 
-def player_permissions_policy(player_origin: str) -> str:
+def player_permissions_policy(player_origins: tuple[str, ...]) -> str:
+    allowlist = " ".join(f'"{origin}"' for origin in player_origins)
     return PERMISSIONS_POLICY.replace(
-        "fullscreen=(self)", f'fullscreen=(self "{player_origin}"), autoplay=(self "{player_origin}")'
+        "fullscreen=(self)", f"fullscreen=(self {allowlist}), autoplay=(self {allowlist})"
     )
 
 
-def apply_player_headers(response: Response, *, player_origin: str, parent_origin: str) -> None:
+def apply_player_headers(response: Response, *, player_origins: tuple[str, ...], parent_origin: str) -> None:
     h = response.headers
-    h["content-security-policy"] = player_csp(player_origin, parent_origin)
+    h["content-security-policy"] = player_csp(player_origins, parent_origin)
     h[FRAME_ALLOWLIST_SENTINEL] = "1"
     if "x-frame-options" in h:
         del h["x-frame-options"]
@@ -343,7 +344,7 @@ def apply_player_headers(response: Response, *, player_origin: str, parent_origi
     h["referrer-policy"] = "strict-origin-when-cross-origin"
     h["cache-control"] = "private, no-store"
     h["cross-origin-opener-policy"] = "same-origin"
-    h["permissions-policy"] = player_permissions_policy(player_origin)
+    h["permissions-policy"] = player_permissions_policy(player_origins)
     h["x-robots-tag"] = ROBOTS
 
 

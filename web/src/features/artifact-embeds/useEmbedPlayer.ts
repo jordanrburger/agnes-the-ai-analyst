@@ -15,22 +15,25 @@ export interface EmbedPlayerOptions {
   readerOrigin: string
 }
 
-interface Registered {
-  frame: HTMLIFrameElement
+interface FrameState {
   src: string
+  dismissed: boolean
+  lastAt: number | undefined
 }
 
-const readerActing = (): boolean => {
+const readerActing = (frame: HTMLIFrameElement): boolean => {
   const activation = navigator.userActivation
-  return !!activation && activation.isActive === true
+  return (
+    !!activation && activation.isActive === true && document.activeElement === frame
+  )
 }
 
 export function useEmbedPlayer({ enabled, readerOrigin }: EmbedPlayerOptions) {
   const [state, setState] = useState<EmbedPlayerState | null>(null)
   const stateRef = useRef<EmbedPlayerState | null>(null)
-  const frames = useRef(new Map<string, Registered>())
-  const dismissed = useRef(new Set<string>())
-  const lastAt = useRef(new Map<string, number>())
+  const frames = useRef(new Map<string, HTMLIFrameElement>())
+  const frameStates = useRef(new WeakMap<HTMLIFrameElement, FrameState>())
+  const listened = useRef(new WeakSet<HTMLIFrameElement>())
 
   const commit = useCallback((next: EmbedPlayerState | null) => {
     stateRef.current = next
@@ -38,17 +41,33 @@ export function useEmbedPlayer({ enabled, readerOrigin }: EmbedPlayerOptions) {
   }, [])
 
   const frameRef = useCallback(
-    (key: string, src: string, mirror?: { current: HTMLIFrameElement | null }) =>
-      (frame: HTMLIFrameElement | null) => {
+    (key: string, src: string, mirror?: { current: HTMLIFrameElement | null }) => {
+      let held: HTMLIFrameElement | null = null
+      return (frame: HTMLIFrameElement | null) => {
         if (mirror) mirror.current = frame
-        if (!frame) return
-        const known = frames.current.get(key)
-        if (!known || known.frame !== frame || known.src !== src) {
-          dismissed.current.delete(key)
-          lastAt.current.delete(key)
+        if (!frame) {
+          if (held && frames.current.get(key) === held) frames.current.delete(key)
+          held = null
+          return
         }
-        frames.current.set(key, { frame, src })
-      },
+        held = frame
+        const known = frameStates.current.get(frame)
+        if (!known || known.src !== src) {
+          frameStates.current.set(frame, { src, dismissed: false, lastAt: undefined })
+        }
+        if (!listened.current.has(frame)) {
+          listened.current.add(frame)
+          frame.addEventListener('load', () => {
+            const current = frameStates.current.get(frame)
+            if (current) {
+              current.dismissed = false
+              current.lastAt = undefined
+            }
+          })
+        }
+        frames.current.set(key, frame)
+      }
+    },
     [],
   )
 
@@ -57,19 +76,23 @@ export function useEmbedPlayer({ enabled, readerOrigin }: EmbedPlayerOptions) {
     const onMessage = (event: MessageEvent) => {
       if (!event.source) return
       let key: string | null = null
+      let frame: HTMLIFrameElement | null = null
       for (const [candidate, entry] of frames.current) {
-        if (entry.frame.isConnected && entry.frame.contentWindow === event.source) key = candidate
+        if (entry.isConnected && entry.contentWindow === event.source) {
+          key = candidate
+          frame = entry
+        }
       }
-      if (key === null) return
+      if (key === null || frame === null) return
       const request = parseEmbedRequest(event.data)
       if (!request) return
       if (stateRef.current) return
-      const acting = readerActing()
-      if (!acting && dismissed.current.has(key)) return
+      const frameState = frameStates.current.get(frame)
+      if (!frameState) return
       const now = Date.now()
-      const previous = lastAt.current.get(key)
-      if (previous !== undefined && now - previous < EMBED_REQUEST_GAP_MS) return
-      lastAt.current.set(key, now)
+      if (frameState.lastAt !== undefined && now - frameState.lastAt < EMBED_REQUEST_GAP_MS) return
+      frameState.lastAt = now
+      const acting = !frameState.dismissed && readerActing(frame)
       commit({
         frameKey: key,
         request,
@@ -89,9 +112,11 @@ export function useEmbedPlayer({ enabled, readerOrigin }: EmbedPlayerOptions) {
   const close = useCallback(() => {
     const current = stateRef.current
     if (!current) return
-    dismissed.current.add(current.frameKey)
+    const frame = frames.current.get(current.frameKey)
+    const frameState = frame ? frameStates.current.get(frame) : undefined
+    if (frameState) frameState.dismissed = true
     commit(null)
-    frames.current.get(current.frameKey)?.frame.focus()
+    frame?.focus()
   }, [commit])
 
   return { state, frameRef, play, close }

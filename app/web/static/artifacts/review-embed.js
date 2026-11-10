@@ -21,6 +21,14 @@
     figma_n: /^[0-9]{1,20}-[0-9]{1,20}$/
   };
 
+  function hasControl(value) {
+    for (var i = 0; i < value.length; i++) {
+      var code = value.charCodeAt(i);
+      if (code < 32 || code === 127) { return true; }
+    }
+    return false;
+  }
+
   function readRequest(data) {
     if (!data || typeof data !== "object" || Array.isArray(data)) { return null; }
     if (data.type !== "agnes:embed-play" || data.v !== 1) { return null; }
@@ -43,7 +51,7 @@
         continue;
       }
       var pattern = FIELDS[data.provider + "_" + key];
-      if (typeof value !== "string" || !pattern || !pattern.test(value)) { return null; }
+      if (typeof value !== "string" || hasControl(value) || !pattern || !pattern.test(value)) { return null; }
       fields[key] = value;
     }
     return { provider: data.provider, fields: fields, title: data.title };
@@ -73,16 +81,17 @@
   }
 
   var CSS = [
-    ".rv-embed { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgba(10, 14, 22, .62); }",
-    ".rv-embed-card { width: min(960px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--panel, #ffffff); color: var(--ink, #0d1622); border: 1px solid var(--line, #d5dbe4); border-radius: 12px; overflow: hidden; }",
+    ".rv-embed { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: var(--rv-embed-scrim, rgba(10, 14, 22, .62)); }",
+    ".rv-embed-card { width: min(960px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--rv-embed-paper, var(--panel, #ffffff)); color: var(--rv-embed-fg, var(--ink, #0d1622)); border: 1px solid var(--line, #d5dbe4); border-radius: 12px; overflow: hidden; }",
     ".rv-embed-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line, #d5dbe4); }",
     ".rv-embed-head strong { flex: 1; }",
     ".rv-embed-body { padding: 14px; overflow: auto; }",
     ".rv-embed-body p { margin: 0 0 8px; }",
     ".rv-embed-muted { color: var(--muted, #5b6372); }",
-    ".rv-embed-frame { width: 100%; height: 60vh; border: 0; background: #000; display: block; }",
+    ".rv-embed-frame { width: 100%; height: 60vh; border: 0; background: var(--rv-embed-player-bg, #000000); display: block; }",
     ".rv-embed-foot { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line, #d5dbe4); }",
-    ".rv-embed-foot .spacer { flex: 1; }"
+    ".rv-embed-foot .spacer { flex: 1; }",
+    ".rv-embed-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }"
   ].join("\n");
 
   var script = document.currentScript || document.querySelector('script[src$="/_static/review-embed.js"]');
@@ -120,11 +129,36 @@
     if (target) { target.focus(); }
   }
 
+  function focusables() {
+    if (!overlay) { return []; }
+    var nodes = overlay.querySelectorAll("button, a[href], iframe");
+    var list = [];
+    for (var i = 0; i < nodes.length; i++) {
+      if (!nodes[i].disabled) { list.push(nodes[i]); }
+    }
+    return list;
+  }
+
   function onKey(event) {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       close();
+      return;
+    }
+    if (event.key !== "Tab" || !overlay) { return; }
+    var list = focusables();
+    if (!list.length) { return; }
+    var first = list[0];
+    var last = list[list.length - 1];
+    var active = document.activeElement;
+    var inside = overlay.contains(active);
+    if (event.shiftKey && (!inside || active === first)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (!inside || active === last)) {
+      event.preventDefault();
+      first.focus();
     }
   }
 
@@ -147,16 +181,21 @@
     closeTop.addEventListener("click", close);
     head.appendChild(closeTop);
     var body = el("div", "rv-embed-body");
+    var titleLine = el("p", staged ? "" : "rv-embed-muted", request.title);
+    var playerBox = el("div", "rv-embed-player");
+    body.appendChild(titleLine);
+    body.appendChild(playerBox);
     var foot = el("div", "rv-embed-foot");
-    var link = el("a", "", "Open on " + info.name + " ↗");
+    var link = el("a", "", "Open on " + info.name + " \u2197");
     link.setAttribute("href", publicLink(request));
     link.setAttribute("target", "_blank");
     link.setAttribute("rel", "noopener noreferrer");
+    link.appendChild(el("span", "rv-embed-sr", " (opens in a new tab)"));
     foot.appendChild(link);
     foot.appendChild(el("span", "spacer"));
 
     function mountPlayer() {
-      while (body.firstChild) { body.removeChild(body.firstChild); }
+      while (playerBox.firstChild) { playerBox.removeChild(playerBox.firstChild); }
       var player = document.createElement("iframe");
       player.className = "rv-embed-frame";
       player.setAttribute("src", playerPath(request));
@@ -164,21 +203,20 @@
       player.setAttribute("allow", info.allow);
       player.setAttribute("allowfullscreen", "");
       player.setAttribute("referrerpolicy", "no-referrer");
-      body.appendChild(player);
+      playerBox.appendChild(player);
     }
 
     if (staged) {
-      body.appendChild(el("p", "", request.title));
-      body.appendChild(el("p", "rv-embed-muted", "This page asked to play a " + info.noun + " from " + info.name + ". Nothing is loaded from " + info.name + " until you press Play."));
+      playerBox.appendChild(el("p", "rv-embed-muted", "This page asked to play a " + info.noun + " from " + info.name + ". Nothing is loaded from " + info.name + " until you press Play."));
       var play = button("Play", "btn btn-primary btn-sm");
       play.addEventListener("click", function () {
         mountPlayer();
+        titleLine.className = "rv-embed-muted";
         foot.removeChild(play);
         closeTop.focus();
       });
       foot.appendChild(play);
     } else {
-      body.appendChild(el("p", "rv-embed-muted", request.title));
       mountPlayer();
     }
     card.appendChild(head);
@@ -197,11 +235,12 @@
     if (!target || !event.source || event.source !== target.contentWindow) { return; }
     var request = readRequest(event.data);
     if (!request || open) { return; }
-    var acting = !!(navigator.userActivation && navigator.userActivation.isActive === true);
-    if (!acting && dismissed) { return; }
     var now = Date.now();
     if (now - lastAt < GAP_MS) { return; }
     lastAt = now;
+    var acting = !dismissed
+      && !!(navigator.userActivation && navigator.userActivation.isActive === true)
+      && document.activeElement === target;
     mount(request, !acting);
   });
 

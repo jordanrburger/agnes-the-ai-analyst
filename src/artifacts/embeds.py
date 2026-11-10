@@ -30,6 +30,7 @@ _RESOURCE_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _FIGMA_KINDS = {"file": "design", "design": "design", "proto": "proto", "board": "board"}
 _FIGMA_PLAYER_KINDS = ("design", "proto", "board")
 
+_PERCENT = re.compile(r"%([0-9a-fA-F]{2})")
 _UNSAFE_CHARS = re.compile(r"[^\x21-\x7e]|\\")
 _ENCODED_SEPARATORS = re.compile(r"%2f|%5c", re.IGNORECASE)
 _URL_SPLIT = re.compile(r"https://([^/?#]*)(/[^?#]*)?(?:\?([^#]*))?(?:#.*)?", re.IGNORECASE)
@@ -43,6 +44,11 @@ class Provider:
     hosts: tuple[str, ...]
     player_origin: str = ""
     allow: str = ""
+    extra_frame_origins: tuple[str, ...] = ()
+
+    @property
+    def frame_origins(self) -> tuple[str, ...]:
+        return (self.player_origin, *self.extra_frame_origins) if self.player_origin else ()
 
 
 PROVIDERS: dict[str, Provider] = {
@@ -64,7 +70,13 @@ PROVIDERS: dict[str, Provider] = {
     ),
     "loom": Provider("loom", "Loom", EXTERNAL, ("www.loom.com", "loom.com"), "https://www.loom.com", "fullscreen"),
     "figma": Provider(
-        "figma", "Figma", EXTERNAL, ("www.figma.com", "figma.com"), "https://embed.figma.com", "fullscreen"
+        "figma",
+        "Figma",
+        EXTERNAL,
+        ("www.figma.com", "figma.com"),
+        "https://embed.figma.com",
+        "fullscreen",
+        ("https://www.figma.com",),
     ),
     "google_sheets": Provider("google_sheets", "Google Sheets", INLINE, ("docs.google.com",)),
     "google_docs": Provider("google_docs", "Google Docs", INLINE, ("docs.google.com",)),
@@ -86,13 +98,21 @@ class _Reject(Exception):
     pass
 
 
+def _decode_key(name: str) -> str:
+    def one(match: re.Match[str]) -> str:
+        code = int(match.group(1), 16)
+        return chr(code) if code < 128 else match.group(0)
+
+    return _PERCENT.sub(one, name)
+
+
 def _param(query: str, key: str) -> str | None:
     found: list[str] = []
     for part in query.split("&"):
         if not part:
             continue
         name, _, value = part.partition("=")
-        if name == key:
+        if _decode_key(name) == key:
             found.append(value)
     if len(found) > 1:
         raise _Reject
@@ -339,18 +359,17 @@ class _MarkerScanner(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag != "a" or self.markers >= MAX_MARKERS:
             return
-        names = {name for name, _ in attrs}
-        if "data-agnes-embed" not in names:
+        if "data-agnes-embed" not in {name for name, _ in attrs}:
             return
         self.markers += 1
-        href = dict(attrs).get("href")
+        href = next((value for name, value in attrs if name == "href"), None)
         ref = parse_embed_url(href)
         if ref is not None:
             self.refs.append(ref)
 
 
 def embed_refs(html: str) -> list[EmbedRef]:
-    if not html or "data-agnes-embed" not in html:
+    if not html:
         return []
     scanner = _MarkerScanner()
     scanner.feed(html[:MAX_SCAN_BYTES])

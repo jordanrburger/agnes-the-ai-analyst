@@ -109,6 +109,7 @@ def test_pages_with_live_data_or_form_responses_never_get_frames(
     tag = _tag(response.text)
     assert 'data-google="off"' in tag
     assert 'data-google="on"' not in tag
+    assert 'data-google-off="live-data"' in tag
     assert f'data-mode="{mode}"' in tag
 
 
@@ -121,6 +122,7 @@ def test_inert_previews_keep_frames_shut_and_say_so(reader_client, monkeypatch, 
     tag = _tag(response.text)
     assert 'data-mode="inert"' in tag
     assert 'data-google="off"' in tag
+    assert 'data-google-off="preview"' in tag
 
 
 def test_inert_with_the_switch_off_adds_nothing(reader_client, monkeypatch):
@@ -294,8 +296,11 @@ def test_player_page_for_each_external_provider(reader_client, monkeypatch, quer
     assert f'src="{frame}"' in response.text
     assert f'allow="{allow}"' in response.text
     origin = frame.split("/", 3)[0] + "//" + frame.split("/", 3)[2]
-    assert f"frame-src {origin};" in response.headers["content-security-policy"] + ";"
-    assert f'fullscreen=(self "{origin}")' in response.headers["permissions-policy"]
+    origins = [origin, "https://www.figma.com"] if origin == "https://embed.figma.com" else [origin]
+    csp = response.headers["content-security-policy"]
+    assert f"frame-src {' '.join(origins)};" in csp + ";"
+    allowlist = " ".join(f'"{item}"' for item in origins)
+    assert f"fullscreen=(self {allowlist})" in response.headers["permissions-policy"]
 
 
 @pytest.mark.parametrize(
@@ -347,3 +352,12 @@ def test_player_page_does_not_echo_unknown_input(reader_client, monkeypatch):
     response = reader_client.get(f"/_embed/play?p=youtube&id={YT}&t=%3Cscript%3Ealert(1)%3C/script%3E")
     assert response.status_code == 404
     assert "alert" not in response.text
+
+
+def test_llms_txt_names_the_embed_markup_only_with_the_switch_on(reader_client, monkeypatch):
+    _switch(monkeypatch, False)
+    assert "data-agnes-embed" not in reader_client.get("/llms.txt").text
+    _switch(monkeypatch, True)
+    text = reader_client.get("/llms.txt").text
+    assert '<a href="PROVIDER URL" data-agnes-embed>Title</a>' in text
+    assert "without form responses" in text

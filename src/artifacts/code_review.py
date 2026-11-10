@@ -579,7 +579,7 @@ short-lived data token on the helper's <script data-token> attribute. The rows b
 author, and must stay on the reader's screen.
 
 The page runs sandboxed: opaque origin, CSP default-src 'none', connect-src only the page's own host, \
-form-action 'none', no 'unsafe-eval', img-src only data:/blob:, frame-src 'none', allow-popups and \
+form-action 'none', no 'unsafe-eval', img-src only data:/blob:, frame-src 'none' (the one exception is a page with no live data, which may frame two Google Sheets and Docs paths; this review is for pages with live data, which never get it), allow-popups and \
 allow-downloads on. So fetch/XHR/beacons/images cannot reach third parties, but these CAN carry data away and \
 count as leaks: assigning location/location.href/.search/.hash, location.assign/replace, window.open, \
 navigation.navigate, an <a>/<area> whose href or ping is built from data (clicked by script or left for the \
