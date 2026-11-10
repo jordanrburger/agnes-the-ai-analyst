@@ -3955,7 +3955,9 @@ def restore_data_app(
                 status_code=409,
                 detail={"error": "data_app_not_trashed", "message": "The app is not in trash."},
             )
-        if not is_user_admin(user["id"]):
+        from app.auth.elevation import admin_reach
+
+        if not admin_reach(user):
             live = data_apps_repo().list(owner_user_id=row["owner_user_id"], include_drafts=False)
             if len(live) >= _effective_config()["max_apps_per_user"]:
                 raise HTTPException(status_code=403, detail="app_quota_exceeded")
