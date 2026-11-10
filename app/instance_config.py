@@ -22,6 +22,10 @@ from src.session_analysis.agent_findings import (
     AgentFindingThresholds,
 )
 from src.session_analysis.naming import NamingPolicy
+from src.session_analysis.sensitivity import ACTIONS as SENSITIVITY_ACTIONS
+from src.session_analysis.sensitivity import DEFAULT_CATEGORIES as SENSITIVITY_DEFAULT_CATEGORIES
+from src.session_analysis.sensitivity import RESTRICTED as SENSITIVITY_RESTRICTED
+from src.session_analysis.sensitivity import Category, SensitivityConfig
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.topic_findings import FindingThresholds
 
@@ -4306,6 +4310,42 @@ def get_session_analysis_config() -> dict | None:
         "max_conversations_per_run": max_per_run,
         "max_concurrent": max_concurrent,
     }
+
+
+def get_session_sensitivity_config() -> SensitivityConfig | None:
+    """Resolved ``session_analysis.sensitivity`` block, or ``None`` when scoring is off.
+
+    Off means the switch is off or session analysis itself is. Categories come
+    from ``instance.yaml``; a category that names no valid action or threshold
+    keeps the shipped default for that field, and a block that names no usable
+    category falls back to the shipped categories, because a malformed edit
+    must not switch the gate off.
+    """
+    from app.switches import switch_value
+
+    if get_session_analysis_config() is None or not switch_value("session_sensitivity"):
+        return None
+    version = clamped_int(
+        get_value("session_analysis", "sensitivity", "thresholds_version", default=1), default=1, lo=1, hi=1_000_000
+    )
+    raw = get_value("session_analysis", "sensitivity", "categories", default=None)
+    categories: dict[str, Category] = {}
+    if isinstance(raw, dict):
+        for name, entry in raw.items():
+            if not isinstance(name, str) or not name.strip() or not isinstance(entry, dict):
+                continue
+            base = SENSITIVITY_DEFAULT_CATEGORIES.get(name.strip())
+            definition = entry.get("definition")
+            action = entry.get("action")
+            threshold = _clamped_float(entry.get("threshold"), default=base.threshold if base else 0.7, lo=0.0, hi=1.0)
+            categories[name.strip()] = Category(
+                definition=definition.strip()
+                if isinstance(definition, str) and definition.strip()
+                else (base.definition if base else name.strip()),
+                action=action if action in SENSITIVITY_ACTIONS else (base.action if base else SENSITIVITY_RESTRICTED),
+                threshold=threshold,
+            )
+    return SensitivityConfig(version=version, categories=categories or dict(SENSITIVITY_DEFAULT_CATEGORIES))
 
 
 APPROVAL_POLICIES = ("review", "auto")

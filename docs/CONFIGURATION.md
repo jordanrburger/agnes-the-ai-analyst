@@ -784,6 +784,7 @@ its absence is a clean fallback, not an error.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `true` | `get_session_analysis_clustering_config()` |
+| Session sensitivity config (`None` = off) | `session_analysis.sensitivity.enabled` | `false` | `get_session_sensitivity_config()` |
 
 Nested under, and a separate gate from, `session_analysis.enabled` above,
 and on by default whenever that is on; set it to `false` to keep facets

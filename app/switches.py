@@ -1783,6 +1783,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_sensitivity",
+        purpose="rollout",
+        introduced="2026-11-10",
+        issue=7110,
+        config_keys=("session_analysis", "sensitivity", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session sensitivity scoring. On: the session analysis call also scores each analysed session per "
+            "category (shipped: mnpi, personal, pii_high) and stores the scores with a decision (normal, restricted "
+            "or not_saved) and the thresholds version it was made with. Sessions analysed with it on are re-analysed "
+            "once so they get scores. Off by default: it adds output to every analysis call. Needs `session_analysis` "
+            "on. Turning it off stops new scoring and keeps the stored scores."
+        ),
+    ),
+    Switch(
         name="session_analysis_clustering",
         purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),

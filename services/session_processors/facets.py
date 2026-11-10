@@ -47,7 +47,8 @@ from src.corporate_memory.capture import (
     retry_capture,
 )
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
-from src.session_analysis.extract import FacetExtractionError, extract_facets, provider_refusal
+from src.repositories import session_classification_repo
+from src.session_analysis.extract import FacetExtractionError, Facets, extract_facets, provider_refusal
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
 from src.session_analysis.record import (
@@ -59,6 +60,7 @@ from src.session_analysis.record import (
     facets_prompt_version,
     tool_text,
 )
+from src.session_analysis.sensitivity import NORMAL, SensitivityConfig, decide
 
 logger = logging.getLogger(__name__)
 
@@ -364,13 +366,15 @@ class FacetsProcessor:
         max_sessions_per_run: int | None = None,
         knowledge_signals: bool = False,
         memory_extractor: StructuredExtractor | None = None,
+        sensitivity: SensitivityConfig | None = None,
     ) -> None:
         self._extractor = extractor
         self._memory_extractor = memory_extractor or extractor
         self._model = model
         self._repo_factory = repo_factory
         self._knowledge_signals = knowledge_signals
-        self.version = facets_prompt_version(knowledge_signals=knowledge_signals)
+        self._sensitivity = sensitivity
+        self.version = facets_prompt_version(knowledge_signals=knowledge_signals, sensitivity=sensitivity is not None)
         #: Read by ``/api/admin/run-session-processor`` (via ``getattr``, so
         #: no other processor has to declare it) and passed to the runner as
         #: its attempt cap for this tick. This is how
@@ -503,6 +507,7 @@ class FacetsProcessor:
                 model=self._model,
                 timeout_s=_call_budget(),
                 knowledge_signals=self._knowledge_signals,
+                sensitivity=self._sensitivity,
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, self._model)
@@ -513,6 +518,8 @@ class FacetsProcessor:
             facets = replace(facets, knowledge_signals=())
         with analyst_mark_held(record) as private:
             stored = not private and repo.upsert(facets.to_row())
+            if not private and self._sensitivity is not None:
+                self._store_classification(facets)
         if private:
             logger.info("facets: analyst/%s was marked private during extraction, storing nothing", thread_id)
             return ProcessorResult(items_count=0)
@@ -540,6 +547,23 @@ class FacetsProcessor:
             )
         return ProcessorResult(items_count=1)
 
+    def _store_classification(self, facets: Facets) -> None:
+        config = self._sensitivity
+        scored = facets.sensitivity
+        scores = dict(scored.scores) if scored is not None else {}
+        session_classification_repo().upsert(
+            source="analyst",
+            thread_id=facets.record.thread_id,
+            user_id=facets.record.user_id,
+            scores=scores,
+            reasons=dict(scored.reasons) if scored is not None else {},
+            decision=NORMAL if facets.is_probe else decide(scores, config),
+            thresholds_version=config.version,
+            model=facets.model,
+            prompt_version=facets.prompt_version,
+            conversation_end=facets.record.conversation_end,
+        )
+
 
 def facets_config_fingerprint() -> "tuple | None":
     """What :func:`build_facets_processor` bakes into the processor it builds,
@@ -562,7 +586,7 @@ def facets_config_fingerprint() -> "tuple | None":
         ai_config = (load_instance_config() or {}).get("ai")
     except Exception:  # noqa: BLE001 - mirrors build_facets_processor's own fallback
         ai_config = None
-    from app.instance_config import get_memory_config
+    from app.instance_config import get_memory_config, get_session_sensitivity_config
     from connectors.llm.routing import routing_enabled
 
     return (
@@ -572,6 +596,7 @@ def facets_config_fingerprint() -> "tuple | None":
         repr(sorted(ai_config.items())) if isinstance(ai_config, dict) else repr(ai_config),
         get_memory_config() is not None,
         configured_memory_model(),
+        get_session_sensitivity_config(),
     )
 
 
@@ -579,7 +604,7 @@ def build_facets_processor() -> FacetsProcessor:
     """Construct from instance config + env. Raises when the feature is off
     or the LLM is unconfigured — the registry catches that and simply omits
     the processor, exactly as it does for verification."""
-    from app.instance_config import get_memory_config, get_session_analysis_config
+    from app.instance_config import get_memory_config, get_session_analysis_config, get_session_sensitivity_config
     from app.worker.kinds_session_facets import session_analysis_extractor
     from src.repositories import session_facets_repo
 
@@ -613,4 +638,5 @@ def build_facets_processor() -> FacetsProcessor:
         max_sessions_per_run=cfg["max_conversations_per_run"],
         knowledge_signals=knowledge_signals,
         memory_extractor=build_memory_extractor() if knowledge_signals else None,
+        sensitivity=get_session_sensitivity_config(),
     )

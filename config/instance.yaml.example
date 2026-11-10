@@ -516,6 +516,22 @@ auth:
 #                          # applies and the tighter of the two wins.
 #   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
 #                          # analyst corpus is walked one session at a time
+#   sensitivity:              # score each session per category (rollout switch,
+#     enabled: false          # off by default; needs session_analysis on)
+#     thresholds_version: 1   # raise it when you change a threshold or a definition
+#     categories:
+#       mnpi:
+#         definition: "material non-public information about the organization"
+#         action: restricted  # restricted | not_saved
+#         threshold: 0.7      # 0 to 1: scores at or above it fire the action
+#       personal:
+#         definition: "content that has nothing to do with the user's work"
+#         action: not_saved
+#         threshold: 0.8
+#       pii_high:
+#         definition: "personal data beyond a name and work email, or bulk personal data"
+#         action: restricted
+#         threshold: 0.7
 #   clustering:               # leaf topics over facet embeddings (increment 2)
 #     enabled: true
 #     target_topic_size: 20

@@ -24,6 +24,7 @@ from src.session_analysis.record import (
     ConversationRecord,
     Message,
 )
+from src.session_analysis.sensitivity import SensitivityConfig, sensitivity_property, sensitivity_section
 from src.session_analysis.signals import (
     MAX_KNOWLEDGE_SIGNALS,
     MAX_PERSONAL_SIGNALS,
@@ -245,12 +246,19 @@ from neighbouring turns."""
 _RESPONSE_CONTRACT = "Respond with valid JSON matching the provided schema and nothing else."
 
 
-def system_prompt(*, knowledge_signals: bool, personal_signals: bool = False) -> str:
-    if not knowledge_signals:
-        return SYSTEM_PROMPT
+def system_prompt(
+    *, knowledge_signals: bool, personal_signals: bool = False, sensitivity: SensitivityConfig | None = None
+) -> str:
     base = SYSTEM_PROMPT.removesuffix(_RESPONSE_CONTRACT)
-    personal = f"\n\n{PERSONAL_SIGNALS_SECTION}" if personal_signals else ""
-    return f"{base}{KNOWLEDGE_SIGNALS_SECTION}{personal}\n\n{_RESPONSE_CONTRACT}"
+    sections = ""
+    if knowledge_signals:
+        personal = f"\n\n{PERSONAL_SIGNALS_SECTION}" if personal_signals else ""
+        sections += f"{KNOWLEDGE_SIGNALS_SECTION}{personal}"
+    if sensitivity is not None:
+        sections += f"\n\n{sensitivity_section(sensitivity)}" if sections else sensitivity_section(sensitivity)
+    if not sections:
+        return SYSTEM_PROMPT
+    return f"{base}{sections}\n\n{_RESPONSE_CONTRACT}"
 
 
 FACET_SCHEMA: dict = {
@@ -317,11 +325,18 @@ def _with_personal_kind(prop: dict) -> dict:
     }
 
 
-def facet_schema(*, knowledge_signals: bool, personal_signals: bool = False) -> dict:
-    if not knowledge_signals:
+def facet_schema(
+    *, knowledge_signals: bool, personal_signals: bool = False, sensitivity: SensitivityConfig | None = None
+) -> dict:
+    properties = dict(FACET_SCHEMA["properties"])
+    if knowledge_signals:
+        properties["knowledge_signals"] = (
+            _with_personal_kind(KNOWLEDGE_SIGNALS_PROPERTY) if personal_signals else KNOWLEDGE_SIGNALS_PROPERTY
+        )
+    if sensitivity is not None:
+        properties["sensitivity"] = sensitivity_property(sensitivity)
+    if len(properties) == len(FACET_SCHEMA["properties"]):
         return FACET_SCHEMA
-    signals = _with_personal_kind(KNOWLEDGE_SIGNALS_PROPERTY) if personal_signals else KNOWLEDGE_SIGNALS_PROPERTY
-    properties = {**FACET_SCHEMA["properties"], "knowledge_signals": signals}
     return {**FACET_SCHEMA, "properties": properties, "required": list(properties)}
 
 

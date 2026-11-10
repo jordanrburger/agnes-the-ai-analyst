@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Engine
+
+from src.models.session_classification import SessionClassification
+
+_TABLE = SessionClassification.__table__
+
+
+class SessionClassificationPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def upsert(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        user_id: str | None,
+        scores: Mapping[str, float],
+        reasons: Mapping[str, str],
+        decision: str,
+        thresholds_version: int,
+        model: str | None,
+        prompt_version: int | None,
+        conversation_end: datetime | None,
+    ) -> None:
+        values = {
+            "source": source,
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "scores": dict(scores),
+            "reasons": dict(reasons),
+            "decision": decision,
+            "thresholds_version": thresholds_version,
+            "model": model,
+            "prompt_version": prompt_version,
+            "conversation_end": conversation_end,
+            "classified_at": sa.func.now(),
+        }
+        stmt = pg_insert(_TABLE).values(**values)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["source", "thread_id"],
+            set_={key: stmt.excluded[key] for key in values if key not in ("source", "thread_id")},
+            where=sa.or_(
+                _TABLE.c.conversation_end.is_(None),
+                stmt.excluded.conversation_end.is_(None),
+                stmt.excluded.conversation_end >= _TABLE.c.conversation_end,
+            ),
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.select(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id))
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def rows_for_threads(self, source: str, thread_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(thread_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.select(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id.in_(ids)))
+            return {row["thread_id"]: dict(row) for row in rows.mappings()}

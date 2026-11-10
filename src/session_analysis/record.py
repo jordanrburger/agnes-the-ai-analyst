@@ -90,12 +90,15 @@ SUCCESS_SIGNAL_SOURCES = (
 PROMPT_VERSION = 2
 SIGNALS_PROMPT_VERSION = 5
 PERSONAL_SIGNALS_PROMPT_VERSION = 7
+SENSITIVITY_PROMPT_OFFSET = 100
 
 
-def facets_prompt_version(*, knowledge_signals: bool, personal_signals: bool = False) -> int:
+def facets_prompt_version(*, knowledge_signals: bool, personal_signals: bool = False, sensitivity: bool = False) -> int:
     if not knowledge_signals:
-        return PROMPT_VERSION
-    return PERSONAL_SIGNALS_PROMPT_VERSION if personal_signals else SIGNALS_PROMPT_VERSION
+        version = PROMPT_VERSION
+    else:
+        version = PERSONAL_SIGNALS_PROMPT_VERSION if personal_signals else SIGNALS_PROMPT_VERSION
+    return version + SENSITIVITY_PROMPT_OFFSET if sensitivity else version
 
 
 def already_extracted(cached: tuple | None, conversation_end, version: int = PROMPT_VERSION) -> bool:

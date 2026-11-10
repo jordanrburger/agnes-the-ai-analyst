@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.instance_config import get_session_sensitivity_config
 from app.switches import switch_value
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.lib import compute_file_hash, parse_jsonl
@@ -276,7 +277,9 @@ def run_store_sessions(
 def store_backlog(*, knowledge_signals: bool, now: datetime | None = None) -> dict[str, Any]:
     store = client_sessions_repo()
     settled = (now or datetime.now(UTC)) - QUIET_PERIOD
-    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    version = facets_prompt_version(
+        knowledge_signals=knowledge_signals, sensitivity=get_session_sensitivity_config() is not None
+    )
     if switch_value("session_analysis_telemetry_sessions"):
         return store.analysis_backlog(settled, ledger=LEDGER_NAME, version=version)
     waiting = [
