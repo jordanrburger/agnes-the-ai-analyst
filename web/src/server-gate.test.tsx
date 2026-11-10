@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
 import { createAppRouter } from './router'
-import { handoff, shellSection } from './routes/__root'
+import { handoff } from './routes/__root'
 
 // The pilot: a screen the bundle has. Each case hands the router its own route
 // list, so the served flag here is the test's, not web/spa-routes.json's.
@@ -50,11 +50,18 @@ function mountAt(path: string, routes: Bootstrap['routes'], extra: Partial<Boots
 
 describe('a feature switched off on the instance', () => {
   it('shows the calm off page in place of the screen', async () => {
-    mountAt(PILOT, [{ path: PILOT, spa: true }], {
-      feature_off: {
-        name: 'Knowledge digests',
-        what: 'Regular summaries.',
-        setting_href: '/admin/server-config/knowledge#setting-x',
+    mountAt(PILOT, [{ path: PILOT, spa: true, guard: 'knowledge_digests' }], {
+      flags: {
+        guards: { knowledge_digests: false },
+        not_found: [],
+        access: {},
+        off: {
+          knowledge_digests: {
+            name: 'Knowledge digests',
+            what: 'Regular summaries.',
+            setting_href: '/admin/server-config/knowledge#setting-x',
+          },
+        },
       },
     })
     expect(await screen.findByText('Knowledge digests isn’t turned on here')).toBeInTheDocument()
@@ -109,15 +116,18 @@ describe('the server’s route list decides what the bundle renders', () => {
   })
 })
 
-describe('moving to another section', () => {
-  it('loads the page from the server so the shell around it is that section’s', async () => {
+describe('moving to another chrome', () => {
+  it('loads the page from the server so the shell around it is that chrome’s', async () => {
     const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
     const bootstrap: Bootstrap = {
       user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
       csrf_token: 'tok',
       instance: { name: 'Agnes', brand: 'Agnes' },
-      route: '/agents',
-      routes: [{ path: PILOT, spa: true }],
+      route: '/login',
+      routes: [
+        { path: '/login', spa: true, chrome: 'bare' },
+        { path: PILOT, spa: true },
+      ],
     }
     const router = createAppRouter(
       bootstrap,
@@ -130,11 +140,5 @@ describe('moving to another section', () => {
       </QueryClientProvider>,
     )
     await waitFor(() => expect(go).toHaveBeenCalledWith(PILOT))
-  })
-
-  it('keeps moves inside one section in the app', () => {
-    expect(shellSection('/library?view=data')).toBe(shellSection('/library'))
-    expect(shellSection('/admin/agents/requests')).toBe('admin/agents')
-    expect(shellSection('/admin/access')).not.toBe(shellSection('/admin/agents'))
   })
 })

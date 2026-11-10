@@ -13,6 +13,7 @@ import pyarrow as pa
 import pytest
 
 from app.api.ui_previews import PREVIEW_SWITCHES
+from tests._page_refusal import refused_with
 from tests.helpers.factories import (
     make_agent_zip,
     make_bad_desc_zip,
@@ -377,6 +378,18 @@ class TestTeamsMessagesSmoke:
             return True
 
         monkeypatch.setattr(sender, "send_text", capture)
+
+        import httpx
+
+        def connector(request):
+            if request.url.host == "login.microsoftonline.com":
+                return httpx.Response(200, json={"access_token": "bot-token", "expires_in": 3600})
+            if request.url.path == "/emea/v3/conversations/a:1/members/29:1":
+                return httpx.Response(200, json={"id": "29:1", "name": "Dana Teams"})
+            return httpx.Response(404)
+
+        monkeypatch.setattr(sender, "_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(connector)))
+        sender.forget_token()
         signed = {"Authorization": f"Bearer {self._token(key, 'k1', self.SERVICE_URL)}"}
         moved = {"Authorization": f"Bearer {self._token(key, 'k1', 'https://smba.trafficmanager.net/amer/')}"}
         assert c.post(path, json=self._activity(), headers=moved).status_code == 401
@@ -396,10 +409,16 @@ class TestTeamsMessagesSmoke:
         try:
             password = c.put("/api/admin/teams-secrets/app_password", json={"value": "p" * 40}, headers=admin)
             assert password.status_code == 200
-            accepted = c.post(path, json=self._activity(), headers=signed)
+            installed = self._activity() | {
+                "type": "conversationUpdate",
+                "from": {"id": "29:1", "aadObjectId": "aad-7"},
+                "membersAdded": [{"id": "28:bot"}],
+            }
+            accepted = c.post(path, json=installed, headers=signed)
             assert accepted.status_code == 202 and accepted.json() == {"ok": True}
             self._linked_after_redeem(c, path, signed, scheduled, sent, seeded_app_both)
         finally:
+            sender.forget_token()
             _reset_ephemeral_key_for_tests()
 
     def _linked_after_redeem(self, c, path, signed, scheduled, sent, seeded):
@@ -412,12 +431,20 @@ class TestTeamsMessagesSmoke:
         code = sent[-1].split("#code=", 1)[1].split()[0]
         linked = c.post("/api/teams/bind", json={"code": code}, headers=_analyst_headers(seeded))
         assert linked.status_code == 201, linked.text
-        assert c.post(path, json=self._activity(), headers=signed).status_code == 202
+        installed = self._activity() | {
+            "type": "conversationUpdate",
+            "from": {"id": "29:1", "aadObjectId": "aad-7"},
+            "membersAdded": [{"id": "28:bot"}],
+        }
+        assert c.post(path, json=installed, headers=signed).status_code == 202
         asyncio.run(scheduled.pop())
         assert sent[-1] == events.linked_message("Agnes")
+        assert c.post(path, json=self._activity(), headers=signed).status_code == 202
+        asyncio.run(scheduled.pop())
+        assert sent[-1] in (events.no_access_message("Agnes"), events.chat_unavailable_message())
         assert c.post(path, json=self._activity(tenant_id="other-tenant"), headers=signed).status_code == 202
         assert c.post(path, json=self._activity() | {"type": "typing"}, headers=signed).status_code == 202
-        assert scheduled == [] and len(sent) == 2
+        assert scheduled == [] and len(sent) == 3
 
 
 class TestPhoneNumbersSmoke:
@@ -1189,6 +1216,39 @@ class TestGroupSourcesSmoke:
                 assert resp.status_code in (200, 204, 404), (method, path, resp.text)
         finally:
             entra.set_client_factory(None)
+            _reset_ephemeral_key_for_tests()
+
+    def test_every_google_group_source_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app import switches
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        original = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "google_group_source" else original(name)
+        )
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        c, h, backend = seeded_app_both["client"], _admin_headers(seeded_app_both), seeded_app_both["backend"]
+        base = "/api/admin/group-sources/google"
+        calls = [
+            ("GET", base, None),
+            ("PUT", f"{base}/config", {"subject": "boss@example.com"}),
+            ("PUT", f"{base}/service-account-key", {"value": "{}"}),
+            ("DELETE", f"{base}/service-account-key", None),
+            ("POST", f"{base}/test", {}),
+            ("PUT", f"{base}/state", {"enabled": False}),
+        ]
+        try:
+            for method, path, body in calls:
+                resp = c.request(method, path, json=body, headers=h)
+                if backend == "duckdb":
+                    assert resp.status_code == 501, (method, path, resp.text)
+                    assert resp.json()["error"] == "requires_postgres_backend", (method, path)
+                    continue
+                assert resp.status_code in (200, 204, 422), (method, path, resp.text)
+        finally:
             _reset_ephemeral_key_for_tests()
 
 
@@ -2864,19 +2924,15 @@ class TestMcpBuilderSmoke:
     def test_editing_an_unknown_package_is_a_404(self, seeded_app_both):
         """Same reason as the source below: an edit page pointed at nothing
         would render an empty builder that CREATES on save."""
-        r = seeded_app_both["client"].get(
-            "/admin/data-packages/does-not-exist/edit", headers=_admin_headers(seeded_app_both)
-        )
-        assert r.status_code == 404, r.text
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert refused_with(client, "/admin/data-packages/does-not-exist/edit", headers=headers) == 404
 
     def test_editing_an_unknown_source_is_a_404(self, seeded_app_both):
         """The edit page is the create page pointed at a row — so it has to
         refuse an id that is not one, rather than rendering an empty builder
         that would register a second source on save."""
-        r = seeded_app_both["client"].get(
-            "/admin/mcp-sources/does-not-exist/edit", headers=_admin_headers(seeded_app_both)
-        )
-        assert r.status_code == 404, r.text
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert refused_with(client, "/admin/mcp-sources/does-not-exist/edit", headers=headers) == 404
 
     def test_builder_page_renders_for_an_admin(self, seeded_app_both):
         r = seeded_app_both["client"].get("/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
@@ -3419,8 +3475,7 @@ class TestLibraryConnectionsSmoke:
         page = client.get("/connections/src_smoke_tracker", headers=headers)
         assert page.status_code == 200, page.text
 
-        missing = client.get("/connections/no-such-source", headers=headers)
-        assert missing.status_code == 404
+        assert refused_with(client, "/connections/no-such-source", headers=headers) == 404
 
 
 class TestCLISmoke:

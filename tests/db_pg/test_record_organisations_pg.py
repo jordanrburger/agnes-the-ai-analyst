@@ -598,3 +598,42 @@ def test_a_cut_list_of_mentions_is_reported(repo):
     review = organisation_review(_user(READER), limit=1)
     assert [len(e["mentioned_by"]) for e in review["ambiguous"]] == [1]
     assert review["truncated"] is True
+
+
+def test_a_list_row_is_never_merged_away_and_a_document_node_still_merges_into_it(repo):
+    from src.repositories import graph_merge_repo
+    from src.repositories.graph_merge_pg import MergeRefused
+
+    _seed(repo)
+    corundum, acme = _node("organisation", "acct-0003"), _node("organisation", "acct-0001")
+    _corpus_id, documents = _document_organisations(repo, "corundum-foods")
+    document = documents["corundum-foods"]
+    merges = graph_merge_repo()
+
+    for canonical, merged in ((acme, corundum), (document, corundum)):
+        with pytest.raises(MergeRefused) as refused:
+            merges.merge_nodes(canonical_id=canonical, merged_id=merged, merged_by=ADMIN)
+        assert refused.value.reason == "listed_organisation"
+        assert "acct-" not in refused.value.message
+    assert _node("organisation", "acct-0003") == corundum
+
+    merges.merge_nodes(canonical_id=corundum, merged_id=document, merged_by=ADMIN)
+    assert _node("organisation", "acct-0003") == corundum
+
+
+def test_remove_says_when_another_sweep_held_the_lock(repo):
+    from src.record_route import remove_records
+    from src.repositories.graph_pg import _SWEEP_LOCK_ID
+
+    _seed(repo)
+    _on(organisations=False)
+    with _engine().connect() as holder:
+        holder.execute(sa.text("SELECT pg_advisory_lock(:key)"), {"key": _SWEEP_LOCK_ID})
+        holder.commit()
+        report = remove_records("organisation")
+        holder.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": _SWEEP_LOCK_ID})
+        holder.commit()
+
+    assert report["anchors_removed"] == 4
+    assert report["orphan_sweep_skipped"] is True
+    assert report["orphans_deleted"] == 0

@@ -21,7 +21,9 @@ test.describe('chat on the scripted engine', () => {
   test('a sent question streams its answer into the transcript', async ({ page }) => {
     await openChat(page)
     await send(page, 'longanswer')
-    await expect(page.getByText('longanswer', { exact: true })).toBeVisible()
+    await expect(
+      page.getByRole('log', { name: 'Messages' }).getByText('longanswer', { exact: true }),
+    ).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Section 1', exact: true })).toBeVisible({
       timeout: 30_000,
     })

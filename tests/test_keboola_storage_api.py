@@ -23,10 +23,12 @@ import requests
 import connectors.keboola.storage_api as sapi
 from connectors.keboola.storage_api import (
     FILE_TYPE_PARQUET,
+    SCRATCH_OWNER_LOCK,
     ExportFilter,
     KeboolaStorageClient,
     StorageApiError,
     _slice_sort_key,
+    hold_scratch_owner_lock,
     sweep_orphaned_scratch,
     warn_if_scratch_survived,
 )
@@ -789,12 +791,6 @@ class TestParquetPath:
 
 
 class TestSweepOrphanedScratch:
-    """Orphaned ``kbc-export-*`` staging dirs are left behind only when a
-    sync worker is hard-killed (SIGKILL/OOM/auto-upgrade container recreate)
-    mid-export, so ``TemporaryDirectory.__exit__`` never ran. The sweep
-    reclaims them on the next sync; age-gating protects an in-flight export.
-    """
-
     def _mk_dir(self, parent: Path, name: str, age_seconds: float) -> Path:
         d = parent / name
         d.mkdir()
@@ -843,6 +839,22 @@ class TestSweepOrphanedScratch:
         removed = sweep_orphaned_scratch(root=str(tmp_path), max_age_seconds=3600)
         assert removed == 0
         assert fresh.exists()
+
+    def test_sweeps_young_dir_of_killed_owner_and_keeps_live_one(self, tmp_path):
+        live_dir = tmp_path / "kbc-export-live-x"
+        dead_dir = tmp_path / "kbc-export-dead-x"
+        live_dir.mkdir()
+        dead_dir.mkdir()
+        with hold_scratch_owner_lock(str(dead_dir)):
+            pass
+        assert (dead_dir / SCRATCH_OWNER_LOCK).exists()
+
+        with hold_scratch_owner_lock(str(live_dir)):
+            removed = sweep_orphaned_scratch(root=str(tmp_path), max_age_seconds=3600)
+            assert live_dir.exists()
+
+        assert removed == 1
+        assert not dead_dir.exists()
 
     def test_ignores_non_scratch_entries(self, tmp_path):
         """Only ``kbc-export-*`` dirs are swept; unrelated files/dirs in the

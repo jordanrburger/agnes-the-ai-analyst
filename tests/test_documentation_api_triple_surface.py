@@ -27,12 +27,9 @@ from pathlib import Path
 # entries when they land, do NOT retroactively backfill old endpoints
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
-    "/documentation/api": ("docs api", "documentation_api"),
     # The user guide shipped with the instance (app/user_docs/). The MCP half
     # is the point: it is how the chat agent answers "how do I…?" from the
     # same pages a person reads at /documentation.
-    "/documentation": ("docs list", "documentation_search"),
-    "/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/documentation": ("docs list", "documentation_search"),
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
@@ -2119,6 +2116,12 @@ _EXEMPT: dict[str, str] = {
         "telemetry` already covers scriptable tool telemetry; this one exists to "
         "draw one bar chart beside the facet aggregates"
     ),
+    "/api/admin/session-analysis/correct-refusal-checks": (
+        "admin-console operator action behind /admin/session-analysis, also run as "
+        "`agnes admin session-analysis correct-refusals`: it reads failed conversations for "
+        "a Correct Refusal and SPENDS MONEY per conversation, so an agent must not hold "
+        "that lever and there is no MCP tool"
+    ),
     "/api/admin/session-analysis/run": (
         "admin-console operator action behind /admin/session-analysis: "
         '"process a batch now" so an operator who just enabled the feature '
@@ -2612,6 +2615,26 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/group-sources/entra/bindings/{user_id}": (
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra unlink`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/google": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google show`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/google/config": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google configure`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/google/service-account-key": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google set-key` and `clear-key`, "
+        "deliberately never MCP-exposed: it stores the credential it authenticates with; vault writes are never MCP-exposed (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/google/test": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google test`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/google/state": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google enable` and `disable`, "
         "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
     "/api/admin/sso/client-secret": (
@@ -5318,7 +5341,7 @@ def _live_surface_paths() -> set[str]:
     os.environ.setdefault("TESTING", "1")
     from app.main import create_app
 
-    return {p for p in create_app().openapi()["paths"] if p.startswith(("/api/", "/documentation/"))}
+    return {p for p in create_app().openapi()["paths"] if p.startswith("/api/")}
 
 
 def test_new_endpoints_are_classified():

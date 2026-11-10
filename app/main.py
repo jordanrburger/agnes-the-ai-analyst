@@ -590,6 +590,12 @@ async def _chat_docker_sandbox_ok(chat_config) -> bool:
             "update apps-runner to the matching application release before adopting the gateway"
         )
         return False
+    if type(result.get("metadata_guard_protocol")) is not int or result["metadata_guard_protocol"] != 1:
+        logging.getLogger("app.main").error(
+            "Docker chat requires apps-runner metadata guard protocol 1; "
+            "update apps-runner to the matching application release before adopting the gateway"
+        )
+        return False
     if getattr(chat_config, "harness", "claude-code") == "copilot":
         contract = result.get("contract_version")
         if not isinstance(contract, int) or isinstance(contract, bool) or contract < 10:
@@ -749,6 +755,7 @@ from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
+from app.api.admin_group_sources_google import router as admin_group_sources_google_router
 from app.api.admin_issue_triage import router as admin_issue_triage_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
@@ -1074,7 +1081,7 @@ from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.server_routes import router as web_router
-from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
+from app.web.spa import install_shell_catch_all
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
     socket_mode_preflight,
@@ -4086,6 +4093,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_directory_router)
     app.include_router(directory_router)
     app.include_router(admin_group_sources_entra_router)
+    app.include_router(admin_group_sources_google_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
@@ -4391,18 +4399,8 @@ def create_app() -> FastAPI:
     # absorbed every builder-shape operation (Task C1.1), so a second
     # registry over the same `agents` table no longer earns its keep.
 
-    app.include_router(spa_router)  # React shell pages — must precede web_router so a spa:true path wins
-
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)
-
-    # A parameterized SPA route (e.g. `/admin/data-packages/{package_id}`) was
-    # just mounted ahead of every literal web_router route, including a
-    # sibling like `/admin/data-packages/new` — see anchor_param_routes'
-    # docstring in app/web/spa.py for why this reorders rather than reordering
-    # the include_router calls above.
-    anchor_param_routes(app)
-    anchor_literal_routes(app)
     install_shell_catch_all(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
@@ -4547,6 +4545,12 @@ def create_app() -> FastAPI:
                 "feature": exc.feature,
             },
         )
+
+    from src.access_policy import PolicyIdentityUnresolvable
+
+    @app.exception_handler(PolicyIdentityUnresolvable)
+    async def _policy_identity_unresolvable_handler(request, exc: PolicyIdentityUnresolvable):
+        return JSONResponse(status_code=403, content={"detail": exc.detail()})
 
     from src.agents_managed import ManagedAgentError
 

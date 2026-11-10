@@ -241,6 +241,49 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="google_group_source",
+        purpose="rollout",
+        issue=4561,
+        introduced="2026-11-05",
+        config_keys=("features", "google_group_source"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google Workspace as an admin-managed group source: /api/admin/group-sources/google lets an admin "
+            "save the Workspace admin address, group prefix and admin group, store a service-account key in the "
+            "vault so the sync runs off GCP, test one address and turn the source on or off, and a sync that "
+            "finds the person deleted from Workspace clears their Google memberships. Off: group sync is driven "
+            "by the AGNES_GOOGLE_GROUP_PREFIX, AGNES_GROUP_ADMIN_EMAIL, GOOGLE_ADMIN_SDK_SUBJECT and "
+            "GOOGLE_ADMIN_SDK_SA_EMAIL environment variables exactly as before, group_sources.google in "
+            "instance.yaml is ignored and the admin routes answer 404."
+        ),
+    ),
+    Switch(
+        name="session_topic_name_fit_check",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("features", "session_topic_name_fit_check"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "After each refit, Conversation Topics whose name no longer matches their conversations are asked "
+            "whether the name still fits, and renamed when it does not. At most "
+            "session_analysis.taxonomy.max_name_fit_checks_per_run LLM calls per refit; pinned names never change. "
+            "Warm refits also start each extra cluster where it cuts total distance the most, rather than on the "
+            "farthest conversation, so new Topics survive. Off: only Topics whose centroid moved are rechecked, and "
+            "extra clusters start on the farthest conversation."
+        ),
+    ),
+    Switch(
         name="inline_agent_output",
         purpose="rollout",
         issue=6766,
@@ -314,6 +357,24 @@ SWITCHES: tuple[Switch, ...] = (
             "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
             "and delete sit in a row menu, New agent asks for a name, and templates open from there. Off: the "
             "grouped list with its views, filters and Templates tab. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="quick_search",
+        purpose="rollout",
+        issue=6992,
+        introduced="2026-11-09",
+        config_keys=("features", "quick_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ctrl/Cmd K and the rail's search open one palette that finds the agents you can use (by name and "
+            "role), your conversations with them (by agent and last message) and words from your earlier "
+            "plain chats with Agnes, and opens the one you pick. Off: they open the classic search. Read on every page load."
         ),
     ),
     Switch(
@@ -920,7 +981,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
             "picked so an owner's agents are easy to tell apart. Owners can change the look or ask Agnes to choose "
             "again. Off: agents keep the single-colour avatar they have today and the avatar "
-            "routes answer 404. Choices are stored only on a Postgres-backed instance; on DuckDB "
+            "routes answer 404. Needs agent profiles on: while they are off, agents keep the single-colour "
+            "avatar. Choices are stored only on a Postgres-backed instance; on DuckDB "
             "the keyword look is computed on the fly and an owner's override is unavailable."
         ),
     ),
@@ -1403,7 +1465,7 @@ SWITCHES: tuple[Switch, ...] = (
             "The /chat route stamps the value on the page, so a flip reaches "
             "every chat opened after the save without a restart; a tab that is "
             "already open keeps the painter it loaded with until it reloads. "
-            "The gate is web/gates/chat-stream.spec.ts."
+            "Its test is web/src/features/chat/AnswerMarkdown.test.tsx."
         ),
     ),
     Switch(
@@ -1632,6 +1694,86 @@ SWITCHES: tuple[Switch, ...] = (
             "Requires the `agnes[embeddings]` extra, which the standard image ships, for the "
             "embedding model and scikit-learn; without it every job skips and the page says so. "
             "It makes no LLM calls of its own."
+        ),
+    ),
+    Switch(
+        name="session_analysis_needs_attention",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "needs_attention", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A Needs attention section at the top of the Overview tab on /admin/session-analysis: "
+            "open Topic Findings and the worst problems in the selected window, each linking to its "
+            "conversations, finding, proposal or memory review. Computed in the page from existing "
+            "routes; it adds no route and makes no LLM call. Off: the page is unchanged. Needs "
+            "`session_analysis` on. Read on every request."
+        ),
+    ),
+    Switch(
+        name="session_analysis_run_end",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "run_end", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A verdict rule that files a chat conversation as a technical failure when the platform "
+            "recorded its latest agent run as stopped, instead of taking the model's opinion. It can "
+            "turn a success into a failure. `unknown` is not evidence. No LLM call and no prompt change; "
+            "it applies to conversations extracted from now on. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="session_analysis_started_by",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "started_by", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Started by, Person and Agent filters on /admin/session-analysis, so success rates can be "
+            "read without automated conversations, which a schedule, webhook, delegation, workflow or "
+            "task set going, or conversations started by a call with an access token (the "
+            "`started_by`, `user_id` and `agent_id` parameters of /summary and `started_by` and "
+            "`user_id` of /facets). Needs `session_analysis` on. Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="session_analysis_correct_refusal",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "correct_refusal", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Reads failed conversations for a Correct Refusal: the assistant rightly withheld what was "
+            "asked, such as one person's salary or a credential. Each failed conversation costs one small "
+            "AI call from stored text, with no transcript and no re-extraction, using "
+            "`session_analysis.correct_refusal.model`. A Correct Refusal stays visible and leaves failure "
+            "rates. Needs `session_analysis` on. Postgres-only. Read on every run."
         ),
     ),
     Switch(
@@ -2634,9 +2776,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Microsoft Teams bot (being built): the Teams card in the integrations settings, where an admin "
+            "Microsoft Teams bot: the Teams card in the integrations settings, where an admin "
             "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
-            "and app type settings, and the messaging endpoint, which sends a person who has not linked their Teams account a one-time link. The bot does not chat yet. Off: the Teams endpoints answer 404 "
+            "and app type settings, and the messaging endpoint. A person who has not linked their Teams account gets a "
+            "one-time link; a linked person chats with Agnes in a 1:1 Teams chat. Off: the Teams endpoints answer 404 "
             "and the Teams card is hidden. Read on every request."
         ),
     ),
@@ -3795,7 +3938,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Product events: Agnes records what people and agents do (which action, when, from which "
             "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
             "or file name) in a table on the instance and sends it in batches to the receiver set under "
-            "`product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` "
+            "`product_events.endpoint`, or, while none is set and `ops_export_product_events` is on, to the "
+            "ops export's table `agnes_event`. People appear only as hashed ids, and `product_events.include_person` "
             "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
             "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
             "app-state backend the switch has no effect."
@@ -3839,6 +3983,27 @@ SWITCHES: tuple[Switch, ...] = (
             "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
             "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
             "of `maintainer_ops`."
+        ),
+    ),
+    Switch(
+        name="ops_export_product_events",
+        purpose="rollout",
+        issue=6948,
+        introduced="2026-11-09",
+        config_keys=("ops_export", "include_product_events"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events through the ops export: while this and `product_events` are on and "
+            "`product_events.endpoint` is empty, each ops export run uploads the queued product events to the "
+            "Storage table `agnes_event` and marks them sent only after the upload succeeded. A person appears "
+            "only as a hashed id and the e-mail domain, and `product_events.include_person` removes even those. "
+            "Off by default; the operator's provisioning call may turn it on once, and an explicit off is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect."
         ),
     ),
     Switch(
@@ -4076,6 +4241,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Published Space reader: authored or generated homepages, cards, compact or list layout, "
             "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "It also lets an Editor read the stored HTML of any artifact (`agnes artifact read --html`, MCP "
+            '`artifact_read(representation="html")`); off, that read answers 404. '
             "Off preserves existing authored reading and stored content. Read on every request."
         ),
     ),
@@ -4838,26 +5005,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="spa_client_navigation",
-        purpose="rollout",
-        issue=3132,
-        introduced="2026-10-22",
-        default_on_since="2026-11-04",
-        config_keys=("instance", "client_navigation"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Client-side navigation for the React pages: the app rail and the admin navigation "
-            "are drawn by the React app instead of the server, from the page bootstrap. On by default after "
-            "soaking on internal instances with the per-archetype client-navigation smoke green. Off: every "
-            "page renders the server rail exactly as before. Read on every request."
-        ),
-    ),
-    Switch(
         name="graph_merge_tools",
         purpose="rollout",
         issue=6288,
@@ -4874,6 +5021,27 @@ SWITCHES: tuple[Switch, ...] = (
             "list past merges, undo one, and separate evidence that extraction fused onto one Node. A merge keeps "
             "every relationship and its evidence, and a reader still sees only what their collections allow. Off: "
             "the routes answer 404; past merges stay recorded. Postgres only."
+        ),
+    ),
+    Switch(
+        name="agent_git_github_app",
+        purpose="rollout",
+        issue=2762,
+        introduced="2026-11-03",
+        config_keys=("features", "agent_git_github_app"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent's git credential can be a GitHub App instead of a token: the owner stores the App's "
+            "private key with its App ID and installation ID, and the git broker mints a one-hour installation "
+            "token per request, limited to the one repository and to `contents: write`. Commits the agent pushes "
+            "are attributed to the App, and no long-lived token is stored. Off: storing such a credential answers "
+            "409, the broker refuses a stored one with `git_github_app_disabled`, and token credentials work as "
+            "before. Postgres only."
         ),
     ),
     Switch(
@@ -5144,6 +5312,25 @@ SWITCHES: tuple[Switch, ...] = (
             "number added when it is taken; the technical name cannot be changed in the web app afterwards, and "
             "renaming the display name never changes it. Off: the technical name is the source's only name, typed "
             "by hand. Read on every request."
+        ),
+    ),
+    Switch(
+        name="synced_row_rules",
+        purpose="rollout",
+        issue=7051,
+        introduced="2026-11-10",
+        config_keys=("features", "synced_row_rules"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A table's access rule can require a linked identity (entra_oidc:<tenant GUID>): an admin sets it "
+            "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
+            "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
+            "already stored is always enforced, also with the switch off. Read on every request."
         ),
     ),
 )

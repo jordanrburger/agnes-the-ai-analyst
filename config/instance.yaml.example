@@ -294,6 +294,24 @@ auth:
   # sso:
   #   group_sync_enabled: false
 
+# --- Google Workspace group source, admin-managed (optional) ---
+# Used only with the google_group_source rollout switch on (off by default;
+# with it off this section is ignored and Google group sync is configured by
+# the GOOGLE_ADMIN_SDK_SUBJECT, GOOGLE_ADMIN_SDK_SA_EMAIL,
+# AGNES_GOOGLE_GROUP_PREFIX and AGNES_GROUP_ADMIN_EMAIL environment
+# variables). Set it from /admin/server-config (Access, Google card) or
+# `agnes admin group-source google`, not by hand: the source is turned on only
+# after a passing test. Once `enabled` is present these keys replace the
+# environment variables. The service-account key is never stored here; it is
+# a vault row. See docs/auth-group-sources.md.
+# group_sources:
+#   google:
+#     enabled: false              # written by Turn on / Turn off
+#     subject: ""                 # Workspace admin email impersonated through domain-wide delegation
+#     sa_email: ""                # optional; keyless path only, ignored when a key is stored
+#     group_prefix: ""            # only groups whose email starts with this are mirrored; also the sign-in gate
+#     admin_group: ""             # Workspace group email whose members also hold the Admin role
+
 # --- Security (optional) ---
 # security:
 #   # Hostnames exempt from the private/reserved-network SSRF guard on admin-

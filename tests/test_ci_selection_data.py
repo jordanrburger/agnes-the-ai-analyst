@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import csv
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from scripts.ci import flakiness_score, recall_slack, shadow_recall
-from scripts.ci.test_data import TABLE_COLUMNS, slice_requests
+from scripts.ci.test_data import TABLE_COLUMNS, DirectorySource, slice_requests, window_start
 from scripts.ci.test_results_upload import Storage, UploadError
 
 
@@ -53,9 +54,18 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
         result("1", "tests/test_b.py::test_unrelated", "failed"),
         result("2", "tests/test_b.py::test_unrelated", "failed"),
         result("1", "tests/test_c.py::test_explained", "failed"),
+        result("1", "tests/test_a.py::test_deleted", "passed", passed_on_rerun="true"),
+        result("2", "tests/test_a.py::test_deleted", "passed", passed_on_rerun="true"),
+        result("1", "tests/test_pg.py::test_other_job", "passed", passed_on_rerun="true", job="test-pg"),
+        result("2", "tests/test_pg.py::test_other_job", "passed", passed_on_rerun="true", job="test-pg"),
     ]
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_rerun(): ...\n")
+    (tmp_path / "tests" / "test_b.py").write_text("def test_unrelated(): ...\n")
+    (tmp_path / "tests" / "test_pg.py").write_text("def test_other_job(): ...\n")
     write_table(tmp_path, "test_results", results)
-    write_table(tmp_path, "test_runs", [run_row("1"), run_row("2"), run_row("3"), run_row("4", ran="0")])
+    pg_run = {**run_row("2"), "job": "test-pg"}
+    write_table(tmp_path, "test_runs", [run_row("1"), run_row("2"), run_row("3"), run_row("4", ran="0"), pg_run])
     write_table(
         tmp_path,
         "changed_files",
@@ -78,13 +88,48 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
             "0.01",
             "--quarantine",
             str(tmp_path / "missing.json"),
+            "--repo",
+            str(tmp_path),
         ]
     )
     report = json.loads(report_path.read_text())
     flagged = [item["test_id"] for item in report["top"]]
+    assert report["retired"] == ["tests/test_a.py::test_deleted"]
+    assert "tests/test_a.py::test_deleted" not in report["flaky_test_ids"]
+    runs = {item["test_id"]: item["runs"] for item in report["top"]}
+    assert runs["tests/test_pg.py::test_other_job"] == 1 < runs["tests/test_a.py::test_rerun"]
+    flagged = [test_id for test_id in flagged if test_id != "tests/test_pg.py::test_other_job"]
     assert flagged == ["tests/test_a.py::test_rerun", "tests/test_b.py::test_unrelated"]
-    assert report["top"][0]["score"] > report["top"][1]["score"]
-    assert [entry["test"] for entry in report["suggested_quarantine"]] == flagged
+    assert [entry["test"] for entry in report["suggested_quarantine"]] == [item["test_id"] for item in report["top"]]
+    (tmp_path / "tests" / "test_inherit.py").write_text(
+        "class TestBase:\n    def test_shared(self): ...\n\nclass TestChild(TestBase):\n    pass\n"
+    )
+    (tmp_path / "tests" / "shared_base.py").write_text("class SharedSetup:\n    def test_base(self): ...\n")
+    (tmp_path / "tests" / "test_imported.py").write_text(
+        "import unittest\nfrom tests import shared_base\nfrom tests.shared_base import SharedSetup\n"
+        "from installed_pkg import InstalledMixin\n\n"
+        "class TestWidget(SharedSetup):\n    pass\n\nclass TestCase(unittest.TestCase):\n    pass\n\n"
+        "class TestModule(shared_base.SharedSetup):\n    pass\n\nclass TestInstalled(InstalledMixin):\n    pass\n"
+    )
+    exists = flakiness_score.exists_in_checkout(tmp_path)
+    assert exists("tests/test_inherit.py::TestChild::test_shared")
+    assert not exists("tests/test_inherit.py::TestChild::test_gone")
+    assert exists("tests/test_imported.py::TestWidget::test_base")
+    assert not exists("tests/test_imported.py::TestWidget::test_removed")
+    assert not exists("tests/test_imported.py::TestCase::test_removed")
+    assert exists("tests/test_imported.py::TestModule::test_base")
+    assert not exists("tests/test_imported.py::TestModule::test_removed")
+    assert exists("tests/test_imported.py::TestInstalled::test_save")
+    assert exists("tests/test_a.py::test_rerun['42'::jsonb]")
+    assert not exists("tests/test_a.py::test_deleted['42'::jsonb]")
+    source, since = DirectorySource(tmp_path), window_start(1)
+    by_test, index = flakiness_score.load_results(source, since), flakiness_score.load_runs(source, since)
+    changed = flakiness_score.load_changed(source, since)
+    assert shadow_recall.rerun_flaky(by_test, changed, index, 2) == {
+        "tests/test_a.py::test_rerun",
+        "tests/test_a.py::test_deleted",
+        "tests/test_pg.py::test_other_job",
+    }
 
 
 def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest() -> None:
@@ -102,6 +147,36 @@ def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest()
     ahead = shadow_recall.Run("4", "merge_group", "b" * 40, "c" * 40, "04", {"t/test_q.py::d"})
     behind = shadow_recall.Run("5", "merge_group", "e" * 40, "b" * 40, "05", {"t/test_q.py::d", "t/test_r.py::e"})
     assert shadow_recall.new_failures([ahead, behind]) == {"4": {"t/test_q.py::d"}, "5": {"t/test_r.py::e"}}
+    assert shadow_recall.new_failures([behind, ahead]) == {"4": {"t/test_q.py::d"}, "5": {"t/test_r.py::e"}}
+
+    queued = [
+        shadow_recall.Run(run_id, "merge_group", run_id * 40, "f" * 40, stamp, failing, pr)
+        for run_id, pr, stamp, failing in [
+            ("6", "10", "2026-10-30T10:00:00+00:00", {"t/test_s.py::s", "t/test_u.py::u"}),
+            ("7", "11", "2026-10-30T11:00:00+00:00", {"t/test_s.py::s", "t/test_u.py::u"}),
+            ("8", "11", "2026-10-30T12:00:00+00:00", {"t/test_s.py::s"}),
+            ("9", "12", "2026-10-30T13:00:00+00:00", {"t/test_s.py::s"}),
+            ("a", "13", "2026-10-30T14:00:00+00:00", {"t/test_s.py::s"}),
+            ("b", "14", "2026-11-05T10:00:00+00:00", {"t/test_s.py::s"}),
+        ]
+    ]
+    changed = {
+        "6": {"src/a.py"},
+        "7": {"src/b.py"},
+        "8": {"src/b.py"},
+        "9": {"src/c.py"},
+        "a": {"t/test_s.py"},
+        "b": {"src/d.py"},
+    }
+    shared = shadow_recall.shared_breakage(queued, shadow_recall.new_failures(queued), changed, 3, timedelta(hours=24))
+    assert shared == {
+        "6": {"t/test_s.py::s"},
+        "7": {"t/test_s.py::s"},
+        "8": {"t/test_s.py::s"},
+        "9": {"t/test_s.py::s"},
+        "a": set(),
+        "b": set(),
+    }
 
     replayed = [
         {"failing": {"t/test_x.py::a"}, "selected_set": {"t/test_x.py"}, "share": 0.1, "scope": "impacted"},
@@ -263,11 +338,38 @@ def test_a_coverage_replay_that_errors_on_a_defect_run_makes_the_comparison_unus
     }
     colours = {"green": "#00AA00", "red": "#AA0000"}
     payload = recall_slack.slack_payload(
-        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, **colours
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, pr_selector="coverage", **colours
     )
     assert payload["attachments"][0]["color"] == colours["red"]
     report["coverage_selector"] = {**report["coverage_selector"], **green_only}
     payload = recall_slack.slack_payload(
-        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, **colours
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, pr_selector="coverage", **colours
     )
     assert payload["attachments"][0]["color"] == colours["green"]
+    report["missed_run_ids"] = ["7"]
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, pr_selector="coverage", **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["green"]
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, pr_selector="", **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["red"]
+    partly_scored = shadow_recall.side_by_side(
+        [row("1", {"t/test_x.py::a"}, good), row("2", {"t/test_x.py::a"}, None)], 5
+    )
+    assert shadow_recall.coverage_complete(partly_scored)
+    report["coverage_selector"] = {**report["coverage_selector"], **partly_scored}
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, pr_selector="coverage", **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["red"]
+    sampled_out = {**good, "pr_lane": {**good, "selected_set": set()}}
+    pr_lane_miss = shadow_recall.side_by_side([row("1", {"t/test_x.py::a"}, sampled_out)], 5)
+    assert pr_lane_miss["missed_run_ids"] == []
+    assert pr_lane_miss["pr_lane"]["missed_run_ids"] == ["1"]
+    report["coverage_selector"] = {**report["coverage_selector"], **pr_lane_miss}
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, pr_selector="coverage", **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["red"]

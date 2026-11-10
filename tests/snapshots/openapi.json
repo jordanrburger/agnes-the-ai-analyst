@@ -7048,6 +7048,34 @@
         "title": "AgentResponseRequest",
         "type": "object"
       },
+      "AgentRow": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name",
+          "total",
+          "succeeded"
+        ],
+        "title": "AgentRow",
+        "type": "object"
+      },
       "AgentRunCancelOut": {
         "description": "Body of `POST /api/v1/agent-runs/{run_id}/cancel`.",
         "properties": {
@@ -12496,6 +12524,18 @@
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "html_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when this version's HTML page can be read with representation=html instead.",
+            "title": "Html Available"
           },
           "links": {
             "anyOf": [
@@ -22944,6 +22984,11 @@
             "title": "Model",
             "type": "string"
           },
+          "model_priced": {
+            "description": "The model has a known price. Off, the figures use the costliest tier and can be far too high.",
+            "title": "Model Priced",
+            "type": "boolean"
+          },
           "per_conversation_usd": {
             "title": "Per Conversation Usd",
             "type": "number"
@@ -22952,6 +22997,7 @@
         "required": [
           "enabled",
           "model",
+          "model_priced",
           "per_conversation_usd",
           "analyzed_count",
           "estimated_usd"
@@ -37896,6 +37942,102 @@
           "attributed_success_rate"
         ],
         "title": "CorpusImpactOut",
+        "type": "object"
+      },
+      "CorrectRefusalLabel": {
+        "properties": {
+          "correct_refusal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct Refusal"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id"
+        ],
+        "title": "CorrectRefusalLabel",
+        "type": "object"
+      },
+      "CorrectRefusalRun": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "failed_calls": {
+            "title": "Failed Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "marked": {
+            "title": "Marked",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/CorrectRefusalLabel"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dry_run",
+          "checked",
+          "marked",
+          "calls",
+          "failed_calls",
+          "input_tokens",
+          "output_tokens",
+          "cost_usd",
+          "results"
+        ],
+        "title": "CorrectRefusalRun",
         "type": "object"
       },
       "CostRowOut": {
@@ -53397,6 +53539,17 @@
             ],
             "title": "Conversation Start"
           },
+          "correct_refusal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct Refusal"
+          },
           "estimated_satisfaction": {
             "anyOf": [
               {
@@ -53631,9 +53784,35 @@
             ],
             "title": "Prompt Version"
           },
+          "run_end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunEnd"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "automated",
+                  "api"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By"
           },
           "success_signal_source": {
             "anyOf": [
@@ -58499,6 +58678,374 @@
           "row"
         ],
         "title": "GoneExtraction",
+        "type": "object"
+      },
+      "GoogleAdminGroupReport": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "in_groups": {
+            "title": "In Groups",
+            "type": "boolean"
+          },
+          "matches_prefix": {
+            "title": "Matches Prefix",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "in_groups",
+          "matches_prefix",
+          "error_code",
+          "hint"
+        ],
+        "title": "GoogleAdminGroupReport",
+        "type": "object"
+      },
+      "GoogleConfigBody": {
+        "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Group"
+          },
+          "group_prefix": {
+            "default": "",
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "sa_email": {
+            "default": "",
+            "title": "Sa Email",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "title": "GoogleConfigBody",
+        "type": "object"
+      },
+      "GoogleEnvironment": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "admin_group": {
+            "title": "Admin Group",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "group_prefix": {
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "sa_email": {
+            "title": "Sa Email",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "enabled",
+          "subject",
+          "sa_email",
+          "group_prefix",
+          "admin_group"
+        ],
+        "title": "GoogleEnvironment",
+        "type": "object"
+      },
+      "GoogleKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "GoogleKeyBody",
+        "type": "object"
+      },
+      "GoogleSourceStatus": {
+        "properties": {
+          "admin_group": {
+            "title": "Admin Group",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/GoogleEnvironment"
+          },
+          "google_memberships": {
+            "title": "Google Memberships",
+            "type": "integer"
+          },
+          "group_prefix": {
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "it_request": {
+            "title": "It Request",
+            "type": "string"
+          },
+          "key_client_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Client Email"
+          },
+          "key_present": {
+            "title": "Key Present",
+            "type": "boolean"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_failure_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure Outcome"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "sa_email": {
+            "title": "Sa Email",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "synced_users": {
+            "title": "Synced Users",
+            "type": "integer"
+          },
+          "vault_ready": {
+            "title": "Vault Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "managed",
+          "enabled",
+          "subject",
+          "sa_email",
+          "group_prefix",
+          "admin_group",
+          "environment",
+          "key_present",
+          "key_client_email",
+          "vault_ready",
+          "synced_users",
+          "google_memberships",
+          "last_success_at",
+          "last_failure_at",
+          "last_failure_outcome",
+          "it_request"
+        ],
+        "title": "GoogleSourceStatus",
+        "type": "object"
+      },
+      "GoogleStateBody": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "GoogleStateBody",
+        "type": "object"
+      },
+      "GoogleStateResult": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "removed_memberships": {
+            "title": "Removed Memberships",
+            "type": "integer"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoogleTestResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "removed_memberships",
+          "test"
+        ],
+        "title": "GoogleStateResult",
+        "type": "object"
+      },
+      "GoogleTestBody": {
+        "properties": {
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          }
+        },
+        "title": "GoogleTestBody",
+        "type": "object"
+      },
+      "GoogleTestGroup": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "matches_prefix": {
+            "title": "Matches Prefix",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "matches_prefix"
+        ],
+        "title": "GoogleTestGroup",
+        "type": "object"
+      },
+      "GoogleTestResult": {
+        "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAdminGroupReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GoogleTestGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "would_deny_sign_in": {
+            "default": false,
+            "title": "Would Deny Sign In",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "enabled",
+          "error_code",
+          "hint",
+          "login",
+          "groups"
+        ],
+        "title": "GoogleTestResult",
         "type": "object"
       },
       "GrantBatchItem": {
@@ -82607,7 +83154,7 @@
             "title": "Parent Id"
           },
           "unattributed": {
-            "description": "Conversations under this node that used no item, in Conversation Topics where some conversation did.",
+            "description": "Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation.",
             "title": "Unattributed",
             "type": "integer"
           },
@@ -85259,6 +85806,11 @@
             ],
             "title": "Interval Hours"
           },
+          "product_events": {
+            "default": false,
+            "title": "Product Events",
+            "type": "boolean"
+          },
           "project_id": {
             "default": "",
             "maxLength": 64,
@@ -85297,6 +85849,11 @@
               }
             ],
             "title": "Job Id"
+          },
+          "product_events_enabled_by_provision": {
+            "default": false,
+            "title": "Product Events Enabled By Provision",
+            "type": "boolean"
           },
           "status": {
             "$ref": "#/components/schemas/OpsExportStatus"
@@ -87183,6 +87740,17 @@
             "title": "Content",
             "type": "string"
           },
+          "html_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Available"
+          },
           "kind": {
             "anyOf": [
               {
@@ -89025,6 +89593,24 @@
           "name"
         ],
         "title": "PersonRefOut",
+        "type": "object"
+      },
+      "PersonRow": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "title": "PersonRow",
         "type": "object"
       },
       "PersonalAgentPageData": {
@@ -92464,11 +93050,16 @@
             },
             "title": "Task Categories",
             "type": "array"
+          },
+          "transcript_abridgement": {
+            "title": "Transcript Abridgement",
+            "type": "string"
           }
         },
         "required": [
           "prompt_version",
           "system_prompt",
+          "transcript_abridgement",
           "task_categories",
           "outcome_types",
           "failure_types",
@@ -95703,6 +96294,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "orphan_sweep_skipped": {
+            "title": "Orphan Sweep Skipped",
+            "type": "boolean"
+          },
           "orphans_deleted": {
             "title": "Orphans Deleted",
             "type": "integer"
@@ -95712,7 +96307,8 @@
           "kind",
           "anchors_removed",
           "collection_removed",
-          "orphans_deleted"
+          "orphans_deleted",
+          "orphan_sweep_skipped"
         ],
         "title": "RecordRemoveResult",
         "type": "object"
@@ -96363,6 +96959,29 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
+      "RejectedReason": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_text": {
+            "title": "Reason Text",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "reason_text",
+          "requests"
+        ],
+        "title": "RejectedReason",
+        "type": "object"
+      },
       "RejectedToken": {
         "properties": {
           "first_seen_at": {
@@ -96387,6 +97006,17 @@
             "title": "Requests",
             "type": "integer"
           },
+          "scheme": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheme"
+          },
           "token_id": {
             "anyOf": [
               {
@@ -96408,6 +97038,21 @@
               }
             ],
             "title": "Token Name"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent"
+          },
+          "user_agents": {
+            "title": "User Agents",
+            "type": "integer"
           },
           "user_email": {
             "anyOf": [
@@ -96439,6 +97084,9 @@
           "user_email",
           "reason",
           "reason_text",
+          "scheme",
+          "user_agent",
+          "user_agents",
           "requests",
           "first_seen_at",
           "last_seen_at"
@@ -96451,6 +97099,13 @@
           "anonymous_requests": {
             "title": "Anonymous Requests",
             "type": "integer"
+          },
+          "by_reason": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedReason"
+            },
+            "title": "By Reason",
+            "type": "array"
           },
           "identified_requests": {
             "title": "Identified Requests",
@@ -96466,6 +97121,7 @@
         },
         "required": [
           "tokens",
+          "by_reason",
           "identified_requests",
           "anonymous_requests"
         ],
@@ -100451,6 +101107,102 @@
           "paths"
         ],
         "title": "RunDetailConsoleOut",
+        "type": "object"
+      },
+      "RunEnd": {
+        "properties": {
+          "api_error_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Error Status"
+          },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "local_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Cause"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trigger_kind",
+          "status"
+        ],
+        "title": "RunEnd",
         "type": "object"
       },
       "RunFixOut": {
@@ -108073,6 +108825,12 @@
             "title": "Model",
             "type": "string"
           },
+          "needs_attention": {
+            "default": false,
+            "description": "The `session_analysis_needs_attention` switch: the page shows Needs attention.",
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
           "oldest_waiting_at": {
             "anyOf": [
               {
@@ -108083,6 +108841,11 @@
               }
             ],
             "title": "Oldest Waiting At"
+          },
+          "started_by": {
+            "default": false,
+            "title": "Started By",
+            "type": "boolean"
           },
           "telemetry_sessions": {
             "title": "Telemetry Sessions",
@@ -108123,6 +108886,14 @@
             "title": "Behavioral Failures",
             "type": "integer"
           },
+          "by_agent": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AgentRow"
+            },
+            "title": "By Agent",
+            "type": "array"
+          },
           "by_category": {
             "items": {
               "$ref": "#/components/schemas/CategoryRow"
@@ -108144,6 +108915,14 @@
             "title": "By Failure Type",
             "type": "array"
           },
+          "by_person": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PersonRow"
+            },
+            "title": "By Person",
+            "type": "array"
+          },
           "by_sentiment": {
             "items": {
               "$ref": "#/components/schemas/SentimentRow"
@@ -108158,12 +108937,25 @@
             "title": "By Source",
             "type": "array"
           },
+          "by_started_by": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StartedByRow"
+            },
+            "title": "By Started By",
+            "type": "array"
+          },
           "by_theme": {
             "items": {
               "$ref": "#/components/schemas/ThemeRow"
             },
             "title": "By Theme",
             "type": "array"
+          },
+          "correct_refusals": {
+            "default": 0,
+            "title": "Correct Refusals",
+            "type": "integer"
           },
           "days": {
             "title": "Days",
@@ -108190,6 +108982,12 @@
           },
           "total": {
             "title": "Total",
+            "type": "integer"
+          },
+          "verdict_only": {
+            "default": 0,
+            "description": "Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.",
+            "title": "Verdict Only",
             "type": "integer"
           }
         },
@@ -117606,6 +118404,11 @@
             "title": "Current Prompt Version",
             "type": "integer"
           },
+          "rendered_differently": {
+            "default": false,
+            "title": "Rendered Differently",
+            "type": "boolean"
+          },
           "row": {
             "$ref": "#/components/schemas/FacetRow"
           },
@@ -117665,6 +118468,34 @@
           "undoable"
         ],
         "title": "StandingInstructionEvent",
+        "type": "object"
+      },
+      "StartedByRow": {
+        "properties": {
+          "started_by": {
+            "enum": [
+              "person",
+              "automated",
+              "api"
+            ],
+            "title": "Started By",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "started_by",
+          "total",
+          "succeeded"
+        ],
+        "title": "StartedByRow",
         "type": "object"
       },
       "StatsRebuildRequest": {
@@ -120359,6 +121190,17 @@
             ],
             "title": "Access Policy Note"
           },
+          "access_policy_required_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Policy Required Identity"
+          },
           "access_policy_sql": {
             "anyOf": [
               {
@@ -121782,7 +122624,7 @@
           },
           "conversations": {
             "default": 0,
-            "description": "Placed conversations in the active run under this node.",
+            "description": "Placed conversations in the active run under this node, all time. For the window, read `health.conversations`.",
             "title": "Conversations",
             "type": "integer"
           },
@@ -121837,7 +122679,7 @@
                 "type": "null"
               }
             ],
-            "description": "Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off."
+            "description": "Success with and without a corporate memory item under this node over the same window: conversations an item reached (delivered to them, returned by a search or cited) beside those in the same Conversation Topics that none reached. Not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. Null while corporate memory is off."
           },
           "last_run_id": {
             "anyOf": [
@@ -129011,6 +129853,18 @@
               }
             ],
             "title": "Access Policy Note"
+          },
+          "access_policy_required_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Linked identity the table's access rule requires of every non-admin reader, as 'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules switch to set; null clears it. Postgres app-state only.",
+            "title": "Access Policy Required Identity"
           },
           "access_policy_sql": {
             "anyOf": [
@@ -138289,7 +139143,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "2026.45.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -147667,7 +148521,7 @@
     },
     "/api/admin/graph/merges": {
       "get": {
-        "description": "List past merges and separations, newest first, with what each moved.",
+        "description": "List past merges and separations, newest first, with what each moved.\n\nNames every alias a merge moved, whatever collection it came from.",
         "operationId": "graph_merges_list_api_admin_graph_merges_get",
         "parameters": [
           {
@@ -147752,7 +148606,7 @@
     },
     "/api/admin/graph/merges/apply": {
       "post": {
-        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
+        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`, or the Node to merge away is a row of the\nEntity List. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
         "operationId": "graph_merges_apply_api_admin_graph_merges_apply_post",
         "parameters": [
           {
@@ -148741,6 +149595,366 @@
           }
         },
         "summary": "Test Entra Source",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google": {
+      "get": {
+        "description": "Settings, key presence and health of the Google Workspace group source: `managed` says whether the settings come from instance.yaml or from the environment variables, `environment` shows the environment values, `key_client_email` is the stored service account's address. Never returns key material.",
+        "operationId": "get_google_source_api_admin_group_sources_google_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Google Source",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/config": {
+      "put": {
+        "description": "Save the Workspace admin address, optional service account (keyless path), group prefix and optional admin group (a Workspace group email: its members get the Admin role). Writes only instance.yaml and never `enabled`, so an instance on the environment variables stays on them until the source is turned on. Changing the admin address while the source is managed and on turns it off, without removing memberships. An omitted `admin_group` stays as it is; an empty one clears it.",
+        "operationId": "put_google_config_api_admin_group_sources_google_config_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleConfigBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Google Config",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/service-account-key": {
+      "delete": {
+        "description": "Remove the stored service-account key. The source falls back to the keyless path on GCP and is not turned off.",
+        "operationId": "clear_google_service_account_key_api_admin_group_sources_google_service_account_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Google Service Account Key",
+        "tags": [
+          "admin-group-sources"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the service account's JSON key in the vault. Write-only; the value is never returned. The key must be a service-account key file.",
+        "operationId": "set_google_service_account_key_api_admin_group_sources_google_service_account_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Service Account Key",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/state": {
+      "put": {
+        "description": "Turn the source on or off. On runs the test for the caller's own address with the saved settings (blank ones copied from the environment while the instance has not taken over) and enables only if it passes; from then on the instance.yaml settings replace the environment variables. Off removes every `google_sync` membership while groups and their grants stay, and the group-prefix sign-in gate no longer applies; the source stays off until turned on again.",
+        "operationId": "set_google_source_state_api_admin_group_sources_google_state_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleStateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleStateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Source State",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/test": {
+      "post": {
+        "description": "List the groups of one address with the saved settings and the stored key, each marked with whether it matches the group prefix, plus a report on the admin group. Settings not saved yet fall back to the environment values while the instance has not taken over. Writes nothing.",
+        "operationId": "test_google_source_api_admin_group_sources_google_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleTestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Google Source",
         "tags": [
           "admin-group-sources"
         ]
@@ -164555,6 +165769,88 @@
         ]
       }
     },
+    "/api/admin/session-analysis/correct-refusal-checks": {
+      "post": {
+        "description": "Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.",
+        "operationId": "run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post",
+        "parameters": [
+          {
+            "description": "Classify and report, writing nothing.",
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Classify and report, writing nothing.",
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many unchecked failed conversations to read.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "How many unchecked failed conversations to read.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectRefusalRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Correct Refusals",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/facets": {
       "get": {
         "description": "One page of analysed conversations, newest first.\n\nReturns `total` alongside the page so the drill-through can say \"showing\n20 of 137\" \u2014 without it the page cannot tell a full last page from a\ntruncated one, and cannot page at all.",
@@ -164705,6 +166001,48 @@
             }
           },
           {
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "started_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "person",
+                    "automated",
+                    "api"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "title": "Started By"
+            }
+          },
+          {
+            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "User Id"
+            }
+          },
+          {
             "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
             "in": "query",
             "name": "flag",
@@ -164778,6 +166116,60 @@
               ],
               "description": "Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
               "title": "Topic"
+            }
+          },
+          {
+            "description": "Only conversations that raised this kind of memory signal.",
+            "in": "query",
+            "name": "signal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "knowledge_missing",
+                    "source_gap",
+                    "user_corrected",
+                    "user_taught"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations that raised this kind of memory signal.",
+              "title": "Signal"
+            }
+          },
+          {
+            "description": "Only conversations a memory item reached.",
+            "in": "query",
+            "name": "memory_reached",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only conversations a memory item reached.",
+              "title": "Memory Reached",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only conversations marked as a Correct Refusal (`true`) or not (`false`).",
+            "in": "query",
+            "name": "correct_refusal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations marked as a Correct Refusal (`true`) or not (`false`).",
+              "title": "Correct Refusal"
             }
           },
           {
@@ -165229,6 +166621,67 @@
             }
           },
           {
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "started_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "person",
+                    "automated",
+                    "api"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "title": "Started By"
+            }
+          },
+          {
+            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "User Id"
+            }
+          },
+          {
+            "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "Agent Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -165281,7 +166734,7 @@
     },
     "/api/admin/session-analysis/taxonomy": {
       "get": {
-        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.\n\n`placement` counts the analysed conversations that have a Conversation\nCategory (`placed`), have none (`unplaced`: outside every Topic, not yet\ngrouped, or in a Topic with no Category yet), or were set aside as probe\nand test traffic (`probe`).",
+        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.\n\n`conversations` is all time; `health` covers the `days` window, the same\none `/summary` uses. `placement` is all time and counts the analysed conversations that have a Conversation\nCategory (`placed`), have none (`unplaced`: outside every Topic, not yet\ngrouped, or in a Topic with no Category yet), or were set aside as probe\nand test traffic (`probe`).",
         "operationId": "get_tree_api_admin_session_analysis_taxonomy_get",
         "parameters": [
           {
@@ -165416,6 +166869,7 @@
                     "enum": [
                       "created",
                       "renamed",
+                      "description_changed",
                       "moved",
                       "merged",
                       "split",
@@ -184903,7 +186357,7 @@
     },
     "/api/artifacts/{artifact_id}/content": {
       "get": {
-        "description": "One version's text, paged \u2014 the read surface an agent (MCP tool /\nCLI, later tasks) answers a question about the document from.\n\n``representation=\"agent\"`` (default) is the author's own Markdown when\nthere is one, else a Markdown/plain-text conversion \u2014 never raw markup\nto execute. ``\"source\"`` is the retained source verbatim and needs at\nleast Editor (``manage``) access, same as the export/source routes.\nCharges the per-artifact-per-client hourly export counter under the\ncaller's id \u2014 one unit per version and representation per hour,\nwhatever the ``offset`` \u2014 and only once the version is known to exist.\n\n``{artifact_id}`` is the internal id or the share id. Besides a grant, a\nsigned-in person may read a ``public`` link they hold no grant for,\nexactly as the reader host does \u2014 but only when addressing it by its\nCURRENT share id, so \"Rotate link\" cuts them off here too\n(``agent_read_level``).",
+        "description": "One version's text, paged \u2014 the read surface an agent (MCP tool /\nCLI, later tasks) answers a question about the document from.\n\n``representation=\"agent\"`` (default) is the author's own Markdown when\nthere is one, else a Markdown/plain-text conversion \u2014 never raw markup\nto execute. ``\"source\"`` is the retained source verbatim and needs at\nleast Editor (``manage``) access, same as the export/source routes.\n``\"html\"`` is the stored page of a version published as HTML, needs the\nsame access and the Space reader switches; ``html_available`` says when\nthat page exists but another representation was returned.\nCharges the per-artifact-per-client hourly export counter under the\ncaller's id \u2014 one unit per version and representation per hour,\nwhatever the ``offset`` \u2014 and only once the version is known to exist.\n\n``{artifact_id}`` is the internal id or the share id. Besides a grant, a\nsigned-in person may read a ``public`` link they hold no grant for,\nexactly as the reader host does \u2014 but only when addressing it by its\nCURRENT share id, so \"Rotate link\" cuts them off here too\n(``agent_read_level``).",
         "operationId": "get_content_api_artifacts__artifact_id__content_get",
         "parameters": [
           {
@@ -184931,7 +186385,8 @@
               "default": "agent",
               "enum": [
                 "agent",
-                "source"
+                "source",
+                "html"
               ],
               "title": "Representation",
               "type": "string"
@@ -218585,7 +220040,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {
@@ -232912,7 +234367,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "post": {
-        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
         "parameters": [
           {

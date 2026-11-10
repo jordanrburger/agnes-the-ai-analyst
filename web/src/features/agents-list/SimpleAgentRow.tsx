@@ -67,6 +67,7 @@ export function SimpleAgentRow({
         rowMenu.items.length > 0 ? (
           <OverflowMenu
             label={`More for ${name}`}
+            tooltip="More actions"
             items={rowMenu.items}
             open={rowMenu.open}
             onOpenChange={rowMenu.setOpen}

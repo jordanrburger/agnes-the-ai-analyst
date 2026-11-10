@@ -127,6 +127,8 @@ oneShotExtract -> appState "Registered keboola rows, the vault storage token whe
 oneShotExtract -> extracts "Writes the Keboola extract.duckdb and parquet" "File"
 oneShotExtract -> analytics "Rebuilds the master views once" "DuckDB"
 appsRunner -> sandbox "Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies" "Docker socket"
+appsRunner -> sandboxMetadataGuard "Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it" "Docker socket"
+sandboxMetadataGuard -> sandbox "Blackholes the cloud metadata routes in its network namespace, then releases its runner gate" "netlink, abstract Unix socket"
 appsRunner -> sandbox "Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes" "HTTPS"
 appsRunner -> api "Reports data-app container lifecycle events for the audit log" "HTTP"
 appsRunner -> dataApp "Creates, wakes and sleeps the container" "Docker socket"

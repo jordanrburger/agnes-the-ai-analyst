@@ -3072,6 +3072,8 @@ export interface paths {
         /**
          * Graph Merges List
          * @description List past merges and separations, newest first, with what each moved.
+         *
+         *     Names every alias a merge moved, whatever collection it came from.
          */
         get: operations["graph_merges_list_api_admin_graph_merges_get"];
         put?: never;
@@ -3100,7 +3102,8 @@ export interface paths {
          *     collections without `allow_disjoint`, they carry different corrections, or
          *     a relationship links them without `drop_internal_edges`, or the same quote
          *     gives them different values for an attribute without
-         *     `keep_canonical_attr_values`. `dry_run` runs the
+         *     `keep_canonical_attr_values`, or the Node to merge away is a row of the
+         *     Entity List. `dry_run` runs the
          *     same checks and returns the same per-merge counts, then writes nothing.
          *     A real run answers `409` while a facts-extraction pass or submitted batch
          *     is in flight, and checks again before each merge: extraction starting
@@ -3396,6 +3399,110 @@ export interface paths {
          * @description Look one address up in Entra and list the groups it is a transitive member of. Writes nothing.
          */
         post: operations["test_entra_source_api_admin_group_sources_entra_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Google Source
+         * @description Settings, key presence and health of the Google Workspace group source: `managed` says whether the settings come from instance.yaml or from the environment variables, `environment` shows the environment values, `key_client_email` is the stored service account's address. Never returns key material.
+         */
+        get: operations["get_google_source_api_admin_group_sources_google_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/google/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Google Config
+         * @description Save the Workspace admin address, optional service account (keyless path), group prefix and optional admin group (a Workspace group email: its members get the Admin role). Writes only instance.yaml and never `enabled`, so an instance on the environment variables stays on them until the source is turned on. Changing the admin address while the source is managed and on turns it off, without removing memberships. An omitted `admin_group` stays as it is; an empty one clears it.
+         */
+        put: operations["put_google_config_api_admin_group_sources_google_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/google/service-account-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Google Service Account Key
+         * @description Store or rotate the service account's JSON key in the vault. Write-only; the value is never returned. The key must be a service-account key file.
+         */
+        put: operations["set_google_service_account_key_api_admin_group_sources_google_service_account_key_put"];
+        post?: never;
+        /**
+         * Clear Google Service Account Key
+         * @description Remove the stored service-account key. The source falls back to the keyless path on GCP and is not turned off.
+         */
+        delete: operations["clear_google_service_account_key_api_admin_group_sources_google_service_account_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/google/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Google Source State
+         * @description Turn the source on or off. On runs the test for the caller's own address with the saved settings (blank ones copied from the environment while the instance has not taken over) and enables only if it passes; from then on the instance.yaml settings replace the environment variables. Off removes every `google_sync` membership while groups and their grants stay, and the group-prefix sign-in gate no longer applies; the source stays off until turned on again.
+         */
+        put: operations["set_google_source_state_api_admin_group_sources_google_state_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/google/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Google Source
+         * @description List the groups of one address with the saved settings and the stored key, each marked with whether it matches the group prefix, plus a report on the admin group. Settings not saved yet fall back to the environment values while the instance has not taken over. Writes nothing.
+         */
+        post: operations["test_google_source_api_admin_group_sources_google_test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8149,6 +8256,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/correct-refusal-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Correct Refusals
+         * @description Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.
+         */
+        post: operations["run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/facets": {
         parameters: {
             query?: never;
@@ -8370,7 +8497,8 @@ export interface paths {
          * Get Tree
          * @description The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.
          *
-         *     `placement` counts the analysed conversations that have a Conversation
+         *     `conversations` is all time; `health` covers the `days` window, the same
+         *     one `/summary` uses. `placement` is all time and counts the analysed conversations that have a Conversation
          *     Category (`placed`), have none (`unplaced`: outside every Topic, not yet
          *     grouped, or in a Topic with no Category yet), or were set aside as probe
          *     and test traffic (`probe`).
@@ -15154,6 +15282,9 @@ export interface paths {
          *     there is one, else a Markdown/plain-text conversion — never raw markup
          *     to execute. ``"source"`` is the retained source verbatim and needs at
          *     least Editor (``manage``) access, same as the export/source routes.
+         *     ``"html"`` is the stored page of a version published as HTML, needs the
+         *     same access and the Space reader switches; ``html_available`` says when
+         *     that page exists but another representation was returned.
          *     Charges the per-artifact-per-client hourly export counter under the
          *     caller's id — one unit per version and representation per hour,
          *     whatever the ``offset`` — and only once the version is known to exist.
@@ -25741,7 +25872,7 @@ export interface paths {
         };
         /**
          * Memory Impact
-         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
+         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
          */
         get: operations["memory_impact_api_memory_impact_get"];
         put?: never;
@@ -30464,7 +30595,7 @@ export interface paths {
         put?: never;
         /**
          * Change Agent Settings
-         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
+         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
          */
         post: operations["change_agent_settings_api_v1_agent_settings_changes_post"];
         delete?: never;
@@ -41106,6 +41237,17 @@ export interface components {
              */
             timeout_s: number;
         };
+        /** AgentRow */
+        AgentRow: {
+            /** Agent Id */
+            agent_id: string;
+            /** Name */
+            name: string;
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
+        };
         /**
          * AgentRunCancelOut
          * @description Body of `POST /api/v1/agent-runs/{run_id}/cancel`.
@@ -42827,6 +42969,11 @@ export interface components {
             artifact_id: string;
             /** Content */
             content: string;
+            /**
+             * Html Available
+             * @description True when this version's HTML page can be read with representation=html instead.
+             */
+            html_available?: boolean | null;
             /**
              * Links
              * @description Page links in the text with what each resolves to; absent when the text links to no page.
@@ -45763,6 +45910,11 @@ export interface components {
             estimated_usd: number | null;
             /** Model */
             model: string;
+            /**
+             * Model Priced
+             * @description The model has a known price. Off, the figures use the costliest tier and can be far too high.
+             */
+            model_priced: boolean;
             /** Per Conversation Usd */
             per_conversation_usd: number;
         };
@@ -50920,6 +51072,38 @@ export interface components {
              * @enum {string}
              */
             corpus: "chat" | "analyst";
+        };
+        /** CorrectRefusalLabel */
+        CorrectRefusalLabel: {
+            /** Correct Refusal */
+            correct_refusal?: boolean | null;
+            /** Source */
+            source: string;
+            /** Thread Id */
+            thread_id: string;
+        };
+        /** CorrectRefusalRun */
+        CorrectRefusalRun: {
+            /** Calls */
+            calls: number;
+            /** Checked */
+            checked: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Failed Calls */
+            failed_calls: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Marked */
+            marked: number;
+            /** Model */
+            model?: string | null;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Results */
+            results: components["schemas"]["CorrectRefusalLabel"][];
         };
         /** CostRowOut */
         CostRowOut: {
@@ -56090,6 +56274,8 @@ export interface components {
             conversation_language?: string | null;
             /** Conversation Start */
             conversation_start?: string | null;
+            /** Correct Refusal */
+            correct_refusal?: boolean | null;
             /** Estimated Satisfaction */
             estimated_satisfaction?: number | null;
             /** Explicit Feedback */
@@ -56159,8 +56345,11 @@ export interface components {
             placement?: string | null;
             /** Prompt Version */
             prompt_version?: number | null;
+            run_end?: components["schemas"]["RunEnd"] | null;
             /** Source */
             source: string;
+            /** Started By */
+            started_by?: ("person" | "automated" | "api") | null;
             /** Success Signal Source */
             success_signal_source?: string | null;
             /**
@@ -57816,6 +58005,136 @@ export interface components {
              * @constant
              */
             state: "gone";
+        };
+        /** GoogleAdminGroupReport */
+        GoogleAdminGroupReport: {
+            /** Email */
+            email: string;
+            /** Error Code */
+            error_code: string;
+            /** Hint */
+            hint: string;
+            /** In Groups */
+            in_groups: boolean;
+            /** Matches Prefix */
+            matches_prefix: boolean;
+        };
+        /** GoogleConfigBody */
+        GoogleConfigBody: {
+            /** Admin Group */
+            admin_group?: string | null;
+            /**
+             * Group Prefix
+             * @default
+             */
+            group_prefix: string;
+            /**
+             * Sa Email
+             * @default
+             */
+            sa_email: string;
+            /** Subject */
+            subject: string;
+        };
+        /** GoogleEnvironment */
+        GoogleEnvironment: {
+            /** Active */
+            active: boolean;
+            /** Admin Group */
+            admin_group: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Group Prefix */
+            group_prefix: string;
+            /** Sa Email */
+            sa_email: string;
+            /** Subject */
+            subject: string;
+        };
+        /** GoogleKeyBody */
+        GoogleKeyBody: {
+            /** Value */
+            value: string;
+        };
+        /** GoogleSourceStatus */
+        GoogleSourceStatus: {
+            /** Admin Group */
+            admin_group: string;
+            /** Enabled */
+            enabled: boolean;
+            environment: components["schemas"]["GoogleEnvironment"];
+            /** Google Memberships */
+            google_memberships: number;
+            /** Group Prefix */
+            group_prefix: string;
+            /** It Request */
+            it_request: string;
+            /** Key Client Email */
+            key_client_email: string | null;
+            /** Key Present */
+            key_present: boolean;
+            /** Last Failure At */
+            last_failure_at: string | null;
+            /** Last Failure Outcome */
+            last_failure_outcome: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Managed */
+            managed: boolean;
+            /** Sa Email */
+            sa_email: string;
+            /** Subject */
+            subject: string;
+            /** Synced Users */
+            synced_users: number;
+            /** Vault Ready */
+            vault_ready: boolean;
+        };
+        /** GoogleStateBody */
+        GoogleStateBody: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** GoogleStateResult */
+        GoogleStateResult: {
+            /** Enabled */
+            enabled: boolean;
+            /** Removed Memberships */
+            removed_memberships: number;
+            test: components["schemas"]["GoogleTestResult"] | null;
+        };
+        /** GoogleTestBody */
+        GoogleTestBody: {
+            /** Login */
+            login?: string | null;
+        };
+        /** GoogleTestGroup */
+        GoogleTestGroup: {
+            /** Email */
+            email: string;
+            /** Matches Prefix */
+            matches_prefix: boolean;
+        };
+        /** GoogleTestResult */
+        GoogleTestResult: {
+            admin_group?: components["schemas"]["GoogleAdminGroupReport"] | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Error Code */
+            error_code: string;
+            /** Groups */
+            groups: components["schemas"]["GoogleTestGroup"][];
+            /** Hint */
+            hint: string;
+            /** Login */
+            login: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Would Deny Sign In
+             * @default false
+             */
+            would_deny_sign_in: boolean;
         };
         /** GrantBatchItem */
         GrantBatchItem: {
@@ -66639,7 +66958,7 @@ export interface components {
             parent_id: string | null;
             /**
              * Unattributed
-             * @description Conversations under this node that used no item, in Conversation Topics where some conversation did.
+             * @description Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation.
              */
             unattributed: number;
             /** Unattributed Succeeded */
@@ -67526,6 +67845,11 @@ export interface components {
             /** Interval Hours */
             interval_hours?: number | null;
             /**
+             * Product Events
+             * @default false
+             */
+            product_events: boolean;
+            /**
              * Project Id
              * @default
              */
@@ -67539,6 +67863,11 @@ export interface components {
             enabled_by_provision: boolean;
             /** Job Id */
             job_id: string | null;
+            /**
+             * Product Events Enabled By Provision
+             * @default false
+             */
+            product_events_enabled_by_provision: boolean;
             status: components["schemas"]["OpsExportStatus"];
         };
         /** OpsExportStatus */
@@ -68122,6 +68451,8 @@ export interface components {
             canonical_id?: string | null;
             /** Content */
             content: string;
+            /** Html Available */
+            html_available?: boolean | null;
             /** Kind */
             kind?: ("home" | "page") | null;
             /** Links */
@@ -68687,6 +69018,13 @@ export interface components {
         };
         /** PersonRefOut */
         PersonRefOut: {
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** PersonRow */
+        PersonRow: {
             /** Name */
             name: string;
             /** User Id */
@@ -69988,6 +70326,8 @@ export interface components {
             system_prompt: string;
             /** Task Categories */
             task_categories: string[];
+            /** Transcript Abridgement */
+            transcript_abridgement: string;
         };
         /** PromptGetResponse */
         PromptGetResponse: {
@@ -71083,6 +71423,8 @@ export interface components {
             collection_removed: boolean;
             /** Kind */
             kind: string;
+            /** Orphan Sweep Skipped */
+            orphan_sweep_skipped: boolean;
             /** Orphans Deleted */
             orphans_deleted: number;
         };
@@ -71350,6 +71692,15 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** RejectedReason */
+        RejectedReason: {
+            /** Reason */
+            reason: string;
+            /** Reason Text */
+            reason_text: string;
+            /** Requests */
+            requests: number;
+        };
         /** RejectedToken */
         RejectedToken: {
             /**
@@ -71368,10 +71719,16 @@ export interface components {
             reason_text: string;
             /** Requests */
             requests: number;
+            /** Scheme */
+            scheme: string | null;
             /** Token Id */
             token_id: string | null;
             /** Token Name */
             token_name: string | null;
+            /** User Agent */
+            user_agent: string | null;
+            /** User Agents */
+            user_agents: number;
             /** User Email */
             user_email: string | null;
             /** User Id */
@@ -71381,6 +71738,8 @@ export interface components {
         RejectedTokens: {
             /** Anonymous Requests */
             anonymous_requests: number;
+            /** By Reason */
+            by_reason: components["schemas"]["RejectedReason"][];
             /** Identified Requests */
             identified_requests: number;
             /** Tokens */
@@ -72789,6 +73148,27 @@ export interface components {
             steps: {
                 [key: string]: unknown;
             }[];
+        };
+        /** RunEnd */
+        RunEnd: {
+            /** Api Error Status */
+            api_error_status?: number | null;
+            /** Compactions */
+            compactions?: number | null;
+            /** End Reason */
+            end_reason?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Local Cause */
+            local_cause?: string | null;
+            /** Status */
+            status: string;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
         };
         /**
          * RunFixOut
@@ -75340,8 +75720,19 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
+            /**
+             * Needs Attention
+             * @description The `session_analysis_needs_attention` switch: the page shows Needs attention.
+             * @default false
+             */
+            needs_attention: boolean;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
+            /**
+             * Started By
+             * @default false
+             */
+            started_by: boolean;
             /** Telemetry Sessions */
             telemetry_sessions: boolean;
             /** Waiting Count */
@@ -75351,18 +75742,38 @@ export interface components {
         SessionAnalysisSummary: {
             /** Behavioral Failures */
             behavioral_failures: number;
+            /**
+             * By Agent
+             * @default []
+             */
+            by_agent: components["schemas"]["AgentRow"][];
             /** By Category */
             by_category: components["schemas"]["CategoryRow"][];
             /** By Day */
             by_day: components["schemas"]["DailyTrendRow"][];
             /** By Failure Type */
             by_failure_type: components["schemas"]["FailureTypeRow"][];
+            /**
+             * By Person
+             * @default []
+             */
+            by_person: components["schemas"]["PersonRow"][];
             /** By Sentiment */
             by_sentiment: components["schemas"]["SentimentRow"][];
             /** By Source */
             by_source: components["schemas"]["SourceRow"][];
+            /**
+             * By Started By
+             * @default []
+             */
+            by_started_by: components["schemas"]["StartedByRow"][];
             /** By Theme */
             by_theme: components["schemas"]["ThemeRow"][];
+            /**
+             * Correct Refusals
+             * @default 0
+             */
+            correct_refusals: number;
             /** Days */
             days: number;
             /** Enabled */
@@ -75376,6 +75787,12 @@ export interface components {
             technical_failures: number;
             /** Total */
             total: number;
+            /**
+             * Verdict Only
+             * @description Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.
+             * @default 0
+             */
+            verdict_only: number;
         };
         /** SessionAnnotation */
         SessionAnnotation: {
@@ -78552,6 +78969,11 @@ export interface components {
         StaleExtraction: {
             /** Current Prompt Version */
             current_prompt_version: number;
+            /**
+             * Rendered Differently
+             * @default false
+             */
+            rendered_differently: boolean;
             row: components["schemas"]["FacetRow"];
             /**
              * State
@@ -78579,6 +79001,18 @@ export interface components {
             undoable: boolean;
             /** Undone */
             undone: boolean;
+        };
+        /** StartedByRow */
+        StartedByRow: {
+            /**
+             * Started By
+             * @enum {string}
+             */
+            started_by: "person" | "automated" | "api";
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
         };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {
@@ -79531,6 +79965,8 @@ export interface components {
         TableRegistryRow: {
             /** Access Policy Note */
             access_policy_note?: string | null;
+            /** Access Policy Required Identity */
+            access_policy_required_identity?: string | null;
             /** Access Policy Sql */
             access_policy_sql?: string | null;
             /** Access Policy Updated At */
@@ -79917,7 +80353,7 @@ export interface components {
             absent_cold_refits: number;
             /**
              * Conversations
-             * @description Placed conversations in the active run under this node.
+             * @description Placed conversations in the active run under this node, all time. For the window, read `health.conversations`.
              * @default 0
              */
             conversations: number;
@@ -79934,7 +80370,7 @@ export interface components {
             health?: components["schemas"]["TaxonomyNodeHealth"] | null;
             /** Id */
             id: string;
-            /** @description Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off. */
+            /** @description Success with and without a corporate memory item under this node over the same window: conversations an item reached (delivered to them, returned by a search or cited) beside those in the same Conversation Topics that none reached. Not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. Null while corporate memory is off. */
             impact?: components["schemas"]["TaxonomyNodeImpact"] | null;
             /** Last Run Id */
             last_run_id: string | null;
@@ -82146,6 +82582,11 @@ export interface components {
         UpdateTableRequest: {
             /** Access Policy Note */
             access_policy_note?: string | null;
+            /**
+             * Access Policy Required Identity
+             * @description Linked identity the table's access rule requires of every non-admin reader, as 'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules switch to set; null clears it. Postgres app-state only.
+             */
+            access_policy_required_identity?: string | null;
             /** Access Policy Sql */
             access_policy_sql?: string | null;
             /** Bq Fqn */
@@ -92545,6 +92986,288 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntraTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_google_source_api_admin_group_sources_google_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleSourceStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_google_config_api_admin_group_sources_google_config_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleConfigBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleSourceStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_google_service_account_key_api_admin_group_sources_google_service_account_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_google_service_account_key_api_admin_group_sources_google_service_account_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_google_source_state_api_admin_group_sources_google_state_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleStateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleStateResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_google_source_api_admin_group_sources_google_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleTestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleTestResult"];
                 };
             };
             /** @description Not authenticated */
@@ -103947,6 +104670,56 @@ export interface operations {
             };
         };
     };
+    run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post: {
+        parameters: {
+            query?: {
+                /** @description Classify and report, writing nothing. */
+                dry_run?: boolean;
+                /** @description How many unchecked failed conversations to read. */
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectRefusalRun"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     facets_api_admin_session_analysis_facets_get: {
         parameters: {
             query?: {
@@ -103964,6 +104737,10 @@ export interface operations {
                 thread_id?: string | null;
                 /** @description Only conversations driven by this agent profile (`agents.id`). */
                 agent_id?: string | null;
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                started_by?: ("person" | "automated" | "api") | null;
+                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                user_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
                 /** @description Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch. */
@@ -103972,6 +104749,12 @@ export interface operations {
                 theme?: string | null;
                 /** @description Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch. */
                 topic?: string | null;
+                /** @description Only conversations that raised this kind of memory signal. */
+                signal?: ("knowledge_missing" | "source_gap" | "user_corrected" | "user_taught") | null;
+                /** @description Only conversations a memory item reached. */
+                memory_reached?: boolean;
+                /** @description Only conversations marked as a Correct Refusal (`true`) or not (`false`). */
+                correct_refusal?: boolean | null;
                 limit?: number;
                 offset?: number;
             };
@@ -104256,6 +105039,12 @@ export interface operations {
             query?: {
                 days?: number;
                 source?: string | null;
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                started_by?: ("person" | "automated" | "api") | null;
+                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                user_id?: string | null;
+                /** @description Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch. */
+                agent_id?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -104357,7 +105146,7 @@ export interface operations {
                 /** @description Only events before this day (UTC). */
                 until?: string | null;
                 /** @description Only events of these kinds. */
-                kind?: ("created" | "renamed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
+                kind?: ("created" | "renamed" | "description_changed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
                 /** @description Only events naming this node. */
                 node_id?: string | null;
                 limit?: number;
@@ -116751,7 +117540,7 @@ export interface operations {
         parameters: {
             query?: {
                 version?: number | null;
-                representation?: "agent" | "source";
+                representation?: "agent" | "source" | "html";
                 offset?: number;
                 limit?: number;
             };

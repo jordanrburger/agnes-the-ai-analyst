@@ -10,6 +10,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.db_pg import create_pg_engine
+
 _COLUMNS = (
     "id, agent_id, owner_user_id, session_id, status, origin, critical, patch, before, "
     "created_at, expires_at, decided_at, decided_by_user_id"
@@ -30,7 +32,7 @@ def _lock_engine(engine: Engine) -> Engine:
     key = engine.url.render_as_string(hide_password=False)
     with _lock_engines_guard:
         if key not in _lock_engines:
-            _lock_engines[key] = sa.create_engine(
+            _lock_engines[key] = create_pg_engine(
                 engine.url,
                 pool_size=LOCK_POOL_SIZE,
                 max_overflow=0,

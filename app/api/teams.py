@@ -131,5 +131,5 @@ async def teams_messages(request: Request) -> TeamsActivityAck:
     handled = activity is not None and events.handles(activity)
     await asyncio.to_thread(_audit_activity, payload, handled)
     if activity is not None and handled:
-        events.schedule(events.dispatch_activity(activity))
+        events.schedule(events.dispatch_activity(activity, request.app))
     return TeamsActivityAck(ok=True)

@@ -474,15 +474,12 @@ export async function clientGate(
   pathname: string,
   searchStr: string,
 ): Promise<Gate> {
-  if (!bootstrap.client_navigation) return OPEN
-  if (memory.firstLoad) {
-    memory.firstLoad = false
-    return OPEN
-  }
+  const serverRedirected = memory.firstLoad
+  memory.firstLoad = false
   const entry = routeEntryFor(bootstrap, pathname)
   if (!entry?.spa) return OPEN
   const search = new URLSearchParams(searchStr)
-  const redirect = clientRedirect(bootstrap, entry, search, pathname)
+  const redirect = serverRedirected ? null : clientRedirect(bootstrap, entry, search, pathname)
   if (redirect) return { state: 'leave', href: redirect }
   const feature = featureGate(bootstrap, entry, pathname)
   if (feature.state === 'forbidden') return explainRefusal(api, pathname, searchStr)

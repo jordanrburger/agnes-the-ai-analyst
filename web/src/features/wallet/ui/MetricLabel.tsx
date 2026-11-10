@@ -16,7 +16,7 @@ export function MetricLabel({ id }: MetricLabelProps) {
       <ButtonInline
         type="button"
         color="dark"
-        className="tw:underline tw:decoration-dotted"
+        className="tw:min-h-6 tw:underline tw:decoration-dotted"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}

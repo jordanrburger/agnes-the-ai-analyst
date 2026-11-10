@@ -203,6 +203,7 @@ export function useArtifactDetailPage(
   search: ArtifactDetailSearch,
   brand: string,
   instanceName: string,
+  agentProfiles: boolean,
 ): DetailPageProps<ArtifactPage> {
   const client = useMemo(() => artifactDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -311,6 +312,7 @@ export function useArtifactDetailPage(
     artifactId,
     redesigned,
     Boolean(page.data?.context.is_owner),
+    agentProfiles,
   )
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
@@ -937,6 +939,7 @@ export function useArtifactDetailPage(
                             client={client}
                             apiClient={api}
                             artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                            agentProfiles={agentProfiles}
                           />
                         </div>
                       </div>
@@ -1303,6 +1306,7 @@ export function useArtifactDetailPage(
                     apiClient={api}
                     finalEventsEnabled={Boolean(context.settings_redesign_enabled)}
                     artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                    agentProfiles={agentProfiles}
                     trashed={can.trashed}
                   />
                 ),
@@ -1321,6 +1325,7 @@ export function useArtifactDetailPage(
                       client={client}
                       apiClient={api}
                       artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                      agentProfiles={agentProfiles}
                       canManage={can.manage}
                     />
                   ),

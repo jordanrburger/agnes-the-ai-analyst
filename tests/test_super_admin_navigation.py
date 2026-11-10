@@ -3,12 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from app.resource_types import ResourceType
 from app.web.admin_nav import ADMIN_NAV_SECTIONS, holder_entries, visible_sections
-
-pytestmark = pytest.mark.usefixtures("server_rail")
+from tests._page_refusal import page_bootstrap
 
 ROOT_ID = "root1"
 ROOT_EMAIL = "root@test.com"
@@ -41,16 +38,30 @@ def _hold_right(user_id: str, *rights: ResourceType) -> None:
         )
 
 
+def _nav(seeded_app, token: str, path: str) -> dict:
+    return page_bootstrap(seeded_app["client"], path, headers=_bearer(token))["nav"]
+
+
+def _links(hrefs: list[str]) -> str:
+    return " ".join(f'href="{href}"' for href in hrefs)
+
+
+def _admin_hrefs(admin: dict | None) -> list[str]:
+    if admin is None:
+        return []
+    sections = admin["sections"]
+    return [admin["home"]["href"], *(s["href"] for s in sections if s["href"])] + [
+        entry["href"] for section in sections for entry in (*section["tabs"], *section["items"])
+    ]
+
+
 def _admin_menu(seeded_app, token: str) -> str:
-    response = seeded_app["client"].get("/admin/users", headers=_bearer(token))
-    assert response.status_code == 200, response.text
-    return response.text.split('class="rail-nav rail-admin-nav"', 1)[1].split('class="rail-overflow"', 1)[0]
+    return _links(_admin_hrefs(_nav(seeded_app, token, "/admin/users")["admin"]))
 
 
 def _rail(seeded_app, token: str, path: str = "/library") -> str:
-    response = seeded_app["client"].get(path, headers=_bearer(token))
-    assert response.status_code == 200, response.text
-    return response.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+    nav = _nav(seeded_app, token, path)
+    return _links([holder["href"] for holder in nav["holders"]] + _admin_hrefs(nav["admin"]))
 
 
 def _root_token(seeded_app) -> str:
@@ -143,7 +154,6 @@ def test_a_holder_who_is_not_an_admin_sees_only_the_entries_for_the_right(seeded
         "/admin/session-analysis": True,
     }
     assert not any(_shown(rail, "/admin", "/admin/activity", "/admin/server-config", "/admin/users").values())
-    assert "rail-admin-nav" not in rail
     assert {"/admin/sessions", "/admin/session-analysis"} <= hrefs
     assert not hrefs & {"/admin/activity", "/admin/server-config", "/admin/users", "/admin"}
 
@@ -165,11 +175,12 @@ def test_the_holders_entry_is_lit_on_its_own_page(seeded_app, super_admin_on):
     super_admin_on([ROOT_EMAIL])
     _hold_right("analyst1", ResourceType.TRANSCRIPT_ACCESS)
 
-    rail = _rail(seeded_app, seeded_app["analyst_token"], "/admin/sessions")
+    holders = {
+        h["href"]: h["match"] for h in _nav(seeded_app, seeded_app["analyst_token"], "/admin/sessions")["holders"]
+    }
 
-    lit = rail.split('href="/admin/sessions"', 1)[0].rsplit("<a ", 1)[1]
-    assert 'class="rail-i on"' in lit
-    assert 'class="rail-i on"' not in rail.split('href="/admin/session-analysis"', 1)[0].rsplit("<a ", 1)[1]
+    assert "/admin/sessions" in holders["/admin/sessions"]
+    assert "/admin/sessions" not in holders["/admin/session-analysis"]
 
 
 def test_a_user_without_a_right_gets_no_entries(seeded_app, super_admin_on):
@@ -210,7 +221,6 @@ def _react_admin_hrefs(seeded_app, token: str) -> set[str]:
 
 
 def test_the_react_navigation_follows_the_rights(seeded_app, super_admin_on, monkeypatch):
-    monkeypatch.setattr("app.web.spa.client_navigation_enabled", lambda: True)
     token = seeded_app["admin_token"]
 
     assert set(RESTRICTED) <= _react_admin_hrefs(seeded_app, token)
