@@ -4,6 +4,7 @@ import json
 from datetime import UTC
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from cli.lib.loopback import CapturedLogin
@@ -514,6 +515,30 @@ class TestAuthImportToken:
 
         assert result.exit_code == 1
         assert not (tmp_path / "config" / "config.yaml").exists()
+
+    @pytest.mark.parametrize("verify", ["rejected", "unreachable"])
+    def test_import_token_failed_verification_leaves_the_profile_untouched(self, tmp_path, monkeypatch, verify):
+        monkeypatch.delenv("AGNES_SERVER", raising=False)
+        config_file = tmp_path / "config" / "config.yaml"
+        token_file = tmp_path / "config" / "token.json"
+        config_file.write_text("server: http://good.example.test\n")
+        token_file.write_text(
+            json.dumps({"access_token": "keep", "email": "old@example.com", "server": "http://good.example.test"})
+        )
+        before = (config_file.read_text(), token_file.read_text())
+
+        if verify == "rejected":
+            patcher = self._mock_verify(401, {"detail": "Token revoked"})
+        else:
+            patcher = self._mock_verify_raises(httpx.ConnectError("refused"))
+        with patcher:
+            result = runner.invoke(
+                app,
+                ["auth", "import-token", "--token", self._make_jwt(), "--server", "http://other.example.test"],
+            )
+
+        assert result.exit_code == 1
+        assert (config_file.read_text(), token_file.read_text()) == before
 
     def test_import_token_asks_for_the_token_without_echo_when_omitted(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_SERVER", "http://example.test")

@@ -993,9 +993,7 @@ def import_token(
         typer.echo(f"Could not decode token as JWT: {e}", err=True)
         raise typer.Exit(1)
 
-    # 1) Seed server URL so the verify call below uses the right base URL.
     if server:
-        save_config({"server": server})
         os.environ["AGNES_SERVER"] = server
     else:
         cfg = load_config()
