@@ -402,7 +402,9 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
     try:
         await run_in_threadpool(_call)
     except ServiceAccountUnavailableError:
-        repo.set_state(row["id"], "error", "service_account_unavailable")
+        await run_in_threadpool(
+            lambda: app_alerts.mark_error(repo, row["id"], "service_account_unavailable", reported_by_deploy=True)
+        )
     except OwnerNotFoundError:
         await run_in_threadpool(
             lambda: app_alerts.mark_error(repo, row["id"], "owner_not_found", reported_by_deploy=True)
@@ -412,7 +414,8 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
         await run_in_threadpool(lambda: app_alerts.mark_error(repo, row["id"], detail, reported_by_deploy=True))
     except Exception as exc:
         logger.exception("wake redeploy failed for data app %s", row.get("slug"))
-        await run_in_threadpool(lambda: app_alerts.mark_error(repo, row["id"], str(exc), reported_by_deploy=True))
+        failure = str(exc)
+        await run_in_threadpool(lambda: app_alerts.mark_error(repo, row["id"], failure, reported_by_deploy=True))
 
 
 async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
