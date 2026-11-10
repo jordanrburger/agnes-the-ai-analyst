@@ -61,6 +61,7 @@ _VIEW_UNAVAILABLE = "table_view_unavailable"
 _REINGEST_REQUESTED = "reingest requested"
 _PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
 EMBED_SLICE_SIZE = 32
+_STOPPED_DETAIL = {"tier": 1, "reason": "ingest stopped because the collection was deleted; reingest the file"}
 
 
 class IngestTargetGone(Exception):
@@ -73,9 +74,11 @@ def _collection_live(corpus_id: str) -> bool:
     return is_anchor_collection(corpus_id) or file_corpora_repo().get(corpus_id) is not None
 
 
-def _ingest_target_live(file_id: str) -> bool:
+def _live_corpus_id(file_id: str) -> str:
     current = corpus_files_repo().get(file_id)
-    return bool(current) and _collection_live(current["corpus_id"])
+    if not current or not _collection_live(current["corpus_id"]):
+        raise IngestTargetGone(file_id)
+    return current["corpus_id"]
 
 
 def _embed_while_live(file_id: str, texts: list[str]) -> list | None:
@@ -83,8 +86,7 @@ def _embed_while_live(file_id: str, texts: list[str]) -> list | None:
 
     vectors: list = []
     for start in range(0, len(texts), EMBED_SLICE_SIZE):
-        if not _ingest_target_live(file_id):
-            raise IngestTargetGone(file_id)
+        _live_corpus_id(file_id)
         part = embed_texts(texts[start : start + EMBED_SLICE_SIZE])
         if part is None:
             return None
@@ -200,8 +202,9 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
         raise
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
-    if not _ingest_target_live(file_id):
-        raise IngestTargetGone(file_id)
+    corpus_id = _live_corpus_id(file_id)
+    for r in rows:
+        r["corpus_id"] = corpus_id
     n = chunks_repo.add_many(rows)
     return n, embedded
 
@@ -302,6 +305,7 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
 
     corpus_id = row["corpus_id"]
     if not _collection_live(corpus_id):
+        cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
         return "missing"
     filename = row.get("filename") or ""
     storage_path = row.get("storage_path")
@@ -425,6 +429,8 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
 
     except IngestTargetGone:
         logger.info("ingest stopped for file_id=%s: the file or its collection was deleted", file_id)
+        if _superseded_status(cf_repo, row) is None:
+            cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
         return "missing"
     except (UnsupportedTabular, UnsupportedDocument) as exc:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
