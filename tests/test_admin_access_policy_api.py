@@ -2952,6 +2952,8 @@ def remote_bq_with_mappings(seeded_app, monkeypatch):
         ("map_remote", "bigquery", "remote", None),
         ("map_local", "keboola", "local", None),
         ("map_passthrough", "bigquery", "remote", "bq-people"),
+        ("orders_dbx", "databricks", "remote", None),
+        ("map_dbx", "databricks", "remote", None),
     ):
         registry.register(
             id=table_id,
@@ -2968,32 +2970,67 @@ def remote_bq_with_mappings(seeded_app, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("policy", "refusal"),
+    ("table", "policy", "refusal"),
     [
-        ("SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_remote WHERE email = $user_email)", None),
         (
+            "orders_bq",
+            "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_remote WHERE email = $user_email)",
+            None,
+        ),
+        (
+            "orders_bq",
             "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_local WHERE email = $user_email)",
             "policy_mapping_unreadable: mapping table 'map_local'",
         ),
         (
+            "orders_bq",
             "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_passthrough WHERE email = $user_email)",
             "policy_mapping_unreadable: mapping table 'map_passthrough'",
         ),
         (
+            "orders_bq",
             (
                 "WITH map_remote AS (SELECT * FROM map_remote WHERE email = $user_email) "
                 "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_remote)"
             ),
             "policy_cte_shadows_table: policy defines a CTE named 'map_remote'",
         ),
+        ("orders_dbx", "SELECT * FROM orders_dbx WHERE id IN (SELECT id FROM map_dbx WHERE email = $user_email)", None),
+        (
+            "orders_dbx",
+            "SELECT * FROM orders_dbx WHERE id IN (SELECT id FROM map_remote WHERE email = $user_email)",
+            "policy_mapping_unreadable: mapping table 'map_remote'",
+        ),
+        (
+            "orders_dbx",
+            (
+                "WITH map_dbx AS (SELECT * FROM map_dbx WHERE email = $user_email) "
+                "SELECT * FROM orders_dbx WHERE id IN (SELECT id FROM map_dbx)"
+            ),
+            "policy_cte_shadows_table: policy defines a CTE named 'map_dbx'",
+        ),
+        (
+            "orders_dbx",
+            "SELECT * FROM main.orders_dbx WHERE id IN (SELECT id FROM map_dbx WHERE email = $user_email)",
+            "policy_qualified_table_reference",
+        ),
     ],
-    ids=["remote", "local", "passthrough", "cte-shadows-mapping"],
+    ids=[
+        "remote",
+        "local",
+        "passthrough",
+        "cte-shadows-mapping",
+        "dbx-remote",
+        "dbx-other-engine",
+        "dbx-cte-shadows",
+        "dbx-qualified",
+    ],
 )
-def test_a_remote_bigquery_policy_refuses_a_mapping_table_bigquery_cannot_read(
-    remote_bq_with_mappings, policy, refusal
+def test_a_remote_policy_refuses_a_mapping_table_its_engine_cannot_read(
+    remote_bq_with_mappings, table, policy, refusal
 ):
     resp = remote_bq_with_mappings["client"].put(
-        "/api/admin/registry/orders_bq",
+        f"/api/admin/registry/{table}",
         json={"access_policy_sql": policy, "access_policy_note": "mapping"},
         headers=_auth(remote_bq_with_mappings["admin_token"]),
     )

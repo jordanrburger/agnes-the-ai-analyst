@@ -1,6 +1,13 @@
 # Google Workspace Group Sync
 
-This page covers Google Workspace; for Okta see [`auth-group-sources.md`](auth-group-sources.md).
+This page covers how Google Workspace groups are stored and refreshed, and
+the environment-variable setup. An admin can instead manage the Google source
+live, with a service-account key held in the vault so the instance need not
+run on Google Cloud: see [Google Workspace](auth-group-sources.md#google-workspace)
+in [`auth-group-sources.md`](auth-group-sources.md), which also covers Okta and
+Entra. That path is behind the `google_group_source` rollout switch, off by
+default; with it off, everything on this page applies as written. With the
+managed source turned on, the environment variables named below are ignored.
 
 How Agnes pulls a user's Workspace group memberships at Google sign-in and
 where they end up in the database.
@@ -212,6 +219,20 @@ memberships, used by:
 - Marketplace filtering (`src/marketplace_filter.py`) — plugin access
   based on group grants
 
+## Managed source and deleted users
+
+With the `google_group_source` switch on and the managed source turned on,
+settings come from `group_sources.google` in `instance.yaml` instead of the
+variables below, and a person Google reports as deleted (`404` on the group
+listing) loses their `google_sync` memberships at the next refresh instead of
+keeping them. The login gate above is the same in both modes: it reads
+`group_sources.google.group_prefix` and `admin_group` instead of
+`AGNES_GOOGLE_GROUP_PREFIX` and `AGNES_GROUP_ADMIN_EMAIL`, refuses an empty
+answer and an unreachable Google exactly as described, and a `404` counts as
+no groups. Turning the managed source off removes every `google_sync`
+membership, and the prefix sign-in gate no longer applies. See
+[`auth-group-sources.md`](auth-group-sources.md#google-workspace).
+
 ## GCP setup (one-off, per deployment)
 
 1. **Enable Admin SDK API** on the project:
@@ -266,7 +287,8 @@ GOOGLE_ADMIN_SDK_SA_EMAIL=explicit-sa@project.iam.gserviceaccount.com
 - `GOOGLE_ADMIN_SDK_SA_EMAIL` — when unset, the SA email is auto-detected
   from the GCE metadata server. Set this only when running off-VM (CI /
   local dev with explicit ADC) or when impersonating a different SA than
-  the one the VM is attached to.
+  the one the VM is attached to. The environment path is keyless only; to
+  run off Google Cloud with a key, use the managed source.
 
 ## Local dev / CI mock
 

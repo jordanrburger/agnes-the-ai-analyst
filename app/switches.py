@@ -241,6 +241,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="google_group_source",
+        purpose="rollout",
+        issue=4561,
+        introduced="2026-11-05",
+        config_keys=("features", "google_group_source"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google Workspace as an admin-managed group source: /api/admin/group-sources/google lets an admin "
+            "save the Workspace admin address, group prefix and admin group, store a service-account key in the "
+            "vault so the sync runs off GCP, test one address and turn the source on or off, and a sync that "
+            "finds the person deleted from Workspace clears their Google memberships. Off: group sync is driven "
+            "by the AGNES_GOOGLE_GROUP_PREFIX, AGNES_GROUP_ADMIN_EMAIL, GOOGLE_ADMIN_SDK_SUBJECT and "
+            "GOOGLE_ADMIN_SDK_SA_EMAIL environment variables exactly as before, group_sources.google in "
+            "instance.yaml is ignored and the admin routes answer 404."
+        ),
+    ),
+    Switch(
         name="session_topic_name_fit_check",
         purpose="rollout",
         issue=4330,
@@ -256,7 +278,9 @@ SWITCHES: tuple[Switch, ...] = (
             "After each refit, Conversation Topics whose name no longer matches their conversations are asked "
             "whether the name still fits, and renamed when it does not. At most "
             "session_analysis.taxonomy.max_name_fit_checks_per_run LLM calls per refit; pinned names never change. "
-            "Off: only Topics whose centroid moved are rechecked."
+            "Warm refits also start each extra cluster where it cuts total distance the most, rather than on the "
+            "farthest conversation, so new Topics survive. Off: only Topics whose centroid moved are rechecked, and "
+            "extra clusters start on the farthest conversation."
         ),
     ),
     Switch(
@@ -333,6 +357,24 @@ SWITCHES: tuple[Switch, ...] = (
             "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
             "and delete sit in a row menu, New agent asks for a name, and templates open from there. Off: the "
             "grouped list with its views, filters and Templates tab. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="quick_search",
+        purpose="rollout",
+        issue=6992,
+        introduced="2026-11-09",
+        config_keys=("features", "quick_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ctrl/Cmd K and the rail's search open one palette that finds the agents you can use (by name and "
+            "role), your conversations with them (by agent and last message) and words from your earlier "
+            "plain chats with Agnes, and opens the one you pick. Off: they open the classic search. Read on every page load."
         ),
     ),
     Switch(
@@ -5273,6 +5315,25 @@ SWITCHES: tuple[Switch, ...] = (
             "number added when it is taken; the technical name cannot be changed in the web app afterwards, and "
             "renaming the display name never changes it. Off: the technical name is the source's only name, typed "
             "by hand. Read on every request."
+        ),
+    ),
+    Switch(
+        name="synced_row_rules",
+        purpose="rollout",
+        issue=7051,
+        introduced="2026-11-10",
+        config_keys=("features", "synced_row_rules"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A table's access rule can require a linked identity (entra_oidc:<tenant GUID>): an admin sets it "
+            "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
+            "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
+            "already stored is always enforced, also with the switch off. Read on every request."
         ),
     ),
 )

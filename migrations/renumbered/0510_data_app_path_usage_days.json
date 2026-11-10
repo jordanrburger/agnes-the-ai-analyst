@@ -1,7 +1,8 @@
 {
   "apply": [
     "0510_otlp_refusal_sender",
-    "0511_facets_correct_refusal"
+    "0511_facets_correct_refusal",
+    "0512_policy_required_identity"
   ],
-  "stamp": "0512_data_app_path_usage_days"
+  "stamp": "0513_data_app_path_usage_days"
 }
