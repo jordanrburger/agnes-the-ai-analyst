@@ -441,6 +441,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/group-sources/entra/client-secret": "group_source.secret_clear",
     "POST /api/admin/group-sources/entra/test": "group_source.test",
     "PUT /api/admin/group-sources/entra/config": "group_source.config_update",
+    "PUT /api/admin/group-sources/google/state": "group_source.state_change",
+    "PUT /api/admin/group-sources/google/service-account-key": "group_source.secret_set",
+    "DELETE /api/admin/group-sources/google/service-account-key": "group_source.secret_clear",
+    "POST /api/admin/group-sources/google/test": "group_source.test",
+    "PUT /api/admin/group-sources/google/config": "group_source.config_update",
     # -- app.api.admin_usage ---------------------------------------------------
     "POST /api/admin/telemetry/ask": "usage.ask",
     "POST /api/admin/telemetry/prune": "usage.prune",
@@ -734,6 +739,7 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
     "POST /api/admin/data-apps/{slug}/transfer-ownership": "data_app.transfer_ownership",
     "POST /api/admin/data-apps/gc": "data_app.gc_run",
+    "POST /api/admin/data-apps/autoscaling/passes": "data_app.autoscaling_run",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
     # that emits whichever of the three container-lifecycle actions the
     # runner reports (up/stop/resume) — see app/api/data_apps.py's
@@ -1112,10 +1118,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_service_accounts (issue #1534) ---------------------------
     "POST /api/admin/service-accounts": "user.service_account_create",
     "POST /api/admin/service-accounts/{service_account_id}/tokens": "token.create",
-    # One PATCH, two lifecycle actions (activate/deactivate by `active` in the
-    # body) — named for the primary branch, same multi-action convention as
-    # data_app.container_up above.
-    "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_deactivate",
+    "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_update",
     # Artifact audience (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "artifact.audience.update",
     # -- app.api.users ---------------------------------------------------------
@@ -1789,6 +1792,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/directory/unit": "directory.unit_read",
     "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     "GET /api/admin/group-sources/entra": "group_source.read",
+    "GET /api/admin/group-sources/google": "group_source.read",
     "GET /api/admin/group-sources/entra/bindings": "group_source.bindings_read",
     # -- app.api.admin_upgrade_freeze --
     "GET /api/admin/upgrade-freeze": "exempt:ui_support",
@@ -2087,6 +2091,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_read",
     "GET /api/admin/data-app-files-secrets": "data_app_files.secret.read",
     "GET /api/admin/data-apps/usage": "data_app.admin_apps_read",
+    "GET /api/admin/data-apps/autoscaling/decisions": "data_app.admin_apps_read",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
@@ -2425,6 +2430,7 @@ READ_POSTURE: dict[str, str] = {
     # PAT summary (count/last_used_at/soonest expiry), the same sensitivity
     # class as the admin all-tokens listing above.
     "GET /api/admin/service-accounts": "token.list",
+    "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
@@ -3115,6 +3121,7 @@ JOB_POSTURE: dict[str, str] = {
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
+    "service-account-token-expiry": "job.run",
     "sharepoint-origin-classify": "job.run",
     "sp-acl-walk": "job.run",
     "sp-membership-refresh": "job.run",
@@ -3532,6 +3539,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "content_system_import_examples": "content_system.import_examples",
     "admin_artifacts_gc": "artifact.gc",
     "admin_data_apps_usage": "data_app.admin_apps_read",
+    "admin_data_app_scaling_decisions": "data_app.admin_apps_read",
     "admin_data_app_transfer": "data_app.transfer_ownership",
     "admin_data_apps_gc": "data_app.gc_run",
     # wave 2: live data, readership, webhooks, audience

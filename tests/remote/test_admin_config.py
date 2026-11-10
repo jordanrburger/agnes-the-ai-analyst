@@ -40,6 +40,7 @@ CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
+    "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
@@ -54,6 +55,7 @@ EXCLUDED_FROM_SWEEP = {
     "mcp_edge_identity": "an auth surface, not toggled on a shared instance",
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
+    "google_group_source": "an auth surface, not toggled on a shared instance",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
@@ -266,6 +268,7 @@ SWEEP: dict[str, SweptFlag] = {
     "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
     "slack_rich_replies": SweptFlag(("features", "slack_rich_replies")),
     "mcp_display_names": SweptFlag(("features", "mcp_display_names")),
+    "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
     "quick_search": SweptFlag(("features", "quick_search")),
     "teams_bot": SweptFlag(
         ("teams", "enabled"),
@@ -360,6 +363,18 @@ SWEEP: dict[str, SweptFlag] = {
                 (409,),
                 (400, 404, 422),
                 off_code="directory_disabled",
+            ),
+        ),
+    ),
+    "service_accounts_v2": SweptFlag(
+        ("features", "service_accounts_v2"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/service-accounts/{slug_prefix}none",
+                (409,),
+                (404,),
+                off_code="service_accounts_v2_disabled",
             ),
         ),
     ),

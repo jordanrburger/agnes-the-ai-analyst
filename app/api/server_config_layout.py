@@ -238,6 +238,21 @@ CARDS: list[_Card] = [
         ],
     },
     {
+        "card_id": "google-group-source-section",
+        "title": "Google group sync",
+        "area": "access",
+        "group": "Group sync",
+        "items": [
+            "Google Workspace admin address",
+            "Google service account",
+            "Google group name prefix",
+            "Google admin group",
+            "Google service-account key",
+            "Test Google connection",
+            "Google group sync on",
+        ],
+    },
+    {
         "card_id": "artifact-summaries-section",
         "title": "Artifact summaries",
         "area": "integrations",
@@ -631,6 +646,46 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows which Entra groups are mirrored: only those whose mail (or display "
         "name, for a group without mail) starts with this text, or all if empty. Edit "
         "Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.enabled": {
+        "label": "Google group sync on",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows whether Google group sync is managed here and on. It switches on by itself after a passing test. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.subject": {
+        "label": "Google Workspace admin address",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the Workspace admin address the service account impersonates. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.sa_email": {
+        "label": "Google service account",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the service account used on the keyless path. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.group_prefix": {
+        "label": "Google group name prefix",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows which Workspace groups are mirrored: only those whose email starts with this text, or all if empty. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.admin_group": {
+        "label": "Google admin group",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the Workspace group whose members get the Admin role. Nothing is saved here. Edit Google in the Group sync card instead.",
         "hidden": "duplicate",
     },
     "group_sources.okta.group_prefix": {
@@ -2907,6 +2962,57 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.data_app_autoscaling_enabled": {
+        "label": "Autoscale hosted app backends",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Turns on the background agent that reviews hosted apps and their logs on a schedule and resizes a "
+        "backend that is too small or needlessly large, telling admins what it changed. It starts in the mode "
+        "chosen below, which defaults to dry run, so nothing is resized until you opt in. Needs a Postgres-backed "
+        "instance. Off by default.",
+        "control": "toggle",
+    },
+    "features.data_app_autoscaling_mode": {
+        "label": "What the autoscaling agent does",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Dry run records what it would change, notify only also tells admins and suggests the new size, "
+        "auto applies the resize and tells admins. Used only while autoscaling is on.",
+        "control": "radio",
+        "option_labels": {
+            "dry_run": ["Dry run", "Record decisions only"],
+            "notify_only": ["Notify only", "Tell admins what to change"],
+            "auto": ["Automatic", "Resize and tell admins"],
+        },
+    },
+    "features.data_app_autoscaling_interval_minutes": {
+        "label": "Autoscaling run interval",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "minutes",
+        "control": "number",
+        "help": "Minutes between autoscaling runs, 5 to 1440. Applies without a restart.",
+    },
+    "features.data_app_autoscaling_cooldown_minutes": {
+        "label": "Autoscaling cooldown",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "minutes",
+        "control": "number",
+        "help": "Minutes an app is left alone after the agent resized it, 0 to 1440. Applies without a restart.",
+    },
+    "features.data_app_autoscaling_daily_cap": {
+        "label": "Autoscaling resizes per app per day",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Most resizes the agent makes to one app per day, 1 to 10. Applies without a restart.",
+    },
     "features.data_app_labels_enabled": {
         "label": "My labels on apps",
         "area": "integrations",
@@ -3385,6 +3491,17 @@ FIELDS: dict[str, _Field] = {
         "help": "Agnes answers in Slack as native cards with fields, a searchable data table, charts as images and "
         "the suggested next steps as buttons, and updates the reply while the agent writes it. Chart images need "
         "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
+        "control": "toggle",
+    },
+    "features.synced_row_rules": {
+        "label": "Rules synced from Power BI",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
+        "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
+        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
+        "in force.",
         "control": "toggle",
     },
     "features.mcp_display_names": {
@@ -4073,6 +4190,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
+    "features.google_group_source": {
+        "label": "Manage Google group sync here",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "Lets admins set up Google Workspace group sync in the Group sync card or with the CLI, "
+        "store a service-account key for instances off GCP, and clears the groups of a person deleted from "
+        "Workspace. Off by default: group sync keeps running from the environment variables.",
+        "control": "toggle",
     },
     "features.inline_agent_output": {
         "label": "Agent work in the main chat",
@@ -5230,6 +5357,34 @@ FIELDS: dict[str, _Field] = {
         "help": "An agent reads one artifact's outline, decisions, comments, links, versions and live data "
         "queries in one call, limited to what the person it works for may see.",
         "control": "toggle",
+    },
+    "features.service_accounts_v2": {
+        "label": "Service accounts for automations",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Each service account gets an owner group, a purpose and its own group, can hold only data-sharing "
+        "grants (data packages, collections, MCP servers, artifacts), takes token scopes on its tokens, and has a "
+        "detail view listing its groups, grants and tokens.",
+        "control": "toggle",
+    },
+    "service_accounts.default_token_ttl_days": {
+        "label": "Service account token lifetime",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long a service account's token lasts when it is minted without an expiry, 1 to 365 days. "
+        "Needs service accounts for automations.",
+    },
+    "service_accounts.expiry_warning_days": {
+        "label": "Warn before a service account token expires",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Admins get an inbox item this many days before a service account's token expires, 1 to 90 days. "
+        "Needs service accounts for automations.",
     },
     "features.usage_visible_to_everyone": {
         "label": "Everyone sees everyone's sessions",

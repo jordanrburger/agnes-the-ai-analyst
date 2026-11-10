@@ -2042,6 +2042,7 @@ def data_app_set_settings(
     idle_timeout_s: int | None = None,
     sleep_mode: Literal["recreate", "pause"] | None = None,
     files_cache_ttl_s: int | None = None,
+    criticality: Literal[1, 2, 3] | None = None,
     size: Literal["xsmall", "small", "medium", "large"] | None = None,
     env: dict[str, str] | None = None,
     unset_env: list[str] | None = None,
@@ -2067,6 +2068,8 @@ def data_app_set_settings(
         files_cache_ttl_s: Seconds browsers may cache files served from this
                            app's Files feature (0-86400; 0 disables caching).
                            Postgres app-state only.
+        criticality:       ``1`` (most critical), ``2`` or ``3`` (default): how readily the autoscaling
+                           agent grows this app's backend. Postgres app-state only.
         size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
         env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
         unset_env:         Names to remove.
@@ -2083,6 +2086,7 @@ def data_app_set_settings(
             "idle_timeout_s": idle_timeout_s,
             "sleep_mode": sleep_mode,
             "files_cache_ttl_s": files_cache_ttl_s,
+            "criticality": criticality,
             "size": size,
             "env": env,
             "unset_env": unset_env,

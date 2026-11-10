@@ -27,6 +27,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
+from app.api.access_policy_http import required_identity_write
 from app.api.admin_registry_models import RegistryListResponse
 from app.api.server_config_overview import (
     ConnectionTestRecord,
@@ -50,7 +51,7 @@ from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
 from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
-from app.switches import SWITCHES
+from app.switches import SWITCHES, switch_value
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
@@ -2045,6 +2046,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         "rules_max_chars",
     ):
         rules[("personal_agent", key)] = (int, 1, None)
+    from src.service_accounts import SETTINGS_SECTION, TOKEN_SETTING_BOUNDS
+
+    for key, (_default, lo, hi) in TOKEN_SETTING_BOUNDS.items():
+        rules[(SETTINGS_SECTION, key)] = (int, lo, hi)
     return rules
 
 
@@ -3539,10 +3544,16 @@ _GROUP_SOURCES_OKTA_KEYS = frozenset(
     {"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode", "admin_group"}
 )
 _GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix", "admin_group"})
-_GROUP_SOURCES_KEYS = {"okta": _GROUP_SOURCES_OKTA_KEYS, "entra": _GROUP_SOURCES_ENTRA_KEYS}
+_GROUP_SOURCES_GOOGLE_KEYS = frozenset({"enabled", "subject", "sa_email", "group_prefix", "admin_group"})
+_GROUP_SOURCES_KEYS = {
+    "okta": _GROUP_SOURCES_OKTA_KEYS,
+    "entra": _GROUP_SOURCES_ENTRA_KEYS,
+    "google": _GROUP_SOURCES_GOOGLE_KEYS,
+}
 _GROUP_SOURCES_SECRET_HINT = {
     "okta": "the signing key is managed with `agnes admin group-source okta new-key`",
     "entra": "the client secret is managed with `agnes admin group-source entra set-secret`",
+    "google": "the service-account key is managed with `agnes admin group-source google set-key`",
 }
 
 
@@ -3559,6 +3570,17 @@ def _group_source_expected(source: str) -> dict[str, Any]:
             "groups": stored.groups,
             "membership_mode": stored.membership_mode,
             "admin_group": stored.admin_group,
+        }
+    if source == "google":
+        from app.auth.group_sources import google_config
+
+        saved = google_config.saved()
+        return {
+            "enabled": saved.enabled,
+            "subject": saved.subject,
+            "sa_email": saved.sa_email,
+            "group_prefix": saved.group_prefix,
+            "admin_group": saved.admin_group,
         }
     from app.auth.group_sources import entra_config
 
@@ -3581,7 +3603,11 @@ def _group_source_value_matches(source: str, key: str, value: Any, expected: Any
         return isinstance(value, list | str) and okta_config.parse_groups(value) == expected
     if value is None or isinstance(value, str):
         text_value = (value or "").strip()
-        lowered = key in ("domain", "tenant_id") or (source == "entra" and key in ("client_id", "admin_group"))
+        lowered = (
+            key in ("domain", "tenant_id")
+            or (source == "entra" and key in ("client_id", "admin_group"))
+            or (source == "google" and key in ("group_prefix", "admin_group"))
+        )
         return (text_value.lower() if lowered else text_value) == expected
     return False
 
@@ -4411,6 +4437,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_handoffs",
     "standing_instructions",
     "search",
+    "service_accounts",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -4711,6 +4738,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_handoffs": "live",
     "standing_instructions": "live",
     "search": "live",
+    "service_accounts": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -5779,6 +5807,37 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "Only Entra groups whose mail (or display name, for a group without mail) starts with this are mirrored. Empty mirrors all.",
+                },
+            },
+        },
+        "google": {
+            "kind": "object",
+            "hint": (
+                "Reads each user's Google Workspace groups through the Admin SDK. Set it up in the Group "
+                "sources panel or with `agnes admin group-source google`; the service-account key lives in the "
+                "vault and is never a field here. Ignored while the google_group_source switch is off."
+            ),
+            "fields": {
+                "enabled": {"kind": "bool", "default": False, "hint": "Turned on by the panel after a passing test."},
+                "subject": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Workspace admin address the service account impersonates.",
+                },
+                "sa_email": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Service account for the keyless path on GCP. Empty uses the VM's own account.",
+                },
+                "group_prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Only Workspace groups whose email starts with this are mirrored. Empty mirrors all.",
+                },
+                "admin_group": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Email of the Workspace group whose members get the Admin role.",
                 },
             },
         },
@@ -9047,6 +9106,26 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
+    "service_accounts": {
+        "default_token_ttl_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "Days a service account's token lasts when it is minted without an expiry, 1 to 365 (a token "
+                "never lasts longer than 365 days). People's own tokens are not affected. Needs service accounts "
+                "v2. Read on every mint."
+            ),
+        },
+        "expiry_warning_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": (
+                "Days before a service account's token expires when every admin gets one inbox item naming the "
+                "account, the token, its token scopes, when it expires and where it was last used from, 1 to 90. "
+                "Checked daily; needs service accounts v2."
+            ),
+        },
+    },
     "features": {
         **{
             switch.config_keys[1]: {
@@ -9824,6 +9903,49 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "console UTF-8 setup the full CLI performs."
             ),
         },
+        "data_app_autoscaling_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_autoscaling_enabled", False),
+            "hint": (
+                "The background agent that reviews hosted apps and their logs on a "
+                "schedule and resizes a backend that is too small or needlessly large, "
+                "telling admins what it changed. Off by default while it proves itself: "
+                "turning it on starts in the mode set by data_app_autoscaling_mode, which "
+                "itself defaults to dry_run, so nothing is resized until an admin opts in."
+            ),
+        },
+        "data_app_autoscaling_mode": {
+            "kind": "select",
+            "options": ["dry_run", "notify_only", "auto"],
+            "default": _switch_default_path(("features", "data_app_autoscaling_mode"), "dry_run"),
+            "hint": (
+                "What the autoscaling agent does with a decision: dry_run records "
+                "and reports what it would change, notify_only also tells admins and "
+                "suggests the new size, auto applies the resize and tells admins. Read only "
+                "while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_autoscaling_interval_minutes": {
+            "kind": "int",
+            "default": 1440,
+            "hint": (
+                "Minutes between autoscaling runs (5-1440). Read by the scheduler on every tick. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_autoscaling_cooldown_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": (
+                "Minutes an app is left alone after the agent resized it (0-1440). Read on every run. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_autoscaling_daily_cap": {
+            "kind": "int",
+            "default": 2,
+            "hint": (
+                "Most resizes the agent makes to one app per day (1-10). Read on every run. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
         "issue_reports_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reports_enabled", False),
@@ -10012,6 +10134,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Semantic layer Health lists the uncovered tables the auto-draft sweep cannot read and lets an "
                 "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "google_group_source": {
+            "kind": "bool",
+            "default": _flag_default("features", "google_group_source", False),
+            "hint": (
+                "Google Workspace as a group source an admin sets up in Admin, Server config, Access or with "
+                "`agnes admin group-source google`: the Workspace admin address, group prefix and admin group, "
+                "a service-account key in the vault for instances off GCP, and a sync that clears the groups of a "
+                "person deleted from Workspace. OFF by default: group sync keeps running from the environment "
+                "variables as before. Takes effect immediately."
             ),
         },
         "native_table_definition_push": {
@@ -11641,6 +11774,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
 _SECRET_KEY_PATTERNS: tuple[str, ...] = SECRET_KEY_PATTERNS
 
 
+@lru_cache(maxsize=1)
 def _declared_boolean_fields() -> frozenset[str]:
     """Field names the registry declares as ``kind: "bool"``.
 
@@ -11667,6 +11801,7 @@ def _declared_boolean_fields() -> frozenset[str]:
     return frozenset(from_known | from_switches)
 
 
+@lru_cache(maxsize=1)
 def _declared_numeric_fields() -> frozenset[str]:
     """Field names the registry declares as ``kind: "int"`` / ``"float"`` —
     the numeric sibling of :func:`_declared_boolean_fields`, for the same
@@ -15000,6 +15135,15 @@ class UpdateTableRequest(BaseModel):
     # register() — see the strip-tuple comment in update_table below.
     access_policy_sql: str | None = None
     access_policy_note: str | None = None
+    access_policy_required_identity: str | None = Field(
+        default=None,
+        description=(
+            "Linked identity the table's access rule requires of every non-admin reader, as "
+            "'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant "
+            "gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules "
+            "switch to set; null clears it. Postgres app-state only."
+        ),
+    )
     policy_mapping: bool | None = None
     # v79 — see RegisterTableRequest.connection_id. PUT lets an admin pin (or
     # re-pin) an already-registered row to a named connection — including
@@ -15051,6 +15195,15 @@ class UpdateTableRequest(BaseModel):
             "such an edit answers 409 enforcement_mode_would_widen, naming the tables."
         ),
     )
+
+    @field_validator("access_policy_required_identity", mode="before")
+    @classmethod
+    def _normalize_required_identity(cls, v):
+        from src.policy_required_identity import normalize_required_identity
+
+        if v is None or not str(v).strip():
+            return None
+        return normalize_required_identity(v)
 
     @field_validator("access_policy_sql", mode="before")
     @classmethod
@@ -18288,6 +18441,7 @@ def update_table(
                 "access_policy_note",
                 "access_policy_updated_at",
                 "access_policy_updated_by",
+                "access_policy_required_identity",
                 "policy_mapping",
                 # semantic-phase5 wave 1/2 — system-managed auto-draft dedup
                 # bookkeeping, not a human-editable PUT field. register() doesn't
@@ -18345,10 +18499,14 @@ def update_table(
             # folds ``None`` and ``""`` together so a cleared note reads as
             # cleared on both sides, while a genuine clear (a real body ->
             # ``None``) still counts as a change.
-            _policy_body_written = ("access_policy_sql" in updates or "access_policy_note" in updates) and (
+            _final_required_identity, _required_identity_written = required_identity_write(
+                existing, updates, _final_access_policy_sql
+            )
+            _policy_text_written = ("access_policy_sql" in updates or "access_policy_note" in updates) and (
                 _norm_policy_text(_final_access_policy_sql) != _norm_policy_text(existing.get("access_policy_sql"))
                 or _norm_policy_text(_final_access_policy_note) != _norm_policy_text(existing.get("access_policy_note"))
             )
+            _policy_body_written = _policy_text_written or _required_identity_written
             _final_policy_mapping = bool(
                 updates["policy_mapping"] if "policy_mapping" in updates else existing.get("policy_mapping")
             )
@@ -18399,6 +18557,7 @@ def update_table(
                     sql=_final_access_policy_sql,
                     note=_final_access_policy_note,
                     updated_by=user.get("email"),
+                    **({"required_identity": _final_required_identity} if _required_identity_written else {}),
                 )
             if _policy_mapping_flipped:
                 repo.set_policy_mapping(table_id, _final_policy_mapping)
@@ -18415,7 +18574,7 @@ def update_table(
             # below: ``audit_log.params`` redacts ``access_policy_sql`` (content
             # never enters the trail), so the trail records THAT a policy changed
             # but never what it was — and restoring needs the body.
-            if _policy_body_written or _policy_mapping_flipped:
+            if _policy_text_written or _policy_mapping_flipped:
                 # Snapshot the row as PERSISTED, re-read after the setters,
                 # rather than the computed finals: a mapping-only flip leaves
                 # the body untouched, so its "final" body is whatever is
@@ -18472,6 +18631,7 @@ def update_table(
                 {
                     "access_policy_sql": _final_access_policy_sql,
                     "access_policy_note": _final_access_policy_note,
+                    "access_policy_required_identity": _final_required_identity,
                 }
             ),
         )
@@ -18953,6 +19113,7 @@ def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappi
                 unreadable_mapping_tables=unreadable,
                 rewritten_mapping_names=rewritten,
                 refuse_qualified=refuse_qualified,
+                allow_time_bounds=bool(switch_value("synced_row_rules")),
             )
     except PolicyValidationError as e:
         raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -19394,6 +19555,19 @@ def preview_table_policy(
             raise HTTPException(status_code=404, detail=f"user_not_found: no such user {request.as_user!r}")
         persona_user_id, persona_user_email = target["id"], target["email"]
         persona_groups = user_group_members_repo().list_group_names_for_user(persona_user_id)
+        _required_identity = row.get("access_policy_required_identity")
+        if _required_identity:
+            from src.policy_required_identity import user_has_required_identity
+
+            if not user_has_required_identity(persona_user_id, _required_identity):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"policy_preview_persona_refused: {request.as_user!r} has no linked identity "
+                        f"{_required_identity}, which this table's rule requires; their live reads answer "
+                        "403 policy_requires_linked_identity"
+                    ),
+                )
     else:
         persona_user_id, persona_user_email = None, None
         persona_groups = list(request.as_groups)

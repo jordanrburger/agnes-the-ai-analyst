@@ -1203,7 +1203,17 @@ its own group grants and its own independently-revocable PATs, never an
 interactive session and never Admin-group-eligible.
 
 - `POST /api/admin/service-accounts` — create (`name`, `slug`); the row gets
-  a synthetic `<slug>@service.local` address.
+  a synthetic `<slug>@service.local` address. With `service_accounts_v2` on
+  it also takes `purpose` (at most 500 characters), `owner_group_id` (default
+  the Admin group; Everyone is `422 owner_group_invalid`, an unknown
+  id `404 group_not_found`) and `create_group` (default true: a `svc:<slug>`
+  group with the account as its only member, `409 group_name_taken` when the
+  name exists); with it off, `purpose` or `owner_group_id` is `409
+  service_accounts_v2_disabled`.
+- `GET /api/admin/service-accounts/{service_account_id}` — the account with
+  its owner group, purpose, groups (`is_own_group`), every grant those groups
+  hold (`rights`) and its tokens with their token scopes. `409
+  service_accounts_v2_disabled` while the switch is off.
 - `GET /api/admin/service-accounts` — list, with a per-account PAT summary
   (count, `last_used_at`, soonest `expires_at`).
 - `POST /api/admin/service-accounts/{service_account_id}/tokens` — mint a
@@ -1212,12 +1222,20 @@ interactive session and never Admin-group-eligible.
   default), `bootstrap-analyst` or `telemetry`; any other scope is `400`. A
   `telemetry` token expires after 90 days unless the body sets
   `expires_in_days` (`null` for no expiry); `ttl_seconds` is `400` for it.
+  With `service_accounts_v2` on, `scopes` (`["read:data"]`) limits the token
+  to the routes its token scopes admit (`422 token_scope_invalid` for any
+  other value; `409 service_accounts_v2_disabled` while the switch is off),
+  and a token minted without `expires_in_days` or `ttl_seconds` lasts
+  `service_accounts.default_token_ttl_days`. The response carries `scopes`.
   With super admin mode on, a service account that holds Transcript access
   or Audit log access is a
   protected account: minting for it and the `PATCH` below need a super admin
   (`403 super_admin_required`).
 - `PATCH /api/admin/service-accounts/{service_account_id}` — body
-  `{"active": bool}`; the same `users.active` flip
+  `{"active"?: bool, "purpose"?: str, "owner_group_id"?: str | null}`, at
+  least one; `purpose` and `owner_group_id` need `service_accounts_v2` (`409
+  service_accounts_v2_disabled`), `owner_group_id: null` gives the account
+  back to Admin. `active` is the same `users.active` flip
   `POST /api/users/{user_id}/deactivate` uses (deactivating stops every PAT
   the account holds; re-activation clears `deactivated_at`/`deactivated_by`).
 - Revoking one of its tokens reuses the existing
@@ -4769,6 +4787,28 @@ within 15 minutes whichever door the person used. Admin only (with super admin m
 - /api/admin/group-sources/entra/state
 - /api/admin/group-sources/entra/bindings
 - /api/admin/group-sources/entra/bindings/{user_id}
+
+### `/api/admin/group-sources/google` — Google Workspace group source (runtime-configured)
+
+Lets an admin set up the Google Workspace group sync that otherwise runs only from environment variables:
+`GET` returns `managed` (settings from `instance.yaml` instead of the environment), `enabled`, the saved
+`subject`, `sa_email`, `group_prefix` and `admin_group` (a Workspace group email), an `environment` object
+with the environment values, `key_present`, `key_client_email` (the stored service account's address, never key
+material), `vault_ready`, sync counts and an `it_request` text for the Workspace admin. `PUT /config` saves the
+settings without turning the source on; `PUT /service-account-key` stores the service account's JSON key in the
+vault (write-only, validated, `409 vault_key_not_configured` without a vault key) and `DELETE` removes it, which
+falls back to the keyless path on GCP; `POST /test` lists one address's groups with a prefix match per group;
+`PUT /state` turns the source on after a passing test or off, removing every `google_sync` membership. The
+source keeps writing `google_sync` rows and a person Workspace no longer knows is cleared. Admin only (`PUT`
+and `DELETE` routes need a super admin when super admin mode is on); Postgres app-state only
+(`501 requires_postgres_backend` otherwise). Behind the rollout switch `google_group_source`: off, every route
+answers `404` and group sync keeps running from the environment variables. Reference: `docs/auth-group-sources.md`.
+
+- /api/admin/group-sources/google
+- /api/admin/group-sources/google/config
+- /api/admin/group-sources/google/service-account-key
+- /api/admin/group-sources/google/test
+- /api/admin/group-sources/google/state
 
 ### `/api/admin/directory` — Directory import
 
@@ -8452,6 +8492,8 @@ Linked rows come from two places, and which one a row came from is the
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
 - /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.
+- /api/admin/data-apps/autoscaling/passes — `POST` (Admin; fired by the scheduler on `features.data_app_autoscaling_interval_minutes`) runs one autoscaling pass over the hosted data apps and returns `{ran, reason, run_id, mode, evaluated, actions, applied, notified}`. Needs the `data_app_autoscaling` switch; with it off `ran` is `false` and nothing is read. `dry_run` and `notify_only` record and report decisions without resizing; `auto` resizes one size class and redeploys. One audit row per pass (`data_app.autoscaling_run`) and one per resize (`data_app.autoscaled`).
+- /api/admin/data-apps/autoscaling/decisions — `GET` (admin; optional `app` slug, `limit` 1-500, default 100) → `{decisions, total}`, newest first: each decision has `slug`, `run_id`, `created_at`, `mode`, `criticality`, `classification`, `action` (`none`, `scale_up`, `scale_down`, `needs_human`), `reason`, `from_size`, `to_size`, `applied` and the `signals` it used. CLI `agnes admin apps autoscaling`, MCP `admin_data_app_scaling_decisions`. The settings `PATCH /api/data-apps/{slug}` also takes `criticality` (1-3; Postgres only; author or Admin), shown on the app as `criticality`.
 - /api/data-apps/compact-tables
 - /api/data-apps/reap-idle
 - /api/data-apps/rotate-credentials

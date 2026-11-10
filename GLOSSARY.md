@@ -269,6 +269,10 @@ _Avoid_: Data source (that means a table source), source
 The part of a Connection, a drive or a folder, whose Documents Document Intake brings into exactly one Collection. One Collection can be fed by several Scopes, from one Connection or several.
 _Avoid_: Source scope, mapping
 
+**Token scope**:
+A limit an admin puts on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants.
+_Avoid_: Permission, role, token role, grant
+
 **Permission Zone**:
 A folder inside a mirrored Scope whose source permissions differ from the Scope's, found automatically and given its own Collection so each Collection keeps one set of permissions. Permission Zones can nest; the deepest one wins.
 _Avoid_: Zone (unqualified), subtree, sub-scope
@@ -640,6 +644,18 @@ _Avoid_: Data app table, app database, form table
 The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Who opened it is recorded only while Usage tracking is on, which the owner, a Collaborator or an Admin switches on per App, and only they see it. How many times it was opened, without names, is its Open count. Not Access analytics, which is the Artifact equivalent.
 _Avoid_: Telemetry, readership, views, hits, page views
 
+**App criticality**:
+How much an App matters to the people who use it, 1 (most critical), 2 or 3 (the default). The owner or an Admin sets it in the App's settings. Autoscaling grows a more critical App sooner and lets it reach a larger size.
+_Avoid_: Priority, importance, tier, SLA
+
+**Autoscaling**:
+The agent that reviews every running App on a schedule and decides whether its size fits, reading its memory and CPU use, restarts, logs and recent opens. It moves an App one size at a time and tells the Admins what it decided. Off until an Admin turns it on in Server config.
+_Avoid_: Auto-resize, scaler, optimizer
+
+**Autoscaling mode**:
+What Autoscaling does with a decision: Dry run records it, Notify only also tells the Admins, Automatic also changes the App's size and redeploys it. New instances start in Dry run.
+_Avoid_: Autoscaling level, scale policy
+
 **Open count**:
 How many times an Artifact or an App was opened and by how many different people, without names, shown in the Opens column of the Artifacts list, the Apps list and Admin › Apps. Where the instance counts every open, every item has one and everyone who can see the item sees it; otherwise only items with Access analytics or Usage tracking on have one, and only their owner, managers and Admins see it. Who opened an item is Access analytics for an Artifact and App usage for an App.
 _Avoid_: Views, hits, page views, readership
@@ -929,6 +945,10 @@ _Avoid_: Subscription, license, account
 **Access Usage**:
 The record of each call made through a Purchased Access: who called which tool, when, and how it ended. It counts calls, not money.
 _Avoid_: Consumption, spend (call counts are not costs)
+
+**Service account**:
+An account a program uses instead of a person, such as a nightly sync or a CI job, which holds only the data-sharing grants of the groups an admin puts it in (its own group first), names an owner group answerable for it and a purpose, and authenticates only with tokens an admin mints for it; it is never an admin, never signs in, is not reached by a grant to everyone, and never holds a right that opens other people's content.
+_Avoid_: Bot account, machine user, technical user, API user, robot
 
 **Service Discovery**:
 Searching the x402 Catalog for paid services the Agent Wallet can pay; a listing is not an endorsement.
@@ -1235,7 +1255,7 @@ A configured connection to a directory that Agnes reads group memberships from, 
 _Avoid_: Group sync provider, directory connector, source
 
 **Admin Group**:
-The one directory group per Group Source, chosen by its own ID and never by its name, whose members that source also gives the Content admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers it, and admins added by hand are never affected. A directory group never confers Super admin.
+The one directory group per Group Source, chosen by its own ID (for Google Workspace, its group email) and never by its display name, whose members that source also gives the Content admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers it, and admins added by hand are never affected. A directory group never confers Super admin.
 _Avoid_: Admin mapping, admin sync group, super-admin group
 
 **Content admin**:
@@ -1285,6 +1305,14 @@ _Avoid_: Group-only policy, table-level policy
 **Row verdict**:
 What a policy preview concludes for one person or group under an Identity-only policy: sees every row, or sees none, read from that persona's exact row count over the whole table. Never derived from a sample.
 _Avoid_: Verdict (alone), access result
+
+**Linked identity**:
+The record that an Agnes account signed in through the External SSO Sign-in as one person of the identity provider (for Microsoft Entra ID: the tenant and the person's object ID). It belongs to the account, so the person's tokens and other sign-in methods carry it too.
+_Avoid_: SSO binding, external identity, Binding (unqualified)
+
+**Required identity**:
+The Linked identity a table access policy demands of every reader it filters, named by provider and tenant (`entra_oidc:<tenant ID>`). A reader without a matching Linked identity is refused with the fix to sign in with SSO instead of being filtered; an admin bypass is not affected.
+_Avoid_: Identity requirement, SSO-only table
 
 ## Administration
 

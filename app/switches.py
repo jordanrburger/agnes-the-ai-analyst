@@ -241,6 +241,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="google_group_source",
+        purpose="rollout",
+        issue=4561,
+        introduced="2026-11-05",
+        config_keys=("features", "google_group_source"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google Workspace as an admin-managed group source: /api/admin/group-sources/google lets an admin "
+            "save the Workspace admin address, group prefix and admin group, store a service-account key in the "
+            "vault so the sync runs off GCP, test one address and turn the source on or off, and a sync that "
+            "finds the person deleted from Workspace clears their Google memberships. Off: group sync is driven "
+            "by the AGNES_GOOGLE_GROUP_PREFIX, AGNES_GROUP_ADMIN_EMAIL, GOOGLE_ADMIN_SDK_SUBJECT and "
+            "GOOGLE_ADMIN_SDK_SA_EMAIL environment variables exactly as before, group_sources.google in "
+            "instance.yaml is ignored and the admin routes answer 404."
+        ),
+    ),
+    Switch(
         name="session_topic_name_fit_check",
         purpose="rollout",
         issue=4330,
@@ -555,6 +577,86 @@ SWITCHES: tuple[Switch, ...] = (
             "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
             "edge client, which sees only allowlisted read-only tools; every call is audited. Off: the "
             "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling",
+        purpose="rollout",
+        introduced="2026-11-05",
+        issue=6648,
+        config_keys=("features", "data_app_autoscaling_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The background agent that reviews hosted apps and their logs on a "
+            "schedule and resizes a backend that is too small or needlessly large, "
+            "telling admins what it changed. Off by default while it proves itself: "
+            "turning it on starts in the mode set by data_app_autoscaling_mode, which "
+            "itself defaults to dry_run, so nothing is resized until an admin opts in."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_mode",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_mode"),
+        env_var="",
+        kind="select",
+        options=("dry_run", "notify_only", "auto"),
+        default="dry_run",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What the autoscaling agent does with a decision: dry_run records "
+            "and reports what it would change, notify_only also tells admins and "
+            "suggests the new size, auto applies the resize and tells admins. Read only "
+            "while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_interval_minutes",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_interval_minutes"),
+        env_var="",
+        kind="int",
+        default=1440,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Minutes between autoscaling runs (5-1440). Read by the scheduler on every tick. Used only while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_cooldown_minutes",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_cooldown_minutes"),
+        env_var="",
+        kind="int",
+        default=60,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Minutes an app is left alone after the agent resized it (0-1440). Read on every run. Used only while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_daily_cap",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_daily_cap"),
+        env_var="",
+        kind="int",
+        default=2,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Most resizes the agent makes to one app per day (1-10). Read on every run. Used only while data_app_autoscaling_enabled is on."
         ),
     ),
     Switch(
@@ -5290,6 +5392,58 @@ SWITCHES: tuple[Switch, ...] = (
             "number added when it is taken; the technical name cannot be changed in the web app afterwards, and "
             "renaming the display name never changes it. Off: the technical name is the source's only name, typed "
             "by hand. Read on every request."
+        ),
+    ),
+    Switch(
+        name="synced_row_rules",
+        purpose="rollout",
+        issue=7051,
+        introduced="2026-11-10",
+        config_keys=("features", "synced_row_rules"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A table's access rule can require a linked identity (entra_oidc:<tenant GUID>): an admin sets it "
+            "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
+            "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
+            "already stored is always enforced, also with the switch off. A rule may also compare CURRENT_TIMESTAMP "
+            "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule the sync stopped renewing "
+            "returns 0 rows after its bound; off, saving such a rule is refused. Read on every request."
+        ),
+    ),
+    Switch(
+        name="service_accounts_v2",
+        purpose="rollout",
+        issue=7052,
+        introduced="2026-11-10",
+        config_keys=("features", "service_accounts_v2"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Service accounts for automations: an admin names an owner group and a purpose for a service account, "
+            "a new service account gets its own group `svc:<slug>` with itself as the only member, a service "
+            "account can hold only data packages, collections and the files in them, MCP servers and artifacts "
+            "(adding it to a group with any other right, or granting such a right to a group it is in, is refused "
+            "with `409 service_account_right_forbidden`), and `GET /api/admin/service-accounts/{id}` and "
+            "`agnes admin service-account show` list its owner, groups, grants and tokens. An admin may also mint "
+            "a token with token scopes (`read:data`) that narrow it to the routes they admit; a service-account "
+            "token minted without an expiry lasts `service_accounts.default_token_ttl_days`, and the daily "
+            "`service-account-token-expiry` job gives every admin one inbox item "
+            "`service_accounts.expiry_warning_days` before a token expires. Off: owner group, purpose and token "
+            "scopes are refused with `409 service_accounts_v2_disabled`, no group is created, any right may be "
+            "granted to a group with a service account in it, the detail route answers the same 409, tokens "
+            "default to 90 days and no expiry warning is raised; scopes already on a token are enforced either "
+            "way. Turning it on does not re-check the memberships and grants a service account acquired while it "
+            "was off: an admin reviews them with `agnes admin service-account show`. Postgres only. Read on every "
+            "request."
         ),
     ),
 )

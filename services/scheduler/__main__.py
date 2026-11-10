@@ -769,6 +769,21 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+_SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE = "daily 06:50"
+
+
+def _service_account_token_expiry_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no service-account-token-expiry row")
+        return None
+    return _SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE
+
+
 def _sharepoint_origin_classify_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1269,6 +1284,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
     },
+    "service-account-token-expiry": {
+        "kind": "service-account-token-expiry",
+        "idempotency_key": "service-account-token-expiry",
+    },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
         "idempotency_key": "wallet-catalog-sync",
@@ -1627,6 +1646,10 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # the minute, never more often than configured.
     if _agent_schedules_enabled():
         jobs.append(("agents:run-due", "every 1m", "/api/v1/agents/run-due", "POST", 600))
+
+    autoscaling_sched = _autoscaling_schedule()
+    if autoscaling_sched is not None:
+        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/passes", "POST", 600))
 
     # Document extraction sweep (TCRD-226): fires `corpus-extraction` for
     # every SharePoint connection whose cadence says it's due (see
@@ -2042,6 +2065,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    token_expiry_sched = _service_account_token_expiry_schedule()
+    if token_expiry_sched is not None:
+        jobs.append(
+            (
+                "service-account-token-expiry",
+                token_expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-account-token-expiry"],
             )
         )
 
@@ -2643,6 +2679,14 @@ def run():
     logger.info("Scheduler stopping; waiting for in-flight jobs.")
     executor.shutdown(wait=True)
     logger.info("Scheduler stopped.")
+
+
+def _autoscaling_schedule() -> str | None:
+    from src.data_apps import autoscaling_run
+
+    if not autoscaling_run.enabled():
+        return None
+    return _seconds_to_schedule(autoscaling_run.interval_minutes() * 60)
 
 
 def _run_job(

@@ -1165,6 +1165,16 @@ def update_table(
         "--policy-note",
         help="Why this access policy exists. Required whenever --policy sets a non-empty body.",
     ),
+    require_identity: str = typer.Option(
+        None,
+        "--require-identity",
+        help=(
+            "Linked identity the access policy requires of every non-admin reader, as "
+            "`entra_oidc:<Entra tenant GUID>`; a reader whose account is not linked to that tenant "
+            "gets 403 with the fix to sign in with SSO. `--require-identity=` (empty) clears it. "
+            "Needs a policy on the table and the synced_row_rules switch."
+        ),
+    ),
     policy_mapping: bool | None = typer.Option(
         None,
         "--policy-mapping/--no-policy-mapping",
@@ -1280,6 +1290,8 @@ def update_table(
             raise typer.Exit(2)
     if policy_note is not None:
         payload["access_policy_note"] = policy_note
+    if require_identity is not None:
+        payload["access_policy_required_identity"] = require_identity or None
     if policy_mapping is not None:
         payload["policy_mapping"] = policy_mapping
     if connection_id is not None:
@@ -1385,6 +1397,7 @@ def table_policy_show(
                     "access_policy_note": row.get("access_policy_note"),
                     "access_policy_updated_at": row.get("access_policy_updated_at"),
                     "access_policy_updated_by": row.get("access_policy_updated_by"),
+                    "access_policy_required_identity": row.get("access_policy_required_identity"),
                     "policy_mapping": bool(row.get("policy_mapping")),
                     "policy_mapping_status": mapping_status,
                 },
@@ -1404,6 +1417,7 @@ def table_policy_show(
     typer.echo(f"  updated_by:     {row.get('access_policy_updated_by') or ''}")
     typer.echo(f"  updated_at:     {row.get('access_policy_updated_at') or ''}")
     typer.echo(f"  policy_mapping: {bool(row.get('policy_mapping'))}")
+    typer.echo(f"  requires:       {row.get('access_policy_required_identity') or 'any caller'}")
     if mapping_status:
         typer.echo("  mapping status:")
         for entry in mapping_status:
@@ -2661,10 +2675,10 @@ def break_glass_grant_super_admin(
     instance.yaml. The membership is recorded with source='cli_break_glass' and takes effect while super
     admin mode is on (access.super_admin_enabled with at least one address in access.super_admins).
     """
+    require_local_state()
     from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member
     from src.db import SYSTEM_SUPER_ADMIN_GROUP
 
-    require_local_state()
     if not yes and not typer.confirm(f"Make {email!r} a super admin (break-glass)?", default=False):
         typer.echo("Aborted.")
         raise typer.Exit(1)

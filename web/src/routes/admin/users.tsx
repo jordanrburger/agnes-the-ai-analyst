@@ -28,13 +28,13 @@ import {
   userRowActions,
   userRowClass,
 } from '../../features/admin-users/columns'
+import { AudienceDialog, LinkDialog, SetPasswordDialog } from '../../features/admin-users/dialogs'
+import { serviceAccountApi } from '../../features/admin-service-account/api'
 import {
-  AudienceDialog,
   CreateServiceAccountDialog,
-  LinkDialog,
   MintTokenDialog,
-  SetPasswordDialog,
-} from '../../features/admin-users/dialogs'
+} from '../../features/admin-service-account/dialogs'
+import type { MintRequest } from '../../features/admin-service-account/types'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
 
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
@@ -70,6 +70,8 @@ function countText(shown: number, total: number | undefined, narrowed: boolean):
 function AdminUsersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminUsersApi(api), [api])
+  const accountsClient = useMemo(() => serviceAccountApi(api), [api])
+  const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
   const queryClient = useQueryClient()
 
   const [searchText, setSearchText] = useState('')
@@ -268,7 +270,7 @@ function AdminUsersRoute() {
   })
 
   const createAccount = useMutation({
-    mutationFn: client.createServiceAccount,
+    mutationFn: accountsClient.create,
     onMutate: () => setCreateError(null),
     onSuccess: () => {
       setCreatingAccount(false)
@@ -279,18 +281,11 @@ function AdminUsersRoute() {
   })
 
   const mint = useMutation({
-    mutationFn: ({
-      account,
-      name,
-      kind,
-    }: {
-      account: ServiceAccount
-      name: string
-      kind: TokenKind
-    }) => client.mintToken(account.id, name, kind),
+    mutationFn: ({ account, request }: { account: ServiceAccount; request: MintRequest }) =>
+      accountsClient.mintToken(account.id, request),
     onMutate: () => setMintError(null),
-    onSuccess: (token, { account, kind }) => {
-      setMinted({ token, kind, account })
+    onSuccess: (token, { account, request }) => {
+      setMinted({ token, kind: request.kind, account })
       return invalidate('service-accounts')
     },
     onError: (e: Error) => setMintError(refusalText(e)),
@@ -337,6 +332,7 @@ function AdminUsersRoute() {
   const googleGroups = summary.data?.google_synced_group_count ?? 0
 
   const closeMint = () => {
+    if (mint.isPending) return
     setMintAccount(null)
     setMinted(null)
     setMintError(null)
@@ -460,6 +456,7 @@ function AdminUsersRoute() {
               columns: serviceAccountColumns({
                 writing,
                 audiences,
+                linked: accountsV2,
                 onToggle: (account, active) =>
                   active
                     ? toggleAccount.mutate({ account, active })
@@ -563,6 +560,8 @@ function AdminUsersRoute() {
         open={creatingAccount}
         busy={createAccount.isPending}
         error={createError}
+        accountsV2={accountsV2}
+        groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}
       />
@@ -570,10 +569,10 @@ function AdminUsersRoute() {
         account={minted?.account ?? mintAccount}
         busy={mint.isPending}
         error={mintError}
-        minted={minted?.token ?? null}
-        kind={minted?.kind ?? 'general'}
+        minted={minted ? { token: minted.token, kind: minted.kind } : null}
+        accountsV2={accountsV2}
         onCancel={closeMint}
-        onSubmit={(name, kind) => mintAccount && mint.mutate({ account: mintAccount, name, kind })}
+        onSubmit={(request) => mintAccount && mint.mutate({ account: mintAccount, request })}
       />
       <AudienceDialog
         account={audienceAccount}

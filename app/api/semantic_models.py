@@ -854,11 +854,11 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
     from src.rbac import can_access_table
     from src.repositories import authoring_suggestions_repo, table_registry_repo
-    from src.semantic_autodraft import build_trigger_prompt
+    from src.semantic_autodraft import build_trigger_prompt, draftable
     from src.semantic_coverage import tables_without_semantic_coverage
 
     drafter = ensure_semantic_drafter_user()
-    uncovered = tables_without_semantic_coverage()
+    uncovered = draftable(tables_without_semantic_coverage())
     readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
     unreadable = len(uncovered) - len(readable)
     candidates = _sweep_candidates(readable)

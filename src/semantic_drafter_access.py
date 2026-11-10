@@ -53,9 +53,10 @@ def drafter_access(table_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
 
 
 def unreadable_uncovered_tables() -> list[dict[str, Any]]:
+    from src.semantic_autodraft import draftable
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    tables = tables_without_semantic_coverage()
+    tables = draftable(tables_without_semantic_coverage())
     access = drafter_access(table["id"] for table in tables)
     return [
         {"table_id": table["id"], "name": table.get("name") or table["id"], **access[table["id"]]}

@@ -1285,6 +1285,8 @@ def _print_settings_result(body: dict) -> None:
     typer.echo(f"Sleep mode:   {body.get('sleep_mode')}")
     typer.echo(f"Files cache TTL: {body.get('files_cache_ttl_s') or 0}s")
     typer.echo(f"Usage tracking: {'on' if body.get('usage_tracking') else 'off'}")
+    if body.get("criticality"):
+        typer.echo(f"Criticality:  {body['criticality']}")
     size_line = _size_summary(body)
     if size_line:
         typer.echo(f"Size:         {size_line}")
@@ -1312,6 +1314,13 @@ def set_settings(
         None,
         "--files-cache-ttl-s",
         help="Seconds browsers may cache the app's served files (0-86400; 0 disables caching). Postgres app-state only.",
+    ),
+    criticality: int | None = typer.Option(
+        None,
+        "--criticality",
+        min=1,
+        max=3,
+        help="How critical the app is: 1 (most) to 3 (default). The autoscaling agent grows a more critical app sooner.",
     ),
     size: SizeChoice | None = typer.Option(
         None, "--size", help="Size class: xsmall, small, medium or large (Admin only; needs a redeploy)"
@@ -1343,6 +1352,8 @@ def set_settings(
         body["sleep_mode"] = sleep_mode
     if files_cache_ttl_s is not None:
         body["files_cache_ttl_s"] = files_cache_ttl_s
+    if criticality is not None:
+        body["criticality"] = criticality
     if size is not None:
         body["size"] = size.value
     if env:
@@ -1357,7 +1368,7 @@ def set_settings(
         body["usage_tracking"] = usage_tracking
     if not body:
         typer.echo(
-            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --files-cache-ttl-s, --size, --env, --unset-env, --description, --usage-tracking.",
+            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --files-cache-ttl-s, --criticality, --size, --env, --unset-env, --description, --usage-tracking.",
             err=True,
         )
         raise typer.Exit(1)

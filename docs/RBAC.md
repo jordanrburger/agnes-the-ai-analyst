@@ -772,7 +772,7 @@ typed into it. Two things change, and nothing more:
 
 **Naming.** The stored group is still `Admin` (`SYSTEM_ADMIN_GROUP`), so
 existing grants, `is_user_admin`, token scopes and directory mappings
-(`AGNES_GROUP_ADMIN_EMAIL`, Okta and Entra `admin_group`) keep working. With
+(`AGNES_GROUP_ADMIN_EMAIL` or the managed Google source's `admin_group`, Okta and Entra `admin_group`) keep working. With
 the mode on, the UI, user docs and error messages call it **Content admin**;
 group payloads keep `name: "Admin"` and add `display_name`, the label to show
 ("Content admin" and "Super admin" with the mode on, the stored name
@@ -909,7 +909,7 @@ does not close them for a super admin's implicit right.
 | History built from audit rows for one object (agent share and approval history, marketplace history, store submission audit) and usage aggregates computed from `audit_log` | unchanged: they describe one object or an aggregate, not everyone's trail | none |
 | Members of `Admin` and of the super admin set; grants of the two rights; groups that carry them, including their rename and delete | refused (`403 super_admin_required`); other groups unchanged | Super admin |
 | Server configuration: `POST /api/admin/server-config`, `POST /api/admin/configure`, every overlay writer, `agnes admin config apply`, feature switches | refused; reading stays allowed with secrets masked | Super admin |
-| Sign-in: SSO configuration, `auth.*`, Okta and Entra group sources (including `admin_group`), identity relink, SSO, Okta and Entra binding deletes, `mcp.oauth_redirect_uri_allowlist` | refused | Super admin |
+| Sign-in: SSO configuration, `auth.*`, Okta, Entra and Google group sources (including `admin_group`), identity relink, SSO, Okta and Entra binding deletes, `mcp.oauth_redirect_uri_allowlist` | refused | Super admin |
 | System secrets: LLM and chat keys, SSO and OAuth clients, telemetry export endpoints and headers, messaging, wallet and object-store credentials, marketplace and initial-workspace tokens (and repointing a repository that has one) | refused | Super admin |
 | Data-source connection secrets and MCP shared secrets | unchanged, write-only | none |
 | Protected accounts (including a service account that holds a right): reset or set password, delete, deactivate, activate, revoke tokens or sessions, mint a service-account token, view-as, ownership transfers away from them | refused | Super admin |
@@ -1124,7 +1124,7 @@ No DB migration, no startup hook, no second wiring step in `access-overview` —
 
 Members are added to groups by the sources below, distinguished by the `source` column. Two more, `super_admin` and `cli_break_glass`, exist only for the `Super Admin` group (see [Super admin mode](#super-admin-mode)); with `system_seed` they are the only sources that confer the super admin role.
 
-- **`google_sync`** — written by the OAuth callback on every login. The previous Google-sync set is wholesale replaced (DELETE + INSERT) so a removed Workspace membership disappears immediately.
+- **`google_sync`** — written by the OAuth callback on every login. The previous Google-sync set is wholesale replaced (DELETE + INSERT) so a removed Workspace membership disappears immediately. With the `google_group_source` switch on and the managed Google source turned on, a person Google reports as deleted loses these rows at the next refresh, and turning the source off removes them all; see [`auth-group-sources.md`](auth-group-sources.md#google-workspace).
 - **`microsoft_sync`** — same DELETE + INSERT mechanism, driven by Microsoft Graph `GET /me/transitiveMemberOf/microsoft.graph.group` instead of the Workspace Admin SDK. Groups are keyed `entra:<object-id>` — the SAME key the SharePoint ACL mirror uses for the same Entra group (`src.entra_identity.entra_group_name`) — and read-only through `/admin/access` (`409 microsoft_managed_readonly`). Config-gated and off by default; see [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md#entra-group-sync-off-by-default).
 - **`okta_sync`** — written by the Okta group source in the background, one wholesale replace per person. Groups are keyed `okta:<group id>` and are read-only through `/admin/access`. When an admin names an Okta admin group, its members also get a row in the system `Admin` group with this source (the Entra group source does the same under `microsoft_sync`), removed again when they leave the directory group or the source is turned off; `admin`, `google_sync` and `system_seed` rows in `Admin` are never touched. See [`auth-group-sources.md`](auth-group-sources.md#admin-from-a-directory-group).
 - **`admin`** — written by admin actions in the UI (`/admin/groups/{id}` → Members), CLI (`agnes admin group add-member …`), or REST (`POST /api/admin/groups/{id}/members`). Survives either sync. Admin can only delete admin-source rows. With super admin mode on, only a super admin changes the members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access.
@@ -1398,6 +1398,59 @@ shared choke point rather than copied per call site:
 DuckDB has no `kind` column (frozen post-A3 schema): every admin
 service-account endpoint answers a typed `501 requires_postgres_backend`
 there. Guards 1–2 are no-ops because a service account cannot exist there.
+
+### Service accounts for automations (`service_accounts_v2`)
+
+Behind the rollout switch `service_accounts_v2` (default off):
+
+- **Owner group and purpose.** `users.owner_group_id` (FK to `user_groups`,
+  `ON DELETE SET NULL`; existing service accounts were given the Admin group)
+  and `users.purpose`, set on create or with `PATCH`. Everyone cannot
+  be named as the owner (`422 owner_group_invalid`).
+- **Own group.** Create also makes `svc:<slug>` with the account as its only
+  member, linked by `users.own_group_id` (`create_group: false` skips it; a
+  taken name is `409 group_name_taken`).
+- **Allowed rights.** `ResourceTypeSpec.service_account_allowed` marks the
+  types a service account may hold: data packages, collections, corpus files,
+  MCP sources and artifacts. `src.service_accounts.refuse_service_account_right`
+  runs inside `add_member` (both repository sides) and in the grant writers
+  (`resource_grants(_pg).create`, the SharePoint consolidation), so adding a
+  service account to a group that holds any other right, or granting such a
+  right to a group a service account is in, is `409
+  service_account_right_forbidden`. A grant with an everyone `scope` is not
+  checked, because the everyone scope never reaches a service account. A
+  service account can never join the Everyone group (`409
+  service_account_everyone_forbidden`), next to the Admin refusal above.
+  Turning the switch on does not re-check what an account acquired while it
+  was off.
+- **Detail.** `GET /api/admin/service-accounts/{id}` (`agnes admin
+  service-account show`) lists the owner, purpose, groups, every grant those
+  groups hold and the tokens with their token scopes.
+
+#### Token scopes
+
+A service account's token can carry token scopes (`scopes` on `POST
+/api/admin/service-accounts/{id}/tokens`, CLI `--scope`), stored in
+`personal_access_tokens.token_scopes` and in the JWT claim `scopes`. On every
+request `resolve_token_to_user` checks the claim before anything else about
+the token: a path no scope admits is refused `401 pat_scope_forbidden`, and
+a caller that passes no request (git smart-HTTP, MCP over HTTP) is refused
+too, so a scoped token reaches only REST routes its scopes name. Scopes only
+narrow: RBAC still runs on the account's own grants.
+
+| Token scope | Admits |
+|---|---|
+| `read:data` | reads only (`GET`, plus `POST` on the query and scan endpoints) on the hosted-app read surface without the app's own tables and files: `/api/query`, the catalog, v2 catalog, scan, schema and sample, data downloads, metrics, glossary, read-only semantic-model members |
+
+Only `read:data` can be minted; anything else is `422 token_scope_invalid`,
+and `scopes` on `POST /auth/tokens` (a person's own token) is `422
+token_scopes_service_accounts_only`. Audit rows of a request made with a
+scoped token carry `token_scopes` in `params`. A service account's token
+minted without an expiry lasts `service_accounts.default_token_ttl_days`
+(90, 1–365), and the daily `service-account-token-expiry` job gives every
+admin one inbox item `service_accounts.expiry_warning_days` (14, 1–90)
+before such a token expires (`personal_access_tokens.expiry_warned_at`
+records it; revoking the token resolves the item).
 
 ---
 
