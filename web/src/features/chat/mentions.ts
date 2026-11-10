@@ -1,5 +1,6 @@
 import type { PromptCommand } from '@keboola/design'
 import type { components } from '../../api/schema'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 
 export type MentionKind = 'table' | 'artifact' | 'person' | 'agent'
 
@@ -67,11 +68,11 @@ export const agentMentions = (
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
-const matches = (item: MentionItem, needle: string) =>
-  !needle ||
-  (item.kind !== 'table' && item.kind !== 'agent') ||
-  fold(item.label).includes(needle) ||
-  fold(item.id).includes(needle)
+const matches = (item: MentionItem, needle: string) => {
+  if (!needle || item.kind === 'artifact' || item.kind === 'person') return true
+  if (item.kind === 'agent') return matchesAllTerms([item.label, item.id], needle)
+  return fold(item.label).includes(needle) || fold(item.id).includes(needle)
+}
 
 export const mentionCommands = (items: readonly MentionItem[], query = ''): PromptCommand[] => {
   const needle = fold(query.trim())

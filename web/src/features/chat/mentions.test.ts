@@ -13,5 +13,6 @@ describe('agent mentions', () => {
     )
     expect(mentionCommands(items).map((c) => c.value)).toEqual(['@Run Status [agent:run-status]'])
     expect(mentionCommands(items, 'zzz')).toEqual([])
+    expect(mentionCommands(items, 'status run').map((c) => c.label)).toEqual(['Run Status'])
   })
 })
