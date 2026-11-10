@@ -242,8 +242,16 @@ def test_a_crash_with_a_follow_up_queued_saves_the_answer_under_its_own_message(
             handle.emit(frame)
         assert await _wait_until(lambda: len(mgr._live[session.id].turn_buffer) == 3)
         await mgr.send_user_message(session.id, "Also the failing table", sender_email="u@x.com", turn_id="turn-second")
-        interrupted_as = mgr._interrupted_turn_id(mgr._live[session.id])
-        attach.cancel()
-        return interrupted_as
+        saved: list[str | None] = []
+        real_append = mgr._append_assistant
 
-    assert asyncio.run(drive()) == "turn-first"
+        async def capture(live, **kwargs):
+            saved.append(kwargs.get("turn_id"))
+            return await real_append(live, **kwargs)
+
+        mgr._append_assistant = capture
+        await mgr._save_crashed_lifetime(mgr._live[session.id])
+        attach.cancel()
+        return saved
+
+    assert asyncio.run(drive()) == ["turn-first"]
