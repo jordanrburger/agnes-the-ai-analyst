@@ -193,7 +193,8 @@ def _first_engine_listing_failure(chat_id: str) -> bool:
 
 #: Directory names never descended into during the listing walk — unambiguous
 #: machine noise, at any depth.
-_SKIP_DIR_NAMES = frozenset({".git", ".agnes", "node_modules", "__pycache__", ".venv", "venv"})
+_PRIVATE_ROOT_NAMES = frozenset({".agnes", ".agnes-runtime"})
+_SKIP_DIR_NAMES = _PRIVATE_ROOT_NAMES | frozenset({".git", "node_modules", "__pycache__", ".venv", "venv"})
 
 #: Top-level entries that are the WORKSPACE TEMPLATE, not session output.
 #: ``WorkdirManager.prepare_session_dir`` symlinks these into every session
@@ -698,9 +699,28 @@ def _is_contained(resolved: Path, bases: tuple[Path, ...]) -> bool:
     return any(resolved == base or resolved.is_relative_to(base) for base in bases)
 
 
+def _private_roots(bases: tuple[Path, ...]) -> tuple[Path, ...]:
+    roots: list[Path] = []
+    for base in bases:
+        for name in _PRIVATE_ROOT_NAMES:
+            try:
+                roots.append((base / name).resolve())
+            except (OSError, RuntimeError):
+                continue
+    return tuple(roots)
+
+
+def _is_private_state(resolved: Path, bases: tuple[Path, ...], private_roots: tuple[Path, ...]) -> bool:
+    return _is_contained(resolved, private_roots) or any(
+        _PRIVATE_ROOT_NAMES.intersection(resolved.relative_to(base).parts)
+        for base in bases
+        if resolved.is_relative_to(base)
+    )
+
+
 def _validate_rel_path(raw: str) -> str:
     """Reject anything but a clean, relative, forward-slash path."""
-    if ".agnes" in raw.split("/"):
+    if _PRIVATE_ROOT_NAMES.intersection(raw.split("/")):
         raise HTTPException(status_code=404, detail="file not found")
     if not raw or raw != raw.strip():
         raise HTTPException(status_code=400, detail="path is required")
@@ -723,10 +743,10 @@ def _resolve_file_or_404(email: str, chat_id: str, rel_path: str) -> Path:
         resolved = candidate.resolve(strict=True)
     except (OSError, RuntimeError):
         raise HTTPException(status_code=404, detail="file not found") from None
-    if not _is_contained(resolved, _containment_bases(email, chat_id)) or not resolved.is_file():
+    bases = _containment_bases(email, chat_id)
+    if not _is_contained(resolved, bases) or not resolved.is_file():
         raise HTTPException(status_code=404, detail="file not found")
-    private_root = sdir.resolve() / ".agnes"
-    if resolved == private_root or private_root in resolved.parents:
+    if _is_private_state(resolved, bases, _private_roots(bases)):
         raise HTTPException(status_code=404, detail="file not found")
     return resolved
 
@@ -809,10 +829,7 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     collected: list[tuple[float, dict]] = []
     scanned = 0
     truncated = False
-    private_root = sdir.resolve() / ".agnes"
-
-    def _aliases_private_state(real: Path) -> bool:
-        return real == private_root or private_root in real.parents
+    private_roots = _private_roots(bases)
 
     for root, dirs, files in os.walk(sdir, followlinks=True):
         root_path = Path(root)
@@ -828,7 +845,7 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
                 real = (root_path / d).resolve()
             except (OSError, RuntimeError):
                 continue
-            if not _is_contained(real, bases) or real in seen_dirs or _aliases_private_state(real):
+            if not _is_contained(real, bases) or real in seen_dirs or _is_private_state(real, bases, private_roots):
                 continue
             seen_dirs.add(real)
             kept_dirs.append(d)
@@ -838,13 +855,17 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
             if scanned >= _MAX_SCAN_FILES:
                 truncated = True
                 break
-            if at_top and fname in _TEMPLATE_ENTRIES:
+            if fname in _PRIVATE_ROOT_NAMES or (at_top and fname in _TEMPLATE_ENTRIES):
                 continue
             scanned += 1
             fpath = root_path / fname
             try:
                 real = fpath.resolve()
-                if not _is_contained(real, bases) or not real.is_file() or _aliases_private_state(real):
+                if (
+                    not _is_contained(real, bases)
+                    or not real.is_file()
+                    or _is_private_state(real, bases, private_roots)
+                ):
                     continue
                 st = real.stat()
             except (OSError, RuntimeError):
@@ -2078,6 +2099,11 @@ async def publish_session_file(
 
     if not user.get("id"):
         raise HTTPException(status_code=403, detail="Publishing requires a personal user account.")
+    from app.auth.critical_actions import require_person_ok_to_publish
+
+    await asyncio.to_thread(
+        require_person_ok_to_publish, request, user, body.visibility, resource=f"chat_file:{chat_id}"
+    )
 
     text = data.decode("utf-8", errors="replace")
     content = {"html": text} if ext in ("html", "htm") else {"markdown": text}

@@ -18,7 +18,7 @@ export const StepRow = ({ part, live, now }: { part: ToolPart; live: boolean; no
   const next = useLookNext()
   const command = typeof part.args.command === 'string' ? part.args.command : ''
   const icon =
-    next && variant !== 'processing' ? (
+    next && variant !== 'processing' && !part.stopped ? (
       <StepKindIcon kind={stepKind(part.tool, command)} />
     ) : undefined
   return (

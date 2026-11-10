@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import Optional
 
 import httpx
 
@@ -80,21 +79,23 @@ async def send_dm_checked(slack_user_id: str, text: str) -> SlackSendResult:
 async def send_ephemeral(
     response_url: str,
     text: str,
-    blocks: Optional[list] = None,
+    blocks: list | None = None,
 ) -> None:
     """Deliver an ephemeral message to a slash command's response_url.
 
     response_url is limited to ~30 min / 5 posts — single-shot use only.
     No bot token needed: the URL itself authorizes the post.
     """
-    payload: dict = {"response_type": "ephemeral", "text": text}
+    payload: dict = {"response_type": "ephemeral", "replace_original": False, "text": text}
     if blocks is not None:
         payload["blocks"] = blocks
     async with httpx.AsyncClient(timeout=10) as client:
-        await client.post(response_url, json=payload)
+        resp = await client.post(response_url, json=payload)
+    if resp.status_code != 200:
+        logger.warning("response_url ephemeral rejected: %s %s", resp.status_code, resp.text[:200])
 
 
-async def open_im(slack_user_id: str) -> Optional[str]:
+async def open_im(slack_user_id: str) -> str | None:
     """Resolve a user's DM channel id via conversations.open.
 
     A slash command fired in a public channel carries that channel's id,
@@ -122,7 +123,7 @@ async def open_im(slack_user_id: str) -> Optional[str]:
     return data.get("channel", {}).get("id")
 
 
-async def send_ephemeral_to_user(channel: str, slack_user_id: str, text: str) -> None:
+async def send_ephemeral_to_user(channel: str, slack_user_id: str, text: str, *, thread_ts: str = "") -> bool:
     """Post an ephemeral message visible only to ``slack_user_id`` in
     ``channel`` via chat.postEphemeral. Used for all mention denials so we
     never leak channel-enablement or thread ownership into the channel.
@@ -133,13 +134,25 @@ async def send_ephemeral_to_user(channel: str, slack_user_id: str, text: str) ->
     token = slack_secret("SLACK_BOT_TOKEN")
     if not token:
         logger.error("SLACK_BOT_TOKEN missing — cannot post ephemeral")
-        return
-    async with httpx.AsyncClient(timeout=10) as client:
-        await client.post(
-            "https://slack.com/api/chat.postEphemeral",
-            headers={"Authorization": f"Bearer {token}"},
-            json={"channel": channel, "user": slack_user_id, "text": text},
-        )
+        return False
+    payload: dict = {"channel": channel, "user": slack_user_id, "text": text}
+    if thread_ts:
+        payload["thread_ts"] = thread_ts
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(
+                "https://slack.com/api/chat.postEphemeral",
+                headers={"Authorization": f"Bearer {token}"},
+                json=payload,
+            )
+        data = resp.json()
+    except (httpx.HTTPError, ValueError):
+        logger.warning("chat.postEphemeral failed for channel %s", channel, exc_info=True)
+        return False
+    if not data.get("ok"):
+        logger.warning("chat.postEphemeral rejected in channel %s: %s", channel, data.get("error"))
+        return False
+    return True
 
 
 async def post_thread_reply_with_blocks(
@@ -174,12 +187,12 @@ async def post_thread_reply_with_blocks(
     return data.get("ts")
 
 
-async def update_message(channel: str, ts: str, text: str, blocks: list[dict]) -> None:
+async def update_message(channel: str, ts: str, text: str, blocks: list[dict]) -> bool:
     """Edit an existing message (used to strip the Stop button at turn end)."""
     token = slack_secret("SLACK_BOT_TOKEN")
     if not token:
         logger.error("SLACK_BOT_TOKEN missing — cannot update")
-        return
+        return False
     async with httpx.AsyncClient(timeout=10) as client:
         resp = await client.post(
             "https://slack.com/api/chat.update",
@@ -189,6 +202,8 @@ async def update_message(channel: str, ts: str, text: str, blocks: list[dict]) -
     data = resp.json()
     if data.get("ok") is False:
         logger.warning("chat.update failed: %s", data.get("error"))
+        return False
+    return True
 
 
 async def post_channel_message(
@@ -261,3 +276,38 @@ async def send_thread_reply(channel: str, thread_ts: str, text: str) -> None:
             headers={"Authorization": f"Bearer {token}"},
             json=payload,
         )
+
+
+async def upload_image(data: bytes, *, filename: str, title: str) -> str | None:
+    token = slack_secret("SLACK_BOT_TOKEN")
+    if not token or not data:
+        return None
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            ticket = _json(
+                await client.post(
+                    "https://slack.com/api/files.getUploadURLExternal",
+                    headers=headers,
+                    data={"filename": filename, "length": str(len(data))},
+                )
+            )
+            if not isinstance(ticket, dict) or not ticket.get("ok"):
+                logger.warning("files.getUploadURLExternal failed: %s", _slack_error(ticket, 200))
+                return None
+            upload = await client.post(str(ticket["upload_url"]), content=data)
+            upload.raise_for_status()
+            done = _json(
+                await client.post(
+                    "https://slack.com/api/files.completeUploadExternal",
+                    headers=headers,
+                    json={"files": [{"id": ticket["file_id"], "title": title}]},
+                )
+            )
+    except httpx.HTTPError:
+        logger.warning("Slack image upload failed for %s", filename, exc_info=True)
+        return None
+    if not isinstance(done, dict) or not done.get("ok"):
+        logger.warning("files.completeUploadExternal failed: %s", _slack_error(done, 200))
+        return None
+    return str(ticket["file_id"])

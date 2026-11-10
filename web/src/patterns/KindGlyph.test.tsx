@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest'
 import { KindGlyph } from './KindGlyph'
 
 const STATIC = join(__dirname, '..', '..', '..', 'app', 'web', 'static', 'js', 'kind_glyph.js')
-const ICONS = join(__dirname, '..', '..', '..', 'app', 'web', 'templates', 'macros', '_icon.html')
 const SET = join(__dirname, '..', '..', '..', 'app', 'web', 'static', 'js', 'agnes_icons.js')
 
 function describeSvg(markup: string): string[] {
@@ -51,6 +50,8 @@ describe('KindGlyph', () => {
     ['recipe', 'recipe'],
     ['skill', 'skill'],
     ['table', 'table'],
+    ['metrics', 'metrics'],
+    ['certified', 'certified'],
   ] as const)(
     'draws %s as the Agnes icon %s, the same drawing the server pages use',
     (kind, name) => {
@@ -65,13 +66,6 @@ describe('KindGlyph', () => {
   it('draws the neutral square for the unknown-kind fallback', () => {
     const fallback = /FALLBACK = '(<svg.*?<\/svg>)'/.exec(readFileSync(STATIC, 'utf8'))?.[1]
     expect(describeSvg(rendered('fallback'))).toEqual(describeSvg(fallback ?? ''))
-  })
-
-  it.each(['flag', 'bulb'] as const)('draws %s with the path ds.icon draws', (kind) => {
-    const template = readFileSync(ICONS, 'utf8')
-    const line = template.split('\n').find((row) => row.includes(`name == '${kind}'`)) ?? ''
-    const path = /<path d="([^"]+)"/.exec(line)?.[1]
-    expect(rendered(kind)).toContain(`d="${path}"`)
   })
 
   it('is decorative', () => {

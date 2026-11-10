@@ -235,7 +235,10 @@ def apply_config(
     acknowledge_subprocessor: bool = typer.Option(
         False,
         "--acknowledge-subprocessor",
-        help="Apply even when ai.providers adds a named provider the instance does not use yet (a new subprocessor)",
+        help=(
+            "Apply even when ai.providers adds a named provider, or chat.llm.gateway a gateway host, the instance "
+            "does not use yet (a new subprocessor)"
+        ),
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit a machine-readable diff (--dry-run only)"),
 ) -> None:

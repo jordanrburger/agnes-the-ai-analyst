@@ -4,6 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { RESOLVE_LEAVE_MS } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { agentFixApi, refreshAgentData } from '../agent-fixes/actions'
+import { decisionsApi } from '../decisions/api'
 import { failureText } from '../user-memory/format'
 import type { NotificationItem } from './api'
 import { bodyParts } from './panels/panelFor'
@@ -11,14 +12,22 @@ import { UNDO_MS } from './rowActions'
 import { isHandled } from './state'
 
 export type AccessDecision = 'approve' | 'decline'
-export type InlineKind = 'access' | 'answer' | 'retry_task'
+const CONNECTION_ACCESS = 'connection_access_request'
+export type InlineKind = 'access' | 'answer' | 'retry_task' | 'confirm'
 
 export function inlineKind(item: NotificationItem): InlineKind | null {
   if (isHandled(item) || !item.target_id) return null
   if (item.kind === 'artifact_access_request') return 'access'
+  if (item.kind === CONNECTION_ACCESS) return 'access'
   if (item.kind === 'agent_question') return 'answer'
   if (item.kind === 'agent_task_failed') return 'retry_task'
+  if (item.kind === 'decision_confirmation_requested' && item.target_type === 'company_decision')
+    return 'confirm'
   return null
+}
+
+export function decidedOnlyHere(item: NotificationItem): boolean {
+  return item.kind === CONNECTION_ACCESS
 }
 
 export function requester(item: NotificationItem): string {
@@ -28,8 +37,9 @@ export function requester(item: NotificationItem): string {
 
 export function decisionText(item: NotificationItem, decision: AccessDecision): string {
   const who = requester(item) || 'They'
+  const granted = item.kind === CONNECTION_ACCESS ? 'can connect' : 'can open'
   return decision === 'approve'
-    ? `Approved · ${who} can open “${item.title}”`
+    ? `Approved · ${who} ${granted} “${item.title}”`
     : `Declined · ${who} does not get “${item.title}”`
 }
 
@@ -161,10 +171,24 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
       const requestId = item.target_id
       if (!requestId) return
       defer(item.id, decisionText(item, decision), (options) =>
-        client.decideAccess(requestId, decision, options),
+        item.kind === CONNECTION_ACCESS
+          ? client.decideConnectionAccess(requestId, decision, options)
+          : client.decideAccess(requestId, decision, options),
       )
     },
     [client, defer],
+  )
+
+  const confirmDecision = useCallback(
+    (item: NotificationItem) => {
+      const decisionId = item.target_id
+      if (!decisionId) return
+      defer(item.id, 'Confirmed · agents follow this decision now', async (options) => {
+        await decisionsApi(api).confirm(decisionId, options)
+        await queryClient.invalidateQueries({ queryKey: ['decisions'] })
+      })
+    },
+    [api, defer, queryClient],
   )
 
   const retryTask = useCallback(
@@ -214,6 +238,7 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
     setAnswering,
     leave,
     decide,
+    confirmDecision,
     retryTask,
     answer,
     dismissAgent,

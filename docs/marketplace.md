@@ -178,7 +178,10 @@ A grant is eligibility, not inclusion: the served set is
 `/marketplace`; grants held at `requirement='required'` are always-in-stack
 for the granted groups' members (no subscription row needed, unsubscribe
 returns 409) — the same tier semantics the StackResolver applies to data
-packages. The former global `marketplace_plugins.is_system` flag was retired
+packages. With `features.everyone_plugins_automatic` on (a rollout switch, off by
+default), a grant that reaches everyone counts as automatic at any tier, so the
+agents of every account get the plugin without *Agents use it* in the Library;
+a grant to any narrower group keeps the opt-in. The former global `marketplace_plugins.is_system` flag was retired
 in migration `0098_everyone_becomes_a_scope` — an instance-wide mandatory plugin is now a
 `requirement='required'` grant at `scope='everyone'`; the column survives only
 as a legacy read for the DuckDB-side reconcile.
@@ -283,6 +286,21 @@ catalog by design; admin RBAC (which grants survive the filter) decides which
 one wins, identical to how Claude Code behaves when a user adds two upstream
 marketplaces with overlapping plugin names directly. `/marketplace/info` exposes
 both `name` and `prefixed_name` so operators can disambiguate.
+
+**The served `plugin.json`.** Every channel (ZIP, git, Cowork) serves a
+plugin's own `plugin.json` through `packager._sanitize_served_plugin_json` (the
+Cowork packager through `reconcile_component_paths`), which forces `name` to
+the catalog name and rewrites component keys into shapes `claude plugin
+install` accepts: a `skills` or `commands` folder with no real file is dropped,
+an `agents` folder becomes the list of `.md` files under it, a `hooks` folder
+becomes its `hooks.json` (dropped when that is the standard `hooks/hooks.json`,
+which Claude Code loads on its own), and any other entry that is not such a
+file inside the plugin is dropped (`src/plugin_component_paths.py`). The Store
+refuses a new bundle (upload or new version) whose `agents` or `hooks` would
+need that rewrite (`plugin_manifest_agents_not_installable`,
+`plugin_manifest_hooks_not_installable`); an access change or version restore
+on an existing bundle is not refused for it, since serving repairs it.
+A change to these rules bumps `SERVED_FORMAT_VERSION` so cached clients refetch.
 
 **Where a plugin's files come from (`source`).** Each entry in the upstream
 `.claude-plugin/marketplace.json` declares a `source`. Agnes serves files it has

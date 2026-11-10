@@ -15,6 +15,13 @@ Operator walkthrough — prerequisites, egress modes, pause/resume semantics:
 docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox
 ```
 
+The default Python base is pinned in Keboola's private registry. Authenticate
+Docker to that registry before building. Application releases with Artifact
+Registry delivery configured verify or mirror that exact multi-platform base
+before publishing the application. An on-prem operator can supply an available
+image from their own private registry through the `AGNES_SANDBOX_BASE_IMAGE`
+Docker build argument. See [container images](../../../docs/container-images.md).
+
 Then point the instance at it:
 
 ```yaml
@@ -42,6 +49,16 @@ picked up by the next sandbox spawn with no Agnes redeploy. Pin a version tag
 (`agnes-chat-sandbox:0.77.32`) in `chat.docker_image` for production if you want
 rollouts to be explicit. `agnes.chat-sandbox.contract` is a label carrying the
 filesystem-contract version this image satisfies:
+
+Contract 10 adds the pinned Copilot SDK and its build-time downloaded runtime at
+`/opt/agnes-copilot/copilot-runtime`. Existing Claude Code execution remains
+available in the same image.
+
+Contract 11 supports an exact preinstalled application CLI in
+`/opt/agnes-cli/venv`. The application image builders inject the matching wheel;
+a manual dependency-only build retains the checked offline installation path.
+Both ordinary and login shells retain the isolated environment only after its
+installed-artifact identity has been verified by the runner.
 
 ```bash
 docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}' agnes-chat-sandbox:latest

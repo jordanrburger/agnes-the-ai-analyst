@@ -131,6 +131,17 @@ def _prune_web_journeys(days: int, repo: Optional[Any] = None) -> int:
     return repo.prune_older_than(days)
 
 
+def _prune_artifact_visits(days: int, repo: Optional[Any] = None) -> int:
+    if repo is None:
+        from src.repositories import RequiresPostgresBackend, artifact_visits_repo
+
+        try:
+            repo = artifact_visits_repo()
+        except RequiresPostgresBackend:
+            return 0
+    return repo.prune_older_than(days)
+
+
 def _client_sessions_repo() -> Any | None:
     from src.repositories import RequiresPostgresBackend, client_sessions_repo
 
@@ -140,9 +151,32 @@ def _client_sessions_repo() -> Any | None:
         return None
 
 
-def _prune_client_sessions(days: int, repo: Any | None = None) -> int:
+def _prune_client_sessions(days: int, repo: Any | None = None) -> Any:
+    from src.session_purge import purge_released_session_analysis
+
     repo = repo or _client_sessions_repo()
-    return repo.prune_sessions(days) if repo is not None else 0
+    if repo is None:
+        return 0
+    removed: list[str] = []
+    pruned = repo.prune_sessions(days, removed=removed)
+    report = purge_released_session_analysis(removed)
+    if report.failed:
+        return {"pruned": pruned, "failed": report.failed}
+    return pruned
+
+
+SESSION_ANALYSIS_ORPHAN_GRACE_DAYS = 7
+
+
+def _prune_session_analysis_orphans(days: int, repo: Any | None = None) -> Any:
+    from datetime import UTC, datetime, timedelta
+
+    from src.session_purge import purge_orphaned_session_analysis
+
+    report = purge_orphaned_session_analysis(datetime.now(UTC) - timedelta(days=days))
+    if report.failed:
+        return {"pruned": report.facets, "failed": report.failed}
+    return report.facets
 
 
 TELEMETRY_BATCH_RETENTION_DAYS = 7
@@ -204,10 +238,12 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "llm_calls": _prune_llm_calls,
     "chat_feedback": _prune_chat_feedback,
     "web_journeys": _prune_web_journeys,
+    "artifact_visits": _prune_artifact_visits,
     "session_transcripts": _prune_session_transcripts,
     "telemetry_batches": _prune_telemetry_batches,
     "otlp_inbox": _prune_otlp_inbox,
     "client_sessions": _prune_client_sessions,
+    "session_analysis_orphans": _prune_session_analysis_orphans,
     "notifications": _prune_notifications,
 }
 

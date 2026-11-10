@@ -38,6 +38,7 @@ import asyncio
 import base64
 import logging
 import re
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -47,7 +48,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from src.agent_credentials import BINDING_GIT, repo_allowed
+from src import github_app
+from src.agent_credentials import BINDING_GIT, GITHUB_APP_CONFIG_KEY, repo_allowed
 from src.audit_helpers import log_safe
 from src.repositories import chat_session_repo
 
@@ -71,6 +73,11 @@ _GIT_TIMEOUT = httpx.Timeout(connect=15.0, read=300.0, write=300.0, pool=15.0)
 _UPSTREAM_TRANSPORT: httpx.AsyncBaseTransport | None = None
 
 _USER_AGENT = "agnes-git-broker"
+
+_APP_TOKEN_REFRESH_MARGIN_SECONDS = 300
+_APP_TOKEN_PERMISSIONS = {"contents": "write"}
+
+_app_tokens: dict[tuple[str, int, str, str], tuple[str, float]] = {}
 
 _FORWARDED_REQUEST_HEADERS = ("content-type", "accept", "git-protocol", "content-encoding")
 _FORWARDED_RESPONSE_HEADERS = ("content-type", "cache-control")
@@ -107,6 +114,8 @@ class _GitAccess:
     agent_id: str
     caller_user_id: str | None
     secret: str
+    github_app: dict[str, Any] | None = None
+    version: str = ""
 
 
 def _parse_target(host: str, owner: str, repo: str, path: str, method: str, service: str | None) -> tuple[str, str]:
@@ -160,9 +169,39 @@ def _resolve_git_access(row: dict[str, Any], host: str, owner: str, repo: str) -
         meta, secret = None, None
     if meta is None or not secret:
         raise _GitDenied("git_credential_missing", agent_id=agent_id, caller_user_id=caller_user_id)
-    if not repo_allowed((meta.get("config") or {}).get("allowed_repos"), owner, repo):
+    config = meta.get("config") or {}
+    if not repo_allowed(config.get("allowed_repos"), owner, repo):
         raise _GitDenied("git_repo_not_allowed", agent_id=agent_id, caller_user_id=caller_user_id)
-    return _GitAccess(agent_id=agent_id, caller_user_id=caller_user_id, secret=secret)
+    github_app = config.get(GITHUB_APP_CONFIG_KEY)
+    if github_app is not None:
+        from app.switches import switch_value
+
+        if not switch_value("agent_git_github_app"):
+            raise _GitDenied("git_github_app_disabled", agent_id=agent_id, caller_user_id=caller_user_id)
+    return _GitAccess(
+        agent_id=agent_id,
+        caller_user_id=caller_user_id,
+        secret=secret,
+        github_app=github_app,
+        version=str(meta.get("updated_at") or ""),
+    )
+
+
+async def _installation_token(access: _GitAccess, name: str) -> str:
+    app = access.github_app or {}
+    installation_id = int(app["installation_id"])
+    key = (access.agent_id, installation_id, name.lower(), access.version)
+    now = time.time()
+    cached = _app_tokens.get(key)
+    if cached is not None and cached[1] - now > _APP_TOKEN_REFRESH_MARGIN_SECONDS:
+        return cached[0]
+    token, expires = await github_app.installation_token(
+        str(app["app_id"]), access.secret, installation_id, name, _APP_TOKEN_PERMISSIONS
+    )
+    for stale in [k for k, (_, exp) in _app_tokens.items() if exp <= now]:
+        _app_tokens.pop(stale, None)
+    _app_tokens[key] = (token, expires)
+    return token
 
 
 def _audit(action: str, *, user_id: str | None, agent_id: str | None, host: str, repo: str, **extra: Any) -> None:
@@ -239,12 +278,34 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
         except ValueError:
             raise HTTPException(status_code=400, detail="invalid_content_length")
 
+    auth_extra: dict[str, Any] = {}
+    token = access.secret
+    if access.github_app is not None:
+        auth_extra = {"auth": "github_app"}
+        try:
+            token = await _installation_token(access, name)
+        except github_app.GitHubAppError as exc:
+            logger.warning("git broker: GitHub App token for agent %s failed (%s)", access.agent_id, exc.code)
+            await asyncio.to_thread(
+                _audit,
+                action,
+                user_id=access.caller_user_id,
+                agent_id=access.agent_id,
+                host=host,
+                repo=repo_full,
+                result="error",
+                status=502,
+                reason=f"git_app_{exc.code}",
+                **auth_extra,
+            )
+            return JSONResponse(status_code=502, content={"detail": f"git_app_{exc.code}"})
+
     headers = {"User-Agent": _USER_AGENT}
     for name_ in _FORWARDED_REQUEST_HEADERS:
         value = request.headers.get(name_)
         if value:
             headers[name_.title()] = value
-    basic = base64.b64encode(f"x-access-token:{access.secret}".encode()).decode()
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     headers["Authorization"] = f"Basic {basic}"
 
     url = f"{GIT_HOSTS[host]}/{owner}/{name}.git/{path}"
@@ -279,6 +340,7 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
             repo=repo_full,
             result="error",
             status=502,
+            **auth_extra,
         )
         raise HTTPException(status_code=502, detail="git_upstream_unreachable")
     except BaseException:
@@ -300,6 +362,7 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
         host=host,
         repo=repo_full,
         status=upstream.status_code,
+        **auth_extra,
         **({} if upstream.status_code < 400 else {"result": "error"}),
     )
 

@@ -551,6 +551,12 @@ def protect_graph_content(payload: dict) -> dict:
             protected[field] = [_fence_graph_subject(subject) for subject in payload[field]]
     if isinstance(payload.get("claims"), list):
         protected["claims"] = [_fence_graph_claim(claim) for claim in payload["claims"]]
+    for field in ("rows", "groups"):
+        if isinstance(payload.get(field), list):
+            protected[field] = [
+                {**entry, **{key: _fence_strings(entry[key]) for key in ("aliases", "group") if entry.get(key)}}
+                for entry in payload[field]
+            ]
     if isinstance(payload.get("facets"), dict):
         protected["facets"] = {
             facet: [
@@ -559,6 +565,77 @@ def protect_graph_content(payload: dict) -> dict:
             for facet, rows in payload["facets"].items()
         }
     return protected
+
+
+_LONG_LIST_PAGES = 3
+
+
+def _with_long_list_note(result: dict) -> dict:
+    kept = len(result.get("rows") or [])
+    counted = result.get("counted") or 0
+    pages = -(-counted // kept) if kept else 0
+    if not result.get("rows_truncated") or pages <= _LONG_LIST_PAGES:
+        return result
+    return {
+        **result,
+        "rows_note": (
+            f"{counted} rows in all. Reading them here would take about {pages} calls and more context than you "
+            "have. Report the number and this page, and say the full list comes from `agnes graph aggregate`."
+        ),
+    }
+
+
+def compact_aggregate_result(
+    payload: dict,
+    *,
+    next_step: str,
+    budget: int | None = None,
+    finalize: Callable[[dict], dict] | None = None,
+) -> dict:
+    """Fit an exact-answer response into the tool output budget by cutting
+    ``rows`` and then ``groups`` from the tail. Nothing else can be cut: the
+    number, its counts and the flags travel in every candidate, and the paging
+    cursors are moved back to the last entry that survived."""
+    from src.sharepoint_access.graph_aggregate import group_cursor, row_cursor
+
+    effective = search_max_chars() if budget is None else budget
+    protect = finalize or (lambda result: result)
+
+    def finish(result: dict) -> dict:
+        return protect(_with_long_list_note(result))
+
+    candidate = {key: value for key, value in payload.items() if key not in ("rows_after", "groups_after")}
+    if effective <= 0 or wire_size(finish(candidate)) <= effective:
+        return finish(candidate)
+    rows = list(payload.get("rows") or [])
+    groups = list(payload.get("groups") or [])
+    total_rows, total_groups = len(rows), len(groups)
+
+    def fits() -> bool:
+        note = (
+            f"The output limit cut this page to {len(rows)} of {total_rows} rows and {len(groups)} of "
+            f"{total_groups} groups. The number and its counts are complete. {next_step}"
+        )
+        candidate.update(rows=rows, truncated_note=note)
+        if rows != payload.get("rows"):
+            candidate.update(
+                rows_truncated=True,
+                next_rows_after=row_cursor(rows[-1]) if rows else payload.get("rows_after"),
+            )
+        if "groups" in payload:
+            candidate["groups"] = groups
+            if groups != payload.get("groups"):
+                candidate.update(
+                    groups_truncated=True,
+                    next_groups_after=group_cursor(groups[-1]) if groups else payload.get("groups_after"),
+                )
+        return wire_size(finish(candidate)) <= effective
+
+    while not fits() and rows:
+        rows.pop()
+    while not fits() and groups:
+        groups.pop()
+    return finish(candidate)
 
 
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
@@ -839,6 +916,48 @@ def paginate_text(text: str, offset: int = 0, *, budget: int | None = None) -> d
     }
 
 
+def fit_text_part(
+    text: str,
+    offset: int,
+    build: Callable[[str, int | None], Any],
+    *,
+    budget: int | None = None,
+) -> Any | None:
+    """The longest part of ``text`` from ``offset`` whose BUILT response fits ``budget`` on the wire.
+
+    ``build(part, next_offset)`` assembles the full tool response around one
+    part; ``next_offset`` is ``None`` for the last part. The part is never
+    trimmed or marked, so the parts concatenate to ``text`` exactly. It ends
+    after the last newline that fits, or mid-line when none does, and always
+    holds at least one character. Returns ``None`` when not even one
+    character, or the empty last part, fits a positive budget; a budget of
+    ``0`` or less disables the check and returns the rest of ``text`` in one
+    part.
+    """
+    effective = search_max_chars() if budget is None else budget
+    remaining = len(text) - offset
+    whole = build(text[offset:], None)
+    if effective <= 0 or wire_size(whole) <= effective:
+        return whole
+    if remaining <= 1:
+        return None
+
+    def part(length: int) -> Any:
+        return build(text[offset : offset + length], offset + length)
+
+    if wire_size(part(1)) > effective:
+        return None
+    low, high = 1, min(remaining - 1, effective)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if wire_size(part(middle)) <= effective:
+            low = middle
+        else:
+            high = middle - 1
+    newline = text.rfind("\n", offset, offset + low)
+    return part(newline - offset + 1 if newline >= offset else low)
+
+
 #: Bounded retries for :func:`paginate_text_response` — the overshoot it
 #: corrects for (JSON-escaping plus a small wrapper) is always tiny relative
 #: to the page, so this converges in one or two iterations in practice; the
@@ -1064,8 +1183,11 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "connection_offer": "Show A Connection Card In Chat",
+    "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
+    "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",
@@ -1139,6 +1261,10 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_settings_get": "Read My Agent's Own Setup",
     "my_settings_update": "Update My Agent's Own Setup",
     "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
+    "agent_settings_update": "Update An Agent's Settings For Its Owner",
+    "agent_settings_undo": "Restore An Agent's Settings Before A Change Made In This Chat",
+    "agent_settings_get": "Read An Agent's Settings And What Each Accepts",
+    "agent_secret_offer": "Show A Card That Opens A Secure Form For An Agent's Secret",
     "remember_standing_instruction": "Add A Standing Instruction To Remember",
     "apify_search_actors": "Search Apify Actors",
     "apify_fetch_actor_details": "Read Apify Actor Details",
@@ -1160,6 +1286,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "graph_facets": "List Filterable Entity Values",
     "schema": "Get Table Schema",
     "skills": "List Skills",
+    "skill_read": "Read One Skill In Full, In Parts",
     "chat_skills": "List Chat Skills",
     "chat_suggestions": "List Suggested Chat Starters",
     "whoami": "Get Caller Identity",
@@ -1201,6 +1328,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "marketplace_detail": "Get Marketplace Plugin Detail",
     "admin_store_lint_findings": "List Store Lint Findings",
     "admin_session_taxonomy": "Read The Conversation Taxonomy",
+    "admin_session_analysis_status": "Check Session Analysis Status",
     "agent_usage": "Get Agent Usage",
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
@@ -1216,6 +1344,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_deployment_unapprove": "Remove Data App Deployment Approval",
     "graph_neighbors": "Get Node Neighbors",
     "graph_edges": "List Node Edges Of One Type",
+    "graph_aggregate": "Get Exact Number From Node Graph",
     "graph_claims": "Get Node Claims",
     "activity": "Get Activity Timeline",
     "effective_access": "Check Table Access Policy",

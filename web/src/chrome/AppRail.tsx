@@ -9,6 +9,7 @@ import {
 } from 'react'
 import type { Nav } from '../bootstrap'
 import { useRailBell } from '../features/notifications/railBadge'
+import { QuickSearch } from '../features/quick-search/QuickSearch'
 import { AppLink } from '../patterns/AppLink'
 import { AgnesIcon, type AgnesIconName } from '../patterns/icons/AgnesIcon'
 import { AdminRailNav } from './AdminRailNav'
@@ -134,6 +135,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const [navOpen, setNavOpen] = useState(false)
   const can = nav.can
   const named = can.named_browse_destinations === true
+  const knowledge = can.knowledge_enabled === true
   const bell = useRailBell(nav.bell)
   useRailUnread(can.can_notifications === true)
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
@@ -615,7 +617,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               ) : null}
               {sectioned ? workflowsRow : null}
               {sectioned ? <div className="rail-gap" aria-hidden="true" /> : null}
-              {can.can_company_decisions ? (
+              {can.can_company_decisions && !knowledge ? (
                 <Row
                   id="nav-decisions"
                   href="/decisions"
@@ -660,22 +662,35 @@ export function AppRail({ nav }: { nav: Nav }) {
                     icon={icon('data', is('data-packages'))}
                     label="Data packages"
                   />
-                  <Row
-                    id="nav-memory"
-                    href="/memory"
-                    on={is('memory')}
-                    icon={icon('memory', is('memory'))}
-                    label="Memory"
-                  />
+                  {knowledge ? null : (
+                    <Row
+                      id="nav-memory"
+                      href="/memory"
+                      on={is('memory')}
+                      icon={icon('memory', is('memory'))}
+                      label="Memory"
+                    />
+                  )}
                 </>
               ) : null}
-              <Row
-                id="nav-artefacts"
-                href="/library"
-                on={is('library')}
-                icon={icon('library', is('library'))}
-                label="Library"
-              />
+              {knowledge ? null : (
+                <Row
+                  id="nav-artefacts"
+                  href="/library"
+                  on={is('library')}
+                  icon={icon('library', is('library'))}
+                  label="Library"
+                />
+              )}
+              {knowledge ? (
+                <Row
+                  id="nav-knowledge"
+                  href="/knowledge"
+                  on={is('knowledge')}
+                  icon={icon('library', is('knowledge'))}
+                  label="Brain"
+                />
+              ) : null}
               {can.rail_library_bands && !named ? (
                 <>
                   {can.plugins_destination ? null : (
@@ -689,18 +704,20 @@ export function AppRail({ nav }: { nav: Nav }) {
                   )}
                   <Row
                     id="nav-data-packages"
-                    href="/library?section=data_package"
+                    href={knowledge ? '/library?view=data' : '/library?section=data_package'}
                     on={is('data-packages')}
                     icon={icon('data', is('data-packages'))}
                     label="Data packages"
                   />
-                  <Row
-                    id="nav-memory"
-                    href="/library?section=memory_domain"
-                    on={is('memory')}
-                    icon={icon('memory', is('memory'))}
-                    label="Memory"
-                  />
+                  {knowledge ? null : (
+                    <Row
+                      id="nav-memory"
+                      href="/library?section=memory_domain"
+                      on={is('memory')}
+                      icon={icon('memory', is('memory'))}
+                      label="Memory"
+                    />
+                  )}
                 </>
               ) : null}
               {can.can_wallet && !can.home_dashboard ? (
@@ -827,6 +844,7 @@ export function AppRail({ nav }: { nav: Nav }) {
         <RailAccount nav={nav} path={pathname} adminPage={adminPage} menus={menus} cards={cards} />
       </div>
       <span className="rail-tab" ref={tabRef} aria-hidden="true" hidden />
+      <QuickSearch />
     </nav>
   )
 }

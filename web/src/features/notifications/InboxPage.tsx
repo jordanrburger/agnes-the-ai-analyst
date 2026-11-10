@@ -46,9 +46,9 @@ import { SplitView } from '../../patterns/SplitView'
 import { InlineAnswer } from '../../patterns'
 import { agentFix } from '../agent-fixes/model'
 import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
-import { syncRailBadge } from './railBadge'
+import { holdRailBadgeRefresh, syncRailBadge } from './railBadge'
 import { LeadResolve, NotificationResolve } from './ResolveActions'
-import { inlineKind, useInboxResolve } from './useInboxResolve'
+import { decidedOnlyHere, inlineKind, useInboxResolve } from './useInboxResolve'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
@@ -192,6 +192,7 @@ export interface InboxPageProps {
   onLeave: (href: string) => void
   isAdmin?: boolean
   inboxNext?: boolean
+  agentProfiles: boolean
 }
 
 export function InboxPage({
@@ -202,6 +203,7 @@ export function InboxPage({
   onLeave,
   isAdmin = false,
   inboxNext = false,
+  agentProfiles,
 }: InboxPageProps) {
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
@@ -215,7 +217,7 @@ export function InboxPage({
     api,
     isAdmin,
     { refetchInterval: REFRESH_MS, staleTime: inboxTiming.staleMs },
-    { agents: inboxNext },
+    { agents: inboxNext, agentProfiles },
   )
   const focusOrder = useRef<string[]>([])
   const focusNext = useCallback((id: string) => {
@@ -250,6 +252,11 @@ export function InboxPage({
   useEffect(() => {
     if (!inboxNext && bellNow) syncRailBadge(bellNow)
   }, [inboxNext, bellNow, bellAt])
+  useEffect(() => {
+    if (inboxNext) return
+    holdRailBadgeRefresh(true)
+    return () => holdRailBadgeRefresh(false)
+  }, [inboxNext])
   const decidingTab = !search.tab && firstTab.current === null
   const tab: InboxTab = search.tab ?? firstTab.current ?? 'needs_you'
   const refetchCounts = counts.refetch
@@ -261,8 +268,10 @@ export function InboxPage({
       (before.needs > 0 && needsYou.dataUpdatedAt !== before.needs) ||
       (before.updates > 0 && updates.dataUpdatedAt !== before.updates)
     listStamps.current = { needs: needsYou.dataUpdatedAt, updates: updates.dataUpdatedAt }
-    if (changedAfterLoad) void refetchCounts()
-  }, [needsYou.dataUpdatedAt, updates.dataUpdatedAt, refetchCounts])
+    if (!changedAfterLoad) return
+    if (Date.now() - bellAt < inboxTiming.staleMs) return
+    void refetchCounts({ cancelRefetch: false })
+  }, [needsYou.dataUpdatedAt, updates.dataUpdatedAt, refetchCounts, bellAt])
   const now = useMemo(() => (refreshedAt ? new Date(refreshedAt) : new Date()), [refreshedAt])
 
   const fail = (e: Error) => toast(failureText(e), 'error')
@@ -742,7 +751,12 @@ export function InboxPage({
     paused: menu.open,
     actions,
     decide: (item, decision) => {
-      if (!inboxNext || tab !== 'needs_you' || inlineKind(item) !== 'access') return false
+      if (
+        !(inboxNext || decidedOnlyHere(item)) ||
+        tab !== 'needs_you' ||
+        inlineKind(item) !== 'access'
+      )
+        return false
       resolve.decide(item, decision)
       return true
     },
@@ -811,7 +825,7 @@ export function InboxPage({
         next={inboxNext}
         leaving={resolve.leaving}
         rowAction={(item) =>
-          inboxNext && tab === 'needs_you' && inlineKind(item) ? (
+          (inboxNext || decidedOnlyHere(item)) && tab === 'needs_you' && inlineKind(item) ? (
             <NotificationResolve item={item} resolve={resolve} />
           ) : undefined
         }
@@ -915,6 +929,7 @@ export function InboxPage({
       loading={needsYou.isPending || updates.isPending}
       content={selected ? paneContent(selected, routes) : { kind: 'summary' }}
       fullScreen={narrow}
+      agentProfiles={agentProfiles}
       now={now}
       onClose={close}
       onOpenPage={(item, href) => openPage.mutate({ item, href })}

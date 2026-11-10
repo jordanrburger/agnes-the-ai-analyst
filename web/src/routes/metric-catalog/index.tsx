@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { IndexPage, Note } from '../../patterns'
 import { metricsApi } from '../../features/metrics/api'
@@ -10,6 +10,8 @@ import { chatSessionId } from '../../features/semantic-model-overview/links'
 import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
 import { attentionExplanation } from '../../features/metrics/state'
 import { metricPath } from '../../features/metrics/url'
+import { useUrlSearchTerm } from '../../patterns/listState'
+import { searchFlag } from '../../searchParams'
 
 const OWNERS = ['mine', 'unassigned'] as const
 const APPROVALS = ['attention', 'approved', 'lapsed', 'none'] as const
@@ -36,12 +38,7 @@ function validateSearch(raw: Record<string, unknown>): CatalogSearch {
     ...(textList(raw.domain) && { domain: textList(raw.domain) }),
     ...(textList(raw.source) && { source: textList(raw.source) }),
     ...(textList(raw.model) && { model: textList(raw.model) }),
-    ...(raw.no_model === true ||
-    raw.no_model === 'true' ||
-    raw.no_model === 1 ||
-    raw.no_model === '1'
-      ? { no_model: true }
-      : {}),
+    ...(searchFlag(raw.no_model) ? { no_model: true } : {}),
     ...(chatSessionId(raw.from_chat) && { from_chat: chatSessionId(raw.from_chat) }),
     ...(owner && { owner }),
     ...(approval && { approval }),
@@ -58,23 +55,7 @@ function MetricCatalogRoute() {
   const client = useMemo(() => metricsApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const [term, setTerm] = useState(search.q ?? '')
-
-  useEffect(() => {
-    setTerm(search.q ?? '')
-  }, [search.q])
-
-  useEffect(() => {
-    if (term === (search.q ?? '')) return
-    const timer = window.setTimeout(() => {
-      void navigate({
-        resetScroll: false,
-        search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
-        replace: true,
-      })
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [term, search.q, navigate])
+  const { term, setTerm } = useUrlSearchTerm()
 
   const listSearch = { ...search, from_chat: undefined }
   const list = useQuery({

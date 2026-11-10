@@ -673,7 +673,7 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     with repo.engine.connect() as conn:
         assert (
             conn.execute(
-                sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id"), {"id": parent["id"]}
+                sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'"), {"id": parent["id"]}
             ).scalar_one()
             == 0
         )
@@ -693,7 +693,7 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     with repo.engine.connect() as conn:
         pending = dict(
             conn.execute(
-                sa.text("SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND head_version IS NULL"),
+                sa.text("SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' AND head_version IS NULL"),
                 {"id": parent["id"]},
             ).all()
         )
@@ -728,10 +728,19 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     }
 
 
-def test_pages_have_independent_versions_and_preserve_live_objects(page_service, repo):
+@pytest.mark.parametrize("status", ["draft", "final"])
+def test_pages_have_independent_versions_and_preserve_live_objects(page_service, repo, monkeypatch, status):
+    from app import switches
     from src.artifacts.errors import BaseNotHead
 
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, **kwargs: True if name == "artifact_settings_redesign" else original(name, **kwargs),
+    )
     parent = _mk(repo)
+    repo.update_settings(parent["id"], status=status)
     actor = {"id": "u1"}
     first = page_service.create(actor=actor, artifact_id=parent["id"], title="Research", markdown="# Research\nFirst")
     second = page_service.create(actor=actor, artifact_id=parent["id"], title="Plan", markdown="# Plan\nSecond")
@@ -751,6 +760,7 @@ def test_pages_have_independent_versions_and_preserve_live_objects(page_service,
     )
     assert page_service.read(actor=actor, artifact_id=parent["id"], page_id=second["id"])["version"] == 2
     assert repo.get(parent["id"])["head_version"] is None
+    assert repo.get(parent["id"])["status"] == status
     assert set(page_service.artifacts.store.objects) <= repo.all_referenced_keys()
 
 
@@ -877,14 +887,16 @@ def test_html_page_keeps_companion_and_independent_versions(page_service, repo, 
         actor=actor, artifact_id=parent["id"], title="Visual", html=html, markdown_source="# Companion v1"
     )
     first = page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])
-    assert (first["content"], first["source_type"], first["representation"]) == (
+    assert (first["content"], first["source_type"], first["representation"], first["html_available"]) == (
         "# Companion v1",
         "html",
         "source_markdown",
+        True,
     )
     raw = page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"], representation="source_html")
     assert raw["content"] == html
     assert raw["representation"] == "source_html"
+    assert "html_available" not in raw
     assert page["reader_url"] == f"https://reader.example/p/{parent['share_id']}/pages/{page['id']}"
     assert first["reader_url"] == f"{page['reader_url']}/v/1"
     page_service.publish(
@@ -930,3 +942,80 @@ def test_html_page_rollout_refusal_keeps_markdown_publication(page_service, repo
     assert (
         page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])["content"] == "Existing Markdown"
     )
+
+
+def test_home_page_answers_to_alias_and_canonical_id(page_service, repo, monkeypatch):
+    from src.artifacts.errors import ArtifactError, InvalidContent, NotFound
+    from src.artifacts.pages import home_page_id
+
+    parent = _mk(repo)
+    other = _mk(repo, title="Other")
+    actor = {"id": "u1"}
+    canonical = home_page_id(parent["id"])
+    by_alias = page_service.get(actor=actor, artifact_id=parent["id"], page_id="home")
+    by_canonical = page_service.get(actor=actor, artifact_id=parent["id"], page_id=canonical)
+    assert by_alias == by_canonical
+    assert (by_alias["id"], by_alias["canonical_id"], by_alias["kind"]) == ("home", canonical, "home")
+    page = page_service.create(actor=actor, artifact_id=parent["id"], title="Notes", markdown="Body")
+    assert (page["id"], page["canonical_id"], page["kind"]) == (page["id"], page["id"], "page")
+    listed = page_service.list(actor=actor, artifact_id=parent["id"])
+    assert listed[0] == by_alias
+    assert page_service.versions(actor=actor, artifact_id=parent["id"], page_id="home") == page_service.versions(
+        actor=actor, artifact_id=parent["id"], page_id=canonical
+    )
+    with pytest.raises(NotFound):
+        page_service.get(actor=actor, artifact_id=parent["id"], page_id=home_page_id(other["id"]))
+    with pytest.raises(InvalidContent):
+        page_service.trash(actor=actor, artifact_id=parent["id"], page_id=canonical)
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: False)
+    with pytest.raises(ArtifactError) as off:
+        page_service.get(actor=actor, artifact_id=parent["id"], page_id=canonical)
+    assert off.value.code == "artifact_knowledge_spaces_disabled"
+
+
+def test_working_copy_page_target_maps_both_home_refs_to_the_home_sentinel(monkeypatch):
+    from src.artifacts.pages import home_page_id
+    from src.artifacts.working_copies import normalize_page_id
+
+    class _NoPages:
+        def get(self, artifact_id, page_id, **_):
+            return None
+
+        def alias_target(self, artifact_id, alias, **_):
+            return None
+
+    ap = "ap_" + "a" * 32
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: _NoPages())
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: True)
+    assert normalize_page_id("home", "art1") is None
+    assert normalize_page_id(home_page_id("art1"), "art1") is None
+    assert normalize_page_id(ap, "art1") == ap
+    assert normalize_page_id(home_page_id("art2"), "art1") == home_page_id("art2")
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: False)
+    assert normalize_page_id("home", "art1") is None
+    with pytest.raises(Exception) as off:
+        normalize_page_id(home_page_id("art1"), "art1")
+    assert off.value.__class__.__name__ == "NotFound"
+
+
+def test_resolver_refuses_unknown_and_foreign_pages_and_gates_the_canonical_home(page_service, repo, monkeypatch):
+    from src.artifacts.errors import NotFound
+    from src.artifacts.page_links import PageLinkResolver
+    from src.artifacts.pages import home_page_id, resolve_page
+
+    parent = _mk(repo)
+    other = _mk(repo, title="Other")
+    actor = {"id": "u1"}
+    page = page_service.create(actor=actor, artifact_id=parent["id"], title="Notes", markdown="Body")
+    foreign = page_service.create(actor=actor, artifact_id=other["id"], title="Foreign", markdown="Body")
+    assert resolve_page(parent, page["id"], repo=page_service.repo).kind == "page"
+    for ref in ("nope", home_page_id(other["id"]), foreign["id"]):
+        with pytest.raises(NotFound):
+            resolve_page(parent, ref, repo=page_service.repo)
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: False)
+    assert resolve_page(parent, "home", repo=page_service.repo).is_home
+    with pytest.raises(NotFound):
+        resolve_page(parent, home_page_id(parent["id"]), repo=page_service.repo)
+    resolver = PageLinkResolver({**parent, "head_version": 1, "share_id": "s"}, base_url="https://r.example/p/s")
+    assert resolver(home_page_id(parent["id"])) is None
+    assert resolver("home") == "https://r.example/p/s"

@@ -1,0 +1,523 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from app.chat.types import ChatSession, Surface
+from services.teams_bot import events, sender
+from services.teams_bot import sink as sink_mod
+
+SERVICE_URL = "https://smba.trafficmanager.net/emea/"
+
+
+def _activity(text: str = "hello", activity_id: str = "act-1") -> events.TeamsActivity:
+    return events.TeamsActivity(
+        type="message",
+        service_url=SERVICE_URL,
+        conversation_id="a:1",
+        tenant_id="t-1",
+        aad_object_id="aad-1",
+        member_id="29:1",
+        display_name="Dana",
+        bot_added=False,
+        text=text,
+        activity_id=activity_id,
+    )
+
+
+@pytest.fixture
+def outbox(monkeypatch):
+    box = SimpleNamespace(sent=[], typing=[], cards=[], accept_cards=None)
+
+    async def send_text(service_url, conversation_id, text):
+        box.sent.append(text)
+        return True
+
+    async def send_typing(service_url, conversation_id):
+        box.typing.append(conversation_id)
+        return True
+
+    async def send_activity(service_url, conversation_id, activity):
+        box.cards.append(activity)
+        return box.accept_cards is None or len(box.cards) <= box.accept_cards
+
+    monkeypatch.setattr(sender, "send_text", send_text)
+    monkeypatch.setattr(sender, "send_typing", send_typing)
+    monkeypatch.setattr(sender, "send_activity", send_activity)
+    return box
+
+
+def test_sink_chunks_long_answers_and_strips_machinery(outbox):
+    paragraphs = "\n\n".join(f"paragraph {i} " + "x" * 900 for i in range(10))
+    fenced = "```python\n" + "\n".join(f"line_{i} = {i}" for i in range(600)) + "\n```"
+    content = f"# Title\n\n{paragraphs}\n\n{fenced}\n\n```next_actions\n[]\n```"
+
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "assistant_message", "content": content})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert len(outbox.sent) > 2
+    assert all(len(chunk) <= sink_mod.MESSAGE_CHUNK_LIMIT for chunk in outbox.sent)
+    assert all(chunk.count("```") % 2 == 0 for chunk in outbox.sent)
+    assert outbox.sent[0].startswith("**Title**")
+    assert not any("next_actions" in chunk for chunk in outbox.sent)
+
+
+def _rich_answer(rows: int = 40) -> str:
+    table = "\n".join(f"| Region {i} | {1000 + i * 137:,} | +{i}.5% |" for i in range(rows))
+    values = ", ".join(f'{{"r": "Region {i}", "v": {1000 + i * 137}}}' for i in range(12))
+    chart = (
+        f'```flint\n{{"data": {{"values": [{values}]}}, '
+        '"chart_spec": {"chartType": "Bar Chart", "title": "Revenue by region", '
+        '"encodings": {"x": {"field": "r"}, "y": {"field": "v"}}}}\n```'
+    )
+    return (
+        "## Revenue\n\nRevenue grew **12%** in October.\n\n"
+        f"| Region | Revenue | MoM change |\n|---|---:|---:|\n{table}\n\n{chart}\n\n"
+        "```next_actions\n- Break revenue down by product\n- Compare with September\n```"
+    )
+
+
+def _card_body(activity):
+    return activity["attachments"][0]["content"]["body"]
+
+
+def test_answer_card_has_a_table_a_chart_image_and_prompts_within_the_size_limit():
+    from app.chat.reply_cards import build_reply_card
+    from services.teams_bot import cards
+
+    card = build_reply_card(_rich_answer())
+    images = cards.chart_images(card)
+    messages = cards.card_messages(
+        card, summary="Revenue", web_link="https://agnes.example.com/chat?session=c1", images=images
+    )
+    activities = [m.activity for m in messages]
+    body = [item for a in activities for item in _card_body(a)]
+    table = next(item for item in body if item["type"] == "Table")
+    assert len(table["rows"]) == cards.TABLE_MAX_ROWS + 1
+    assert [c.get("horizontalCellContentAlignment") for c in table["columns"]] == [None, "Right", "Right"]
+    assert table["rows"][1]["cells"][2]["items"][0]["color"] == "Good"
+    assert any("10 more rows" in item.get("text", "") for item in body)
+    image = next(item for item in body if item["type"] == "Image")
+    assert image["url"].startswith("data:image/png;base64,") and len(image["url"]) <= cards.CHART_IMAGE_MAX_BYTES
+    actions = activities[-1]["attachments"][0]["content"]["actions"]
+    assert actions[0]["data"]["msteams"] == {
+        "type": "messageBack",
+        "text": "Break revenue down by product",
+        "displayText": "Break revenue down by product",
+    }
+    assert actions[-1] == {
+        "type": "Action.OpenUrl",
+        "title": "Open in web chat",
+        "url": "https://agnes.example.com/chat?session=c1",
+    }
+    for activity in activities:
+        total, text = cards.activity_sizes(activity)
+        assert total <= cards.ACTIVITY_MAX_BYTES and text <= cards.ACTIVITY_MAX_UTF16_BYTES
+
+
+def test_a_chart_image_too_large_for_the_card_becomes_a_text_chart():
+    from app.chat.reply_cards import build_reply_card
+    from services.teams_bot import cards
+
+    card = build_reply_card(_rich_answer(rows=2))
+    chart_index = next(i for i, e in enumerate(card.elements) if type(e).__name__ == "Chart")
+    huge = "data:image/png;base64," + "A" * cards.ACTIVITY_MAX_BYTES
+    messages = cards.card_messages(card, summary="Revenue", images={chart_index: huge})
+    body = [item for m in messages for item in _card_body(m.activity)]
+    assert not any(item["type"] == "Image" for item in body)
+    code = next(item for item in body if item["type"] == "CodeBlock")
+    assert "Region 11" in code["codeSnippet"] and code["fallback"]["fontType"] == "Monospace"
+
+
+def test_sink_sends_rich_answers_as_cards_and_plain_answers_as_text(outbox):
+    async def run(content):
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "assistant_message", "content": content})
+        await bridge.close()
+
+    asyncio.run(run("MRR fell **6%**."))
+    assert outbox.sent == ["MRR fell **6%**."] and outbox.cards == []
+
+    asyncio.run(run(_rich_answer(rows=2)))
+    assert len(outbox.sent) == 1 and outbox.cards
+    assert outbox.cards[0]["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
+
+    outbox.accept_cards = len(outbox.cards)
+    asyncio.run(run(_rich_answer(rows=2)))
+    text = "\n".join(outbox.sent[1:])
+    assert "Region 1" in text and "|---" not in text and "Revenue by region" in text and "chart_spec" not in text
+
+    paragraphs = "\n\n".join(f"Paragraph {i} " + "x" * 900 for i in range(40))
+    del outbox.sent[:]
+    outbox.accept_cards = len(outbox.cards) + 1
+    asyncio.run(run(f"{paragraphs}\n\n{_rich_answer(rows=2)}"))
+    text = "\n".join(outbox.sent)
+    assert "Paragraph 0 " not in text and "Paragraph 39 " in text and "Region 1" in text
+
+
+def test_sink_keeps_backticks_inside_code_intact(outbox):
+    code = 'print("```")\nfence = chr(96) * 3'
+    content = f"```python\n{code}\n```"
+
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "assistant_message", "content": content})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert code in outbox.sent[0]
+    assert outbox.sent[0].startswith("`" * 4 + "python") and outbox.sent[0].endswith("`" * 4)
+
+
+def test_sink_sends_only_the_answer_after_the_last_tool(outbox):
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "token", "text": "I'll start by reading the metric.\n"})
+        await bridge.send_json({"type": "tool_call", "name": "query"})
+        await bridge.send_json({"type": "token", "text": "MRR fell 6%."})
+        await bridge.send_json(
+            {"type": "assistant_message", "content": "I'll start by reading the metric.\nMRR fell 6%."}
+        )
+        await bridge.send_json({"type": "token", "text": "Next turn."})
+        await bridge.send_json({"type": "assistant_message", "content": "Next turn."})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert outbox.sent == ["MRR fell 6%.", "Next turn."]
+
+
+def test_sink_drops_narration_when_the_answer_has_several_blocks(outbox):
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        for frame in ("Checking the", " metric.", None, "Result A", "Result B"):
+            if frame is None:
+                await bridge.send_json({"type": "tool_call", "name": "query"})
+            else:
+                await bridge.send_json({"type": "token", "text": frame})
+        content = "Checking the metric.\n\nResult A\n\nResult B"
+        await bridge.send_json({"type": "assistant_message", "content": content})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert outbox.sent == ["Result A\n\nResult B"]
+
+
+def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch):
+    monkeypatch.setattr(sink_mod, "TYPING_INTERVAL_SECONDS", 0.001)
+    beat = asyncio.Event()
+    real_typing = sender.send_typing
+
+    async def counted_typing(service_url, conversation_id):
+        result = await real_typing(service_url, conversation_id)
+        if len(outbox.typing) >= 2:
+            beat.set()
+        return result
+
+    monkeypatch.setattr(sender, "send_typing", counted_typing)
+
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "token", "text": "he"})
+        await asyncio.wait_for(beat.wait(), timeout=5)
+        await bridge.send_json({"type": "assistant_message", "content": "done"})
+        beats = len(outbox.typing)
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert len(outbox.typing) == beats
+        gone = {"type": "error", "kind": "server_restarting", "turn_id": "t1"}
+        await bridge.send_json(gone)
+        await bridge.send_json(gone)
+        await bridge.send_json({"type": "error", "kind": "boom", "message": "it broke"})
+        await bridge.send_json({"type": "cancelled"})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert outbox.sent[0] == "done"
+    assert sum("restarted" in line for line in outbox.sent) == 1
+    assert "Warning: boom: it broke" in outbox.sent
+    assert outbox.sent[-1] == "(stopped)"
+
+
+def test_sink_nudges_to_the_web_only_when_unattended(outbox):
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(
+            service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1", web_base="https://agnes.example.com"
+        )
+        await bridge.send_json({"type": "approval_request", "request_id": "r1", "attended": True})
+        await bridge.send_json({"type": "approval_resolved", "request_id": "r1"})
+        await bridge.send_json({"type": "approval_request", "request_id": "r2", "attended": False})
+        await bridge.send_json({"type": "approval_resolved", "request_id": "r2"})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert len(outbox.sent) == 2
+    assert "https://agnes.example.com/chat?session=c1" in outbox.sent[0]
+    assert outbox.sent[1] == "(approval closed)"
+
+
+class FakeManager:
+    def __init__(self, live: bool = False):
+        self.created: list[tuple[str, Surface]] = []
+        self.attached: list[tuple[str, object]] = []
+        self.sent: list[tuple[str, str, dict]] = []
+        self.killed: list[str] = []
+        self.live_sessions: list[SimpleNamespace] = []
+        self.starts_live = live
+        self.kill_fails = False
+        self.send_error: Exception | None = None
+        self.outbox = None
+        self.typing_before_create: list[int] = []
+        self.detached: list[object] = []
+
+    def list_live(self):
+        return self.live_sessions
+
+    async def create_session(self, *, user_email, surface, **kw):
+        self.created.append((user_email, surface))
+        if self.outbox is not None:
+            self.typing_before_create.append(len(self.outbox.typing))
+        return ChatSession(
+            id="sess-1",
+            user_email=user_email,
+            surface=surface,
+            slack_channel_id=None,
+            slack_thread_ts=None,
+            title=None,
+            started_at=datetime.now(UTC),
+            last_message_at=None,
+            message_count=0,
+            archived=False,
+        )
+
+    async def attach(self, chat_id, sink):
+        self.attached.append((chat_id, sink))
+        self.live_sessions.append(SimpleNamespace(chat_id=chat_id, sinks=[SimpleNamespace(sink=sink)]))
+        await sink.receive_json()
+
+    async def wait_until_live(self, chat_id, *, timeout=30.0):
+        await asyncio.sleep(0)
+        return bool(self.live_sessions)
+
+    async def send_user_message(self, chat_id, text, **kw):
+        if self.send_error is not None:
+            raise self.send_error
+        self.sent.append((chat_id, text, kw))
+
+    async def kill(self, chat_id, *, reason):
+        if self.kill_fails:
+            raise RuntimeError("runner still up")
+        self.killed.append(chat_id)
+
+    async def detach_sink(self, chat_id, sink):
+        self.detached.append(sink)
+        for live in self.live_sessions:
+            live.sinks = [entry for entry in live.sinks if entry.sink is not sink]
+
+
+@pytest.fixture(autouse=True)
+def fresh_coordination():
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
+
+
+@pytest.fixture
+def linked(monkeypatch):
+    from app.auth import access
+    from src import audit_helpers, repositories
+
+    audited: list[str] = []
+    monkeypatch.setattr(events, "_tenant_allowed", lambda tenant_id: True)
+    monkeypatch.setattr(events.binding, "user_id_for", lambda tenant, aad: "u1")
+    monkeypatch.setattr(
+        repositories, "users_repo", lambda: SimpleNamespace(get_by_id=lambda uid: {"id": uid, "email": "dana@x.com"})
+    )
+    monkeypatch.setattr(access, "can_access", lambda *a, **k: True)
+    monkeypatch.setattr(audit_helpers, "log_safe", lambda **kw: audited.append(kw["action"]))
+
+    async def not_foreign(chat_id):
+        return False
+
+    monkeypatch.setattr(events, "_owned_by_other_gateway", not_foreign)
+    return SimpleNamespace(audited=audited)
+
+
+def _app(mgr, repo=None):
+    return SimpleNamespace(state=SimpleNamespace(chat_manager=mgr, chat_repo=repo))
+
+
+async def _dispatch(activity, app):
+    await events.dispatch_activity(activity, app)
+    await asyncio.sleep(0)
+
+
+def test_linked_message_opens_a_teams_dm_session_attaches_a_sink_and_sends(outbox, linked):
+    mgr = FakeManager()
+    mgr.outbox = outbox
+    asyncio.run(_dispatch(_activity(), _app(mgr)))
+    assert mgr.typing_before_create and mgr.typing_before_create[0] >= 1
+    assert mgr.created == [("dana@x.com", Surface.TEAMS_DM)]
+    assert len(mgr.attached) == 1 and isinstance(mgr.attached[0][1], sink_mod.TeamsSinkBridge)
+    assert mgr.sent == [("sess-1", "hello", {"client_msg_id": "teams:a:1:act-1"})]
+    assert linked.audited == ["teams.message"]
+
+
+def test_linked_message_skips_a_second_sink_and_forwards_the_origin_across_gateways(outbox, linked, monkeypatch):
+    mgr = FakeManager()
+    asyncio.run(_dispatch(_activity(), _app(mgr)))
+    asyncio.run(_dispatch(_activity("again", "act-2"), _app(mgr)))
+    assert len(mgr.attached) == 1
+
+    async def foreign(chat_id):
+        return True
+
+    monkeypatch.setattr(events, "_owned_by_other_gateway", foreign)
+    forwarded = FakeManager()
+    asyncio.run(_dispatch(_activity(), _app(forwarded)))
+    assert forwarded.attached == []
+    assert forwarded.sent[0][2]["reply_origin"] == {
+        "kind": "teams",
+        "service_url": SERVICE_URL,
+        "conversation_id": "a:1",
+    }
+
+
+def test_linked_message_refusals_and_new_command(outbox, linked):
+    asyncio.run(_dispatch(_activity("   "), _app(FakeManager())))
+    assert outbox.sent[-1] == events.SENDER_LIMIT_MESSAGES["message_empty"]
+    asyncio.run(_dispatch(_activity(), _app(None)))
+    assert outbox.sent[-1] == events.chat_unavailable_message()
+
+    archived: list[str] = []
+    repo = SimpleNamespace(
+        get_teams_dm_session=lambda email: SimpleNamespace(id="old-1"),
+        archive_session=archived.append,
+    )
+    mgr = FakeManager()
+    asyncio.run(_dispatch(_activity(" /New ", "new-1"), _app(mgr, repo)))
+    assert archived == ["old-1"] and mgr.killed == ["old-1"]
+    assert outbox.sent[-1] == events.new_conversation_message()
+    assert mgr.created == [] and mgr.sent == []
+    asyncio.run(_dispatch(_activity("new", "new-1"), _app(mgr, repo)))
+    assert archived == ["old-1"] and mgr.killed == ["old-1"]
+
+    mgr.kill_fails = True
+    asyncio.run(_dispatch(_activity("new", "new-2"), _app(mgr, repo)))
+    assert archived == ["old-1"]
+    assert outbox.sent[-1] == events.reset_failed_message()
+    mgr.kill_fails = False
+    asyncio.run(_dispatch(_activity("new", "new-2"), _app(mgr, repo)))
+    assert archived == ["old-1", "old-1"]
+
+    def archive_down(session_id):
+        raise RuntimeError("database unavailable")
+
+    repo.archive_session = archive_down
+    asyncio.run(_dispatch(_activity("new", "new-3"), _app(mgr, repo)))
+    assert outbox.sent[-1] == events.reset_failed_message()
+    repo.archive_session = archived.append
+    asyncio.run(_dispatch(_activity("new", "new-3"), _app(mgr, repo)))
+    assert archived == ["old-1", "old-1", "old-1"]
+
+
+def test_a_refused_or_failed_send_stops_the_typing_indicator(outbox, linked):
+    mgr = FakeManager()
+    mgr.send_error = RuntimeError("rate_limit_exceeded")
+    asyncio.run(_dispatch(_activity(), _app(mgr)))
+    sink = mgr.attached[0][1]
+    assert sink._typing_task is None
+    assert outbox.sent[-1] == events.SENDER_LIMIT_MESSAGES["rate_limit_exceeded"]
+    mgr.send_error = ValueError("boom")
+    with pytest.raises(ValueError):
+        asyncio.run(_dispatch(_activity("again", "act-2"), _app(mgr)))
+    assert sink._typing_task is None
+
+
+def test_a_relinked_teams_account_takes_over_the_conversation(outbox, linked):
+    mgr = FakeManager()
+    asyncio.run(_dispatch(_activity(), _app(mgr)))
+    first = mgr.attached[0][1]
+    other = _activity("from my new account", "act-9")
+    other = events.TeamsActivity(**{**other.__dict__, "conversation_id": "a:2"})
+    asyncio.run(_dispatch(other, _app(mgr)))
+    assert mgr.detached == [first]
+    assert [sink.conversation_id for _, sink in mgr.attached] == ["a:1", "a:2"]
+
+
+def test_concurrent_first_messages_share_one_teams_session():
+    class RacyManager:
+        def __init__(self):
+            self.rows: list[str] = []
+
+        async def create_session(self, *, user_email, surface):
+            found = user_email in self.rows
+            for _ in range(10):
+                await asyncio.sleep(0)
+            if not found:
+                self.rows.append(user_email)
+            return user_email
+
+    mgr = RacyManager()
+
+    async def run():
+        await asyncio.gather(events._create_dm_session(mgr, "dana@x.com"), events._create_dm_session(mgr, "dana@x.com"))
+
+    asyncio.run(run())
+    assert mgr.rows == ["dana@x.com"]
+
+
+def test_a_suggested_question_click_reaches_the_chat_as_its_text(outbox, linked):
+    payload = {
+        "type": "message",
+        "id": "act-9",
+        "channelId": "msteams",
+        "serviceUrl": SERVICE_URL,
+        "conversation": {"id": "a:1", "conversationType": "personal", "tenantId": "t-1"},
+        "from": {"id": "29:1", "aadObjectId": "aad-1", "name": "Dana"},
+        "recipient": {"id": "28:bot"},
+        "text": "Compare with September",
+        "value": {},
+    }
+    activity = events.parse_activity(payload)
+    assert activity is not None
+    mgr = FakeManager()
+    asyncio.run(_dispatch(activity, _app(mgr)))
+    assert mgr.sent == [("sess-1", "Compare with September", {"client_msg_id": "teams:a:1:act-9"})]
+
+
+def test_html_paragraphs_and_breaks_keep_their_boundaries():
+    assert events.message_text("<p>Check A</p><p>not B</p>") == "Check A\nnot B"
+    assert events.message_text("one<br>two<br/>three &amp; four") == "one\ntwo\nthree & four"
+
+
+def test_registry_builds_a_teams_sink_and_refuses_unknown_origins(monkeypatch):
+    from app.chat.manager import ChatManager
+    from app.chat.reply_origins import build_sink
+
+    origin = {"kind": "teams", "service_url": SERVICE_URL, "conversation_id": "a:1"}
+    built = build_sink(origin, chat_id="c1", owner_email="dana@x.com")
+    assert isinstance(built, sink_mod.TeamsSinkBridge) and built.reply_origin == origin
+    assert build_sink({"kind": "carrier-pigeon"}, chat_id="c1", owner_email="d@x.com") is None
+    assert (
+        build_sink({**origin, "service_url": "https://evil.example.com/"}, chat_id="c1", owner_email="d@x.com") is None
+    )
+
+    replayed: list[object] = []
+
+    async def replay(live, sink, *, include_confirmation):
+        replayed.append(sink)
+
+    stub = SimpleNamespace(_replay_pending_approvals_to=replay)
+    live = SimpleNamespace(chat_id="c1", user_email="dana@x.com", sinks=[])
+    first = asyncio.run(ChatManager._ensure_reply_origin_sink(stub, live, origin))
+    again = asyncio.run(ChatManager._ensure_reply_origin_sink(stub, live, origin))
+    assert first is not None and again is None and len(live.sinks) == 1 and replayed == [first]
+    assert asyncio.run(ChatManager._ensure_reply_origin_sink(stub, live, {"kind": "nope"})) is None

@@ -39,6 +39,7 @@ import {
 } from './api'
 import { UsageCard } from './UsageCard'
 import { MetricCard } from './MetricCard'
+import { UnpinnableMetrics } from './UnpinnableMetrics'
 import { useSeen } from './useSeen'
 import {
   METRICS_GROUP,
@@ -46,13 +47,15 @@ import {
   metricHref,
   metricSearchText,
   metricWhyQuestion,
+  unpinnableReason,
 } from './metricTiles'
 import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
 import { credentialFailure, useCandidateFix, type CandidateFailure } from './candidateFix'
 import { AskToTrack, trackPrompt } from './AskToTrack'
 import { askInChat } from './HomeAsk'
-import { NoNumbersYet } from './NoNumbersYet'
-import { tileQuery } from './livePins'
+import { NEEDS_CHAT, NoNumbersYet } from './NoNumbersYet'
+import { SuggestedNumbers } from './SuggestedNumbers'
+import { candidateKey, candidateTileQuery, metricTileKey, tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
 import {
   failureFix,
@@ -313,17 +316,6 @@ function PinnedTile({
     />
   )
 }
-
-const candidateKey = (c: { artifact_id: string; query_name: string }) =>
-  `${c.artifact_id}:${c.query_name}`
-
-const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = true) => ({
-  queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
-  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
-  enabled,
-  staleTime: 60_000,
-  retry: false,
-})
 
 function candidateState(
   data: TileQuery,
@@ -644,6 +636,23 @@ export function AddTileDialog({
   const metrics = (catalog.data?.metrics ?? []).filter((m) =>
     matchesAllTerms(metricSearchText(m), term),
   )
+  const metricValues = useQueries({
+    queries: metrics.map((m) => ({
+      queryKey: metricTileKey(m.metric_id),
+      queryFn: () => client.metricData(m.metric_id),
+      enabled: open && queryClient.getQueryData(metricTileKey(m.metric_id)) !== undefined,
+      staleTime: 60_000,
+      retry: false,
+    })),
+  })
+  const reasons = metrics.map((m, index) =>
+    metricPressed(m) ? null : unpinnableReason(metricValues[index]?.data),
+  )
+  const pinnable = metrics.filter((_, index) => reasons[index] === null)
+  const unpinnable = metrics.flatMap((metric, index) => {
+    const reason = reasons[index]
+    return reason === null || reason === undefined ? [] : [{ metric, reason }]
+  })
   const usage = (catalog.data?.usage ?? []).filter((u) =>
     matchesAllTerms([USAGE_GROUP, u.label, u.description], term),
   )
@@ -683,6 +692,18 @@ export function AddTileDialog({
           }}
         />
       )
+    ) : guided && !atLimit ? (
+      <ListRow
+        interactive={false}
+        muted
+        mark={
+          <span className="metric-gallery__ask" aria-hidden="true">
+            <Sparkles size={16} />
+          </span>
+        }
+        title={`Ask ${brand} to track a number…`}
+        sub={NEEDS_CHAT}
+      />
     ) : null
   const fix = onTrack
     ? (prompt: string) => {
@@ -724,32 +745,35 @@ export function AddTileDialog({
         </div>
       </section>
     ) : null
+  const metricsSpan =
+    unpinnable.length > 0
+      ? GALLERY_COLUMNS
+      : Math.max(Math.min(pinnable.length, GALLERY_COLUMNS), 1)
   const metricsGroup =
     metrics.length > 0 ? (
-      <section
-        className="metric-gallery__group"
-        aria-label={METRICS_GROUP}
-        data-span={Math.min(metrics.length, GALLERY_COLUMNS)}
-      >
+      <section className="metric-gallery__group" aria-label={METRICS_GROUP} data-span={metricsSpan}>
         <h3 className="metric-gallery__heading">{METRICS_GROUP}</h3>
-        <div
-          className="metric-gallery__cards"
-          role="group"
-          aria-label={METRICS_GROUP}
-          data-count={Math.min(metrics.length, GALLERY_COLUMNS)}
-        >
-          {metrics.map((m) => (
-            <MetricCard
-              key={m.metric_id}
-              client={client}
-              candidate={m}
-              pressed={metricPressed(m)}
-              busy={metricBusy(m)}
-              disabled={atLimit}
-              onToggle={() => toggleMetric(m)}
-            />
-          ))}
-        </div>
+        {pinnable.length > 0 && (
+          <div
+            className="metric-gallery__cards"
+            role="group"
+            aria-label={METRICS_GROUP}
+            data-count={unpinnable.length > 0 ? GALLERY_COLUMNS : metricsSpan}
+          >
+            {pinnable.map((m) => (
+              <MetricCard
+                key={m.metric_id}
+                client={client}
+                candidate={m}
+                pressed={metricPressed(m)}
+                busy={metricBusy(m)}
+                disabled={atLimit}
+                onToggle={() => toggleMetric(m)}
+              />
+            ))}
+          </div>
+        )}
+        {unpinnable.length > 0 && <UnpinnableMetrics items={unpinnable} />}
       </section>
     ) : null
   const searchLabel =
@@ -801,7 +825,7 @@ export function AddTileDialog({
         ) : candidates.isError ? (
           <StateView state="failed" message="Numbers you can pin could not be loaded." />
         ) : none ? (
-          <NoNumbersYet guided={guided} brand={brand} canAsk={Boolean(track)} />
+          <NoNumbersYet guided={guided} brand={brand} canAsk={Boolean(onTrack) && !atLimit} />
         ) : groups.length === 0 && !usageGroup && !metricsGroup ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
@@ -891,6 +915,7 @@ export function Tiles({
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [askFirst, setAskFirst] = useState(false)
+  const guided = !!client.features.guidedAdd
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const reorder = useMutation({
     mutationKey: PIN_ORDER_KEY,
@@ -931,7 +956,7 @@ export function Tiles({
   const offered = useQuery({
     queryKey: CANDIDATES_KEY,
     queryFn: client.candidates,
-    enabled: addTile,
+    enabled: addTile || (guided && filled === 0),
     select: (list: TileCandidateList) => ({
       usage: (list.usage ?? []).length > 0,
       metrics: (list.metrics ?? []).length > 0,
@@ -1048,6 +1073,39 @@ export function Tiles({
       },
     ]
   })
+  const noneYet = (
+    <SectionEmpty
+      icon={<ChartLine />}
+      title="No numbers pinned yet"
+      action={
+        <Button variant="secondary" size="small" onClick={() => setAdding(true)}>
+          Add a number
+        </Button>
+      }
+    >
+      Pin the numbers you check every day and they stay live here.
+    </SectionEmpty>
+  )
+  const addNumber = (
+    <MetricTileAdd
+      label="Add a number"
+      {...addTileActions({
+        brand,
+        usage: !!offered.data?.usage,
+        metrics: !!offered.data?.metrics,
+        onPick: () => setAdding(true),
+        onBuild:
+          client.features.artifacts && onTrack
+            ? client.features.guidedAdd
+              ? () => {
+                  setAskFirst(true)
+                  setAdding(true)
+                }
+              : onTrack
+            : undefined,
+      })}
+    />
+  )
   return (
     <LandingSection
       id={NUMBERS_ID}
@@ -1082,40 +1140,42 @@ export function Tiles({
       ) : pins.isError ? (
         <SectionFailed title="Your numbers didn’t load" onRetry={() => void pins.refetch()} />
       ) : filled === 0 ? (
-        <>
-          <SectionEmpty
-            icon={<ChartLine />}
-            title="No numbers pinned yet"
-            action={
-              <Button variant="secondary" size="small" onClick={() => setAdding(true)}>
-                Add a number
-              </Button>
-            }
-          >
-            Pin the numbers you check every day and they stay live here.
-          </SectionEmpty>
-          {pinnable.length > 0 && (
-            <MetricTileGrid label="Numbers you could pin">
-              {pinnable.map((c) => (
-                <MetricTileNotice
-                  key={`${c.artifact_id}:${c.query_name}`}
-                  title={tileLabel(c.query_name, c.description)}
-                  hint={c.artifact_title ?? 'Artifact'}
-                  action={
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      disabled={pinStarter.isPending}
-                      onClick={() => pinStarter.mutate(c)}
-                    >
-                      Pin
-                    </Button>
-                  }
-                />
-              ))}
-            </MetricTileGrid>
-          )}
-        </>
+        guided ? (
+          <SuggestedNumbers
+            client={client}
+            candidates={starters.data ?? []}
+            shown={ROW - 1}
+            busy={pinStarter.isPending}
+            onPin={(c) => pinStarter.mutate(c)}
+            more={addNumber}
+            fallback={noneYet}
+          />
+        ) : (
+          <>
+            {noneYet}
+            {pinnable.length > 0 && (
+              <MetricTileGrid label="Numbers you could pin">
+                {pinnable.map((c) => (
+                  <MetricTileNotice
+                    key={`${c.artifact_id}:${c.query_name}`}
+                    title={tileLabel(c.query_name, c.description)}
+                    hint={c.artifact_title ?? 'Artifact'}
+                    action={
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={pinStarter.isPending}
+                        onClick={() => pinStarter.mutate(c)}
+                      >
+                        Pin
+                      </Button>
+                    }
+                  />
+                ))}
+              </MetricTileGrid>
+            )}
+          </>
+        )
       ) : (
         <LandingArrange
           kind="tiles"
@@ -1141,26 +1201,7 @@ export function Tiles({
                   }
                 />
               ))}
-              {addTile && (
-                <MetricTileAdd
-                  label="Add a number"
-                  {...addTileActions({
-                    brand,
-                    usage: !!offered.data?.usage,
-                    metrics: !!offered.data?.metrics,
-                    onPick: () => setAdding(true),
-                    onBuild:
-                      client.features.artifacts && onTrack
-                        ? client.features.guidedAdd
-                          ? () => {
-                              setAskFirst(true)
-                              setAdding(true)
-                            }
-                          : onTrack
-                        : undefined,
-                  })}
-                />
-              )}
+              {addTile && addNumber}
             </>
           }
         />

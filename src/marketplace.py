@@ -117,7 +117,11 @@ def token_provenance(marketplace_ids: list[str]) -> dict[str, dict[str, Any]]:
     try:
         from src.repositories import audit_repo, users_repo
 
-        rows = audit_repo().query_for_resources([f"marketplace:{i}" for i in marketplace_ids], limit=500)
+        rows = audit_repo().query_for_resources(
+            [f"marketplace:{i}" for i in marketplace_ids],
+            limit=500,
+            actions=["marketplace.create", "marketplace.update"],
+        )
         emails: dict[Any, str | None] = {}
         for r in rows:
             resource = r.get("resource") or ""
@@ -1208,6 +1212,12 @@ def _record_synced_manifest_dir(repo: Any, spec: dict[str, Any], manifest_dir: s
         repo.set_synced_manifest_dir(spec["id"], manifest_dir)
 
 
+def _sweep_graph_records() -> None:
+    from src.record_route import sweep_skills_after_sync
+
+    sweep_skills_after_sync()
+
+
 def sync_one(marketplace_id: str) -> Dict[str, Any]:
     """Sync a single marketplace by id. Updates registry row with result.
 
@@ -1254,7 +1264,6 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
             )
             result["token_warning"] = token_warning
             _invalidate_served_caches()
-            return result
         except (RuntimeError, ValueError) as e:
             repo.update_sync_status(
                 marketplace_id,
@@ -1262,6 +1271,8 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
                 error=str(e),
             )
             raise
+    _sweep_graph_records()
+    return result
 
 
 def sync_marketplaces() -> Dict[str, Any]:
@@ -1323,6 +1334,7 @@ def sync_marketplaces() -> Dict[str, Any]:
 
     if synced:
         _invalidate_served_caches()
+        _sweep_graph_records()
 
     return {"synced": synced, "errors": errors, "warnings": warnings}
 

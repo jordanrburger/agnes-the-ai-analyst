@@ -367,6 +367,7 @@ describe('AgentPanel · Files', () => {
     items: [
       {
         run_id: 'r9',
+        schedule_id: 'morning-check',
         schedule_name: 'Morning check',
         finished_at: '2026-10-11T08:05:00Z',
         files: [
@@ -380,6 +381,11 @@ describe('AgentPanel · Files', () => {
       { run_id: 'r8', finished_at: '2026-10-10T08:05:00Z', files: [] },
     ],
     live: true,
+  }
+
+  const expectNoFiles = () => {
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   }
 
   const openFiles = async () => {
@@ -417,6 +423,14 @@ describe('AgentPanel · Files', () => {
     await openFiles()
     expect(await screen.findByRole('link', { name: /brief\.pdf/ })).toBeInTheDocument()
     expect(seen).toContain('/api/chat/sessions/s-found/files')
+  })
+
+  it('never asks for Agnes’s conversations, and shows no error before her first one', async () => {
+    const seen = stubFetch({})
+    mount({ agent: { ...AGENT, is_default: true } })
+    await openFiles()
+    expectNoFiles()
+    expect(seen).toEqual([])
   })
 
   it('lists the chat artifacts first and hands file actions to the chat', async () => {
@@ -468,9 +482,9 @@ describe('AgentPanel · Files', () => {
     })
     mount({ sessionId: 's-live' })
     await openFiles()
-    expect(
-      await screen.findByText('No files yet. Files you upload or the agent creates show up here.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(/^No files yet\./)).toBeInTheDocument()
+    expect(screen.queryByText('Loading files…')).not.toBeInTheDocument()
+    expectNoFiles()
   })
 
   it('offers Retry when the files could not be loaded', async () => {

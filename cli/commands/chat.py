@@ -59,6 +59,7 @@ from typer.core import TyperGroup
 
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
+from cli.chat_cost_format import format_chat_cost
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
 from cli.client import api_delete as _sandbox_api_delete
 from cli.commands.agent import resolve_agent_ref
@@ -327,7 +328,7 @@ def chat_cost(
     share_str = f"{share:.1%}" if isinstance(share, (int, float)) else "n/a"
     typer.echo(f"Conversation {chat_id} — window {data.get('window', window)}")
     typer.echo(
-        f"  total: ${t.get('cost_usd', 0):.4f}   "
+        f"  total: {format_chat_cost(t)}   "
         f"in {t.get('input_tokens', 0):,}   out {t.get('output_tokens', 0):,}   "
         f"cache read {t.get('cache_read_tokens', 0):,}   cache write {t.get('cache_creation_tokens', 0):,}"
     )
@@ -351,7 +352,7 @@ def chat_cost(
             typer.echo(
                 f"  {str(row.get('model') or '-')[:19]:<20} "
                 f"{row.get('messages', 0):>5} "
-                f"${row.get('cost_usd', 0):>9.4f}  {row.get('cache_accounting', '?')}"
+                f"{format_chat_cost(row, table=True)}  {row.get('cache_accounting', '?')}"
             )
 
     for note in data.get("notes") or []:
@@ -2164,7 +2165,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
             ):
                 _render_turn_error(result, session_id=session_id)
             elif not result.answer:
-                typer.echo("(no answer)")
+                typer.echo(_empty_turn_line(result))
     finally:
         # C8: `/exit`, EOF, or an unhandled error all still free the
         # sandbox on the way out — but only for a session THIS invocation
@@ -2388,8 +2389,14 @@ def _single_turn_exit_code(result: TurnResult, *, as_json: bool, session_id: str
             _render_turn_error(result, session_id=session_id)
         return 1
     if not as_json and not result.answer:
-        typer.echo("(no answer)")
+        typer.echo(_empty_turn_line(result))
     return 0
+
+
+def _empty_turn_line(result: TurnResult) -> str:
+    if any(event.get("type") == "CONTEXT_CLEARED" for event in result.events):
+        return "Context cleared. The agent no longer sees the earlier messages."
+    return "(no answer)"
 
 
 def _without_one_trailing_newline(text: str) -> str:
@@ -2805,6 +2812,30 @@ def chat_conversation_read(
         )
         return
     _print_read(body, as_json=as_json, what=f"your conversation with {slug}")
+
+
+@conversation_app.command("unread")
+def chat_conversation_unread(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Mark your main conversation with an agent unread again.
+
+    The Agents list then shows its dot until you open it. Needs the simple agents list.
+    """
+    try:
+        body = _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/conversation/unread", {})
+        )
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(
+            exc, as_json=as_json, hint=f"No conversation with {slug} to mark unread. See: agnes chat conversations"
+        )
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Marked your conversation with {slug} unread.")
 
 
 def _with_link(row: dict, url: str) -> dict:
@@ -3278,6 +3309,7 @@ _TOOL_LABELS: dict[str, str] = {
     "graph_search": "Searched the knowledge graph",
     "graph_neighbors": "Walked related nodes",
     "graph_edges": "Listed relationships",
+    "graph_aggregate": "Worked out an exact number",
     "graph_claims": "Read the evidence",
     # TRANSCRIPT COMPATIBILITY -- not missed migration sites. The `fact_*`
     # names the 2026-09-22 vocabulary alignment retired, kept deliberately: a

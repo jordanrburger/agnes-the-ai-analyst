@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import typer
 
+from cli.chat_cost_format import format_chat_cost
 from cli.client import api_delete, api_get, api_post, api_put, get_client
 
 app = typer.Typer(help="Telemetry export and admin queries.")
@@ -234,7 +235,7 @@ def chat_cost(
     share_str = f"{share:.1%}" if isinstance(share, (int, float)) else "n/a"
     typer.echo(f"Chat cost — window {data.get('window', window)}")
     typer.echo(
-        f"  total: ${t.get('cost_usd', 0):.4f}   "
+        f"  total: {format_chat_cost(t)}   "
         f"in {t.get('input_tokens', 0):,}   out {t.get('output_tokens', 0):,}   "
         f"cache read {t.get('cache_read_tokens', 0):,}   cache write {t.get('cache_creation_tokens', 0):,}"
     )
@@ -263,7 +264,7 @@ def chat_cost(
                 f"  {str(row.get('session_id', ''))[:25]:<26} "
                 f"{str(row.get('model') or '-')[:19]:<20} "
                 f"{row.get('messages', 0):>5} "
-                f"${row.get('cost_usd', 0):>9.4f} "
+                f"{format_chat_cost(row, table=True)} "
                 f"{pct:>8} {_ms(row.get('avg_completion_ms')):>9}  {row.get('cache_accounting', '?')}"
             )
 
@@ -1388,14 +1389,23 @@ def _health_lines(data: dict) -> list[str]:
         ),
     ]
     rejected = coverage["rejected"]
-    lines.append(
-        f"  requests with a token the server refuses: {rejected['identified_requests']:,} from known tokens, "
-        f"{rejected['anonymous_requests']:,} from unknown or missing ones"
-    )
+    reasons = ", ".join(f"{row['reason_text']} {row['requests']:,}" for row in rejected.get("by_reason", []))
+    lines += [
+        f"  requests refused as unauthorized, by reason: {reasons or 'none'}",
+        (
+            f"  {rejected['identified_requests']:,} of them came with a token the server knows, "
+            f"{rejected['anonymous_requests']:,} with none it could read"
+        ),
+    ]
     for token in rejected["tokens"]:
         who = token["user_email"] or token["user_id"] or "unknown owner"
         name = token["token_name"] or token["token_id"] or "-"
-        lines.append(f"  ! {who}  token {name}: {token['reason_text']} ({token['requests']:,} requests)")
+        client = token.get("user_agent") or "no user agent"
+        more = token.get("user_agents", 1) - 1
+        client += f" and {more} more" if more > 0 else ""
+        lines.append(
+            f"  ! {who}  token {name}: {token['reason_text']} ({token['requests']:,} requests, client {client})"
+        )
     lines.append("what this page cannot see:")
     lines += [f"  - {spot['title']}" for spot in data["blind_spots"]]
     return lines

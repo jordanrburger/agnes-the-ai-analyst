@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import pytest
+
+from tests.db_pg.test_agent_schedule_proposals_pg import OWNER, _auth, _live_turn
+from tests.db_pg.test_agent_schedule_proposals_pg import world as _schedule_world
+
+schedule_world = _schedule_world
+
+pytestmark = pytest.mark.pg_only
+
+PATH = "/api/v1/agent-settings-changes"
+
+
+@pytest.fixture
+def settings_world(schedule_world, monkeypatch):
+    from src.chief_of_staff.provisioning import SWITCH
+
+    monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
+    schedule_world.flags["agent_chat_setup"] = True
+    schedule_world.flags[SWITCH] = True
+    return schedule_world
+
+
+def _chat(world, session, method, path, **kwargs):
+    from app.api.broker import _mint_identity_jwt
+
+    return getattr(world.client, method)(path, headers=_auth(_mint_identity_jwt(session.id)), **kwargs)
+
+
+def _scheduled(world):
+    from src.repositories import agent_runs_repo
+
+    session = _live_turn(world)
+    agent_runs_repo().open_run(
+        id=f"run-{session.id}",
+        agent_id=world.agent_id,
+        owner_user_id="owner1",
+        prompt="Check invoices",
+        session_id=session.id,
+        status="running",
+        trigger_kind="schedule",
+    )
+    return session
+
+
+def _agent(world):
+    from src.repositories import agents_repo
+
+    return agents_repo().get_by_id(world.agent_id)
+
+
+def test_owner_turn_applies_at_once_and_undo_restores(settings_world):
+    world = settings_world
+    session = _live_turn(world)
+    changed = _chat(world, session, "post", PATH, json={"patch": {"name": "Invoice Watch", "check_before": "deletes"}})
+    assert changed.status_code == 201, changed.text
+    body = changed.json()
+    assert body["status"] == "applied" and body["origin"] == "person"
+    assert {row["field"] for row in body["changes"]} == {"name", "check_before"}
+    agent = _agent(world)
+    assert agent["name"] == "Invoice Watch"
+    assert agent["system_prompt"] == "Before acting, check with me: before deleting anything or spending money."
+    undone = world.client.post(f"{PATH}/{body['id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["status"] == "undone"
+    agent = _agent(world)
+    assert agent["name"] == "Biller" and not (agent["system_prompt"] or "")
+    again = world.client.post(f"{PATH}/{body['id']}/undo", headers=_auth(world.owner))
+    assert again.status_code == 409
+
+
+def test_undo_refuses_when_the_field_changed_again(settings_world):
+    world = settings_world
+    session = _live_turn(world)
+    first = _chat(world, session, "post", PATH, json={"patch": {"tone": "friendly"}}).json()
+    _chat(world, _live_turn(world), "post", PATH, json={"patch": {"tone": "formal"}})
+    stale = world.client.post(f"{PATH}/{first['id']}/undo", headers=_auth(world.owner))
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "changed_since"
+    assert _agent(world)["tone"] == "formal"
+
+
+def test_unattended_run_only_proposes_and_the_owner_confirms(settings_world):
+    from src.repositories import agent_conversation_repo, chat_message_repo
+
+    world = settings_world
+    main, _ = agent_conversation_repo().ensure_main(user_email=OWNER, agent_id=world.agent_id)
+    run = _scheduled(world)
+    patch = {"patch": {"instructions": "Chase late invoices."}}
+    proposed = _chat(world, run, "post", PATH, json=patch)
+    assert proposed.status_code == 201, proposed.text
+    body = proposed.json()
+    assert body["status"] == "pending" and body["origin"] == "agent"
+    assert _chat(world, run, "post", PATH, json=patch).json()["id"] == body["id"]
+    assert not (_agent(world)["system_prompt"] or "")
+    told = chat_message_repo().list_recent_messages(main.id, limit=5)
+    assert any(f"```settings_change\n{body['id']}" in m.content for m in told)
+    from app.api.broker import _mint_identity_jwt
+
+    from_chat = world.client.post(
+        f"{PATH}/{body['id']}/confirm", headers=_auth(_mint_identity_jwt(_live_turn(world).id))
+    )
+    assert from_chat.status_code in (401, 403)
+    confirmed = world.client.post(f"{PATH}/{body['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["status"] == "applied"
+    assert _agent(world)["system_prompt"] == "Chase late invoices."
+
+
+def test_critical_change_waits_for_the_owner_even_in_their_turn(settings_world):
+    world = settings_world
+    proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"action_policy": {"tool-send": {}}}})
+    assert proposed.status_code == 201, proposed.text
+    assert proposed.json()["status"] == "pending" and proposed.json()["critical"] is True
+    declined = world.client.post(f"{PATH}/{proposed.json()['id']}/decline", headers=_auth(world.owner))
+    assert declined.status_code == 200 and declined.json()["status"] == "declined"
+
+
+def test_token_cap_lowers_at_once_and_a_raise_waits_for_the_owner(settings_world):
+    from src.repositories import agents_repo
+
+    world = settings_world
+    agents_repo().update(world.agent_id, token_budget_monthly=500_000)
+    lowered = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 200_000}})
+    assert lowered.status_code == 201, lowered.text
+    assert lowered.json()["status"] == "applied"
+    assert _agent(world)["token_budget_monthly"] == 200_000
+    for cap in (900_000, 0):
+        raised = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": cap}})
+        assert raised.json()["status"] == "pending" and raised.json()["critical"] is True
+    confirmed = world.client.post(f"{PATH}/{raised.json()['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200, confirmed.text
+    assert _agent(world)["token_budget_monthly"] is None
+
+
+def test_own_setup_from_an_unattended_run_becomes_a_proposal(settings_world):
+    world = settings_world
+    session = _scheduled(world)
+    patched = _chat(world, session, "patch", "/api/v1/own-settings", json={"instructions": "Be brief."})
+    assert patched.status_code == 202, patched.text
+    assert patched.json()["status"] == "pending"
+    routine = _chat(
+        world,
+        session,
+        "put",
+        "/api/v1/own-schedules/Morning",
+        json={"schedule": "daily 07:30", "prompt": "Brief me on invoices."},
+    )
+    assert routine.status_code == 202, routine.text
+    from src.repositories import agent_schedules_repo
+
+    assert not (_agent(world)["system_prompt"] or "")
+    assert agent_schedules_repo().list_for_agent(world.agent_id) == []
+
+
+def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
+    from app.api.broker import _mint_identity_jwt
+    from src.repositories import chat_message_repo
+
+    world = settings_world
+    session = _live_turn(world)
+    created = world.client.post(
+        "/api/v1/conversational-agents",
+        headers=_auth(_mint_identity_jwt(session.id)),
+        json={"key": "pipeline", "name": "Pipeline Watch"},
+    )
+    assert created.status_code == 201, created.text
+    conversation = created.json()["conversation_id"]
+    messages = chat_message_repo().list_recent_messages(conversation, limit=10)
+    assert [m.role for m in messages] == ["assistant"]
+    assert "```setup_choices" in messages[0].content
+
+
+def test_new_agent_opens_in_its_owners_language(settings_world):
+    from app.api.broker import _mint_identity_jwt
+    from src.agent_chat_setup.opening import opening_text
+    from src.repositories import chat_message_repo, user_preferences_repo
+
+    world = settings_world
+    user_preferences_repo().set_language("owner1", "cs")
+    session = _live_turn(world)
+    created = world.client.post(
+        "/api/v1/conversational-agents",
+        headers=_auth(_mint_identity_jwt(session.id)),
+        json={"key": "weekly", "name": "Týdenní reporty"},
+    )
+    assert created.status_code == 201, created.text
+    opening = chat_message_repo().list_recent_messages(created.json()["conversation_id"], limit=10)[0].content
+    assert opening == opening_text("Týdenní reporty", ask_job=True, language="cs")
+    assert opening != opening_text("Týdenní reporty", ask_job=True, language="en")
+
+
+def test_a_failed_apply_restores_what_it_already_changed(settings_world, monkeypatch):
+    from app.api import agent_self_settings
+
+    world = settings_world
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("schedule store down")
+
+    monkeypatch.setattr(agent_self_settings, "_replace_schedules", broken)
+    patch = {
+        "name": "Invoice Watch",
+        "schedules": [{"name": "Morning", "schedule_local": "daily 07:30", "prompt": "Brief me."}],
+    }
+    with pytest.raises(RuntimeError):
+        _chat(world, _live_turn(world), "post", PATH, json={"patch": patch})
+    assert _agent(world)["name"] == "Biller"
+
+
+def test_delete_waits_for_the_owner_and_a_copy_cannot_be_undone(settings_world):
+    world = settings_world
+    session = _live_turn(world)
+    deleting = _chat(world, session, "post", PATH, json={"patch": {"lifecycle": "delete"}})
+    assert deleting.status_code == 201, deleting.text
+    assert deleting.json()["status"] == "pending" and deleting.json()["reason"]
+    assert _agent(world)["deleted_at"] is None
+    copied = _chat(world, session, "post", PATH, json={"patch": {"lifecycle": "duplicate"}})
+    assert copied.status_code == 201, copied.text
+    body = copied.json()
+    assert body["status"] == "applied" and body["undoable"] is False
+    assert body["revealed"] and not any(item.get("secret") for item in body["revealed"])
+    undo = _chat(world, session, "post", f"{PATH}/{body['id']}/undo-in-chat")
+    assert undo.status_code == 409 and undo.json()["detail"]["code"] == "change_not_undoable"
+
+
+def test_unattended_tools_change_only_in_the_owners_live_turn(settings_world):
+    world = settings_world
+    refused = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"unattended_tools": ["agnes:query"]}})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "human_turn_required"
+
+
+def _grant_tools(*tools):
+    from src.repositories import mcp_sources_repo, tool_registry_repo, user_groups_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+    mcp_sources_repo().upsert(
+        id="src_deals", name="Deals", transport="http", url="https://deals.example.com/mcp", scope="per_user"
+    )
+    ids = []
+    for name, granted in tools:
+        tool_id = f"src_deals.{name}"
+        tool_registry_repo().upsert(
+            tool_id=tool_id,
+            source_id="src_deals",
+            original_name=name,
+            exposed_name=name,
+            mode=PASSTHROUGH,
+            description=name,
+            mutating=False,
+            read_only_hint=True,
+        )
+        if granted:
+            tool_registry_repo().add_grant(tool_id, everyone["id"])
+        ids.append(tool_id)
+    return ids
+
+
+def test_allowed_actions_come_from_the_tools_the_agent_reaches_and_wait_for_the_owner(settings_world):
+    from src.repositories import agent_action_policy_repo
+
+    world = settings_world
+    reachable, ungranted = _grant_tools(("list_deals", True), ("list_secrets", False))
+    session = _live_turn(world)
+    current = _chat(world, session, "get", f"{PATH}/current")
+    assert current.status_code == 200, current.text
+    offered = {tool["tool_id"]: tool["name"] for tool in current.json()["choices"]["action_policy"]}
+    assert offered.get(reachable) == "list_deals" and ungranted not in offered
+    asked = _chat(world, session, "post", PATH, json={"patch": {"action_policy": {reachable: {}}}})
+    assert asked.status_code == 201, asked.text
+    body = asked.json()
+    assert body["status"] == "pending" and body["changes"][0]["added"] == ["list_deals"]
+    assert not agent_action_policy_repo().policy_for_agent(world.agent_id)

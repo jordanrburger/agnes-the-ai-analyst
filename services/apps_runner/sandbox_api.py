@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import fcntl
 import functools
 import io
 import json
@@ -43,7 +44,7 @@ import tempfile
 import threading
 import time
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from fastapi import APIRouter, Body, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -90,6 +91,16 @@ _STREAM_QUEUE_MAX = 1024
 #: dropped client sets ``stop``.
 _EXIT_POLL_SECONDS = 5.0
 _EXIT_DRAIN_IDLE_SECONDS = 1.0
+
+GUARD_LABEL = "agnes.chat-sandbox-guard"
+_STALE_GUARD_STATES = ("created", "exited", "dead")
+_NO_HEALTHCHECK = {"test": ["NONE"]}
+_GUARD_RECORD_DIR = "chat-sandbox-guards"
+_GUARD_RECORD_LOCK = ".records.lock"
+_GUARD_NAME_SUFFIX = "-netguard"
+_GUARD_WAIT_SECONDS = 30
+_GUARD_MEM_LIMIT = "64m"
+_GUARD_SOURCE = (Path(__file__).parent / "metadata_guard.py").read_text()
 
 
 def _api():
@@ -151,6 +162,13 @@ def _require_container(name: str):
     c = _api()._container(name)
     if c is None:
         raise HTTPException(status_code=404, detail="absent")
+    return c
+
+
+def _require_guarded_container(name: str):
+    c = _require_container(name)
+    if not _metadata_guarded(c):
+        raise HTTPException(status_code=409, detail="sandbox_metadata_unguarded")
     return c
 
 
@@ -235,6 +253,7 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
 
     daemon = False
     image_present = False
+    contract_version = None
     detail = ""
     try:
         _api()._docker().ping()
@@ -246,14 +265,130 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
             detail = "no sandbox image configured (chat.docker_image)"
         else:
             try:
-                _api()._docker().images.get(image)
+                sandbox_image = _api()._docker().images.get(image)
+                labels = getattr(sandbox_image, "labels", None)
+                raw_contract = labels.get("agnes.chat-sandbox.contract") if isinstance(labels, dict) else None
+                if isinstance(raw_contract, str) and len(raw_contract) <= 9 and raw_contract.isdecimal():
+                    contract_version = int(raw_contract)
                 image_present = True
                 detail = "docker sandbox runner ready"
             except docker.errors.ImageNotFound:
                 detail = f"sandbox image {image} not present on the Docker host — build it first"
             except Exception as exc:  # noqa: BLE001
                 detail = f"docker image lookup failed: {exc}"
-    return {"ok": daemon and image_present, "daemon": daemon, "image": image_present, "detail": detail}
+    return {
+        "ok": daemon and image_present,
+        "daemon": daemon,
+        "image": image_present,
+        "contract_version": contract_version,
+        "container_identity_protocol": 1,
+        "metadata_guard_protocol": 1,
+        "detail": detail,
+    }
+
+
+def _guard_record_dir() -> Path:
+    from app.secrets import _state_dir
+
+    return _state_dir() / _GUARD_RECORD_DIR
+
+
+def _guard_record_path(name: str) -> Path:
+    return _guard_record_dir() / f"{name}.json"
+
+
+def _started_at(container) -> str:
+    return str(((container.attrs or {}).get("State") or {}).get("StartedAt") or "")
+
+
+@contextlib.contextmanager
+def _guard_record_lock():
+    path = _guard_record_dir() / _GUARD_RECORD_LOCK
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def _record_guarded(name: str, container) -> None:
+    path = _guard_record_path(name)
+    with _guard_record_lock():
+        staged = path.with_suffix(".tmp")
+        staged.write_text(json.dumps({"container_id": str(container.id), "started_at": _started_at(container)}))
+        os.replace(staged, path)
+
+
+def _forget_guarded(name: str, container_id: str) -> None:
+    path = _guard_record_path(name)
+    with contextlib.suppress(OSError, ValueError), _guard_record_lock():
+        if json.loads(path.read_text()).get("container_id") == container_id:
+            path.unlink()
+
+
+def _metadata_guarded(container) -> bool:
+    try:
+        record = json.loads(_guard_record_path(str(container.name)).read_text())
+    except (OSError, ValueError):
+        return False
+    started = _started_at(container)
+    return (
+        isinstance(record, dict)
+        and record.get("container_id") == str(container.id)
+        and bool(started)
+        and record.get("started_at") == started
+    )
+
+
+def _guard_exit_detail(status: int) -> str:
+    from services.apps_runner import metadata_guard
+
+    if status == metadata_guard.EXIT_BLOCKED:
+        return ""
+    if status == metadata_guard.EXIT_REACHABLE:
+        return "sandbox_metadata_reachable"
+    return "sandbox_metadata_guard_failed"
+
+
+def _remove_stale_guards(client, guard_name: str) -> None:
+    for container in client.containers.list(all=True, filters={"label": f"{GUARD_LABEL}=1"}):
+        with contextlib.suppress(Exception):
+            container.reload()
+            stale = container.status in _STALE_GUARD_STATES and _age_seconds(container) > 2 * _GUARD_WAIT_SECONDS
+            if container.name == guard_name or stale:
+                container.remove(force=True)
+
+
+def _block_metadata(client, image: str, name: str, container_id: str) -> str:
+    guard_name = f"{name}{_GUARD_NAME_SUFFIX}"
+    guard = None
+    try:
+        _remove_stale_guards(client, guard_name)
+        guard = client.containers.create(
+            image,
+            entrypoint=["python3", "-c", _GUARD_SOURCE, "guard"],
+            healthcheck=_NO_HEALTHCHECK,
+            name=guard_name,
+            labels={GUARD_LABEL: "1"},
+            network_mode=f"container:{container_id}",
+            user="0:0",
+            cap_drop=["ALL"],
+            cap_add=["NET_ADMIN"],
+            security_opt=["no-new-privileges:true"],
+            mem_limit=_GUARD_MEM_LIMIT,
+            log_config={"type": "json-file"},
+        )
+        guard.start()
+        status = int(guard.wait(timeout=_GUARD_WAIT_SECONDS).get("StatusCode", -1))
+    except Exception:  # noqa: BLE001
+        return "sandbox_metadata_guard_failed"
+    finally:
+        if guard is not None:
+            with contextlib.suppress(Exception):
+                guard.remove(force=True)
+    return _guard_exit_detail(status)
 
 
 # ---------------------------------------------------------------------------
@@ -290,9 +425,16 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         raise HTTPException(status_code=400, detail="bad_sandbox_limit")
 
-    from services.apps_runner.memory_budget import admission
+    cmd = [str(part) for part in spec.get("cmd") or []]
+    if not cmd:
+        raise HTTPException(status_code=400, detail="bad_sandbox_cmd")
 
-    with admission(client, spec.get("mem_limit"), replace_name=name, serialize=True) as old:
+    from services.apps_runner.memory_budget import admission, memory_bytes
+
+    requested = spec.get("mem_limit")
+    with contextlib.suppress(ValueError, TypeError):
+        requested = str(memory_bytes(requested) + memory_bytes(_GUARD_MEM_LIMIT))
+    with admission(client, requested, replace_name=name, serialize=True) as old:
         if limit > 0:
             residents = 0
             for container in client.containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
@@ -314,14 +456,16 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
                 raise HTTPException(status_code=409, detail="sandbox_network_conflict")
             old.remove(force=True)
         pids_limit = int(spec.get("pids_limit") or 0)
-        client.containers.run(
+        created = client.containers.run(
             image,
             name=name,
             detach=True,
             init=True,
             stdin_open=True,
             tty=False,
-            command=spec.get("cmd") or None,
+            entrypoint=["python3", "-I", "-S", "-c", _GUARD_SOURCE, "gate"],
+            command=cmd,
+            healthcheck=_NO_HEALTHCHECK,
             working_dir=str(spec.get("working_dir") or "") or None,
             environment=spec.get("env") or {},
             labels=spec.get("labels") or {},
@@ -335,7 +479,18 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             security_opt=["no-new-privileges:true"],
             extra_hosts={"host.docker.internal": "host-gateway"},
         )
-    return {"status": "started"}
+        refusal = _block_metadata(client, image, name, str(created.id))
+        if not refusal:
+            try:
+                created.reload()
+                _record_guarded(name, created)
+            except Exception:  # noqa: BLE001
+                refusal = "sandbox_metadata_guard_failed"
+        if refusal:
+            with contextlib.suppress(Exception):
+                created.remove(force=True)
+            raise HTTPException(status_code=503, detail=refusal)
+    return {"status": "started", "container_id": str(created.id)}
 
 
 @router.post("/{name}/pause")
@@ -350,7 +505,8 @@ def sandbox_pause(name: str, x_runner_token: str | None = Header(default=None)):
 @_docker_errors
 def sandbox_resume(name: str, x_runner_token: str | None = Header(default=None)):
     _guard(name, x_runner_token)
-    _require_container(name).unpause()
+    container = _require_guarded_container(name)
+    container.unpause()
     return {"status": "running"}
 
 
@@ -367,10 +523,22 @@ def sandbox_rm(
     SIGKILL after the grace) so a runner that installed a handler can flush;
     the default force-removes immediately.
     """
-    _guard(name, x_runner_token)
-    c = _api()._container(name)
+    _api()._check_token(x_runner_token)
+    expected = (payload or {}).get("expected_container_id")
+    confined_name = name
+    if expected is not None:
+        if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None or name != expected:
+            raise HTTPException(status_code=400, detail="bad_container_identity")
+        expected_name = (payload or {}).get("expected_sandbox_name")
+        if not isinstance(expected_name, str):
+            raise HTTPException(status_code=400, detail="bad_sandbox_name")
+        confined_name = expected_name
+    _guard(confined_name, x_runner_token)
+    c = _api()._container(expected if expected is not None else name)
     if c is None:
         return {"status": "absent"}
+    if expected is not None and (str(c.id) != expected or c.name != confined_name):
+        raise HTTPException(status_code=409, detail="sandbox_identity_mismatch")
     grace = float((payload or {}).get("grace_sec") or 0)
     if grace > 0:
         try:
@@ -378,6 +546,7 @@ def sandbox_rm(
         except Exception:  # noqa: BLE001, S110 — a stop failure must not block removal
             pass
     c.remove(force=True)
+    _forget_guarded(confined_name, str(c.id))
     return {"status": "removed"}
 
 
@@ -389,13 +558,18 @@ def sandbox_status(name: str, x_runner_token: str | None = Header(default=None))
     _guard(name, x_runner_token)
     c = _api()._container(name)
     if c is None:
-        return {"container": "absent", "exit_code": None}
+        return {"container": "absent", "exit_code": None, "container_id": None, "metadata_guarded": False}
     state = _state(c)
     exit_code = None
     if state == "stopped":
         raw = ((c.attrs or {}).get("State") or {}).get("ExitCode")
         exit_code = int(raw) if raw is not None else None
-    return {"container": state, "exit_code": exit_code}
+    return {
+        "container": state,
+        "exit_code": exit_code,
+        "container_id": str(c.id),
+        "metadata_guarded": _metadata_guarded(c),
+    }
 
 
 @router.get("")
@@ -414,6 +588,8 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
                 "chat_id": labels.get(SESSION_LABEL, ""),
                 "instance_id": labels.get(INSTANCE_LABEL, ""),
                 "age_seconds": _age_seconds(c),
+                "metadata_guarded": _metadata_guarded(c),
+                "container_id": str(c.id),
                 "networks": sorted(((c.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}),
             }
         )
@@ -530,7 +706,7 @@ async def sandbox_stream(
         raise HTTPException(status_code=400, detail="bad_sandbox_name")
 
     def _open_attach():
-        container = _require_container(name)
+        container = _require_guarded_container(name)
         # The raw hijacked connection (rather than `attach(stream=True)`'s
         # generator): holding the socket directly is what lets teardown
         # unblock the reader thread with a shutdown(). Frames are read
@@ -649,7 +825,7 @@ def sandbox_stdin(name: str, payload: dict = Body(...), x_runner_token: str | No
     runner's stdin.
     """
     _guard(name, x_runner_token)
-    container = _require_container(name)
+    container = _require_guarded_container(name)
     data = base64.b64decode(payload.get("data_b64") or "")
     sock = container.attach_socket(params={"stdin": 1, "stream": 1})
     try:

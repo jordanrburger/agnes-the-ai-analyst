@@ -149,9 +149,12 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
     if provider == "anthropic":
         return True
+    if provider == "gateway":
+        return _chat_llm_gateway_ok(chat_config)
     if provider != "vertex":
         log.error(
-            "chat.llm.provider=%r is not a known provider (allowed: anthropic, vertex); refusing to spawn ChatManager",
+            "chat.llm.provider=%r is not a known provider (allowed: anthropic, vertex, gateway); "
+            "refusing to spawn ChatManager",
             provider,
         )
         return False
@@ -221,6 +224,46 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     return True
 
 
+def _chat_llm_gateway_ok(chat_config) -> bool:
+    from app.chat.llm_gateway import BASE_URL_FIELD, base_url_problem, configured_base_url, host_allowed
+
+    log = logging.getLogger("app.main")
+    if getattr(chat_config, "llm_auth", "api_key") == "workload_identity":
+        log.error(
+            "chat.llm.provider=gateway conflicts with chat.llm.auth=workload_identity, which signs in to the "
+            "first-party Anthropic API; pick one. Refusing to spawn ChatManager",
+        )
+        return False
+    if os.environ.get("LLM_DISPATCHER_URL", "").strip():
+        log.warning(
+            "LLM_DISPATCHER_URL is set but chat.llm.provider=gateway replaces it, so chat ignores it; unset it",
+        )
+    base_url = configured_base_url()
+    problem = base_url_problem(base_url)
+    if problem:
+        log.error("chat.llm.provider=gateway but %s; refusing to spawn ChatManager", problem)
+        return False
+    if not host_allowed(base_url):
+        log.error(
+            "chat.llm.provider=gateway but the %s host is not on AGNES_LLM_BASE_URL_HOST_ALLOWLIST, so the "
+            "gateway's key cannot be sent there; refusing to spawn ChatManager",
+            BASE_URL_FIELD,
+        )
+        return False
+    return True
+
+
+def _warn_llm_dispatcher_deprecated() -> None:
+    if not os.environ.get("LLM_DISPATCHER_URL", "").strip():
+        return
+    logging.getLogger("app.main").warning(
+        "LLM_DISPATCHER_URL is deprecated and will be removed in a later release. Chat reaches an endpoint you own "
+        "through chat.llm.provider: gateway instead: chat.llm.gateway.base_url in instance.yaml with its host on "
+        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, the key through `agnes admin ai-key set --chat-gateway`, and the "
+        "chat_llm_gateway switch on (docs/llm-routing.md, Chat through an LLM gateway)."
+    )
+
+
 def _chat_anthropic_key_ok(chat_config) -> bool:
     """Refuse ``chat.enabled=true`` deployments that lack ``ANTHROPIC_API_KEY``.
 
@@ -238,7 +281,7 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # Vertex mode needs no Anthropic credential at all — its own gate
     # (_chat_llm_provider_ok, ordered before this one) validated the Google
     # credential chain instead.
-    if getattr(chat_config, "llm_provider", "anthropic") == "vertex":
+    if getattr(chat_config, "llm_provider", "anthropic") in ("vertex", "gateway"):
         return True
     # Bypass for TESTING=1 — pytest-driven sessions don't need a real key.
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
@@ -327,6 +370,52 @@ def _chat_harness_ok(chat_config) -> bool:
     from app.chat.harness import APPROVED_HARNESSES
 
     harness = getattr(chat_config, "harness", "claude-code")
+    if harness == "copilot":
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from app.chat import agent_jobs, agent_run_cancel, durable_turns
+        from app.chat.copilot_policy import copilot_enabled, current_model_policy, current_routing_policy
+        from src.repositories import agent_job_protocol_repo, chat_turns_repo, copilot_background_runs_repo, use_pg
+
+        if getattr(chat_config, "provider", "") != "docker":
+            logging.getLogger("app.main").error("Copilot chat engine requires the Docker sandbox provider")
+            return False
+        if not use_pg():
+            logging.getLogger("app.main").error("Copilot chat engine requires Postgres app-state")
+            return False
+        if not all(
+            (
+                copilot_enabled(chat_config),
+                durable_turns.enabled(chat_config),
+                agent_jobs.durable_runs_enabled(chat_config),
+                agent_run_cancel.enabled(chat_config),
+            )
+        ):
+            logging.getLogger("app.main").error(
+                "Copilot chat engine requires its rollout and durable-run prerequisites"
+            )
+            return False
+        try:
+            from src.repositories import agents_repo
+
+            current_model_policy(purpose="conversation", config=chat_config)
+            current_model_policy(purpose="work", config=chat_config)
+            current_routing_policy(chat_config)
+            for agent in agents_repo().list(include_managed=True):
+                if agent.get("runtime", "sandbox") == "sandbox" and agent.get("model"):
+                    current_model_policy(purpose="work", pinned_model=agent["model"], config=chat_config)
+        except (SQLAlchemyError, RuntimeError, ValueError, TypeError):
+            logging.getLogger("app.main").exception("Copilot model policies and agent pins must be compatible")
+            return False
+        try:
+            chat_turns_repo().get_owner("copilot-startup-readiness")
+            agent_job_protocol_repo().get_binding("copilot-startup-readiness")
+            copilot_background_runs_repo().get_for_job("copilot-startup-readiness")
+        except (SQLAlchemyError, RuntimeError):
+            logging.getLogger("app.main").exception(
+                "Copilot chat engine requires current durable chat, agent-job and background-result migrations"
+            )
+            return False
     if harness in APPROVED_HARNESSES:
         return True
     logging.getLogger("app.main").error(
@@ -495,6 +584,25 @@ async def _chat_docker_sandbox_ok(chat_config) -> bool:
             result.get("detail", "unknown"),
         )
         return False
+    if type(result.get("container_identity_protocol")) is not int or result["container_identity_protocol"] != 1:
+        logging.getLogger("app.main").error(
+            "Docker chat requires apps-runner immutable container identity protocol 1; "
+            "update apps-runner to the matching application release before adopting the gateway"
+        )
+        return False
+    if type(result.get("metadata_guard_protocol")) is not int or result["metadata_guard_protocol"] != 1:
+        logging.getLogger("app.main").error(
+            "Docker chat requires apps-runner metadata guard protocol 1; "
+            "update apps-runner to the matching application release before adopting the gateway"
+        )
+        return False
+    if getattr(chat_config, "harness", "claude-code") == "copilot":
+        contract = result.get("contract_version")
+        if not isinstance(contract, int) or isinstance(contract, bool) or contract < 10:
+            logging.getLogger("app.main").error(
+                "Copilot chat engine requires sandbox contract 10 or newer; update the sandbox image and apps-runner"
+            )
+            return False
     return True
 
 
@@ -676,6 +784,7 @@ from app.api.admin_source_connections import router as source_connections_admin_
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_teams_secrets import router as admin_teams_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
@@ -683,6 +792,7 @@ from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
 from app.api.admin_user_memory import router as admin_user_memory_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
+from app.api.admin_search_key import router as admin_search_key_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.admin_workflow_reply_mailbox import router as admin_workflow_reply_mailbox_router
@@ -704,6 +814,9 @@ from app.api.agent_questions import router as agent_questions_router
 from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
+from app.api.conversational_agents import router as conversational_agents_router
+from app.api.agent_settings_changes import router as agent_settings_changes_router
+from app.api.chat_connections import router as chat_connections_router
 from app.api.agent_schedules import admin_router as agent_schedules_admin_router
 from app.api.agent_schedules import own_router as own_schedules_router
 from app.api.agent_schedules import router as agent_schedules_router
@@ -726,6 +839,7 @@ from app.api.artifact_content_grants import router as artifact_content_grants_ro
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
+from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_watches import router as artifact_watches_router
@@ -819,6 +933,9 @@ from app.api.jobs import router as jobs_router
 from app.api.kai import router as kai_router
 from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_layer_refresh_router
 from app.api.knowledge_digests import router as knowledge_digests_router
+from app.api.knowledge_memory import router as knowledge_memory_router
+from app.api.knowledge_topics import router as knowledge_topics_router
+from app.api.knowledge_reports import router as knowledge_reports_router
 from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
 from app.api.knowledge_repository import router as knowledge_repository_router
 from app.api.knowledge_repository_git import router as knowledge_repository_git_router
@@ -901,6 +1018,7 @@ from app.api.share_requests_admin import router as share_requests_admin_router  
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
 from app.api.slack import router as slack_router
+from app.api.teams import router as teams_router
 from app.api.source_credentials import router as source_credentials_router
 from app.api.stack import router as stack_router
 from app.api.stack_views import router as stack_views_router
@@ -963,7 +1081,7 @@ from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.server_routes import router as web_router
-from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
+from app.web.spa import install_shell_catch_all
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
     socket_mode_preflight,
@@ -1737,6 +1855,7 @@ async def lifespan(app):
         log_effective_policy()
     except Exception:
         pass  # never block startup on a logging convenience
+    _warn_llm_dispatcher_deprecated()
 
     try:
         from app.api.mcp_policy import report_refused_mcp_source_urls
@@ -3887,6 +4006,9 @@ def create_app() -> FastAPI:
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(conversational_agents_router)
+    app.include_router(agent_settings_changes_router)
+    app.include_router(chat_connections_router)
     app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
@@ -3957,6 +4079,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
+    app.include_router(admin_teams_secrets_router)
+    app.include_router(admin_search_key_router)
     app.include_router(admin_push_secrets_router)
     app.include_router(me_phone_numbers_router)
     app.include_router(push_devices_router)
@@ -4008,6 +4132,9 @@ def create_app() -> FastAPI:
     app.include_router(sharing_router)
     app.include_router(share_requests_admin_router)
     app.include_router(knowledge_search_router)
+    app.include_router(knowledge_memory_router)
+    app.include_router(knowledge_topics_router)
+    app.include_router(knowledge_reports_router)
     app.include_router(stack_router)
     app.include_router(stack_views_router)
     app.include_router(initial_workspace_router)
@@ -4107,6 +4234,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_spaces_router)
     app.include_router(artifact_content_grants_router)
     app.include_router(artifact_pages_router)
+    app.include_router(artifact_assets_router)
     app.include_router(artifacts_access_requests_router)
     app.include_router(artifact_working_copies_router)
     app.include_router(artifact_editor_assistant_router)
@@ -4182,6 +4310,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_citation_router)
     app.include_router(chat_copresence_router)
     app.include_router(slack_router)
+    app.include_router(teams_router)
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
     app.include_router(notifications_inbox_router)
@@ -4270,18 +4399,8 @@ def create_app() -> FastAPI:
     # absorbed every builder-shape operation (Task C1.1), so a second
     # registry over the same `agents` table no longer earns its keep.
 
-    app.include_router(spa_router)  # React shell pages — must precede web_router so a spa:true path wins
-
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)
-
-    # A parameterized SPA route (e.g. `/admin/data-packages/{package_id}`) was
-    # just mounted ahead of every literal web_router route, including a
-    # sibling like `/admin/data-packages/new` — see anchor_param_routes'
-    # docstring in app/web/spa.py for why this reorders rather than reordering
-    # the include_router calls above.
-    anchor_param_routes(app)
-    anchor_literal_routes(app)
     install_shell_catch_all(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never

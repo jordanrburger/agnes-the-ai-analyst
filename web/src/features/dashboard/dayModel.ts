@@ -282,8 +282,11 @@ export function agentGroup(summary: HomeSummary): DayGroup {
 const INBOX_ACTION: Record<string, string> = {
   admin_queue: 'Review',
   artifact_access_request: 'Review',
+  connection_access_request: 'Review',
   artifact_code_review: 'Review',
   metric_owner: 'Review',
+  memory_curator: 'Review',
+  knowledge_report: 'Review',
   decision_confirmation_requested: 'Decide',
   decision_request_routed: 'Decide',
   decision_request_draft: 'Finish',

@@ -60,9 +60,11 @@ def _thread_visible(judged: dict, artifact: dict, level: str, thread: dict) -> b
 
 
 def _thread_still_readable(judged: dict, artifact: dict, level: str, thread: dict | None) -> bool:
-    from src.artifacts.service import WITHDRAWN_NOTE
+    from src.artifacts.service import WITHDRAWN_NOTE, service
 
     if thread is None or str(thread["artifact_id"]) != str(artifact["id"]):
+        return False
+    if not service().comment_page_filter(artifact, level, [thread]):
         return False
     if thread.get("status") == "dismissed" and thread.get("status_note") == WITHDRAWN_NOTE:
         return False
@@ -236,11 +238,15 @@ class OwnerReads:
         from src.repositories import artifact_comments_repo
 
         artifact, level, judged, svc = self._open(ref)
-        threads = [
-            thread
-            for thread in artifact_comments_repo().list_threads(artifact["id"])
-            if _thread_visible(judged, artifact, level, thread)
-        ][:MAX_COMMENT_THREADS]
+        threads = svc.comment_page_filter(
+            artifact,
+            level,
+            [
+                thread
+                for thread in artifact_comments_repo().list_threads(artifact["id"])
+                if _thread_visible(judged, artifact, level, thread)
+            ],
+        )[:MAX_COMMENT_THREADS]
         named = svc._with_author_names(threads)
         self._record(
             str(artifact["id"]),
@@ -251,6 +257,7 @@ class OwnerReads:
             {
                 "thread_id": thread["id"],
                 "kind": thread.get("kind"),
+                "page_id": thread.get("page_id"),
                 "version": thread.get("version_number"),
                 "status": thread.get("status"),
                 "author": thread.get("author_name"),

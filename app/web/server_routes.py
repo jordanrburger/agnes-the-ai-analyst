@@ -14,6 +14,7 @@ from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import guard_protected_account, require_transcript_access
 from app.instance_config import (
+    get_knowledge_enabled,
     get_mcp_connector_ui_enabled,
     get_named_browse_destinations_enabled,
     get_plugins_destination_enabled,
@@ -256,9 +257,13 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 
 
 @router.get("/corporate-memory", response_class=HTMLResponse)
-async def corporate_memory(user: dict = Depends(get_current_user)):
+async def corporate_memory(request: Request, user: dict = Depends(get_current_user)):
     """Retired per-domain Memory browse: 302 to `/memory` when named browse
     destinations are on, else to the Library's Memory section."""
+    if get_knowledge_enabled():
+        from app.web.spa import knowledge_tab_target
+
+        return RedirectResponse(url=knowledge_tab_target("memory", request.query_params), status_code=302)
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/memory", status_code=302)
     return RedirectResponse(url="/library?section=memory_domain", status_code=302)
@@ -692,9 +697,9 @@ def me_profile_refetch_groups(
     auth layer means even JSON POSTs are not automatically CSRF-exempt)."""
     if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
-    from app.auth.group_sync import fetch_user_groups
+    from app.auth.group_sync import fetch_group_answer
 
-    fetched = fetch_user_groups(user["email"])
+    fetched = fetch_group_answer(user["email"]).groups
     soft_failed = fetched is None
     fetched_list = list(fetched) if fetched else []
 
@@ -712,8 +717,8 @@ def me_profile_refetch_groups(
     current_names = [r["name"] for r in current_rows]
 
     fetched_set = set(relevant)
-    would_add = sorted(fetched_set - current_external_ids)
-    would_remove = sorted(current_external_ids - fetched_set) if has_ext else []
+    would_add = [] if soft_failed else sorted(fetched_set - current_external_ids)
+    would_remove = sorted(current_external_ids - fetched_set) if has_ext and not soft_failed else []
 
     return {
         "soft_failed": soft_failed,

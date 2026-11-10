@@ -44,8 +44,8 @@ def test_known_values_keep_unknown_keys_out_of_the_way():
 
 
 def test_the_chosen_family_is_embedded_and_never_linked():
-    serif = render_markdown(_header("  font:\n    body: serif\n"), None, web_editor=True).html
-    default = render_markdown(BODY, None, web_editor=True).html
+    serif = render_markdown(_header("  font:\n    body: serif\n"), None, web_editor=True, media=None).html
+    default = render_markdown(BODY, None, web_editor=True, media=None).html
     assert "Source Serif 4" in serif and "Source Serif 4" not in default
     assert "Inter" in default
     for html in (serif, default):
@@ -54,14 +54,14 @@ def test_the_chosen_family_is_embedded_and_never_linked():
 
 
 def test_width_changes_the_page():
-    normal = render_markdown(BODY, None, web_editor=True).html
-    wide = render_markdown(_header("  width: wide\n"), None, web_editor=True).html
+    normal = render_markdown(BODY, None, web_editor=True, media=None).html
+    wide = render_markdown(_header("  width: wide\n"), None, web_editor=True, media=None).html
     assert normal != wide
 
 
 def test_switch_off_renders_exactly_the_old_page():
     for markdown in (BODY, _header("  font:\n    heading: serif\n  width: wide\n")):
-        off = render_markdown(markdown, None, web_editor=False)
+        off = render_markdown(markdown, None, web_editor=False, media=None)
         assert off.html == build_from_markdown(markdown).html
 
 
@@ -72,8 +72,8 @@ def test_publish_builds_with_the_one_render_function(monkeypatch):
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "artifact_web_editor" else real(name))
     markdown = _header("  font:\n    heading: sans\n  width: full\n")
-    built, _, _ = ArtifactsService._build({"markdown": markdown}, None)
-    assert built.html == render_markdown(markdown, None, web_editor=True).html
+    built, _, _ = ArtifactsService._build({"markdown": markdown}, None, media=None)
+    assert built.html == render_markdown(markdown, None, web_editor=True, media=None).html
 
 
 def test_the_editor_carries_a_byte_copy_of_the_typography_and_the_fonts_ship_their_licence():
@@ -98,7 +98,7 @@ def test_the_bundled_fonts_match_their_manifest():
 def test_a_named_family_is_stored_by_key_and_embedded_alone():
     markdown = _header("  font:\n    heading: playfair-display\n    body: lato\n")
     assert page_settings_of(markdown) == page_settings.PageSettings(heading="playfair-display", body="lato")
-    html = render_markdown(markdown, None, web_editor=True).html
+    html = render_markdown(markdown, None, web_editor=True, media=None).html
     assert "Playfair Display" in html and "Lato" in html and "Source Serif 4" not in html
     assert "/_static/fonts" not in html
 
@@ -128,7 +128,12 @@ class _Store:
 
 def _render(bundle: dict) -> str:
     return render_page(
-        _doc("  design_system: ds_test@1\n"), None, design_systems=_Repo(), store=_Store(bundle), web_editor=True
+        _doc("  design_system: ds_test@1\n"),
+        None,
+        design_systems=_Repo(),
+        store=_Store(bundle),
+        web_editor=True,
+        media=None,
     ).html
 
 
@@ -201,10 +206,13 @@ def test_only_bundled_families_reach_the_page_and_an_explicit_choice_wins():
         design_systems=_Repo(),
         store=_Store(BUNDLE),
         web_editor=True,
+        media=None,
     ).html
     assert "Source Serif 4" not in explicit
 
 
 def test_a_header_that_names_a_design_system_is_refused_when_the_systems_cannot_be_read():
     with pytest.raises(DesignSystemUnavailable):
-        render_page(_doc("  design_system: ds_test@1\n"), None, design_systems=None, store=None, web_editor=True)
+        render_page(
+            _doc("  design_system: ds_test@1\n"), None, design_systems=None, store=None, web_editor=True, media=None
+        )

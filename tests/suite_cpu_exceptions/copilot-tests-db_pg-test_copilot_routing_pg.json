@@ -1,0 +1,4 @@
+{
+  "file": "tests/db_pg/test_copilot_routing_pg.py",
+  "exception": "security"
+}

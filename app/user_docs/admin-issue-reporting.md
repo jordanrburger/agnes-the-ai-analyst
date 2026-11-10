@@ -76,7 +76,9 @@ also see the reports the support team holds, under
 
 While the support team holds a report, its status comes from them: you can't
 resolve it or mark it waiting in {{ brand }}, and it resolves when they
-resolve it.
+resolve it. The report then shows who resolved it in the support team's
+tracker, or **Automation** when one of their automations closed it, once the
+tracker sends that name.
 
 The **External tracker** panel on the report names the ticket. If sending the
 report kept failing, it says **Never filed** instead: {{ brand }} stopped

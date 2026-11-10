@@ -84,7 +84,7 @@ def _report(cfg: GoogleConfig, login: str, emails: list[str]) -> ProbeResult:
             matches,
             "" if matches else "admin_group_skipped",
         )
-    denied = bool(prefix) and bool(groups) and not any(g.matches_prefix for g in groups)
+    denied = bool(prefix) and not any(g.matches_prefix for g in groups)
     return ProbeResult(True, "", login, groups, admin_group=admin, would_deny_sign_in=denied)
 
 

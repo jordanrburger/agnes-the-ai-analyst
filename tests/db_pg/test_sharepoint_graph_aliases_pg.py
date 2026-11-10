@@ -177,3 +177,60 @@ def test_a_name_without_a_document_needs_evidence_still_in_its_collection(store,
     repo.delete_claims_for_file("f_upload")
 
     assert [s["aliases"] for s in repo.search(scope)["subjects"] if s["id"] == node] == [[]]
+
+
+def test_a_merge_does_not_widen_what_a_document_model_reader_sees(store, monkeypatch):
+    from src.repositories import graph_merge_repo, graph_repo
+
+    repo = graph_repo()
+    canonical = repo.create_node(type="client", natural_key="client:orvantis")
+    merged = repo.create_node(type="client", natural_key="client:orvantis-holdings")
+    partner = repo.create_node(type="client", natural_key="client:brenmoor")
+    _evidence(repo, fact_id=canonical, file_id="f_direct", aliases=[("client", "client:orvantis")])
+    _evidence(repo, fact_id=merged, file_id="f_tenant", aliases=[("client", "client:orvantis-holdings")])
+    edge = repo.create_edge(src=merged, type="acquired", dst=partner)
+    _evidence(
+        repo,
+        edge_id=edge,
+        file_id="f_tenant",
+        aliases=[("client", "client:orvantis-holdings"), ("client", "client:brenmoor")],
+    )
+    direct = _scope(monkeypatch, "u_direct", "document")
+    member = _scope(monkeypatch, "u_member", "document")
+    outsider = _scope(monkeypatch, "u_none", "document")
+
+    def names(scope, q="orvantis"):
+        return sorted(alias for s in repo.search(scope, q=q)["subjects"] for alias in s["aliases"])
+
+    def quotes(scope, node_id):
+        return [c["quote"] for c in repo.claims(scope, node_id)["claims"]]
+
+    assert names(direct) == ["client:orvantis"]
+    assert names(member) == ["client:orvantis-holdings"]
+    direct_quotes = quotes(direct, canonical)
+    member_quotes = quotes(member, merged)
+
+    merge = graph_merge_repo().merge_nodes(canonical_id=canonical, merged_id=merged, merged_by="admin")
+
+    assert names(direct) == ["client:orvantis"]
+    assert names(direct, q="holdings") == []
+    assert names(direct, q="brenmoor") == []
+    assert quotes(direct, canonical) == direct_quotes
+    assert repo.neighbors(direct, canonical)["edges"] == []
+    assert repo.edges(direct, edge_type="acquired")["edges"] == []
+    assert _facet_labels(SimpleGraph(repo=repo, orvantis=canonical, brenmoor=partner), direct) == {"client:orvantis"}
+
+    assert names(member) == ["client:orvantis-holdings"]
+    assert quotes(member, canonical) == member_quotes
+    assert [e["dst"] for e in repo.edges(member, edge_type="acquired")["edges"]] == [partner]
+    assert "client:orvantis" not in _facet_labels(SimpleGraph(repo=repo, orvantis=canonical, brenmoor=partner), member)
+
+    assert names(outsider) == []
+    with pytest.raises(SubjectNotFound):
+        repo.claims(outsider, canonical)
+
+    restored = graph_merge_repo().undo(merge["merge_id"], undone_by="admin")["restored_node_id"]
+
+    assert quotes(direct, canonical) == direct_quotes
+    assert quotes(member, restored) == member_quotes
+    assert names(member) == ["client:orvantis-holdings"]

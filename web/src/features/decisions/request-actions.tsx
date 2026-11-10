@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
+import { requestNeedsYou } from '../knowledge/decisionGroups'
 import { toast } from '../../patterns/toast'
 import {
   decideRequestPath,
@@ -19,7 +20,7 @@ interface RequestAction {
   title: string
   body: string
   tone: 'danger' | 'primary'
-  placement: 'primary' | 'secondary' | 'menu'
+  placement: 'primary' | 'menu'
   note?: boolean
   done: string
   leaves?: boolean
@@ -27,16 +28,36 @@ interface RequestAction {
   next?: (result: unknown) => { done: string; to: string } | undefined
 }
 
+export function voteAction(
+  row: DecisionRequest,
+  client: DecisionRequestsClient,
+  label = 'I need this too',
+): RequestAction {
+  return {
+    label,
+    title: 'Add your vote?',
+    body: 'The people who decide see how many asked. You are told when it is decided.',
+    tone: 'primary',
+    placement: 'menu',
+    done: 'Your vote was added.',
+    submit: () => client.vote(row.id),
+  }
+}
+
+export const canVote = (row: DecisionRequest) =>
+  row.status === 'open' && !row.voted && !row.can_confirm && !row.can_decide
+
 export function requestActions(
   row: DecisionRequest,
   client: DecisionRequestsClient,
+  voteLabel?: string,
 ): RequestAction[] {
   const acts: RequestAction[] = []
   if (row.can_confirm) {
     acts.push({
       label: 'Confirm and send',
       title: 'Send this request?',
-      body: 'Your agent drafted it. Once you confirm, it goes to the people who decide for its domain, or adds your vote to an open request that asks the same.',
+      body: 'Your agent drafted it. Once you confirm, it goes to the people who decide for its area, or adds your vote to an open request that asks the same.',
       tone: 'primary',
       placement: 'primary',
       done: 'Request sent.',
@@ -64,17 +85,7 @@ export function requestActions(
       submit: () => client.discard(row.id),
     })
   }
-  if (row.status === 'open' && !row.voted && !row.can_confirm) {
-    acts.push({
-      label: 'I need this too',
-      title: 'Add your vote?',
-      body: 'The people who decide see how many asked. You are told when it is decided.',
-      tone: 'primary',
-      placement: 'secondary',
-      done: 'Your vote was added.',
-      submit: () => client.vote(row.id),
-    })
-  }
+  if (canVote(row)) acts.push(voteAction(row, client, voteLabel))
   if (row.can_decide) {
     acts.push({
       label: 'Decline',
@@ -104,14 +115,51 @@ export function requestActions(
 
 export interface RequestHeaderActions {
   primaryAction?: ReactNode
-  secondaryAction?: ReactNode
   menu?: OverflowMenuItem[]
   dialog: ReactNode
+}
+
+export interface RequestActionOptions {
+  size?: 'small'
+  voteLabel?: string
+  userId?: string | null
+}
+
+export function useVoteRequest(client: DecisionRequestsClient): {
+  vote: (row: DecisionRequest) => void
+  dialog: ReactNode
+} {
+  const queryClient = useQueryClient()
+  const [asking, setAsking] = useState<RequestAction | null>(null)
+  const mutation = useMutation({
+    mutationFn: (action: RequestAction) => action.submit(''),
+    onSuccess: (_, action) => {
+      toast.success(action.done)
+      setAsking(null)
+    },
+    onError: (error: unknown) => toast.error(requestErrorText(error)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['decision-requests'] }),
+  })
+  const dialog = (
+    <ConfirmAction
+      open={asking !== null}
+      title={asking?.title ?? ''}
+      body={asking?.body}
+      confirmLabel={asking?.label ?? ''}
+      busyLabel="Saving…"
+      busy={mutation.isPending}
+      tone="primary"
+      onCancel={() => setAsking(null)}
+      onConfirm={() => asking && mutation.mutate(asking)}
+    />
+  )
+  return { vote: (row) => setAsking(voteAction(row, client, 'Add your vote')), dialog }
 }
 
 export function useRequestActions(
   client: DecisionRequestsClient,
   row: DecisionRequest | undefined,
+  options: RequestActionOptions = {},
 ): RequestHeaderActions {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -142,24 +190,30 @@ export function useRequestActions(
     setNote('')
     setAsking(action)
   }
-  const actions = requestActions(row, client)
+  const actions = requestActions(row, client, options.voteLabel)
   const button = (action: RequestAction) => (
     <Button
       type="button"
-      variant={action.placement === 'primary' ? 'primary' : 'secondary'}
+      variant="primary"
+      size={options.size}
       disabled={mutation.isPending}
       onClick={() => open(action)}
     >
       {action.label}
     </Button>
   )
-  const decide = row.can_decide ? (
-    <Button type="button" onClick={() => void navigate({ to: decideRequestPath(row.id) })}>
-      Decide
-    </Button>
-  ) : undefined
+  const routed = requestNeedsYou(row, options.userId ?? null)
+  const decide =
+    row.can_decide && routed ? (
+      <Button
+        type="button"
+        size={options.size}
+        onClick={() => void navigate({ to: decideRequestPath(row.id) })}
+      >
+        Decide
+      </Button>
+    ) : undefined
   const primary = actions.find((action) => action.placement === 'primary')
-  const secondary = actions.find((action) => action.placement === 'secondary')
   const menu: OverflowMenuItem[] = actions
     .filter((action) => action.placement === 'menu')
     .map((action) => ({
@@ -167,6 +221,9 @@ export function useRequestActions(
       danger: action.tone === 'danger',
       onSelect: () => open(action),
     }))
+  if (row.can_decide && !routed) {
+    menu.unshift({ label: 'Decide…', href: decideRequestPath(row.id) })
+  }
 
   const dialog = (
     <ConfirmAction
@@ -199,7 +256,6 @@ export function useRequestActions(
 
   return {
     primaryAction: decide ?? (primary ? button(primary) : undefined),
-    secondaryAction: secondary ? button(secondary) : undefined,
     menu: menu.length > 0 ? menu : undefined,
     dialog,
   }

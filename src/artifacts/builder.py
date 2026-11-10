@@ -45,6 +45,8 @@ from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.tasklists import tasklists_plugin
 
+from src.artifacts import math_markdown
+from src.artifacts.asset_refs import MAX_MARKERS, MediaLookup, hash_of
 from src.artifacts.errors import DesignSystemInvalid
 from src.artifacts.page_settings import DESIGN_REF_RE, DesignHeader, PageSettings, from_agnes, page_css
 
@@ -345,7 +347,13 @@ def _linkify_available() -> bool:
     return True
 
 
-def make_markdown(*, sized_images: bool = False) -> MarkdownIt:
+def make_markdown(
+    *,
+    sized_images: bool = False,
+    math: bool = False,
+    page_links: str | None = None,
+    media: MediaLookup | None = None,
+) -> MarkdownIt:
     """Build the configured MarkdownIt instance used for every render."""
     linkify = _linkify_available()
     md = MarkdownIt(
@@ -356,9 +364,128 @@ def make_markdown(*, sized_images: bool = False) -> MarkdownIt:
     md.use(tasklists_plugin, enabled=True)
     md.use(anchors_plugin, max_level=ANCHOR_MAX_LEVEL)
     _install_mermaid_fence(md)
+    if math:
+        math_markdown.install(md)
     if sized_images:
         md.core.ruler.after("inline", "image_width", _image_width_rule)
+    if page_links:
+        _install_page_links(md, page_links)
+    if media is not None:
+        _install_media_links(md, media)
     return md
+
+
+_MEDIA_CLASSES = frozenset({"video", "audio"})
+_MEDIA_LABEL_MAX = 200
+
+
+def _link_label(children: list[Any]) -> str:
+    text = "".join(c.content for c in children if c.type in ("text", "code_inline"))
+    return " ".join(text.split())[:_MEDIA_LABEL_MAX]
+
+
+def _install_media_links(md: MarkdownIt, lookup: MediaLookup) -> None:
+    def mark(state: Any) -> None:
+        pairs: list[tuple[Any, Any, str, str]] = []
+        for block in state.tokens:
+            if block.type != "inline" or not block.children:
+                continue
+            opened: tuple[Any, str, int] | None = None
+            for index, child in enumerate(block.children):
+                if child.type == "link_open":
+                    found = hash_of(str(child.attrGet("href") or ""))
+                    opened = (child, found, index) if found else None
+                elif child.type == "link_close" and opened is not None:
+                    pairs.append((opened[0], child, opened[1], _link_label(block.children[opened[2] + 1 : index])))
+                    opened = None
+        if not pairs:
+            return
+        hashes = list(dict.fromkeys(found for _, _, found, _ in pairs))[:MAX_MARKERS]
+        classes = lookup(hashes)
+        for open_token, close_token, found, label in pairs:
+            kind = classes.get(found)
+            if kind in _MEDIA_CLASSES:
+                open_token.meta["agnes_media"] = {"kind": kind, "label": label}
+                close_token.meta["agnes_media"] = {"kind": kind, "label": label}
+
+    default_open = md.renderer.rules.get("link_open")
+    default_close = md.renderer.rules.get("link_close")
+
+    def link_open(tokens: Any, idx: int, options: Any, env: Any, *args: Any) -> str:
+        player = tokens[idx].meta.get("agnes_media")
+        if player is None:
+            if default_open is not None:
+                return default_open(tokens, idx, options, env, *args)
+            return md.renderer.renderToken(tokens, idx, options, env)
+        escape = md.utils.escapeHtml
+        source = escape(str(tokens[idx].attrGet("href") or ""))
+        label = escape(player["label"])
+        width = "max-width:100%" if player["kind"] == "video" else "width:100%"
+        return (
+            '<span class="agnes-media" style="display:block;max-width:100%">'
+            f'<{player["kind"]} class="agnes-media-player" controls preload="metadata" src="{source}" '
+            f'aria-label="{label}" style="display:block;{width}"></{player["kind"]}>'
+            '<span class="agnes-media-caption" style="display:block">'
+        )
+
+    def link_close(tokens: Any, idx: int, options: Any, env: Any, *args: Any) -> str:
+        if tokens[idx].meta.get("agnes_media") is not None:
+            return "</span></span>"
+        if default_close is not None:
+            return default_close(tokens, idx, options, env, *args)
+        return md.renderer.renderToken(tokens, idx, options, env)
+
+    md.core.ruler.after("inline", "agnes_media_links", mark)
+    md.renderer.rules["link_open"] = link_open
+    md.renderer.rules["link_close"] = link_close
+
+
+def _install_page_links(md: MarkdownIt, nonce: str) -> None:
+    from src.artifacts import page_links as links
+
+    def mark(state: Any) -> None:
+        for block in state.tokens:
+            if block.type != "inline" or not block.children:
+                continue
+            open_token = None
+            for child in block.children:
+                if child.type == "link_open":
+                    href = str(child.attrGet("href") or "")
+                    target = links.parse_target(href)
+                    open_token = None
+                    if target:
+                        child.meta["agnes_page"] = target
+                        open_token = child
+                    elif href.lower().startswith("agnes-page:"):
+                        child.meta["agnes_page"] = ""
+                        open_token = child
+                elif child.type == "link_close" and open_token is not None:
+                    child.meta["agnes_page"] = open_token.meta["agnes_page"]
+                    open_token = None
+
+    default_open = md.renderer.rules.get("link_open")
+    default_close = md.renderer.rules.get("link_close")
+
+    def link_open(tokens: Any, idx: int, options: Any, env: Any, *args: Any) -> str:
+        target = tokens[idx].meta.get("agnes_page")
+        if target is not None:
+            title = tokens[idx].attrGet("title")
+            return links.start_marker(target, nonce, str(title) if title else None) if target else "<span>"
+        if default_open is not None:
+            return default_open(tokens, idx, options, env, *args)
+        return md.renderer.renderToken(tokens, idx, options, env)
+
+    def link_close(tokens: Any, idx: int, options: Any, env: Any, *args: Any) -> str:
+        target = tokens[idx].meta.get("agnes_page")
+        if target is not None:
+            return links.end_marker(nonce) if target else "</span>"
+        if default_close is not None:
+            return default_close(tokens, idx, options, env, *args)
+        return md.renderer.renderToken(tokens, idx, options, env)
+
+    md.core.ruler.after("inline", "agnes_page_links", mark)
+    md.renderer.rules["link_open"] = link_open
+    md.renderer.rules["link_close"] = link_close
 
 
 _IMAGE_WIDTH_ATTR = re.compile(r"\{width=([1-9][0-9]|100)%\}")
@@ -399,6 +526,20 @@ def _install_mermaid_fence(md: MarkdownIt) -> None:
         return md.renderer.renderToken(tokens, idx, options, env)
 
     md.renderer.rules["fence"] = fence
+
+
+def _render_fragment(
+    md_text: str,
+    *,
+    sized_images: bool = False,
+    math: bool = False,
+    page_links: str | None = None,
+    media: MediaLookup | None = None,
+) -> tuple[str, bool]:
+    md = make_markdown(sized_images=sized_images, math=math, page_links=page_links, media=media)
+    env: dict[str, Any] = {}
+    tokens = md.parse(md_text, env)
+    return md.renderer.render(tokens, md.options, env), math and math_markdown.has_math(tokens)
 
 
 def _render_markdown_body(md_text: str, *, sized_images: bool = False) -> str:
@@ -482,10 +623,18 @@ def page_settings_of(md_text: str) -> PageSettings:
     return from_agnes(_agnes_header(md_text))
 
 
-def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
-    md = make_markdown(sized_images=sized_images)
+def _render_slides_body(
+    md_text: str,
+    *,
+    sized_images: bool = False,
+    math: bool = False,
+    page_links: str | None = None,
+    media: MediaLookup | None = None,
+) -> tuple[str, bool]:
+    md = make_markdown(sized_images=sized_images, math=math, page_links=page_links, media=media)
     env: dict[str, Any] = {}
     tokens = md.parse(md_text, env)
+    found_math = math and math_markdown.has_math(tokens)
     pages: list[list[Any]] = [[]]
     for token in tokens:
         if token.type == "front_matter":
@@ -499,15 +648,35 @@ def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
         for page in pages
         if page
     ]
-    return "".join(sections)
+    return "".join(sections), found_math
 
 
-def _render_page(body_html: str, title: str, *, static_base: str, page_style: str = "") -> str:
+def _render_page(
+    body_html: str,
+    title: str,
+    *,
+    static_base: str,
+    page_style: str = "",
+    math: bool = False,
+    page_links: str | None = None,
+) -> str:
     """Wrap a rendered fragment in the full standalone HTML page."""
+    base_template = PAGE_TEMPLATE
+    if math:
+        base_template = base_template.replace(
+            '<link rel="stylesheet" href="__STATIC_BASE__/highlight.min.css">',
+            '<link rel="stylesheet" href="__STATIC_BASE__/highlight.min.css">\n' + math_markdown.STYLE_LINK,
+            1,
+        ).replace("</body>", math_markdown.SCRIPT + "</body>", 1)
+    if page_links:
+        viewport = '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        base_template = base_template.replace(
+            viewport, viewport + f'<meta name="agnes-page-links" content="{page_links}">\n', 1
+        )
     template = (
-        PAGE_TEMPLATE.replace("</style>\n</head>", "</style>\n" + page_style + "\n</head>", 1)
+        base_template.replace("</style>\n</head>", "</style>\n" + page_style + "\n</head>", 1)
         if page_style
-        else PAGE_TEMPLATE
+        else base_template
     )
     return (
         template.replace(_TITLE_SLOT, html_lib.escape(title))
@@ -736,6 +905,9 @@ def build_from_markdown(
     sized_images: bool = False,
     page_settings: bool = False,
     design: Any = None,
+    math: bool = False,
+    page_links: bool = False,
+    media: MediaLookup | None = None,
 ) -> BuiltDocument:
     """Render Markdown into a full standalone HTML page.
 
@@ -746,17 +918,29 @@ def build_from_markdown(
     CDN.
     """
     resolved = _clean(title) or _title_from_markdown(md) or DEFAULT_TITLE
-    body = (
-        _render_slides_body(md, sized_images=sized_images)
+    nonce = None
+    if page_links:
+        from src.artifacts import page_links as links
+
+        nonce = links.new_nonce(md)
+    body, found_math = (
+        _render_slides_body(md, sized_images=sized_images, math=math, page_links=nonce, media=media)
         if slides and slides_mode(md)
-        else _render_markdown_body(md, sized_images=sized_images)
+        else _render_fragment(md, sized_images=sized_images, math=math, page_links=nonce, media=media)
     )
     page_style = ""
     if page_settings:
         page_style = page_css(page_settings_of(md), getattr(design, "fonts", None)) + (
             "\n" + design.style if design is not None and design.style else ""
         )
-    page = _render_page(body, resolved, static_base=static_base, page_style=page_style)
+    page = _render_page(
+        body,
+        resolved,
+        static_base=static_base,
+        page_style=page_style,
+        math=found_math,
+        page_links=nonce if nonce and f'data-agnes-n="{nonce}"' in body else None,
+    )
     logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")
 
@@ -768,6 +952,7 @@ def render_markdown(
     web_editor: bool,
     static_base: str = DEFAULT_STATIC_BASE,
     design: Any = None,
+    media: MediaLookup | None,
 ) -> BuiltDocument:
     """The one Markdown renderer for a published version and a working-copy preview."""
     return build_from_markdown(
@@ -778,4 +963,7 @@ def render_markdown(
         sized_images=web_editor,
         page_settings=web_editor,
         design=design,
+        math=web_editor,
+        page_links=web_editor,
+        media=media,
     )

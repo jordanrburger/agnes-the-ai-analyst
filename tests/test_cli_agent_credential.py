@@ -125,6 +125,26 @@ class TestSet:
         }
         assert _SECRET not in result.output
 
+    def test_git_host_as_github_app_reads_the_key_file(self, tmp_path):
+        key = tmp_path / "app.pem"
+        key.write_text(_SECRET)
+        base = ["agent", "credential", "set", "coder", "--git-host", "github.com", "--allow-repo", "acme/app"]
+        app_args = ["--github-app-id", "123456", "--github-app-installation-id", "789", "--private-key-file", str(key)]
+        with (
+            patch("cli.commands.agent.api_get", return_value=_agents()),
+            patch("cli.commands.agent.api_put", return_value=_resp(204)) as put,
+        ):
+            result = runner.invoke(app, base + app_args)
+            partial = runner.invoke(app, base + app_args[:2])
+        assert result.exit_code == 0, result.output
+        assert put.call_count == 1
+        assert put.call_args.kwargs["json"] == {
+            "value": _SECRET,
+            "config": {"allowed_repos": ["acme/app"], "github_app": {"app_id": "123456", "installation_id": 789}},
+        }
+        assert _SECRET not in result.output
+        assert partial.exit_code == 2
+
     @pytest.mark.parametrize(
         "args",
         [

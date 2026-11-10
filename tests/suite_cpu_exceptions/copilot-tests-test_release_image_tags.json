@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_release_image_tags.py",
+  "exception": "security"
+}

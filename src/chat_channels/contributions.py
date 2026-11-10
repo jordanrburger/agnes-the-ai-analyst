@@ -1229,6 +1229,7 @@ def options_for(kind: str, user: dict) -> list[dict]:
         ]
     if kind == KIND_MCP:
         from app.api.mcp_policy import visible_mcp_source_ids
+        from src.mcp_catalog import own_display_name
         from src.repositories import mcp_sources_repo, tool_registry_repo
 
         sources = [s for s in mcp_sources_repo().list_all(enabled_only=True)]
@@ -1245,7 +1246,7 @@ def options_for(kind: str, user: dict) -> list[dict]:
             out.append(
                 {
                     "id": source["id"],
-                    "title": source.get("name") or source["id"],
+                    "title": own_display_name(source) or source.get("name") or source["id"],
                     "signed_in": _source_signed_in(source, uid),
                     "tools": [
                         {

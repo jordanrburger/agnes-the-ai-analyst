@@ -349,8 +349,6 @@ export function groupNote(group: string, view: SettingsView): string | undefined
       return 'These apply to every Snowflake table, whatever the main data source is.'
     case 'Keboola':
       return `Used for Keboola tables, and as the fallback address for Keboola sign-in.${main === 'keboola' ? ' Keboola is the main data source.' : ''}`
-    case 'Email':
-      return "Sending email needs a mail relay, which is set on the server, not here. Ask your operator to set SMTP_HOST, SMTP_USER and SMTP_PASSWORD. Until then sign-in links can't be emailed."
     default:
       return undefined
   }

@@ -68,6 +68,11 @@ class Interaction:
     channel_id: str
     response_url: str
     value: dict[str, Any] = field(default_factory=dict)
+    action_ts: str = ""
+    message_ts: str = ""
+    thread_ts: str = ""
+    message_text: str = ""
+    message_blocks: list[dict[str, Any]] = field(default_factory=list)
 
 
 def parse_interaction(payload: dict[str, Any]) -> Interaction:
@@ -77,13 +82,32 @@ def parse_interaction(payload: dict[str, Any]) -> Interaction:
     interactive elements into one block that fire together)."""
     actions = payload.get("actions") or []
     first = actions[0] if actions else {}
+    raw_message = payload.get("message")
+    message: dict[str, Any] = raw_message if isinstance(raw_message, dict) else {}
+    raw_blocks = message.get("blocks")
+    message_blocks: list[Any] = raw_blocks if isinstance(raw_blocks, list) else []
     return Interaction(
         action_id=first.get("action_id", ""),
         slack_user_id=(payload.get("user") or {}).get("id", ""),
         channel_id=(payload.get("channel") or {}).get("id", ""),
         response_url=payload.get("response_url", ""),
         value=blocks.decode_value(first.get("value", "")),
+        action_ts=str(first.get("action_ts") or ""),
+        message_ts=str(message.get("ts") or ""),
+        thread_ts=str(message.get("thread_ts") or ""),
+        message_text=str(message.get("text") or ""),
+        message_blocks=[b for b in message_blocks if isinstance(b, dict)],
     )
+
+
+async def _notify(it: Interaction, text: str) -> None:
+    if (
+        it.channel_id
+        and it.slack_user_id
+        and await sender.send_ephemeral_to_user(it.channel_id, it.slack_user_id, text, thread_ts=it.thread_ts)
+    ):
+        return
+    await sender.send_ephemeral(it.response_url, text)
 
 
 async def dispatch_interaction(app, interaction: Interaction) -> None:
@@ -93,6 +117,8 @@ async def dispatch_interaction(app, interaction: Interaction) -> None:
         await _on_share(app, interaction)
     elif interaction.action_id == blocks.ACTION_NEW_SESSION:
         await _on_new_session(app, interaction)
+    elif interaction.action_id.startswith(f"{blocks.ACTION_PROMPT}:"):
+        await _on_prompt(app, interaction)
     else:
         # Link buttons (Continue-on-web) never POST; anything else is unknown.
         logger.info("ignoring unrouted interaction action_id=%s", interaction.action_id)
@@ -105,13 +131,10 @@ async def _on_stop(app, it: Interaction) -> None:
     chat_id = it.value.get("chat_id", "")
     owner = it.value.get("owner", "")
     if not clicker_email:
-        await sender.send_ephemeral(it.response_url, "Bind your Slack identity first (DM Agnes to start).")
+        await _notify(it, "Bind your Slack identity first (DM Agnes to start).")
         return
     if clicker_email != owner:
-        await sender.send_ephemeral(
-            it.response_url,
-            "Only the session owner can stop it.",
-        )
+        await _notify(it, "Only the session owner can stop it.")
         return
     if mgr is None:
         # api-role replica (no ChatManager — only Role.GATEWAY builds one):
@@ -136,7 +159,7 @@ async def _on_share(app, it: Interaction) -> None:
     conn = repo._conn
     clicker_email = lookup_user_email(repo, it.slack_user_id)
     if not clicker_email:
-        await sender.send_ephemeral(it.response_url, "Bind your Slack identity first (DM Agnes to start).")
+        await _notify(it, "Bind your Slack identity first (DM Agnes to start).")
         return
     channel_id = it.value.get("channel_id", "")
     # SECURITY: re-check the allowlist at click time against the
@@ -144,11 +167,11 @@ async def _on_share(app, it: Interaction) -> None:
     # display channel. is_channel_allowlisted does a direct Everyone-scoped
     # grant lookup (no admin short-circuit).
     if not is_channel_allowlisted(conn, channel_id):
-        await sender.send_ephemeral(it.response_url, "Agnes can't post in this channel.")
+        await _notify(it, "Agnes can't post in this channel.")
         return
     body = get_share_answer(it.value.get("token", ""))
     if body is None:
-        await sender.send_ephemeral(it.response_url, "That answer expired — re-run /agnes to share again.")
+        await _notify(it, "That answer expired — re-run /agnes to share again.")
         return
     await sender.post_channel_message(channel_id, body)
     # Clear the ephemeral; the public post already landed, so a response_url
@@ -170,9 +193,69 @@ async def _on_new_session(app, it: Interaction) -> None:
     owner = it.value.get("owner", "")
     channel_id = it.value.get("channel_id", "")
     if not clicker_email or clicker_email != owner:
-        await sender.send_ephemeral(
-            it.response_url, "This session belongs to someone else; only its owner can reset it."
-        )
+        await _notify(it, "This session belongs to someone else; only its owner can reset it.")
         return
     await _soft_archive_dm(app, owner, channel_id)
-    await sender.send_ephemeral(it.response_url, "Started a fresh session — your next message begins anew.")
+    await _notify(it, "Started a fresh session — your next message begins anew.")
+
+
+def _prompt_session_is_active(app, it: Interaction, owner: str, thread_ts: str) -> bool:
+    chat_id = str(it.value.get("chat_id") or "")
+    if not chat_id:
+        return False
+    repo = app.state.chat_repo
+    if it.value.get("dm"):
+        session = repo.get_slack_dm_session(it.channel_id)
+    else:
+        session = repo.get_slack_thread_session(it.channel_id, thread_ts, owner) if thread_ts else None
+    return session is not None and session.id == chat_id
+
+
+async def _on_prompt(app, it: Interaction) -> None:
+    clicker_email = lookup_user_email(app.state.chat_repo, it.slack_user_id)
+    owner = str(it.value.get("owner") or "")
+    text = str(it.value.get("text") or "").strip()
+    if not clicker_email:
+        await _notify(it, "Bind your Slack identity first (DM Agnes to start).")
+        return
+    if clicker_email != owner:
+        await _notify(it, "These suggestions continue someone else's conversation. Mention Agnes to ask your own question.")
+        return
+    if not text or not it.channel_id:
+        return
+    thread_ts = it.thread_ts or it.message_ts
+    if not _prompt_session_is_active(app, it, owner, thread_ts):
+        await _notify(it, "That suggestion belongs to a conversation that has ended. Send your question as a new message.")
+        return
+    if it.message_ts and it.message_blocks:
+        kept = [b for b in it.message_blocks if b.get("block_id") != blocks.PROMPTS_BLOCK_ID]
+        kept.append(
+            {
+                "type": "context",
+                "elements": [{"type": "mrkdwn", "text": f"<@{it.slack_user_id}> asked: {blocks._slack_text(text)}"}],
+            }
+        )
+        await sender.update_message(it.channel_id, it.message_ts, it.message_text or text, kept)
+    message_ts = it.action_ts or f"{_time.time():.6f}"
+    from services.slack_bot.events import dispatch_event
+
+    if it.value.get("dm"):
+        event = {
+            "type": "message",
+            "channel_type": "im",
+            "channel": it.channel_id,
+            "user": it.slack_user_id,
+            "text": text,
+            "ts": message_ts,
+            "thread_ts": thread_ts or message_ts,
+        }
+    else:
+        event = {
+            "type": "app_mention",
+            "channel": it.channel_id,
+            "user": it.slack_user_id,
+            "text": text,
+            "ts": message_ts,
+            "thread_ts": thread_ts or message_ts,
+        }
+    await dispatch_event(app, event)

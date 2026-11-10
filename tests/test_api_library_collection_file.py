@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests._page_refusal import refused_with
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -42,8 +44,8 @@ def test_the_file_page_api_and_the_shell_follow_one_access_rule(seeded_app):
     assert 'id="agnes-spa"' in shell.text
 
     analyst = _auth(seeded_app["analyst_token"])
-    assert client.get(f"/library/api-file-collection/f/{file_id}", headers=analyst).status_code == 404
+    assert refused_with(client, f"/library/api-file-collection/f/{file_id}", headers=analyst) == 404
     assert (
         client.get(f"/api/library/collections/api-file-collection/files/{file_id}", headers=analyst).status_code == 404
     )
-    assert client.get("/library/api-file-collection/f/no-such-file", headers=admin).status_code == 404
+    assert refused_with(client, "/library/api-file-collection/f/no-such-file", headers=admin) == 404

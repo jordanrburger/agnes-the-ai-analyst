@@ -53,15 +53,13 @@ each artifact publishes its entities and connections as part of publishing.
   - Rulings for Jordan go through the Company brain coordinator session, never to
     Jordan directly. `grilling` and `prototype` tickets carry a recommendation and
     stay open until he answers.
-- **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
-  should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
-  on it (ticket 10).
-- **Exact answers (ticket 14): slice 0 is done and slice 1 is being built.** Ticket 16 reported that today's graph tools can't
-  give exact answers about anything common, and the missing piece is the read tool. Jordan ruled on 5 Nov to build slices 0 and 1
-  alongside the record route, and to decide slices 2 and 3 once slice 1 reports. Slice 1's bar is questions 1, 3, 4, 5, 6, 7 and
-  9. Questions 10, 11, 12 and 15 need a second hop, so they join 2, 8, 13, 14 and 16 in the next decision. 10, 11 and 12 are ones
-  customers asked for directly, so two-hop filters deserve a place when that's sized. The frontier query lists ticket 14, but
-  nobody should pick it up unasked.
+- **Document mode is ready for source anchors once #6704 lands (ticket 13).** #6703 and #6705 have merged. #6704, which adds
+  the switch and lifts the refusal in `src/source_anchors.py`, is still open, so document mode still refuses anchors on main.
+  Once it merges, turning it on for an instance is Jordan's call, and only once #6705 is released there.
+- **Exact answers (ticket 14): slices 0 and 1 are done, and a bounded second hop is being built.** Slice 1 answered all 84 runs
+  of its 7 questions exactly and ships off by default. Jordan chose a bounded second hop next, for questions 10, 11, 12 and 15,
+  which customers asked for directly. Slice 3 is undecided. The frontier query lists ticket 14, but nobody should pick it up
+  unasked.
 - **Rulings on order (Jordan, 5 Nov)** are in ticket 10: the record route waits for the next weekly cut, and `<instance>`'s
   re-extraction waits for the cheaper-model work.
 - **Ticket 15 is partly ruled** and waits on `<instance>`'s trial, not on a ticket, so the frontier query lists it, but nobody
@@ -71,17 +69,18 @@ each artifact publishes its entities and connections as part of publishing.
   and less so for a record's title.
 - **Asks from Jordan's call with Zena (5 Nov), none a ruling.** Nothing on topics, types or names was settled, and if #6411's design
   conflicts with these, its merge doesn't wait.
-  - **A query read for the Map.** Typing "projects with this tool" should filter the Map without opening a chat. That's close to
-    ticket 14's read, but the Map needs rows to draw, not totals. Decide whether it's the same read before sizing slice 2.
-  - **Start small and expand.** Instances may reach tens of millions of nodes, so the Map should open on a small view and grow on
-    demand. Since #6568, one node's edges take milliseconds, while whole-graph reads stay slow.
-  - **Ask Agnes from the Map.** It should hand the agent the part of the graph in view. Today it only starts a chat with a prompt.
+  - **How the Map reads the graph** is ticket 18: what it opens on, filtering it, what Ask Agnes hands over, and showing how the graph
+    got filled. It found that the Map draws a random sample of edges, which turns a fully connected synthetic graph into 645 pieces.
+  - **Whether a metric is a topic** is ticket 19.
   - **Publishing.** Every artifact, memory and other item should publish an entry with its links, author and topics. Tickets 01, 02
     and 11 cover part of this, and topics are the new piece.
   - **Tables and metrics in the graph.** Jordan sees this as what joins structured and unstructured data, which fits the record
     route. His motivating question is lookalike clients and what they pay.
-  - **Fill and view are separate today.** The Map isn't connected to how the graph gets filled, which is partly why the largest
-    instance's graph reads as small unconnected clusters. Duplicates are part of that too.
+  - **Fill and view are separate today.** Jordan sees the Map as disconnected from how the graph gets filled. The largest instance's
+    graph reads as small unconnected clusters. The Map's sampling can do that to a connected graph (ticket 18), but how much of it
+    explains that instance hasn't been compared. One-hop data and duplicates may be part of it too.
+- **Tickets 18 and 19 wait for that conversation.** They carry recommendations for when Jordan, Zena and Michal talk next, so the frontier
+  query lists them, but nobody should pick them up unasked.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
   already ruled that a derived artifact is "checked at every read, never frozen"
   ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).
@@ -107,6 +106,7 @@ each artifact publishes its entities and connections as part of publishing.
 - [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, once the next weekly cut carries the record route. Before any customer gets it, the ticket 07 rerun and a source-parity check as a real non-admin must pass. Test B reported "can't tell" and is no longer a condition. "About" links on artifacts come right after organisations.
 - [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
 - [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
+- [13 — How do `edges` reads on anchor-only types fit the budget in document mode?](issues/13-anchor-only-edge-types-in-document-mode.md) — On synthetic data: they fit once a read of one type starts from that type's own edges (#6703). Facets and the type map fit after #6705. Anchors in document mode come behind their own switch, off by default, in #6704, which is still open.
 - [16 — What does the exact-answers measure show?](issues/16-exact-answers-measure.md) — On synthetic data: 0 of 16 questions came back exact on a common subject, while hand-written SQL matched the truth in all 64 runs. The missing piece is the read tool (ticket 14), using one value per fact per period.
 
 ## Not yet specified
@@ -120,8 +120,6 @@ each artifact publishes its entities and connections as part of publishing.
 - What a customer on SharePoint document mode sees when one entity has both
   SharePoint and source evidence.
 - Whether the graph page needs a way to filter or label by route.
-- Whether a metric is a topic. Jordan's view is that ARR is a metric related to a topic, not a topic itself, which is the reverse of
-  #6411, where a topic page gathers the metric. No ticket holds this yet, and it needs one once he and Zena talk again.
 
 ## Out of scope
 

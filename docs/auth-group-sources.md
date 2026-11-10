@@ -469,9 +469,16 @@ is adopted and its description is never rewritten.
 
 - The group prefix is matched against the local part of the group email,
   lowercased. Empty, every group is mirrored.
-- With a prefix set, a person who is in Workspace groups but in none that
-  match it cannot sign in (`not_in_allowed_group`). An empty answer from
-  Google never blocks a sign-in and never clears memberships.
+- With a prefix set, sign-in follows the same
+  [login gate](auth-groups.md#filtering-and-storage) in both modes, checked
+  before an account is created: a person in no group that matches the
+  prefix, or in no group at all, is refused (`not_in_allowed_group`). When
+  Google cannot be asked (an Admin SDK error, no usable key or keyless
+  identity), only an existing account whose last sync, at most 7 days old,
+  holds a group under the current prefix signs in; anyone else is refused
+  (`group_check_unavailable`). While the prefix is set, the magic link
+  creates no new accounts. Outside sign-in, an empty or failed answer never
+  clears memberships.
 - The admin group is a Workspace group **email**, lowercased. Its members
   also hold the Admin role. Unlike Okta and Entra, which take the group's
   directory ID, Google matches by email. Empty, the default, means no group
@@ -479,16 +486,17 @@ is adopted and its description is never rewritten.
 
 ### Deleted Workspace user
 
-With the switch off, any failed fetch is a soft fail: nothing is written. A
-person deleted from Workspace therefore keeps their Google groups until an
-admin removes them.
+With the switch off, a failed fetch writes nothing, so a person deleted from
+Workspace keeps their Google groups until an admin removes them.
 
 With the switch on, Google answering `404` for a person's groups means the
 user no longer exists. Agnes removes that person's `google_sync` memberships
 at the next refresh and records the outcome `user_gone`, audited as
 `auth.refresh_groups`. A person who is only suspended still exists and keeps
-their groups. A refused request, a timeout or a server error is still a soft
-fail. Sign-in is unchanged: only a prefix mismatch refuses it.
+their groups. A refused request, a timeout or a server error writes nothing.
+At sign-in a `404` counts as no groups, so with a prefix set the person is
+refused (`not_in_allowed_group`); the other failures follow the outage rule
+above.
 
 ### Test errors
 
@@ -510,8 +518,9 @@ fail. Sign-in is unchanged: only a prefix mismatch refuses it.
 `enabled: false` and removes every `google_sync` membership, the Admin role
 mapped by the admin group included; the count is shown. Groups and the grants
 given to them stay. **With the source off the prefix sign-in gate no longer
-applies**: nobody is refused for lacking a group that matches the prefix. No
-Google groups are read at all. Once the source has been turned on, the
+applies**: nobody is refused for lacking a group that matches the prefix,
+and the magic link creates accounts again for `auth.allowed_domain` addresses
+(unless an Entra group prefix is set). No Google groups are read at all. Once the source has been turned on, the
 environment variables stay ignored while the `google_group_source` switch is
 on, so turning the source off does not bring the environment path back; to
 return to it, turn the switch off.

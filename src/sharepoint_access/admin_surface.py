@@ -33,11 +33,21 @@ def subject_visible(scope: ReadScope, subject_id: str) -> bool:
     return subject_id in visible_subject_ids(scope, [subject_id])
 
 
+def shown_natural_keys(scope: ReadScope, corrections: list[dict[str, Any]]) -> list[Any]:
+    if scope.admin_surface_open:
+        return [c.get("natural_keys") for c in corrections]
+    if not scope.reads_all_collections or not corrections:
+        return [None for _ in corrections]
+    with _engine().connect() as conn:
+        return scope.readable_natural_keys(conn, corrections)
+
+
 def filter_corrections(scope: ReadScope, corrections: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if scope.admin_surface_open:
         return corrections
     visible = visible_subject_ids(scope, [c["subject_id"] for c in corrections])
-    return [{**c, "natural_keys": None} for c in corrections if c["subject_id"] in visible]
+    kept = [c for c in corrections if c["subject_id"] in visible]
+    return [{**c, "natural_keys": keys} for c, keys in zip(kept, shown_natural_keys(scope, kept), strict=True)]
 
 
 def redact_ingest_runs(scope: ReadScope, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:

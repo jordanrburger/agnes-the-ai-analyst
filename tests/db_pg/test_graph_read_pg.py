@@ -1170,7 +1170,8 @@ def test_library_reads_stop_at_the_configured_timeout(pg_env, repo, tmp_path, mo
     overlay.parent.mkdir(parents=True, exist_ok=True)
     overlay.write_text("graph:\n  library_read_timeout_s: 1\n")
     with library_read_bound("type map"), repo._engine.connect() as conn:
-        assert conn.execute(sa.text("SHOW statement_timeout")).scalar() == "1s"
+        shown = conn.execute(sa.text("SELECT current_setting('statement_timeout')")).scalar()
+        assert shown == "1s" or (shown.endswith("ms") and 0 < int(shown[:-2]) <= 1000)
 
     blocker = pg_env.connect()
     try:

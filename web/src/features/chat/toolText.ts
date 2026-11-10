@@ -199,10 +199,23 @@ export const plainStepError = (line: string): string => {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+const ERROR_FIELDS = ['message', 'detail', 'error'] as const
+
+const errorText = (result: JsonValue | undefined): string => {
+  if (result === undefined || result === null) return ''
+  const value = unwrapped(result)
+  if (typeof value === 'string') return value
+  if (!isRecord(value)) return ''
+  const field = ERROR_FIELDS.map((key) => value[key]).find(
+    (text): text is string => typeof text === 'string' && text.trim() !== '',
+  )
+  return field ?? ''
+}
+
 export const errorLine = (result: JsonValue | undefined): string => {
   const target = notConnectedTarget(result)
   if (target) return `${target.label} isn't connected for you yet.`
-  const first = resultString(result).trim().split('\n')[0] ?? ''
+  const first = errorText(result).trim().split('\n')[0] ?? ''
   return first ? plainStepError(maskSecretText(first)).slice(0, ERROR_LINE_CHARS) : ''
 }
 

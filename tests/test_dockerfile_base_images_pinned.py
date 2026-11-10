@@ -12,6 +12,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 FROM_INSTRUCTION = re.compile(r"^FROM\s+(?:--\S+\s+)*(?P<image>\S+)(?:\s+AS\s+(?P<alias>\S+))?", re.IGNORECASE)
 COPY_FROM_INSTRUCTION = re.compile(r"^COPY\s+(?:--\S+\s+)*--from=(?P<image>\S+)", re.IGNORECASE)
+ARG_DEFAULT = re.compile(r"^ARG\s+(?P<name>[A-Za-z_]\w*)=(?P<value>\S+)$", re.IGNORECASE)
+ARG_REFERENCE = re.compile(r"\$\{(?P<braced>[A-Za-z_]\w*)\}|\$(?P<bare>[A-Za-z_]\w*)")
 
 UNPINNED_BY_DESIGN = {
     ("Dockerfile.demo", "${BASE}"),
@@ -54,23 +56,45 @@ def _instructions(text: str) -> list[tuple[int, str]]:
     return joined
 
 
+def _image_references(text: str) -> list[tuple[int, str, str]]:
+    defaults: dict[str, str] = {}
+    references: list[tuple[int, str, str]] = []
+    before_first_from = True
+    for number, instruction in _instructions(text):
+        arg_match = ARG_DEFAULT.fullmatch(instruction)
+        if before_first_from and arg_match:
+            defaults[arg_match.group("name")] = ARG_REFERENCE.sub(
+                lambda match: defaults.get(match.group("braced") or match.group("bare"), match.group()),
+                arg_match.group("value"),
+            )
+        from_match = FROM_INSTRUCTION.match(instruction)
+        if from_match:
+            before_first_from = False
+            raw = from_match.group("image")
+            resolved = ARG_REFERENCE.sub(
+                lambda match: defaults.get(match.group("braced") or match.group("bare"), match.group()), raw
+            )
+            references.append((number, raw, resolved))
+        copy_match = COPY_FROM_INSTRUCTION.match(instruction)
+        if copy_match:
+            raw = copy_match.group("image")
+            references.append((number, raw, raw))
+    return references
+
+
 def _unpinned_references(relative_path: str) -> list[str]:
     stages: set[str] = set()
     problems: list[str] = []
     text = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+    references = {number: (raw, resolved) for number, raw, resolved in _image_references(text)}
     for number, instruction in _instructions(text):
-        references = []
-        from_match = FROM_INSTRUCTION.match(instruction)
-        if from_match:
-            references.append(from_match.group("image"))
-        copy_match = COPY_FROM_INSTRUCTION.match(instruction)
-        if copy_match:
-            references.append(copy_match.group("image"))
-        for image in references:
+        if number in references:
+            raw, image = references[number]
             known_stage = image.lower() in stages
-            exempt = (relative_path, image) in UNPINNED_BY_DESIGN
+            exempt = (relative_path, raw) in UNPINNED_BY_DESIGN
             if not (known_stage or exempt or DIGEST.search(image) or image.lower() == "scratch"):
                 problems.append(f"{relative_path}:{number}: {image}")
+        from_match = FROM_INSTRUCTION.match(instruction)
         if from_match and from_match.group("alias"):
             stages.add(from_match.group("alias").lower())
     return problems
@@ -107,6 +131,11 @@ def test_unpinned_by_design_entries_still_exist() -> None:
 def test_guard_rejects_unpinned_shapes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys.modules[__name__], "REPO_ROOT", tmp_path)
     (tmp_path / "Dockerfile").write_text(
+        "ARG PINNED=private.example/alpine:3@sha256:" + "a" * 64 + "\n"
+        "ARG UNPINNED=private.example/alpine:3\n"
+        "FROM ${PINNED} AS pinned\n"
+        "FROM $PINNED AS pinned_bare\n"
+        "FROM ${UNPINNED}\n"
         "FROM alpine AS alpine\n"
         "FROM busybox:1 AS tool\n"
         "COPY \\\n  --from=alpine:latest /bin/x /x\n"
@@ -118,6 +147,7 @@ def test_guard_rejects_unpinned_shapes(tmp_path: Path, monkeypatch: pytest.Monke
     )
     problems = _unpinned_references("Dockerfile")
     assert [p.split(": ", 1)[1] for p in problems] == [
+        "private.example/alpine:3",
         "alpine",
         "busybox:1",
         "alpine:latest",
@@ -137,10 +167,8 @@ def test_dependabot_watches_every_dockerfile_directory() -> None:
     needed = set()
     for relative_path in _tracked_dockerfiles():
         has_pinned_image = any(
-            DIGEST.search(match.group("image"))
-            for _, instruction in _instructions((REPO_ROOT / relative_path).read_text(encoding="utf-8"))
-            for pattern in (FROM_INSTRUCTION, COPY_FROM_INSTRUCTION)
-            if (match := pattern.match(instruction))
+            DIGEST.search(resolved)
+            for _, _, resolved in _image_references((REPO_ROOT / relative_path).read_text(encoding="utf-8"))
         )
         if has_pinned_image:
             parent = Path(relative_path).parent.as_posix()

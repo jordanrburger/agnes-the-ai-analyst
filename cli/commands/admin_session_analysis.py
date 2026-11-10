@@ -1,4 +1,5 @@
 import json as _json
+from datetime import UTC, datetime
 from typing import Optional
 
 import typer
@@ -6,7 +7,7 @@ import typer
 from cli.client import api_get, api_post
 
 session_analysis_app = typer.Typer(
-    help="Session analysis: the Conversation Taxonomy (admin only).", no_args_is_help=True
+    help="Session analysis: its status and the Conversation Taxonomy (admin only).", no_args_is_help=True
 )
 
 taxonomy_app = typer.Typer(
@@ -16,7 +17,8 @@ session_analysis_app.add_typer(taxonomy_app, name="taxonomy")
 
 _ROOT = "/api/admin/session-analysis/taxonomy"
 _LIST_HINT = "Run `agnes admin session-analysis taxonomy list` to see node ids."
-_EVENT_KINDS = ("created", "renamed", "moved", "merged", "split", "dormant", "reactivated", "retired")
+_MIN_RATE_COUNT = 10
+_EVENT_KINDS = ("created", "renamed", "description_changed", "moved", "merged", "split", "dormant", "reactivated", "retired")
 
 
 def _plain(value: object) -> str:
@@ -60,23 +62,118 @@ def _resolve(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _window_count(node: dict) -> int:
+    return int((node.get("health") or {}).get("conversations") or 0)
+
+
 def _label(node: dict) -> str:
     status = "" if node.get("status") == "active" else f" [{node.get('status')}]"
     pinned = " (pinned)" if node.get("name_pinned") else ""
     name = _plain(node.get("name")) or "(unnamed)"
-    health = node.get("health") or {}
-    rate = health.get("success_rate")
-    success = f", {rate:.0%} succeeded" if rate is not None else ""
-    return f"{node['id'][:8]}  {name}{pinned}{status}  {node.get('conversations', 0)} conversations{success}"
+    health = node.get("health")
+    if health is None:
+        return f"{node['id'][:8]}  {name}{pinned}{status}  {node.get('conversations', 0)} all time"
+    count = _window_count(node)
+    succeeded = int(health.get("succeeded") or 0)
+    success = f", {succeeded} succeeded" if count else ""
+    if count >= _MIN_RATE_COUNT:
+        success = f", {succeeded / count:.0%} succeeded"
+    return (
+        f"{node['id'][:8]}  {name}{pinned}{status}  {count} conversation{'' if count == 1 else 's'}{success}"
+        f"  ({node.get('conversations', 0)} all time)"
+    )
 
 
 def _rate(value: float | None) -> str:
     return "—" if value is None else f"{value:.0%}"
 
 
+def _waiting_since(stamp: str) -> str:
+    waited = datetime.now(UTC) - datetime.fromisoformat(stamp)
+    hours = int(waited.total_seconds() // 3600)
+    if hours >= 48:
+        return f"{hours // 24} days"
+    if hours >= 1:
+        return f"{hours} h"
+    return f"{max(int(waited.total_seconds() // 60), 0)} min"
+
+
+@session_analysis_app.command("correct-refusals")
+def correct_refusals(
+    store: bool = typer.Option(False, "--store", help="Store the marks. Without it nothing is written."),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="How many unchecked failed conversations to read."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Check failed conversations for a Correct Refusal.
+
+    A Correct Refusal is a failed conversation in which the assistant rightly withheld what was asked.
+    Each conversation costs one small AI call on its stored summary. By default this is a dry run that
+    reports the labels, tokens and cost and writes nothing; `--store` saves the marks and needs the
+    `session_analysis_correct_refusal` switch on.
+    """
+    resp = api_post(
+        "/api/admin/session-analysis/correct-refusal-checks",
+        params={"dry_run": "false" if store else "true", "limit": limit},
+        timeout=600.0,
+    )
+    if resp.status_code != 200:
+        typer.echo(f"Error {resp.status_code}: {resp.text}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(body, indent=2))
+        return
+    flagged = sum(1 for row in body["results"] if row["correct_refusal"])
+    mode = "Dry run, nothing stored" if body["dry_run"] else f"Stored {body['marked']} mark(s)"
+    typer.echo(
+        f"{mode}. Read {body['checked']} conversation(s) on {body['model'] or 'unknown model'}: "
+        f"{flagged} Correct Refusal(s). {body['calls']} call(s), {body['failed_calls']} failed, "
+        f"{body['input_tokens']} input and {body['output_tokens']} output token(s), ${body['cost_usd']:.4f}."
+    )
+
+
+@session_analysis_app.command("status")
+def status(as_json: bool = typer.Option(False, "--json")):
+    """Show whether session analysis runs, its schedule and how many sessions wait.
+
+    Waiting counts sessions in the session store that have been quiet for 30
+    minutes and are not yet analysed at their latest revision. Server-only:
+    the schedule, the analysed rows and the queue live on the server, so there
+    is no local copy and no --scope. Text output ends with `source: server`.
+    """
+    resp = api_get("/api/admin/session-analysis/status")
+    if resp.status_code != 200:
+        _fail(resp, "read the session analysis status")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    if not data.get("enabled"):
+        typer.echo("Session analysis is off.")
+    else:
+        typer.echo(f"Corpora: {', '.join(data.get('corpora') or []) or '-'}")
+        typer.echo(f"Model: {_plain(data.get('model'))}")
+        typer.echo(
+            f"Runs every {_plain(data.get('interval_label') or '-')}, up to "
+            f"{data.get('max_conversations_per_run') or '-'} conversations per run"
+        )
+        typer.echo(f"Analysed: {data.get('analyzed_count', 0)}")
+        waiting = data.get("waiting_count")
+        if waiting is None:
+            typer.echo("Waiting: unknown")
+        elif waiting and data.get("oldest_waiting_at"):
+            typer.echo(f"Waiting: {waiting}, the oldest for {_waiting_since(data['oldest_waiting_at'])}")
+        else:
+            typer.echo(f"Waiting: {waiting}")
+        typer.echo(f"Last run: {_plain(data.get('last_analyst_run') or 'never')}")
+    typer.echo("source: server")
+
+
 @taxonomy_app.command("list")
 def taxonomy_list(
-    days: int = typer.Option(30, "--days", min=1, max=365, help="Window for each node's success rate."),
+    days: int = typer.Option(
+        30, "--days", min=1, max=365, help="Window for each node's conversations and success rate."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show the taxonomy as a tree: Themes, their Categories, and their Topics."""
@@ -96,18 +193,18 @@ def taxonomy_list(
     def walk(node: dict, depth: int) -> None:
         shown.add(node["id"])
         typer.echo("  " * depth + _label(node))
-        for child in sorted(children.get(node["id"], []), key=lambda n: -int(n.get("conversations") or 0)):
+        for child in sorted(children.get(node["id"], []), key=lambda n: -_window_count(n)):
             walk(child, depth + 1)
 
     for level in ("theme", "category", "topic"):
         roots = [n for n in nodes if n["level"] == level and n.get("parent_id") not in known and n["id"] not in shown]
         if roots and level != "theme":
             typer.echo(f"Without a parent ({level}s):")
-        for node in sorted(roots, key=lambda n: -int(n.get("conversations") or 0)):
+        for node in sorted(roots, key=lambda n: -_window_count(n)):
             walk(node, 1 if level != "theme" else 0)
     placement = data.get("placement") or {}
     typer.echo(
-        f"Placed: {placement.get('placed', 0)}  Unplaced: {placement.get('unplaced', 0)}"
+        f"All time: Placed: {placement.get('placed', 0)}  Unplaced: {placement.get('unplaced', 0)}"
         f"  Probe & test: {placement.get('probe', 0)}"
     )
 
@@ -138,8 +235,10 @@ def taxonomy_show(
     impact = current.get("impact")
     if impact:
         typer.echo(
-            f"Memory impact: {impact['attributed']} used an item, {_rate(impact['attributed_success_rate'])} succeeded;"
-            f" {impact['unattributed']} in the same Topics used none, {_rate(impact['unattributed_success_rate'])} succeeded"
+            f"Success with and without a memory item: {impact['attributed']} reached by an item,"
+            f" {_rate(impact['attributed_success_rate'])} succeeded;"
+            f" {impact['unattributed']} in the same Topics reached by none, {_rate(impact['unattributed_success_rate'])} succeeded"
+            " (not a measure of effect: who an item reaches isn't random)"
         )
     for child in data.get("children") or []:
         typer.echo(f"  {_label(child)}")

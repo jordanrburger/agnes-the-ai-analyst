@@ -7,7 +7,7 @@ views {
 
     container agnes "agnes-c4-container" "The separately runnable pieces, where state lives, and the analyst workstation." {
         include *
-        include cli localAnalytics claudeCode codex
+        include cli localAnalytics claudeCode codex grokBot
         exclude "element.tag==Vendor"
         autoLayout tb
     }
@@ -28,9 +28,9 @@ views {
         autoLayout tb
     }
 
-    component gateway "agnes-c4-component-agent" "Inside role: gateway — one agent turn, from the session API through ChatManager to the sandbox and the kai-agent engine." {
+    component gateway "agnes-c4-component-agent" "Inside role: gateway — one agent turn, from the session API through ChatManager to its sandbox or kai-agent engine." {
         include gwChatApi gwAgentSessions gwChatManager gwRouting gwReplay gwProvider gwWorkspace gwAgentRuns gwTurnHandoff gwArtifacts
-        include api appsRunner kaiAgent sandbox egressProxy coordination appState stateDisk objectStore anthropic vertex
+        include api appsRunner kaiAgent sandbox sandboxMetadataGuard egressProxy coordination appState stateDisk objectStore anthropic vertex
         autoLayout tb
     }
 

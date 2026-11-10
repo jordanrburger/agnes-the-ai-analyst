@@ -68,7 +68,9 @@ labels each member with its source:
   on, an admin sets up Google Workspace group sync on
   [Instance settings](/admin/server-config), with a service-account key
   instead of relying on the server running on Google Cloud, and tests it before
-  turning it on. A person deleted from Workspace then loses their Google groups
+  turning it on. Its group-name prefix limits who can sign in the same way:
+  someone in no matching group, or whose groups Google cannot confirm at that
+  moment, is refused. A person deleted from Workspace loses their Google groups
   at the next refresh. Turning the source off removes every Google group
   membership from people, and the group-name prefix no longer limits who can
   sign in. Groups and their grants stay. Until an admin turns it on, Google
@@ -178,6 +180,23 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
+- **Mapping tables on a live BigQuery table.** A policy can filter through
+  another table, such as a list of which person may see which accounts.
+  Mark that table as a mapping table first. On a live (`remote`) BigQuery
+  table the whole policy runs as one BigQuery query, so the mapping table
+  must also be a live BigQuery table using the same Enforcement Mode
+  (Service Identity or Passthrough). People reading the policied table
+  don't need access to the mapping table. Saving a policy whose mapping
+  table is copied to the server (`local` or `materialized`), comes from
+  another source or uses the other Enforcement Mode fails with
+  `policy_mapping_unreadable`, naming the table. Register the mapping table
+  as a live BigQuery table, or make the policied table server-only. Don't
+  name a `WITH` block after a mapping table; that is refused too.
+- **Mapping tables on a live Databricks table.** The mapping table must
+  also be a live (`remote`) Databricks table. Saving a policy whose mapping
+  table is copied to the server or comes from another source fails with
+  `policy_mapping_unreadable`. A `WITH` block named after a mapping table,
+  or a table written with a schema such as `main.orders`, is refused too.
 - **Preview before you trust it.** The editor previews the result as a
   specific person or as a set of groups. Try more than one person,
   including someone who should see nothing. For a live BigQuery table,

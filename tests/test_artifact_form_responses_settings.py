@@ -37,11 +37,14 @@ def test_patch_settings_form_responses(client, auth_headers, created_pub, other_
 
 
 def test_list_comments_origin_filter(client, auth_headers, created_pub, fake_service):  # noqa: F811
+    from src.artifacts.pages import home_page_id
+
+    home = home_page_id(created_pub["id"])
     fake_service.comments.create_thread(
-        artifact_id=created_pub["id"], version_number=1, selector=None, body="plain", origin="comment"
+        artifact_id=created_pub["id"], version_number=1, selector=None, body="plain", origin="comment", page_id=home
     )
     fake_service.comments.create_thread(
-        artifact_id=created_pub["id"], version_number=1, selector=None, body="answer", origin="form"
+        artifact_id=created_pub["id"], version_number=1, selector=None, body="answer", origin="form", page_id=home
     )
     url = f"/api/artifacts/{created_pub['id']}/comments"
     both = client.get(url, headers=auth_headers).json()["data"]

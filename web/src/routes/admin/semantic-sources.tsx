@@ -14,6 +14,7 @@ import {
 } from '../../features/semantic-sources/columns'
 import type { SemanticSource } from '../../features/semantic-sources/types'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE = (
   <>
@@ -44,7 +45,7 @@ function SemanticSourcesRoute() {
   const queryClient = useQueryClient()
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])

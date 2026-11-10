@@ -438,10 +438,10 @@ class SystemSecretsRepository:
                          updated_at       = excluded.updated_at""",
                     [name, token],
                 )
-            self.conn.execute("COMMIT")
         except BaseException:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
         return existed
 
     def delete_many(self, names: Sequence[str]) -> set[str]:
@@ -450,10 +450,10 @@ class SystemSecretsRepository:
             existed = {name for name in names if self.has(name)}
             for name in names:
                 self.conn.execute("DELETE FROM system_secrets WHERE name = ?", [name])
-            self.conn.execute("COMMIT")
         except BaseException:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
         return existed
 
     def delete(self, name: str, conn: duckdb.DuckDBPyConnection | None = None) -> None:

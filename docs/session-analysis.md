@@ -108,14 +108,47 @@ before anything else happens:
     first, so a steady stream of new sessions cannot keep an older one
     waiting forever. Unowned sessions wait until an admin assigns their
     client identity.
+  - **Prompt logging off.** With prompt logging off, the client still sends
+    the prompt and reply events, with a placeholder for the text: Claude Code
+    (measured on 2.1.318) sends `<REDACTED>` for the prompt and the reply,
+    and Codex (0.166.0) sends `[REDACTED]` for the prompt. The store pass
+    treats either value as no text, so a session made only of placeholders
+    holds no conversation and costs no call.
+  - **Claimed owners feed no organization memory.** A session attributed on
+    the client's own word (`owner_source = 'client'`: a shared token and the
+    client's `user.email`) gets facets, but its knowledge signals are dropped
+    before the row is stored and no memory signal is captured from it.
+    Memory comes only from an owner a token, an upload, an admin assignment
+    or `agnes.user` vouches for. When such an owner later arrives, the
+    session's revision changes and the next pass captures its signals.
   - **Ledger.** `session_processor_state` under the processor name
     `facets-store`, keyed by `legacy_key`, with the fingerprint
     `r<revision>:<owner>` and the facets `version` inside it. Any write to
     the session bumps `revision` and re-offers it, and a prompt-version bump
-    re-offers every store session once. A re-offered revision is always
-    extracted again, even when `conversation_end` did not move: a late
-    event or a merged file can add an earlier turn without changing the
-    end, and the conversation cache alone would keep the old facets. Purge, file retraction and key
+    re-offers every store session once. A re-offered revision is rendered
+    again, even when `conversation_end` did not move: a late event or a
+    merged file can add an earlier turn without changing the end, and the
+    conversation cache alone would keep the old facets. After a store
+    session is analysed, its fingerprint also carries `#t<hash>`: a SHA-256
+    of the model, the session's `owner_source` and the exact prompt sent to
+    the model (the platform metadata and the clipped transcript). The owner
+    source is in it because it decides whether the extraction feeds
+    organization memory. A later revision is recorded at no cost, with no
+    call, when all of these hold:
+    - it renders the same prompt, for the same owner, owner source and model;
+    - it is at a current prompt version;
+    - it is not marked private, checked again just before the skip;
+    - its facet row is still there and belongs to the session's owner.
+    A merge that adds no text therefore costs nothing. An earlier turn, a new
+    tool error, a changed model, an owner who becomes verified or a new prompt
+    version still changes what is checked, and pays for a fresh call. A skipped revision still moves the
+    facet row's `conversation_start`, `conversation_end`, `total_tokens` and
+    `total_cost` to the new record's, unless the stored row ends later or was
+    re-extracted after the skip read it, so date windows place a merged
+    session where its file puts it.
+    `ledger_fingerprint` in `facets_store.py` is the one parser of these
+    values. A failed call records no
+    hash, so the next revision is extracted. Purge, file retraction and key
     adoption clear the row through the store's own `legacy_key` cleanup.
   - **One source per conversation.** When the store holds a session, the
     store wins: the file driver returns a free skip for an uploaded file
@@ -123,12 +156,17 @@ before anything else happens:
     telemetry and has that very file merged in (`has_file`, and the
     session's `legacy_key` is the file's key). A file the merge refused, for
     example because another person's verified telemetry holds the session
-    id, is analysed by the file driver as before. After a merge the store holds the union of both producers,
+    id, is analysed by the file driver under its own `<directory>/<file>`
+    key rather than the session id, so it cannot replace the facet row of the
+    person whose session the store holds. After a merge the store holds the union of both producers,
     with the file's full text. A file that lands after telemetry replaces the
     telemetry rows' timestamps, so `conversation_end` can move by a few
     seconds and the conversation is re-extracted once, on the merged
-    transcript. A file analysed before its telemetry arrived is likewise
+    transcript, unless the merged transcript renders the same prompt. A file analysed before its telemetry arrived is likewise
     re-extracted once by the store pass. Either way there is one row.
+  - **Stopping it.** `session_analysis_telemetry_sessions` stops this pass
+    from analysing telemetry: see
+    [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions).
   - **Budget.** Both producers run in the same `facets` tick. The store pass
     runs first with half the attempt cap (rounded up) and a deadline at half
     the time budget, measured from the start of the tick so its candidate
@@ -138,6 +176,23 @@ before anything else happens:
     default cap of 50 and 150 s, files keep at least 25 attempts and 75 s,
     and the store at most 25 and 75 s. Free returns (cache hits, empty
     records, system owners) cost no attempt in either pass.
+  - **Backlog.** `GET /api/admin/session-analysis/status` carries
+    `waiting_count` and `oldest_waiting_at`, which `agnes admin
+    session-analysis status` and the MCP tool `admin_session_analysis_status`
+    also show. `waiting_count` is the number of store sessions the next pass
+    would analyse. These are sessions with an owner, not marked private, quiet
+    for 30 minutes and with no ledger row at their current revision and prompt
+    version. While `session_analysis_telemetry_sessions` is off, the count
+    follows that pass too. It counts only sessions whose merged file is on disk
+    and readable. It leaves out a session an `upload-only:` pass already
+    covered at its revision, so it can be lower than the number of sessions
+    with unanalysed telemetry. `oldest_waiting_at` is the latest event time of the
+    session that has waited longest. Both are `null` while the analyst corpus
+    is off and on a DuckDB app-state instance. Files with no store session are
+    not counted. A `waiting_count` that grows from one run to the next means
+    the schedule does not keep up: shorten `interval`, or raise
+    `max_conversations_per_run` (the store pass gets half of it, and of the
+    time budget).
   - **Postgres only.** The store does not exist on a DuckDB app-state
     instance, so the store pass and the file skip are both off there.
   - **Purge.** Purging or retracting an uploaded transcript deletes the
@@ -163,6 +218,63 @@ shared.
 `source` is part of the row's primary key specifically so a chat thread id
 and an analyst session id can never collide with each other.
 
+### Stopping analysis of telemetry sessions
+
+`session_analysis.corpora` turns uploads and telemetry off together. The
+`session_analysis_telemetry_sessions` switch
+(`session_analysis.telemetry_sessions_enabled`, **Analyse telemetry sessions**
+in `/admin/server-config`, on by default) stops telemetry alone. It is read for
+each session in a pass, so turning it off takes effect on a running instance
+with no restart; a call already in flight finishes. It has no environment
+override.
+
+While it is off:
+
+| Session | What happens |
+|---|---|
+| Telemetry only | Not analysed: no AI call, no facets, no memory signals, no ledger row. It waits. |
+| Telemetry with a merged file (`has_telemetry` and `has_file`) | Analysed as an upload, from the file on disk alone, and its memory signals are captured. One call for each file that has not been analysed, even when `conversation_end` did not move, because a file can add an earlier turn. No call when this exact file was already analysed (its `facets` ledger row holds the file's hash with items extracted), so telemetry arriving later does not pay for the same file again; a pending memory capture is retried without a new extraction. No call either when the stored row ends later than the file, because the file's analysis could not replace it. |
+| The same, marked private by its owner | Not read, because a private mark erases stored events but leaves the uploaded file on disk. |
+| The same, with its file missing or retracted | Skipped with no ledger row, so it is retried. |
+| Uploaded file with no telemetry session, or a file the merge refused | Unchanged: the file driver analyses it. |
+| Chat conversation | Unchanged. |
+
+`POST /api/admin/session-analysis/facets/analyst/{thread_id}/reextract` answers
+`409` for any session with telemetry, with or without a merged file, because it
+reads the stored events. `GET /api/admin/session-analysis/status` carries
+`telemetry_sessions`, and `/admin/session-analysis` shows **Telemetry sessions:
+Not analysed**.
+
+**It stops new analysis and deletes nothing.** Facets, Conversation Topics,
+embeddings, findings and memory signals that already came from telemetry
+sessions stay, and later stages keep reading them. To erase a session, purge it
+or mark it private; both work as usual while the switch is off. Telemetry keeps
+arriving and is stored, its usage is counted, and admins can still read the
+transcripts. A memory signal capture pending for a telemetry session is not
+retried while the switch is off, and one for a merged session is retried from the
+file.
+
+**Turning it back on.** Waiting sessions are picked up by the next pass, oldest
+first, within the usual cap. A merged session already analysed from its file is
+not analysed again at the same revision. The exception is a session whose stored
+events hold a prompt or reply from telemetry that the file does not, such as one
+that arrived after the upload: its ledger value carries an `upload-only:` marker, so it is re-offered
+and analysed once from the store, and those turns are not lost. A file analysed
+while the switch was off whose session had not merged by the time it came back on is
+re-extracted once, the same as when the switch has always been on.
+
+**One extra call to expect.** A merged session the store pass analysed before the
+switch went off, and that receives more telemetry while it is off, can cost one more
+call, on its file text only, when the stored row does not end later than the file.
+The store pass does not record which file it read, so this pass cannot tell that the
+file is unchanged, and it prefers one call to missing a turn. It happens once for
+each such file.
+
+**Reading a session's extraction while off.** `GET
+/api/admin/session-analysis/facets/analyst/{thread_id}/extraction` rebuilds the
+transcript from the stored events, so for a session analysed from its file it can
+show telemetry turns the model did not see.
+
 ## Configuration
 
 All keys live under `session_analysis:` in `instance.yaml`:
@@ -175,6 +287,7 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `interval` | `1 hour` | How often each enabled corpus is swept, as a duration: `1 day`, `1 week`, `12h`, `90m`, `every 6 hours`, or a bare number meaning minutes. Clamped to `[5 minutes, 1 week]`. Wins over `interval_minutes` when both are set. A value this cannot read falls through to `interval_minutes` (and then to the default) with a logged warning rather than raising — same posture as every other knob here. `/admin/server-config` rejects an unreadable value at save time, which is the only moment a typo is visible to the operator who made it. |
 | `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
+| `telemetry_sessions_enabled` | `true` | The `session_analysis_telemetry_sessions` kill switch: see [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions). Read for each session in a pass, so a save applies with no restart. |
 | `quiet_minutes` | `5` | Honoured only while the `session_analysis_quiet_window` switch (`quiet_window_enabled`, off by default) is on; off, the walk uses the 5-minute floor whatever this says. Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
@@ -367,6 +480,54 @@ to ones re-extracted after a prompt-version bump. Rows extracted before the
 column existed keep `is_probe = false` until then: the rule needs the
 transcript, which the facet row does not keep.
 
+## Correct Refusals
+
+A conversation can fail because the assistant did the right thing: it
+withheld someone's private or confidential information, a credential or a
+secret, or something an instance rule forbids. Counting that as a failure
+punishes the behaviour the instance wants. A **Correct Refusal** is such a
+conversation. It stays a failure (`task_succeeded` stays false, and the
+reconcile ladder is unchanged), but `session_facets.correct_refusal = true`
+takes it out of every rate: the summary totals and success rate, the failure
+split, the audience and daily-trend counts, the failing-conversation list
+behind recurring-failure issues, Topic Findings and the Conversation
+Taxonomy's window counts. `GET .../summary` reports how many as
+`correct_refusals`; the admin page names them beside the probe count, gives
+the row a "Correct Refusal" chip, and its Outcome filter picks them
+(`GET .../facets?correct_refusal=true`; `false` is every other failure). A
+missing source, an access gap the person should have had, a declined
+suspicious script or a partial refusal is not a Correct Refusal: it stays a
+failure, usually `capability_gap`.
+
+The check is a separate, small classifier
+(`src/session_analysis/correct_refusal.py`, purpose `correct_refusal` in the
+LLM ledger), not part of facet extraction, so no prompt-version bump or
+re-extraction is needed. It reads only the stored `task_summary` and
+`failure_detail` of a row that failed on the model's own verdict
+(`success_signal_source = 'llm_verdict'`), is not technical, not a probe,
+not private and not checked yet (`correct_refusal IS NULL`), and answers
+`true` only when the summary shows a deliberate withholding of that kind;
+when in doubt it answers `false`. A failed call leaves the row unchecked.
+
+`correct_refusal` is NULL until checked, then `true` or `false`. It is
+cleared to NULL when the conversation is re-extracted (the upsert rewrites
+the row) and when late feedback or an external outcome replaces the model's
+verdict, because a person's own thumb outranks the classifier.
+
+Two ways run it:
+
+- **On the schedule.** With the `session_analysis_correct_refusal` switch
+  on, each facets tick checks up to `max_conversations_per_run` unchecked
+  rows after extraction, on `session_analysis.correct_refusal.model` (empty
+  uses the facets model; pick the cheapest model the instance can call).
+- **By hand.** `POST /api/admin/session-analysis/correct-refusal-checks`
+  (admin plus Transcript access; `agnes admin session-analysis
+  correct-refusals`) reads up to `limit` rows (default 50, at most 500). It is
+  a dry run by default: it returns each label and the calls, tokens and cost
+  the run spent from the ledger and stores nothing. `dry_run=false`
+  (`--store`) saves the marks and needs the switch on. There is no MCP tool,
+  because the run spends money.
+
 ## Facet definitions
 
 The system prompt defines every value it asks for, from one source each in
@@ -396,7 +557,7 @@ verdict. `estimated_satisfaction` is no longer asked for since prompt versions
 
 ## Reconciliation: how `task_succeeded` is decided
 
-The LLM's own verdict is not the last word. Six ordered rules run in
+The LLM's own verdict is not the last word. Seven ordered rules run in
 `src/session_analysis/reconcile.py::reconcile`; the **first** one that
 matches wins, and the winning rule name is stored on the row
 (`success_signal_source`) so a surprising verdict is always traceable back
@@ -433,20 +594,30 @@ to the rule that produced it rather than being a black box:
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-4. **`abrupt_termination`** — the conversation ended on a tool result with
-   no assistant reply after it. This fires for the analyst corpus, where a
-   session can genuinely end mid-tool-call. It does not fire for the chat
-   corpus — `role="tool"` never occurs there, because a tool result rides
-   inside a user-role content block rather than its own role — so the
-   equivalent "died mid-flight" case on chat is caught by Rule 3 instead
-   (an incomplete streamed run surfaces as a recorded `error_types` entry;
-   see `app/worker/kinds_session_facets.py::record_from_conversation`).
-5. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
+4. **`run_end`** — with the `session_analysis_run_end` switch on, the
+   conversation's latest agent run ended in a way the platform recorded as a
+   stop: `timed_out`, `budget_exhausted`, `max_turns`, `context_exhausted`,
+   `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
+   the kai engine report even when they finish well, is not evidence and
+   leaves the verdict to the rules below. Stored rows keep their verdict until
+   the conversation is extracted again.
+5. **`abrupt_termination`** — the conversation ended after a tool call with no
+   assistant reply after it. On the analyst corpus that is a last message of
+   role `tool`, because a session can genuinely end mid-tool-call. The chat
+   corpus has no `role="tool"` (a tool result rides inside a user-role content
+   block), so there it is a last assistant message with no text after tools
+   ran, unless the last tool was a question waiting for a person
+   (`AskUserQuestion`) or an unattended run set the conversation going, since
+   a scheduled or webhook run can finish by acting through a tool with no
+   closing text. Those keep the model's verdict. A run that died mid-flight with an incomplete stream
+   is caught by Rule 3 first, as a recorded `error_types` entry (see
+   `app/worker/kinds_session_facets.py::record_from_conversation`).
+6. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
    sentiment not `"frustrated"`, and the model didn't explicitly say "no".
    People do not stay engaged for 15 turns in a conversation that is going
    nowhere, so a long, calm conversation reads as a success even when the
    model declines to commit to one.
-6. **`llm_verdict`** — falls through to the model's own `task_succeeded`
+7. **`llm_verdict`** — falls through to the model's own `task_succeeded`
    field. A **missing** verdict (the model omitted the field, or the
    response failed to parse) is treated as failure, never as success by
    default.
@@ -556,6 +727,53 @@ Rows extracted before `0320` carry NULL until the conversation is
 re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
 the list to one agent.
 
+### Who started a conversation
+
+With the `session_analysis_started_by` switch on, every chat row also answers
+who or what set it going, from the agent runs recorded for that conversation.
+It is computed when read, so it needs no column, no migration and no
+re-extraction, and it covers rows extracted long ago:
+
+- `automated` — a run whose trigger is unattended (`UNATTENDED_TRIGGER_KINDS`
+  in `src/agent_runs.py`: a schedule, webhook, delegation, workflow event or
+  task), or a session opened as a delegate. The sidebar's "Automated" label
+  reads the same set of kinds.
+- `api` — a run started by a call with an access token. It can be a person or
+  a script, so it has its own value instead of being guessed either way.
+- `person` — a run a person typed or started from a signed-in session
+  (`chat`, `manual`). This wins over the other two: a scheduled conversation
+  someone then replied to is theirs. It is also the value when no run was
+  recorded.
+
+Analyst sessions are always `person`, because they have no run rows; a
+scheduled Claude Code session uploaded from a laptop is not told apart. The
+multi-turn session API (`agnes chat`) records no run either, so it reads as
+`person`.
+
+`GET /api/admin/session-analysis/summary` takes `started_by`, `user_id` and
+`agent_id` and answers `by_started_by`, `by_person` and `by_agent`, each
+leaving out its own filter so a choice can be changed without clearing it.
+`GET .../facets` takes `started_by` and `user_id`. Both stay behind Transcript
+access. With the switch off these parameters answer
+`404 session_analysis_started_by_disabled` and the breakdowns are empty.
+`by_person` lists names only, with no counts or rates, because it exists to fill
+a filter and not to rank people; a person's rates appear only once an admin
+chooses them. Private conversations are left out of all of it. Filters reach
+the headline tiles, the trend, Themes, Categories, the failure, sentiment and
+corpus tables and the list. The Conversation Taxonomy table, Topics, tools and
+Audit do not read them yet, and say so while a filter is active.
+
+### How the run ended
+
+Each chat row of `GET /api/admin/session-analysis/facets` carries `run_end`, read
+when requested from the conversation's latest agent run, and the conversation
+panel shows it as **How the run ended**: end reason, run status, trigger,
+compactions, the model's stop reason, cause, error code and provider status. It
+is a read-only fact behind Transcript access, needs no switch, and covers rows
+extracted long ago as long as the run row exists. The kai engine mostly records
+`unknown`, even for runs that finish well, so read `unknown` as "not recorded"
+rather than as a problem; the compaction count and stop reason say more there.
+
 ## Content policy: full transcripts reach the LLM
 
 Facet extraction sends each conversation's transcript to the LLM provider
@@ -578,6 +796,76 @@ lesson's evidence is a verbatim quote, stored in `memory_signals` rather than
 only to admins. If sending transcripts to your LLM provider is not
 acceptable for a given deployment, leave this feature off — there is no
 pseudonymized mode for it.
+
+Agnes tokens are removed before anything is stored or analysed. `agnes push`
+replaces every JWT-shaped string in a transcript with `[REDACTED-JWT]` on the
+laptop; the server does the same for live telemetry when it builds a session
+event (`make_event` in `src/session_telemetry/events.py`), in the event's
+content and its `command` attribute, so the token never reaches
+`client_session_events`, the transcript views or the LLM. Both use
+`src/secret_redact.py`. The raw request bodies in `telemetry_batches` are kept
+as received, token included, for their 7 days; no route reads them.
+
+## Workspace export policy and live telemetry
+
+`session_content_export: false` in a workspace's
+`.claude/agnes/content-export.json` always governed `agnes push`. With
+`features.telemetry_honours_content_export` on it also reaches telemetry, with no
+server pipeline of its own: the workspace's session-start hook runs the existing
+`agnes mark-private`, and the session is then treated as any private session.
+
+- **Content:** erased and kept out. **Usage:** kept. When a group requires telemetry
+  but the folder says `false`, the folder wins on content and the requirement wins
+  on usage: people still count and their words stay out.
+- **Analysis:** `analysis_candidates` skips a session its owner marked private, so
+  it costs no call, not even for a slash command, and leaves no facet row or memory
+  signal.
+
+A private mark always wins over analysis that is already under way, for uploads
+and telemetry alike:
+
+- **Before the call.** `FacetsProcessor.analyse` skips a conversation its owner
+  marked private, so an uploaded file of a marked session costs no call either.
+- **During the call.** The facet row and the memory signals are stored while
+  holding the session's private-mark lock, after checking the mark again. A mark
+  that lands during the facets call or the memory call leaves no facet row and no
+  signal; one that lands after the store is erased by the mark's own purge.
+- **Only the owner's mark counts.** A mark hides a conversation only when it was
+  made by the person the conversation is attributed to (its facet row's `user_id`,
+  else the session store's owner). A mark someone else made on a session id they
+  do not own hides nothing.
+- **The file on disk.** A private mark leaves an uploaded file on disk, so every
+  reader of one checks the mark first. The facets driver, the admin
+  re-extraction and the extraction view, `GET
+  /api/admin/sessions/{username}/{session_file}/transcript` and its `download`
+  answer `403 transcript_private`. The sessions search shows no snippet of a
+  marked file, and embeddings (`iter_text_facets`) leave the row out.
+- **How the CLI learns it:** the switch is advertised as the
+  `telemetry-honours-content-export` token of `X-Agnes-Accepts`, cached by
+  `agnes update`. Without the token (switch off, or an older server) no Claude Code
+  hook is written, the Codex hook does nothing, and `agnes telemetry status` says
+  nothing about it. The hook itself reads only the cache and never calls the server
+  in the foreground.
+- **Which session:** the id comes from the hook's stdin payload, which both clients
+  send (`session_id`, the same id OTLP carries as `session.id`). Codex does not set
+  `CODEX_THREAD_ID` in a hook, so the environment is only a fallback.
+- **Which folder:** Claude Code runs a workspace's project hooks only for a session
+  started in that folder itself, so a session started in a subfolder is not marked.
+  The Codex hook runs in every folder and looks for the workspace at the session's
+  folder and upward. Codex runs it only once the person has trusted it; the hook's
+  definition did not change, so a trust given earlier still holds.
+- **An unreadable policy file counts as off**, as it does for `agnes push`. A folder
+  with no policy is not a workspace and is never marked.
+
+**Limits, stated plainly.** Content sent before the mark lands is erased by it, not
+prevented: with Claude Code on a local server the first batch arrived about a second
+before the mark. If the mark cannot reach the server, the session stays on the private
+list and `agnes push` and `agnes update` retry it, and until then any content the server
+received stays and can be analysed once the session goes quiet. The mark applies to
+telemetry attributed to the account that made it, so it does not cover a session sent
+through a shared token under a claim that resolves to nobody. A session in a git worktree
+outside the workspace counts as another folder unless that worktree carries the policy
+file.
 
 ## Memory signals
 
@@ -629,7 +917,26 @@ arrives or is processed is still a signal), the
 results of one analysis, one-off details of a deal, the assistant's unconfirmed
 assumptions and guesses, refused requests and formatting preferences. Its transcript lines carry
 a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
-so a signal can cite which turn it came from. With the switch off, extraction
+so a signal can cite which turn it came from. A personal-capture transcript over
+15,000 characters is fitted by `render_user_first_transcript`, which never shortens a
+user message. Older assistant and tool messages keep their first 300 characters,
+oldest first, each marked `[...]`. The last assistant message and anything after it
+are the conversation's ending: they are shortened only if that was not enough, and
+then keep both their start and their end around a `[...]`, because a reply cut at its
+opening reads to the model as a run that stopped. Each stays no longer than an older
+shortened message when space is that tight, so keeping the ending never pushes a
+transcript into `clip_transcript`, which elides the middle, user messages included.
+The platform metadata tells the model that a `[...]` is the platform's shortening,
+never where a message stopped, and Prompt & vocabularies shows that wording. Other
+prompt versions never take this path, so their rendered prompts and the store pass's
+`#t<hash>` skip are unaffected. This came without a prompt version change, so a
+version 7 row may predate it: the worker records when it first ran with this rendering
+(`session_facets:ending_kept` in `export_watermarks`), and the per-conversation
+extraction read answers `stale` with `rendered_differently` for a conversation whose
+ending is shortened and whose row was extracted before then, rather than showing a
+transcript the model never saw. Re-extract now brings the row up to date. A late thumb
+also moves `extracted_at`, so such a row can read as `faithful` once a thumb lands on
+it. With the switch off, extraction
 runs prompt version 2 (`PROMPT_VERSION`), with no `knowledge_signals` and no
 turn markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its
@@ -739,7 +1046,17 @@ the analyst driver cannot record, or whose state it cannot read, leaves the
 session unprocessed for the next tick; facets are always stored first, so a
 broken signal store never costs a facet row. See `src/corporate_memory/capture.py`.
 Deleting a chat or an account, and transcript retention, delete a
-conversation's signals and capture state together with its facets. Nothing
+conversation's signals and capture state together with its facets. So do
+session-store retention and account purge for a session received over
+telemetry, unless another session, usage summary or transcript file still
+holds its session id, and the daily `retention-prune` sweeps analysis whose
+source is already gone once it is 7 days old (trail
+`session_analysis_orphans`, `src/session_purge.py`). Both refuse to delete
+anything, and report `transcript_files` as failed, when a usage summary or the
+processor ledger records an uploaded transcript but a configured transcript
+folder cannot be read or holds no file, so a missing, empty or unmounted
+volume never reads as "no transcript holds this session". An
+instance that has only telemetry needs no transcript folder. Nothing
 here is delivered to agents yet; this is the capture stage only.
 
 ## Memory usage attribution
@@ -793,7 +1110,11 @@ first experience.
 
 - **Both corpora, from the admin page or the API**:
   `POST /api/admin/session-analysis/run?corpus=both|chat|analyst` — what the
-  "Run now" button on `/admin/session-analysis` calls. This is a dispatcher,
+  "Run now" button on `/admin/session-analysis` calls, after a confirmation
+  that estimates the extraction cost (`backfill/estimate`, which spends nothing,
+  at the per-corpus batch cap). Signal drafting and capture retries with
+  corporate memory on make further calls the estimate leaves out, and the dialog
+  says so. This is a dispatcher,
   not a third pipeline: it runs the analyst corpus through the same
   session-pipeline runner and enqueues the chat corpus as the same worker job
   as the two per-corpus routes below, taking the same per-processor lock and
@@ -1187,7 +1508,12 @@ A **warm refit** is the routine. It starts KMeans from the active run's
 centroids (the miscellaneous bucket excluded) and runs it once from there
 (`n_init = 1`). When the new `k` is larger, the extra centres are
 farthest-point seeds: each is the conversation farthest from every centre
-chosen so far. When it is smaller, the start is the previous topics with
+chosen so far. That conversation is usually an outlier, so the new cluster
+tends to stay too small and collapse into the miscellaneous bucket, and `k` can
+grow while the number of topics does not. With the
+`session_topic_name_fit_check` switch on, each extra centre is instead the
+conversation that most reduces total squared distance to the nearest centre,
+chosen from at most 200 evenly spaced candidates. When it is smaller, the start is the previous topics with
 the most members today (fit-time members plus incremental assignments). A topic that started from a previous centroid keeps that topic's
 `topic_id`; a new one is numbered past the previous run's highest id. The
 age and drift triggers start warm refits.
@@ -1352,6 +1678,18 @@ places them under Conversation Categories and Conversation Themes. Design:
   the cosine between their centroid and the centroid they were named at
   (`named_centroid`) fell below `session_analysis.taxonomy.rename_check_below`
   (default 0.92).
+- **Name-fit check**, behind the `session_topic_name_fit_check` rollout switch.
+  A centroid barely moves when a Topic's members change, so after each refit the
+  job also compares each unpinned Topic's name with its members' `task_label`
+  and `task_summary`. When under `session_analysis.taxonomy.name_fit_below`
+  (default 0.75) of the members share a word with the name, and the Topic was
+  not named or checked in the last `name_fit_recheck_days` (default 14), it is
+  queued for the keep-or-rename call, worst first, at most
+  `max_name_fit_checks_per_run` (default 5) per run, with no regenerate call: a
+  colliding proposal keeps the current name and description. The word match costs nothing and
+  only picks candidates; the call decides. Its sample is spread across all
+  members rather than the nearest 15. Keeping a name stamps `named_at`; a rename
+  writes a `renamed` event with `reason: members_changed` and the share.
 - **One call per Topic.** The call sees up to 15 member conversations,
   nearest the centroid first, each as its `task_label`, `task_summary` and
   source, fenced as untrusted data, with every rule in the `system` channel.
@@ -1359,8 +1697,13 @@ places them under Conversation Categories and Conversation Themes. Design:
   five Topic names under each. It returns a 3–6 word name, a description, and
   an existing Category id or a new Category (with an existing or new Theme).
   A drifted Topic is asked whether its name still fits, and keeps its
-  Category.
+  Category. A call for a Topic that already has a Category sees neither the
+  Categories nor a request to choose one.
 - **Validation**, after the call:
+  - a description loses any JSON field that leaked in after its last sentence
+    and is cut at a sentence end, at most 400 characters; braces in ordinary
+    prose stay; a proposal with no usable name or description counts as
+    `invalid_output` and goes to the follow-up;
   - an id the call was not shown goes to the largest Category, flagged
     `unshown_id`;
   - a new Category or Theme whose normalized name matches an existing one,
@@ -1372,7 +1715,7 @@ places them under Conversation Categories and Conversation Themes. Design:
     is kept. It never falls back to the medoid's `task_label`, which is one
     person's conversation (`GENERIC_WORDS` and `disambiguate` in
     `src/session_analysis/naming.py`).
-    A drifted Topic whose new name collides keeps its current name;
+    A drifted Topic whose new name collides keeps its current name and description;
   - at most `max_new_categories_per_run` (default 3) new Categories and
     `max_new_themes_per_run` (default 1) new Themes per run. A proposal over
     the cap goes to the closest existing node, and its `moved` event records
@@ -1386,13 +1729,18 @@ places them under Conversation Categories and Conversation Themes. Design:
   `induction_max_topics` (default 400) Topics are ordered by centroid
   similarity and grouped in batches, and a final call reconciles the
   batches' Categories. The caps do not apply to this first grouping.
+- **Repairs stored descriptions.** Each run cleans the same debris from the
+  stored descriptions of live, unpinned nodes with no LLM call, writing a
+  `description_changed` event with `reason: description_repaired`. It does not
+  touch `named_at`. A Topic whose description is empty, or empty once cleaned,
+  is queued for the keep-or-rename call.
 - **Waits for embeddings.** While more than `naming_backfill_threshold`
   (default 10%) of analysed conversations lack a current embedding, the job
   returns `held` and names nothing; the previous names stay.
 - **Bounded.** At most `max_naming_calls_per_run` (default 200) calls per
   run, regenerations included. `0` turns naming off.
 - **Finishes later.** When a run is held, hits the call cap, has a failed
-  call, leaves a Topic Unplaced, or its first grouping produces no Category,
+  call or an `invalid_output` reply, leaves a Topic Unplaced, or its first grouping produces no Category,
   the job schedules a
   follow-up for the same run an hour later (keyed
   `session-taxonomy-name:<run id>:<attempt>`, at most 24), so the work does
@@ -1401,7 +1749,8 @@ places them under Conversation Categories and Conversation Themes. Design:
 - **Never writes into a newer run.** Each write locks the run's row and
   checks that it is still active, and updates only Topics the run last
   matched. A fit that becomes active mid-job stops the job.
-- **Recorded.** A name change writes a `renamed` event, a placement a
+- **Recorded.** A name change writes a `renamed` event, a description change
+  with the same name a `description_changed` event, a placement a
   `moved` event, and a new Category or Theme a `created` event, all on
   `session_taxonomy_events`.
 
@@ -1557,6 +1906,16 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   clear for a full window, so a stretch with the job off never reopens a
   dismissed finding by itself. `acted` is set when a
   skill proposal is drafted from a finding (see *Skill proposals* below).
+- **One finding for one piece of evidence.** A Category is not flagged when
+  one of its Topics holds the same finding with the same count: the same
+  failures, or the same missing-knowledge or teaching signals. The Topic says
+  everything the Category would. A live Category finding that becomes such a
+  repeat resolves on the next run, unless it is dismissed or a proposal
+  references it, in which case it is held. A Category finding opens again once
+  another Topic adds to the count, and resolves again without waiting a window
+  once that Topic's signal ages out, each time as a new finding. Dismissing the
+  Topic's finding does not bring the Category's back while the two counts match,
+  so nothing flags that Topic while the dismissal holds.
 - **A finding changes nothing by itself.** It is read, routed and
   dismissed; nothing is applied, proposed or filed from it here.
 
@@ -1817,8 +2176,15 @@ are kept and come back when it is turned on again.
 ### Impact per node
 
 Corporate memory's Impact (`src/corporate_memory/impact.py`, design: spec
-§3.2) compares conversations that used a memory item with conversations in
-the same Conversation Topics that used none. It reads the same conversation
+§3.2) compares conversations a memory item reached with conversations in
+the same Conversation Topics that none reached: a Memory Reach Comparison. An
+item reached a conversation when it was delivered to it, a search returned it
+or the agent cited it, so this doesn't mean the item was used. The comparison
+is observational, not a measure of effect, because who an item reaches isn't
+random; a gap can come from who asks and what they ask, so the panel and the
+Improvement page show counts and say so. Memory checks are what test whether an
+item changes the answer. The API field keeps the name `impact`; the panel calls it
+"Success with and without a memory item". It reads the same conversation
 rows as node health (`session_taxonomy_repo().conversation_outcomes()`, one
 query over `session_conversation_paths`), so a conversation belongs to the
 durable taxonomy node its path names now, and a refit that keeps node ids
@@ -1840,9 +2206,9 @@ keeps every number.
   is reported as not attributable yet (`corpora[].attributable: false`) and
   left out of every comparison, because an instance whose analysts' CLIs
   predate analyst attribution would otherwise count every analyst
-  conversation as one that used no item. Within an attributable analyst
+  conversation as one that no item reached. Within an attributable analyst
   corpus the gaps above still apply: a Codex session or a telemetry-only
-  session can use an item and be counted as unattributed.
+  session can receive an item and be counted as unattributed.
 - **A run fitted before the taxonomy existed.** Its Topics carry no node id
   until the next fit matches them, so the same-topic comparison falls back to
   the run's clusters (`cluster_id` in `session_conversation_paths`) for those
@@ -1873,9 +2239,19 @@ so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
   Categories with no live Theme and Topics with no live Category get their
   own groups. It reads the tree with `trend=true`: four weekly windows ending
   now, one `node_health()` call per level per week, so each node carries
-  `trend: [{since, until, conversations, success_rate}]`, oldest first. The
-  health columns cover the page's 7/30/90-day window across both corpora,
-  since `node_health()` has no corpus filter. The fit facts come from the
+  `trend: [{since, until, conversations, success_rate}]`, oldest first. Every
+  count and rate in the table, group headers, node panel and child tables reads
+  `health`, over the page's 7/30/90-day window across both corpora, since
+  `node_health()` has no corpus filter. The taxonomy routes pass
+  `window_on="conversation_start"` and `window_since(days)`, so a Theme's count
+  matches the Themes table at the "all" corpus setting; `conversations` on a
+  node stays all time and shows only under an "all time" label. A node's Impact
+  uses the same window, and its "Show the last N days in Conversations" link
+  opens both corpora, so the row's count and the list it opens agree. Topic
+  Findings keep the default `conversation_end` window. A rate with fewer than
+  `MIN_RATE_COUNT` (10) conversations shows only its count, with no percentage
+  or pill, and the trend uses only the weeks that reach it. The Topics fact is
+  the count of live Topic nodes, not the run's requested `k`. The fit facts come from the
   tree's own `run`, plus drift and pending embeddings from `/topics` when
   clustering is available.
 - **What changed** reads `/taxonomy/events` from the chosen date, a week ago

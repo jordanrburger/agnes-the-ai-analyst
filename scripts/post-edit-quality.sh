@@ -151,6 +151,20 @@ if [ "$KIND" = "ts" ]; then
         FAILED=1
     fi
     pnpm --dir web exec oxfmt "$REL" >/dev/null || true
+    case "$REL" in
+        src/*.ts|src/*.tsx)
+            set +e
+            UX_OUT="$(cd web && node scripts/ux-check-file.ts "$REL" 2>&1)"
+            UX_CODE=$?
+            set -e
+            if [ "$UX_CODE" -eq 2 ]; then
+                printf '%s\n' "$UX_OUT" >&2
+                FAILED=1
+            elif [ "$UX_CODE" -ne 0 ]; then
+                echo "post-edit: ux-check skipped ($(printf '%s' "$UX_OUT" | head -1))" >&2
+            fi
+            ;;
+    esac
     # Advisory, like mypy: tsc has no single-file mode that still sees the
     # project's types, so this is the whole project, trimmed to the first hits.
     pnpm --dir web exec tsc --noEmit 2>&1 | head -10 || true

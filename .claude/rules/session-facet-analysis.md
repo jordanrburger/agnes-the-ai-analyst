@@ -13,7 +13,7 @@ outcome, and a success verdict. Two thin drivers
 `ConversationRecord` input and call one shared `extract_facets`, which is
 what keeps the two corpora from drifting apart on what a facet means. The
 success verdict is never just the model's own opinion: `reconcile.py` runs
-six ordered rules — explicit user feedback outranks an agent run's reported
+seven ordered rules — explicit user feedback outranks an agent run's reported
 external outcome (its PR merged/closed/reverted), which outranks a recorded
 error, which outranks everything inferred from the transcript — and stores which rule won
 on every row, so a surprising verdict is always traceable. Storage

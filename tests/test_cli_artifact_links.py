@@ -78,3 +78,22 @@ def test_space_curate_unreadable_file_is_a_clean_error(tmp_path):
     result = CliRunner().invoke(app, ["artifact", "space", "curate", "abc123", "--file", str(bad)])
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
+
+
+def test_list_shows_search_mode_in_footer_and_envelope(monkeypatch):
+    page = {**LIST_PAGE, "search_mode": "semantic", "reranked": True, "partial": False}
+    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(200, page))
+    table = CliRunner().invoke(app, ["artifact", "list", "plan"])
+    assert "search: semantic (re-ranked)" in table.output
+    assert table.output.index("search: semantic") < table.output.index("source: server")
+    envelope = CliRunner().invoke(app, ["artifact", "list", "plan", "--json", "--envelope"])
+    payload = json.loads(envelope.output)
+    assert payload["search_mode"] == "semantic" and payload["reranked"] is True and payload["partial"] is False
+
+
+def test_empty_search_still_shows_search_mode(monkeypatch):
+    page = {**LIST_PAGE, "data": [], "total": 0, "search_mode": "semantic", "reranked": False, "partial": False}
+    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(200, page))
+    result = CliRunner().invoke(app, ["artifact", "list", "nothing matches this"])
+    assert result.exit_code == 0, result.output
+    assert "search: semantic" in result.output

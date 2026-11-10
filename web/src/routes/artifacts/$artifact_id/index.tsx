@@ -6,6 +6,7 @@ import {
   type ArtifactDetailSearch,
   type ArtifactPage,
 } from '../../../features/artifact-detail/useArtifactDetailPage'
+import { searchFlag } from '../../../searchParams'
 
 export const Route = createFileRoute('/artifacts/$artifact_id/')({
   validateSearch: (raw: Record<string, unknown>): ArtifactDetailSearch => ({
@@ -19,6 +20,9 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
           }
         : {}
     })(),
+    ...(['overview', 'connections', 'settings'].includes(String(raw.view))
+      ? { view: raw.view as ArtifactDetailSearch['view'] }
+      : {}),
     ...(readerVersion(raw.version) ? { version: readerVersion(raw.version) } : {}),
     ...(typeof raw.page === 'string' &&
     /^[A-Za-z0-9_-]{1,128}$/.test(raw.page) &&
@@ -29,7 +33,7 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
       ? { page: raw.page }
       : {}),
     ...(typeof raw.return === 'string' ? { return: raw.return } : {}),
-    ...(raw.edit === 1 || raw.edit === '1' || raw.edit === true ? { edit: true } : {}),
+    ...(searchFlag(raw.edit) ? { edit: true } : {}),
   }),
   remountDeps: ({ params }) => params.artifact_id,
   component: ArtifactDetailRoute,
@@ -45,6 +49,7 @@ function ArtifactDetailRoute() {
     search,
     bootstrap.instance.brand_short || 'Agnes',
     bootstrap.instance.name,
+    bootstrap.flags?.guards.agent_profiles !== false,
   )
   return <DetailPage<ArtifactPage> {...page} />
 }

@@ -80,19 +80,35 @@ def store_token(token: str) -> None:
         raise Refused(409, "vault_key_not_configured", VAULT_KEY_HINT) from exc
 
 
-def _write_overlay_locked(values: dict[str, Any], *, enable_if_unset: bool) -> bool:
+def _write_section(section: str, patch: dict[str, Any]) -> None:
     from app.instance_config import reset_cache
     from app.instance_overlay import overlay_path, write_overlay_sections
 
+    path = overlay_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_overlay_sections(path, {section: patch})
+    reset_cache()
+
+
+def _write_overlay_locked(values: dict[str, Any], *, enable_if_unset: bool) -> bool:
     patch = dict(values)
     enabled_by_provision = enable_if_unset and settings.explicit_enabled() is None
     if enabled_by_provision:
         patch["enabled"] = True
-    path = overlay_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_overlay_sections(path, {settings.SECTION: patch})
-    reset_cache()
+    _write_section(settings.SECTION, patch)
     return enabled_by_provision
+
+
+def _enable_product_events(instance_slug: str) -> bool:
+    from src.product_events import sink
+
+    if settings.explicit_enabled("product_events") is not None:
+        return False
+    patch: dict[str, Any] = {"enabled": True}
+    if not sink.settings()["instance_slug"]:
+        patch["instance_slug"] = instance_slug
+    _write_section("product_events", patch)
+    return True
 
 
 def provision(
@@ -103,6 +119,7 @@ def provision(
     token: str,
     project_id: str = "",
     interval_hours: int | None = None,
+    product_events: bool = False,
     require_unprovisioned: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -132,12 +149,19 @@ def provision(
             )
         previous = settings.settings()
         store_token(token)
+        if product_events and settings.explicit_flag("include_product_events") is None:
+            values["include_product_events"] = True
         enabled_by_provision = _write_overlay_locked(values, enable_if_unset=True)
+        events_enabled_by_provision = product_events and _enable_product_events(instance_slug)
         if any(previous[key] != str(values[key]) for key in ("endpoint", "bucket", "instance_slug", "project_id")):
             repo.reset_run_state()
         repo.set_state(provisioned_at=now or datetime.now(UTC), provisioned_slug=instance_slug)
     job = jobs_repo().enqueue(JOB_KIND, {"force": True, "trigger": "provision"}, idempotency_key=ENQUEUE_KEY_PROVISION)
-    return {"enabled_by_provision": enabled_by_provision, "job_id": str(job["id"]) if job else None}
+    return {
+        "enabled_by_provision": enabled_by_provision,
+        "product_events_enabled_by_provision": events_enabled_by_provision,
+        "job_id": str(job["id"]) if job else None,
+    }
 
 
 def clear_token() -> None:

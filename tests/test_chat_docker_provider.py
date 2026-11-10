@@ -12,6 +12,7 @@ real provider code runs against a fake sidecar. Daemon-backed coverage is
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -54,11 +55,13 @@ class FakeStream:
 
 def _fake_client(stream=None, **over):
     c = MagicMock()
-    c.up = AsyncMock(return_value={"status": "started"})
+    c.up = AsyncMock(return_value={"status": "started", "container_id": "a" * 64})
     c.pause = AsyncMock(return_value={"status": "paused"})
     c.resume = AsyncMock(return_value={"status": "running"})
     c.rm = AsyncMock(return_value={"status": "removed"})
-    c.status = AsyncMock(return_value={"container": "running", "exit_code": None})
+    c.status = AsyncMock(
+        return_value={"container": "running", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+    )
     c.list_sandboxes = AsyncMock(return_value=[])
     c.probe = AsyncMock(return_value={"ok": True})
     c.send_stdin = AsyncMock(return_value={"status": "ok"})
@@ -132,18 +135,32 @@ def test_provider_declares_it_syncs_the_workspace():
 # ---------------------------------------------------------------------------
 
 
-def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path):
+@pytest.mark.parametrize("wheel_mount", [False, True])
+def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path, monkeypatch, wheel_mount):
     async def _run():
+        from app.chat.sandbox_staging import AgnesWheelArtifact, cache_agnes_wheel
+
         client = _fake_client()
         prov = _provider(client)
         sdir = _session_dir(tmp_path)
-        handle = await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
+        env, argv, extra = dict(ENV), list(ARGV), {}
+        cached = None
+        if wheel_mount:
+            monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path / "data")
+            data = b"captured wheel bytes"
+            cached = cache_agnes_wheel(
+                AgnesWheelArtifact("agnes-1.0-py3-none-any.whl", data, hashlib.sha256(data).hexdigest())
+            )
+            env["AGNES_HARNESS"] = "copilot"
+            argv.extend(["--expected-relay-protocol", "4", "--expected-cli-wheel-sha256", cached.sha256])
+            extra["cli_wheel"] = cached
+        handle = await prov.spawn(workdir=sdir, env=env, argv=argv, **extra)
 
         name, spec = client.up.await_args.args
         assert name == container_name("chat1")
         assert spec["name"] == name
         assert spec["image"] == "agnes-chat-sandbox:dev"
-        assert spec["cmd"] == ARGV
+        assert spec["cmd"] == argv
         assert spec["working_dir"] == "/work"
         assert spec["network"] == "agnes-apps"
         assert spec["internal_network"] is False
@@ -159,15 +176,53 @@ def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path):
         # #2869), so the whole-workspace mount above never exposes the
         # unfiltered shared uploads pool.
         ws = tmp_path / "users" / "a@b.com" / "workspace"
-        assert spec["mounts"] == [
+        expected_mounts = [
             {"source": str(sdir), "target": "/work", "mode": "rw"},
             {"source": str(sdir / "uploads"), "target": "/work/uploads", "mode": "ro"},
             {"source": str(ws), "target": str(ws), "mode": "rw"},
             {"source": str(sdir / "uploads"), "target": str(ws / "uploads"), "mode": "ro"},
         ]
+        if cached is not None:
+            expected_mounts.append(
+                {"source": str(cached.source), "target": "/tmp/agnes-cli/" + cached.filename, "mode": "ro"}
+            )
+        assert spec["mounts"] == expected_mounts
+        assert handle.mounted_cli_wheel == cached
         assert handle.sandbox_id == name
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize("refusal", ["ordinary", "digest", "outside_cache", "writable"])
+def test_spawn_refuses_a_wheel_outside_its_captured_contract(tmp_path: Path, monkeypatch, refusal):
+    from app.chat.sandbox_staging import AgnesWheelArtifact, AgnesWheelMount, cache_agnes_wheel
+
+    monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path / "data")
+    data = b"captured wheel bytes"
+    cached = cache_agnes_wheel(AgnesWheelArtifact("agnes-1.0-py3-none-any.whl", data, hashlib.sha256(data).hexdigest()))
+    env = {**ENV, "AGNES_HARNESS": "copilot"}
+    argv = [*ARGV, "--expected-relay-protocol", "4", "--expected-cli-wheel-sha256", cached.sha256]
+    if refusal == "ordinary":
+        env["AGNES_HARNESS"] = "claude-code"
+    elif refusal == "digest":
+        argv[-1] = "0" * 64
+    elif refusal == "outside_cache":
+        source = tmp_path / cached.filename
+        source.write_bytes(data)
+        source.chmod(0o444)
+        cached = AgnesWheelMount(source, cached.filename, cached.sha256)
+    else:
+        cached.source.chmod(0o644)
+    client = _fake_client()
+    provider = _provider(client)
+
+    async def run():
+        with pytest.raises(ValueError):
+            await provider.spawn(workdir=_session_dir(tmp_path), env=env, argv=argv, cli_wheel=cached)
+
+    asyncio.run(run())
+    client.up.assert_not_awaited()
+    client.status.assert_not_awaited()
 
 
 def test_uploads_dir_is_overlaid_on_top_of_the_workspace_mount(tmp_path: Path):
@@ -432,7 +487,7 @@ def test_spawn_removes_the_container_when_the_attach_fails(tmp_path: Path):
         with pytest.raises(SandboxRunnerUnavailable):
             await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         client.up.assert_awaited_once()
-        client.rm.assert_awaited_once_with(container_name("chat1"))
+        client.rm.assert_awaited_once_with(container_name("chat1"), expected_container_id="a" * 64)
 
     asyncio.run(_run())
 
@@ -542,7 +597,9 @@ def test_spawn_attaches_with_replay_but_resume_does_not(tmp_path: Path):
         assert client.open_stream.await_args.kwargs["replay"] is True
         await handle.kill(grace_sec=0.01)
 
-        client.status = AsyncMock(return_value={"container": "paused", "exit_code": None})
+        client.status = AsyncMock(
+            return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         resumed = await prov.resume(sandbox_id="agnes-chatsbx-x", runner_pid=1, env={})
         assert client.open_stream.await_args.kwargs["replay"] is False
         await resumed.kill(grace_sec=0.01)
@@ -593,7 +650,9 @@ def test_handle_stdin_writes_go_to_the_sidecar(tmp_path: Path):
 def test_wait_returns_the_container_exit_code(tmp_path: Path):
     async def _run():
         client = _fake_client(FakeStream())  # stream ends => container exited
-        client.status = AsyncMock(return_value={"container": "stopped", "exit_code": 3})
+        client.status = AsyncMock(
+            return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64, "metadata_guarded": False}
+        )
         prov = _provider(client)
         handle = await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         assert await handle.wait() == 3
@@ -604,7 +663,9 @@ def test_wait_returns_the_container_exit_code(tmp_path: Path):
 def test_wait_reports_a_crash_when_the_attach_drops_but_the_container_lives(tmp_path: Path):
     async def _run():
         client = _fake_client(FakeStream())
-        client.status = AsyncMock(return_value={"container": "running", "exit_code": None})
+        client.status = AsyncMock(
+            return_value={"container": "running", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         prov = _provider(client)
         handle = await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         # Non-zero => ChatManager treats it as a crash and respawns, rather
@@ -709,7 +770,9 @@ def test_pump_releases_the_stream_when_the_container_exits_on_its_own(tmp_path: 
     async def _run():
         stream = FakeStream([("stdout", b"bye\n")])
         client = _fake_client(stream)
-        client.status = AsyncMock(return_value={"container": "stopped", "exit_code": 3})
+        client.status = AsyncMock(
+            return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64, "metadata_guarded": False}
+        )
         prov = _provider(client)
         handle = await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         assert await handle.wait() == 3
@@ -740,7 +803,9 @@ def test_resume_unpauses_and_reattaches(tmp_path: Path):
     async def _run():
         stream = FakeStream([("stdout", b"back\n")], hold=True)
         client = _fake_client(stream)
-        client.status = AsyncMock(return_value={"container": "paused", "exit_code": None})
+        client.status = AsyncMock(
+            return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         prov = _provider(client)
 
         handle = await prov.resume(sandbox_id="agnes-chatsbx-chat1-abc", runner_pid=1, env={})
@@ -765,7 +830,9 @@ def test_resume_unpauses_before_attaching(tmp_path: Path):
     async def _run():
         calls: list[str] = []
         client = _fake_client()
-        client.status = AsyncMock(return_value={"container": "paused", "exit_code": None})
+        client.status = AsyncMock(
+            return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
 
         async def _open_stream(name, *, replay=False):
             calls.append("attach")
@@ -794,7 +861,9 @@ def test_resume_propagates_an_attach_failure_after_unpause():
         from app.chat.sandbox_runner_client import SandboxRunnerError
 
         client = _fake_client()
-        client.status = AsyncMock(return_value={"container": "paused", "exit_code": None})
+        client.status = AsyncMock(
+            return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         client.open_stream = AsyncMock(side_effect=SandboxRunnerError(502, "docker_error"))
         prov = _provider(client)
         with pytest.raises(SandboxRunnerError):
@@ -838,7 +907,9 @@ def test_resume_reattaches_an_already_running_container():
 
     async def _run():
         client = _fake_client(FakeStream(hold=True))
-        client.status = AsyncMock(return_value={"container": "running", "exit_code": None})
+        client.status = AsyncMock(
+            return_value={"container": "running", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         prov = _provider(client)
         handle = await prov.resume(sandbox_id="agnes-chatsbx-x", runner_pid=7, env={})
         client.resume.assert_not_awaited()
@@ -882,6 +953,7 @@ def test_keepalive_is_a_noop(tmp_path: Path):
         client = _fake_client(FakeStream(hold=True))
         prov = _provider(client)
         handle = await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
+        client.status.reset_mock()
         await prov.keepalive(handle, timeout_seconds=2100)
         client.status.assert_not_awaited()
         client.up.assert_awaited_once()
@@ -1054,5 +1126,27 @@ def test_spawn_refuses_unverifiable_capacity(tmp_path: Path, metadata):
         with pytest.raises(RuntimeError, match="sandbox network metadata"):
             await provider.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         client.up.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+def test_older_sidecar_is_refused_before_spawn_and_missing_identity_never_removes_by_name(tmp_path):
+    async def run():
+        client = _fake_client(status=AsyncMock(return_value={"container": "absent", "exit_code": None}))
+        provider = _provider(client)
+        with pytest.raises(RuntimeError, match="identity protocol"):
+            await provider.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
+        client.up.assert_not_awaited()
+        handle = DockerSandboxHandle(
+            pid=1,
+            sandbox_id=container_name("chat1"),
+            stdin=None,
+            stdout=MagicMock(),
+            stderr=MagicMock(),
+            _client=client,
+        )
+        with pytest.raises(RuntimeError, match="immutable container identity"):
+            await handle.dispose_unseated()
+        client.rm.assert_not_awaited()
 
     asyncio.run(run())
