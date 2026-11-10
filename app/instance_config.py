@@ -4408,6 +4408,7 @@ def get_memory_config() -> dict | None:
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
+        "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
     }
 
 

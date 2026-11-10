@@ -64568,6 +64568,12 @@ export interface components {
             item_id: string | null;
             latest?: components["schemas"]["MemoryCheckLatestOut"] | null;
             /**
+             * May Give Away Answer
+             * @description Most of what a right answer says already appears in the question, so the check may pass with or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the check or changes its verdict.
+             * @default false
+             */
+            may_give_away_answer: boolean;
+            /**
              * Must Not Say
              * @description Phrases only a wrong answer would assert.
              */
@@ -64621,6 +64627,12 @@ export interface components {
             id: string;
             /** Item Id */
             item_id: string | null;
+            /**
+             * May Give Away Answer
+             * @description Most of what a right answer says already appears in the question, so the check may pass with or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the check or changes its verdict.
+             * @default false
+             */
+            may_give_away_answer: boolean;
             /**
              * Must Not Say
              * @description Phrases only a wrong answer would assert.
@@ -64859,6 +64871,11 @@ export interface components {
             reason: string | null;
             /** Status */
             status: string;
+            /**
+             * Worse From
+             * @description For a `regression`: `own` when one of the proposal's own checks got worse, `neighbour` when only a neighbouring item's check did. Null otherwise, and while the `memory_check_fair_scoring` switch is off.
+             */
+            worse_from?: ("own" | "neighbour") | null;
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
@@ -65402,6 +65419,11 @@ export interface components {
             evidence_people: number;
             evidence_summary?: components["schemas"]["MemoryEvidenceSummaryOut"] | null;
             /**
+             * Evidence Withdrawn At
+             * @description When the proposal's last live evidence was withdrawn, while it has none left; such a proposal is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.
+             */
+            evidence_withdrawn_at?: string | null;
+            /**
              * Evidence Withheld
              * @description True when the caller reviews this finding as its metric owner: `evidence` is empty and `evidence_summary` says how much evidence there is, from how many people and when.
              * @default false
@@ -65557,6 +65579,11 @@ export interface components {
              * @default 0
              */
             evidence_people: number;
+            /**
+             * Evidence Withdrawn At
+             * @description When the proposal's last live evidence was withdrawn, while it has none left; such a proposal is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.
+             */
+            evidence_withdrawn_at?: string | null;
             /**
              * Gap Kind
              * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
@@ -65973,6 +66000,16 @@ export interface components {
             finished_at: string | null;
             /** Margin */
             margin: number;
+            /**
+             * Neighbour Hold
+             * @description For a verified result reached by leaving out an unreliable neighbouring check: `recheck_pending` while that check's re-check has not settled, `unreliable` when the re-check did not pass cleanly. Automatic approval waits in both cases; after `unreliable` the proposal waits for a person.
+             */
+            neighbour_hold?: ("recheck_pending" | "unreliable") | null;
+            /**
+             * Neighbour Margin
+             * @description How far a neighbouring item's check must drop to fail the proposal (the evaluation's margin); null while the `memory_check_fair_scoring` switch is off, when any drop fails.
+             */
+            neighbour_margin?: number | null;
             /** Reason */
             reason: string | null;
             /** Runs Per Arm */
@@ -65987,6 +66024,11 @@ export interface components {
              * @default false
              */
             stopped_early: boolean;
+            /**
+             * Unstable Checks
+             * @description Neighbouring items' checks left out of the verdict because they did not pass cleanly with their own item before this evaluation; each item is re-checked. Empty while the `memory_check_fair_scoring` switch is off.
+             */
+            unstable_checks?: components["schemas"]["MemoryWorseCheckOut"][];
             /**
              * Worse Checks
              * @description Checks that got more answers wrong with the proposal than without it.

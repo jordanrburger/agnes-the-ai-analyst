@@ -27,6 +27,8 @@ from src.corporate_memory.check_summary import (
     ANSWERS_PARTIAL,
     ArmSummary,
     CheckComparison,
+    EvaluationTally,
+    FairBar,
     arm_label,
     expectation_text,
     latest_arms,
@@ -51,7 +53,9 @@ from src.corporate_memory.curation import (
 from src.corporate_memory.decision_effects import decision_effects, decision_effects_on
 from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
-from src.corporate_memory.policy import SCOPE_KEEPING_ACTIONS
+from src.corporate_memory.check_drafting import gives_answer_away
+from src.corporate_memory.neighbour_checks import neighbour_hold, skipped_neighbours
+from src.corporate_memory.policy import SCOPE_KEEPING_ACTIONS, fair_scoring
 from src.corporate_memory.proposal_combine import merge_enabled
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.review import (
@@ -189,6 +193,11 @@ class MemoryEvaluationSummaryOut(BaseModel):
     baseline_rate: float | None
     candidate_rate: float | None
     finished_at: str | None
+    worse_from: Literal["own", "neighbour"] | None = Field(
+        None,
+        description="For a `regression`: `own` when one of the proposal's own checks got worse, `neighbour` when "
+        "only a neighbouring item's check did. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+    )
 
 
 class MemoryCheckWaitOut(BaseModel):
@@ -360,6 +369,11 @@ class MemoryProposalSummaryOut(BaseModel):
     )
     support_distinct_users: int
     evidence_count: int = 0
+    evidence_withdrawn_at: str | None = Field(
+        None,
+        description="When the proposal's last live evidence was withdrawn, while it has none left; such a proposal "
+        "is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+    )
     signal_kinds: dict[str, int] = Field(default_factory=dict)
     evidence_people: int = Field(
         0, description="How many people the live evidence comes from; the same count `evidence_summary.people` gives."
@@ -485,6 +499,23 @@ class MemoryVerificationOut(BaseModel):
     )
     worse_checks: list[MemoryWorseCheckOut] = Field(
         description="Checks that got more answers wrong with the proposal than without it."
+    )
+    unstable_checks: list[MemoryWorseCheckOut] = Field(
+        default_factory=list,
+        description="Neighbouring items' checks left out of the verdict because they did not pass cleanly with "
+        "their own item before this evaluation; each item is re-checked. Empty while the "
+        "`memory_check_fair_scoring` switch is off.",
+    )
+    neighbour_hold: Literal["recheck_pending", "unreliable"] | None = Field(
+        None,
+        description="For a verified result reached by leaving out an unreliable neighbouring check: "
+        "`recheck_pending` while that check's re-check has not settled, `unreliable` when the re-check did not "
+        "pass cleanly. Automatic approval waits in both cases; after `unreliable` the proposal waits for a person.",
+    )
+    neighbour_margin: float | None = Field(
+        None,
+        description="How far a neighbouring item's check must drop to fail the proposal (the evaluation's margin); "
+        "null while the `memory_check_fair_scoring` switch is off, when any drop fails.",
     )
     stopped_early: bool = Field(
         False,
@@ -679,6 +710,12 @@ class MemoryCheckOut(BaseModel):
     status: str
     runs_per_check: int
     created_at: str | None
+    may_give_away_answer: bool = Field(
+        False,
+        description="Most of what a right answer says already appears in the question, so the check may pass with "
+        "or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the "
+        "check or changes its verdict.",
+    )
 
 
 class MemoryCheckRunOut(BaseModel):
@@ -941,7 +978,41 @@ def _evaluation(row: dict[str, Any] | None) -> dict[str, Any] | None:
         "baseline_rate": row.get("baseline_rate"),
         "candidate_rate": row.get("candidate_rate"),
         "finished_at": _iso(row.get("finished_at")),
+        "worse_from": _worse_from(row),
     }
+
+
+def _worse_from(row: Mapping[str, Any]) -> str | None:
+    if row.get("reason") != "regression" or not fair_scoring(get_memory_config()):
+        return None
+    roles = {c.role for c in _check_tally(row)[0].worse}
+    if ROLE_PROPOSAL in roles:
+        return "own"
+    return "neighbour" if ROLE_REGRESSION in roles else None
+
+
+def _check_tally(row: Mapping[str, Any]) -> tuple[EvaluationTally, bool]:
+    runs = memory_checks_repo().runs_for_evaluation(row["id"], reader=MemoryReader.organisation())
+    if not fair_scoring(get_memory_config()):
+        return tally_evaluation(runs), False
+    tally = tally_evaluation(
+        runs, fair=FairBar(float(row["margin"]), int(row["runs_per_arm"])), skip=skipped_neighbours(runs)
+    )
+    if row.get("reason") == "regression" and not tally.worse:
+        return tally_evaluation(runs), False
+    return tally, True
+
+
+def _hold_state(row: Mapping[str, Any]) -> str | None:
+    hold = neighbour_hold(row)
+    return hold.state if hold else None
+
+
+def _with_withdrawal(evidence: dict[str, dict[str, Any]], ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+    if not fair_scoring(get_memory_config()):
+        return evidence
+    withdrawn = improvement_proposals_repo().evidence_withdrawn_at(ids, reader=MemoryReader.organisation())
+    return {i: {**(evidence.get(i) or {}), "withdrawn_at": withdrawn.get(i)} for i in ids}
 
 
 def _curator_sets(rows: Sequence[dict[str, Any]]) -> list[frozenset[str]]:
@@ -1025,6 +1096,7 @@ def _summary(
         else [{"id": i, "title": item_titles.get(i)} for i in _conflict_ids(row)],
         "support_distinct_users": int(row.get("support_distinct_users") or 0),
         "evidence_count": int((evidence or {}).get("evidence_count") or 0),
+        "evidence_withdrawn_at": _iso((evidence or {}).get("withdrawn_at")),
         "signal_kinds": dict((evidence or {}).get("signal_kinds") or {}),
         "evidence_people": int((evidence or {}).get("people") or 0),
         "evidence_conversations": int((evidence or {}).get("conversations") or 0),
@@ -1231,7 +1303,7 @@ def _worse_check(comparison: CheckComparison, reviewer: _Reviewer) -> MemoryWors
 def _verification(row: dict[str, Any] | None, reviewer: _Reviewer) -> MemoryVerificationOut | None:
     if row is None:
         return None
-    tally = tally_evaluation(memory_checks_repo().runs_for_evaluation(row["id"], reader=MemoryReader.organisation()))
+    tally, fair = _check_tally(row)
     fields = {
         **_fields(MemoryVerificationOut, row, "started_at"),
         "reason": _evaluation_reason(row),
@@ -1241,6 +1313,9 @@ def _verification(row: dict[str, Any] | None, reviewer: _Reviewer) -> MemoryVeri
         "baseline_passes": tally.without_item.passes if tally.without_item else None,
         "baseline_attempts": tally.without_item.attempts if tally.without_item else None,
         "worse_checks": [_worse_check(c, reviewer) for c in tally.worse],
+        "neighbour_margin": float(row["margin"]) if fair else None,
+        "unstable_checks": [_worse_check(c, reviewer) for c in tally.skipped] if fair else [],
+        "neighbour_hold": _hold_state(row) if fair and tally.skipped else None,
         "stopped_early": tally.stopped_early,
     }
     return MemoryVerificationOut.model_validate({**fields, "evaluation_id": row["id"]})
@@ -1328,10 +1403,17 @@ def _proposal(
 ) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
     wait = _check_waits([row["id"]]).get(row["id"])
-    evidence = _visible_evidence(
-        improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"]),
-        withheld=withhold_evidence,
-    )
+    evidence = _with_withdrawal(
+        {
+            row["id"]: _visible_evidence(
+                improvement_proposals_repo()
+                .evidence_summary([row["id"]], reader=MemoryReader.organisation())
+                .get(row["id"]),
+                withheld=withhold_evidence,
+            )
+        },
+        [row["id"]],
+    )[row["id"]]
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
     owner_reach = _gap_reach([row])
@@ -1410,7 +1492,13 @@ def _evidence_summary(rows: Sequence[dict[str, Any]], counts: Mapping[str, Any])
 
 def _check(row: dict[str, Any]) -> MemoryCheckOut:
     expected, forbidden = expectation_text(row.get("expectations") or {})
-    fields = {**_fields(MemoryCheckOut, row, "created_at"), "expected_answer": expected, "must_not_say": forbidden}
+    fields = {
+        **_fields(MemoryCheckOut, row, "created_at"),
+        "expected_answer": expected,
+        "must_not_say": forbidden,
+        "may_give_away_answer": fair_scoring(get_memory_config())
+        and gives_answer_away(str(row.get("question") or ""), (row.get("expectations") or {}).get("must_state")),
+    }
     return MemoryCheckOut.model_validate(fields)
 
 
@@ -1764,7 +1852,9 @@ def list_memory_proposals(
     sharing = DomainSharing.load()
     owners = _gap_owners(rows)
     owner_reach = _gap_reach(rows)
-    evidence = {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}
+    evidence = _with_withdrawal(
+        {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}, ids
+    )
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers, *_cosigner_ids(rows)])
     waits = _check_waits(ids) if target_kind == "memory" else {}

@@ -34,7 +34,7 @@ export interface CheckState {
 type CheckWait = NonNullable<ProposalSummary['check_wait']>
 
 export type CheckSubject = Pick<ProposalSummary, 'status' | 'target_kind'> & {
-  evaluation?: { status: string; reason?: string | null } | null
+  evaluation?: { status: string; reason?: string | null; worse_from?: string | null } | null
   check_wait?: CheckWait | null
 }
 
@@ -49,6 +49,13 @@ const COULD_NOT_CHECK: Record<string, string> = {
   domains_deleted: 'every memory domain it names was deleted',
   no_domain: 'it is in no memory domain',
   directive_flagged: 'it reads as an instruction',
+}
+
+const WORSE_ANY = 'a check got worse with it'
+
+const WORSE_WORDS: Record<string, string> = {
+  own: 'its own check got worse with it',
+  neighbour: "a neighbouring item's check got worse with it",
 }
 
 const RETRIABLE_REASONS = new Set(['no_checks', 'error', 'stale', 'budget_exhausted'])
@@ -119,7 +126,11 @@ export const checkState = (subject: CheckSubject): CheckState => {
   if (reason === 'unproven')
     return { ...plain('no_gain'), reason: 'checks could not show this helps', failed: true }
   if (reason === 'regression')
-    return { ...plain('failed'), reason: 'a check got worse with it', failed: true }
+    return {
+      ...plain('failed'),
+      reason: WORSE_WORDS[evaluation.worse_from ?? ''] ?? WORSE_ANY,
+      failed: true,
+    }
   return couldNotCheck(subject, reason)
 }
 
