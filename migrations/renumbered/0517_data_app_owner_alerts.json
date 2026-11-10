@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0517_powerbi_sync_groups"
+    "0517_powerbi_sync_groups",
+    "0518_teams_threads"
   ],
-  "stamp": "0518_data_app_owner_alerts"
+  "stamp": "0519_data_app_owner_alerts"
 }

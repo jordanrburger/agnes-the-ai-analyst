@@ -406,6 +406,7 @@ __all__ = [
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
     "teams_identities_repo",
+    "teams_threads_repo",
 ]
 
 
@@ -1536,6 +1537,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "teams_identities": {
         PG: ("src.repositories.teams_identities_pg", "TeamsIdentitiesPgRepository"),
+    },
+    "teams_threads": {
+        PG: ("src.repositories.teams_threads_pg", "TeamsThreadsPgRepository"),
     },
 }
 
@@ -2791,6 +2795,10 @@ def voice_dtmf_failures_repo() -> Any:
 
 def teams_identities_repo() -> Any:
     return _build("teams_identities")
+
+
+def teams_threads_repo() -> Any:
+    return _build("teams_threads")
 
 
 def artifact_pages_repo() -> Any:
