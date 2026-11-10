@@ -106,7 +106,9 @@ function OwnerGroupField({
       ) : (
         <StateView state="loading" message="Loading groups…" />
       )}
-      <FormGroup.Help>The team answerable for it. Admin owns it unless you pick one.</FormGroup.Help>
+      <FormGroup.Help>
+        The team answerable for it. Admin owns it unless you pick one.
+      </FormGroup.Help>
     </FormGroup>
   )
 }
@@ -373,9 +375,7 @@ export function MintTokenDialog({
         <p>{`For ${label}`}</p>
         <p>This secret is shown once — copy it now.</p>
         <CopyValue label="Token" value={minted.token.token} secret />
-        {scopes.length > 0 && (
-          <p>{`It can only do this: ${scopes.map(scopeWords).join(', ')}.`}</p>
-        )}
+        {scopes.length > 0 && <p>{`It can only do this: ${scopes.map(scopeWords).join(', ')}.`}</p>}
         {minted.kind === 'telemetry' && (
           <>
             <CopyValue
