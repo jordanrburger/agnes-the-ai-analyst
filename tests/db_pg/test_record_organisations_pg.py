@@ -338,6 +338,9 @@ def test_saving_a_refused_list_table_is_rejected(repo):
         ("Kestrel Stavby a.s. signed.", {"r8"}),
         ("Marlin Logistika s.r.o. signed.", {"r9"}),
         ("Wren Servis signed.", {"r10"}),
+        ("Pelican Doprava signed.", {"r11"}),
+        ("Pelican Doprava spol. s.r.o. signed.", {"r11"}),
+        ("Wren Servis spol. s.r.o. signed.", {"r10"}),
     ],
 )
 def test_a_text_mention_links_only_a_whole_name(text, expected):
@@ -353,6 +356,7 @@ def test_a_text_mention_links_only_a_whole_name(text, expected):
             ("r8", "Kestrel Stavby a.s."),
             ("r9", "Marlin Logistika s.r.o."),
             ("r10", "Wren Servis spol. s r.o."),
+            ("r11", "Pelican Doprava spol. s.r.o."),
         ]
     )
     assert index.in_text(text)[0] == expected
@@ -368,6 +372,8 @@ def test_a_text_mention_links_only_a_whole_name(text, expected):
         ("Marlin Logistika s.r.o.", ("marlin", "logistika")),
         ("Marlin Logistika s. r. o", ("marlin", "logistika")),
         ("Wren Servis spol. s r.o.", ("wren", "servis")),
+        ("Wren Servis spol. s.r.o.", ("wren", "servis")),
+        ("Wren Servis spol.s.r.o.", ("wren", "servis")),
         ("Heron Partners S.A.", ("heron", "partners")),
         ("J.P. Heron", ("j", "p", "heron")),
     ],

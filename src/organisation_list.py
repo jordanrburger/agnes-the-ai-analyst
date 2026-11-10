@@ -19,7 +19,7 @@ DEFAULT_NAME_COLUMN = "name"
 _WORD = re.compile(r"[^\W_]+")
 _JOINS_A_NAME = re.compile(r"[ \t]+|[ \t]*[&+][ \t]*|-")
 _INNER_CAPITAL = re.compile(r"[a-z\d][A-Z]")
-_SPELLED_SRO = re.compile(r"(?<![^\W_])(?:spol\.?[ \t]*)?s[ \t]+r\.[ \t]?o(?![^\W_])\.?", re.IGNORECASE)
+_SPELLED_SRO = re.compile(r"(?<![^\W_])(?:spol\.?[ \t]*)?s(?:\.[ \t]?|[ \t]+)r\.[ \t]?o(?![^\W_])\.?", re.IGNORECASE)
 _DOTTED_LETTERS = re.compile(r"(?<![^\W_])[^\W\d_](?:\.[ \t]?[^\W\d_])+(?![^\W_])\.?")
 
 
