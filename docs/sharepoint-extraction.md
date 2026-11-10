@@ -1364,6 +1364,20 @@ facts-extraction pass — chained or standalone — holds the connection's
 facts-pass lock, since that pass upserts the whole ledger payload on its
 own schedule.
 
+**Starting fact extraction from a date.** Fact extraction reads every
+pending document of a connection, oldest first: a document never extracted
+counts as pending as well as one that changed. So turning extraction on for
+a connection with a large indexed backlog reads that backlog before it
+reaches new documents. With the `facts_extract_since` switch on, `agnes
+admin sharepoint facts-config <connection_id> --extract-since 2026-11-10`
+keeps documents last changed in SharePoint before that date out of every
+pass, the crawl's chained pass, a streamed pass and a manual one alike.
+They are counted as `docs_skipped_before_since` in the pass report, are not
+counted as pending, and get no entry in the facts ledger. A document with
+no known change date is held back too. A trial run on named documents
+still reads them. `--clear-extract-since` removes the date, and the held-back
+documents are pending again on the next pass.
+
 **Keeping folders out of the fact graph.** Some folders hold documents
 that are not the organization's own, such as a diligence data room, whose
 customer lists and contracts would otherwise turn into clients, people and

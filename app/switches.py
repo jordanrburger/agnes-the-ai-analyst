@@ -5062,6 +5062,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="facts_extract_since",
+        purpose="rollout",
+        issue=7126,
+        introduced="2026-11-10",
+        config_keys=("features", "facts_extract_since"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "A start date for fact extraction: a SharePoint connection's `extract_since` (YYYY-MM-DD, set "
+            "with `agnes admin sharepoint facts-config --extract-since`) keeps documents last changed in "
+            "SharePoint before that date out of every facts-extraction pass, counted as "
+            "`docs_skipped_before_since`, and out of the pending count. Documents named in a trial run are "
+            "still read. Clearing the date makes the older documents pending again. Off: the setting is "
+            "refused and ignored if already stored. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="otlp_store_first",
         purpose="rollout",
         issue=5705,

@@ -56917,6 +56917,8 @@ export interface components {
             cache_user_turn?: boolean | null;
             /** Exclude Paths */
             exclude_paths?: string[] | null;
+            /** Extract Since */
+            extract_since?: string | null;
             /** Provider */
             provider?: string | null;
             /** Retry Mode */

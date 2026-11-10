@@ -9935,6 +9935,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the claims those paths already contributed. OFF by default."
             ),
         },
+        "facts_extract_since": {
+            "kind": "bool",
+            "default": _flag_default("features", "facts_extract_since", False),
+            "hint": (
+                "Let admins give each SharePoint connection a start date, so fact extraction reads only "
+                "documents changed on or after it. OFF by default."
+            ),
+        },
         "memory_curator_tools": {
             "kind": "bool",
             "default": _flag_default("features", "memory_curator_tools", False),
