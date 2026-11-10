@@ -389,7 +389,10 @@ class LiveDataService:
             )
         refreshed = _aware(row.get("refreshed_at"))
         query = manifest.get(name)
-        if row.get("object_key") and self._time_bound_passed(self._tables_of(query) or [], refreshed):
+        bound_tables = self._tables_of(query)
+        if bound_tables is None:
+            bound_tables = [str(r.get("id") or "") for r in self.catalog.list_all()]
+        if row.get("object_key") and self._time_bound_passed(bound_tables, refreshed):
             return {
                 "columns": [],
                 "rows": [],

@@ -197,13 +197,16 @@ def table_versions(tables: frozenset[str]) -> tuple[tuple[str, str], ...] | None
         return None
 
 
-def reads_time_bound_rule(tables: frozenset[str]) -> bool:
+def table_rules(tables: frozenset[str]) -> tuple[str, ...] | None:
     try:
         registry = _registry_by_name()
-        return any(has_future_bound((registry.get(name) or {}).get("access_policy_sql")) for name in tables)
+        rules = tuple((registry.get(name) or {}).get("access_policy_sql") or "" for name in sorted(tables))
     except Exception:
         logger.warning("app query cache: could not read table access rules; skipping the cache", exc_info=True)
-        return True
+        return None
+    if any(has_future_bound(rule) for rule in rules):
+        return None
+    return tuple(hashlib.sha256(rule.encode()).hexdigest()[:20] if rule else "" for rule in rules)
 
 
 @dataclass
@@ -278,6 +281,6 @@ def run_for_app(
     if not deterministic:
         return alone()
     versions = table_versions(tables) if tables else None
-    key = (scope, sql, limit, max_result_bytes(), versions)
-    store = versions is not None and not reads_time_bound_rule(tables or frozenset())
-    return app_query_cache.run(key, ttl, store, compute)
+    rules = table_rules(tables) if tables else None
+    key = (scope, sql, limit, max_result_bytes(), versions, rules)
+    return app_query_cache.run(key, ttl, versions is not None and rules is not None, compute)

@@ -142,3 +142,21 @@ def test_a_table_whose_rule_has_a_future_time_bound_is_never_served_from_the_cac
     run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
     run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
     assert len(calls) == 2
+
+
+def test_a_changed_rule_is_not_answered_from_the_cache(monkeypatch):
+    registry = {"leads": {"access_policy_sql": "SELECT * FROM leads WHERE unit = 'a'"}}
+    monkeypatch.setattr(app_query_cache, "app_query_cache", AppQueryCache())
+    monkeypatch.setattr(app_query_cache, "table_versions", lambda tables: (("leads", "v1"),))
+    monkeypatch.setattr(app_query_cache, "_registry_by_name", lambda: registry)
+    calls = []
+
+    def compute():
+        calls.append(1)
+        return _Result([(len(calls),)])
+
+    run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
+    run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
+    registry["leads"] = {"access_policy_sql": "SELECT * FROM leads WHERE unit = 'b'"}
+    run_for_app("SELECT * FROM leads", 10, "owner:x", compute)
+    assert len(calls) == 2
