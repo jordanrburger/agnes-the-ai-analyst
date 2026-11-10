@@ -432,6 +432,8 @@ async function lookUp(
     const data = await queryClient.ensureQueryData({
       queryKey: check.queryKey,
       queryFn: () => unwrap(check.get(api, params, search)),
+      networkMode: 'always',
+      retry: false,
     })
     return { ok: true, status: 200, data }
   } catch (error) {
