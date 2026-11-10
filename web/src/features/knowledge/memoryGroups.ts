@@ -249,9 +249,11 @@ const MEMORY_ASK_WORDS: Record<string, string> = {
   dismissed: HISTORY,
 }
 
-export function memoryAskVocabulary(): AskVocabulary {
+export function memoryAskVocabulary(words: MemoryWords = {}): AskVocabulary {
   return {
-    kinds: MEMORY_ASK_WORDS,
+    kinds: words.checks
+      ? { ...MEMORY_ASK_WORDS, checked: VERIFIED, verified: VERIFIED }
+      : MEMORY_ASK_WORDS,
     people: [],
     labels: { kind: 'Status', text: 'Search' },
   }

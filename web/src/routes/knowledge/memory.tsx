@@ -213,7 +213,7 @@ function KnowledgeMemoryRoute() {
         searchText: (row: KnowledgeMemoryRow) => row.searchText,
       }}
       ask={{
-        vocabulary: memoryAskVocabulary(),
+        vocabulary: memoryAskVocabulary({ checks }),
         apply: (intent) => {
           setSelection(memoryAskSelection(intent))
           void navigate({

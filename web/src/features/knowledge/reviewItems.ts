@@ -5,7 +5,8 @@ import { checkState, checkText } from '../improvement/check-state'
 import { improvementApi } from '../improvement/api'
 import type { ProposalSummary } from '../improvement/types'
 import { CURATOR_PROPOSALS_KEY } from './curatorReview'
-import { learnedChecksOn } from './learnedChecks'
+import { canOpenReview, learnedChecksOn } from './learnedChecks'
+import { proposalPath } from '../improvement/paths'
 import type { KnowledgeMemoryRow } from './memoryGroups'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -63,6 +64,7 @@ export function useReviewItems() {
   const queues = useKnowledgeData()
   const me = bootstrap.user.id ?? null
   const checks = learnedChecksOn(bootstrap)
+  const reviewOpens = canOpenReview(bootstrap)
   const role = queues.memory.data?.role ?? 'member'
   const proposals = useQuery({
     queryKey: CURATOR_PROPOSALS_KEY,
@@ -131,7 +133,13 @@ export function useReviewItems() {
           mark: 'you',
         })
     const counted = checks
-      ? learnedProposals(proposals.data ?? [], data.memoryRows, inConflict, out)
+      ? learnedProposals(
+          proposals.data ?? [],
+          data.memoryRows,
+          inConflict,
+          reviewOpens ? proposalPath : undefined,
+          out,
+        )
       : new Set<string>()
     for (const m of data.memoryRows)
       if (
@@ -159,6 +167,7 @@ export function useReviewItems() {
     queues.requests.data,
     me,
     checks,
+    reviewOpens,
     proposals.data,
   ])
   const pending =
@@ -175,6 +184,7 @@ function learnedProposals(
   proposals: readonly ProposalSummary[],
   memoryRows: readonly KnowledgeMemoryRow[],
   inConflict: ReadonlySet<string>,
+  reviewHref: ((proposalId: string) => string) | undefined,
   out: ReviewItem[],
 ): Set<string> {
   const byItem = new Map(memoryRows.map((m) => [m.item.id, m]))
@@ -190,7 +200,7 @@ function learnedProposals(
       group: 'learned',
       title: row?.title ?? p.title,
       sub: [checkText(checkState(p)), row?.area, p.statement].filter(Boolean).join(' · '),
-      href: row ? memoryHref(row.item.id) : '/knowledge/memory',
+      href: row ? memoryHref(row.item.id) : (reviewHref?.(p.id) ?? '/knowledge/memory'),
       action: 'Review',
       mark: 'you',
     })

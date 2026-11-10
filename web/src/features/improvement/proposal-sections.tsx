@@ -182,6 +182,7 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
         isAdmin: handlers.isAdmin,
         canDecide: proposal.can_decide,
         canEdit: canEditStatement(proposal),
+        holdApprove: handlers.holdApprove,
         approve: handlers.approve,
         reject: handlers.reject,
         edit: handlers.edit,
