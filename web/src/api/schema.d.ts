@@ -65448,6 +65448,12 @@ export interface components {
             signal_kinds?: {
                 [key: string]: number;
             };
+            /**
+             * Single Person Org Wide
+             * @description An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.
+             * @default false
+             */
+            single_person_org_wide: boolean;
             /** @description For a skill proposal (target_kind=skill): the drafted skill and the finding it answers. */
             skill?: components["schemas"]["SkillProposalOut"] | null;
             /** Statement */
@@ -65467,6 +65473,13 @@ export interface components {
              * @description The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.
              */
             target_scope?: string | null;
+            /**
+             * Team Hint Choices
+             * @description For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.
+             */
+            team_hint_choices?: components["schemas"]["TeamHintGroupOut"][];
+            /** @description The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off. */
+            team_hint_group?: components["schemas"]["TeamHintGroupOut"] | null;
             /** Title */
             title: string;
             /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
@@ -65598,6 +65611,12 @@ export interface components {
             signal_kinds?: {
                 [key: string]: number;
             };
+            /**
+             * Single Person Org Wide
+             * @description An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.
+             * @default false
+             */
+            single_person_org_wide: boolean;
             /** @description For a skill proposal (target_kind=skill): the drafted skill and the finding it answers. */
             skill?: components["schemas"]["SkillProposalOut"] | null;
             /** Statement */
@@ -65617,6 +65636,13 @@ export interface components {
              * @description The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.
              */
             target_scope?: string | null;
+            /**
+             * Team Hint Choices
+             * @description For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.
+             */
+            team_hint_choices?: components["schemas"]["TeamHintGroupOut"][];
+            /** @description The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off. */
+            team_hint_group?: components["schemas"]["TeamHintGroupOut"] | null;
             /** Title */
             title: string;
             /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
@@ -65739,6 +65765,8 @@ export interface components {
             review_status?: boolean | null;
             /** Skill Proposals */
             skill_proposals?: boolean | null;
+            /** Team Hint */
+            team_hint?: boolean | null;
             /** Topic Findings */
             topic_findings?: boolean | null;
         };
@@ -81058,6 +81086,13 @@ export interface components {
              * Format: date-time
              */
             until: string;
+        };
+        /** TeamHintGroupOut */
+        TeamHintGroupOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * TeamsActivityAck

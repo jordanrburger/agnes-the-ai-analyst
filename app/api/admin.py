@@ -10301,6 +10301,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "next run of the improvement agent."
             ),
         },
+        "memory_team_hint_scope": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_team_hint_scope", False),
+            "hint": (
+                "New knowledge hinted as one team's reaches only the author's group; an author in several groups "
+                "waits for a person. Review shows the hint and flags knowledge reaching everyone on one person's "
+                "word. OFF by default. Takes effect on the next run of the improvement agent."
+            ),
+        },
         "memory_group_scoped_knowledge": {
             "kind": "bool",
             "default": _flag_default("features", "memory_group_scoped_knowledge", False),

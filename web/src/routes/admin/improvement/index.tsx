@@ -34,6 +34,7 @@ import {
   topicFindingsOn,
   reviewRoles,
   reviewStatusOn,
+  teamHintOn,
 } from '../../../features/improvement/paths'
 import {
   decidedColumns,
@@ -155,9 +156,21 @@ function ReviewRoute() {
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const knownDomains = domains.data ?? []
   const columns = !statusOn
-    ? proposalColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+    ? proposalColumns(
+        isAdmin,
+        knownDomains,
+        linkFor,
+        topicFindingsOn(bootstrap),
+        teamHintOn(bootstrap),
+      )
     : waiting
-      ? waitingColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+      ? waitingColumns(
+          isAdmin,
+          knownDomains,
+          linkFor,
+          topicFindingsOn(bootstrap),
+          teamHintOn(bootstrap),
+        )
       : decidedColumns(isAdmin, knownDomains, linkFor)
   const conflictView = fiveTabsOn(bootstrap) && isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])

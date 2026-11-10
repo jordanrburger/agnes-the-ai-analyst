@@ -282,6 +282,38 @@ def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
     assert listed[plain["id"]]["audience_hint"] is None
 
 
+def test_with_the_team_hint_switch_review_flags_one_person_reaching_everyone_and_offers_the_groups(api, monkeypatch):
+    from app import switches
+    from src.repositories import improvement_proposals_repo
+
+    c, admin = api["client"], api["admin"]
+    wide = api["propose"](hint="org-wide")
+    held = api["propose"](hint="team", title="team lesson")
+    choices = [{"id": api["curators_group"], "name": "Finance curators"}]
+    improvement_proposals_repo().set_payload_value(held["id"], "scope_held", True)
+    improvement_proposals_repo().set_payload_value(held["id"], "team_hint_choices", choices)
+
+    def listed():
+        return {p["id"]: p for p in c.get("/api/memory/proposals", headers=admin).json()["proposals"]}
+
+    off = listed()
+    assert (off[wide["id"]]["single_person_org_wide"], off[held["id"]]["team_hint_choices"]) == (False, [])
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
+    on = listed()
+    assert on[wide["id"]]["single_person_org_wide"] is True
+    assert on[held["id"]]["team_hint_choices"] == choices
+    decided = c.patch(
+        f"/api/memory/proposals/{held['id']}",
+        json={"decision": "approve", "scope": f"group:{api['curators_group']}"},
+        headers=admin,
+    )
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["item"]["scope"] == f"group:{api['curators_group']}"
+    detail = c.get(f"/api/memory/proposals/{held['id']}", headers=admin).json()
+    assert (detail["team_hint_choices"], detail["single_person_org_wide"]) == ([], False)
+
+
 def test_the_list_says_who_a_proposal_and_its_item_are_shared_with(api):
     from src.repositories import resource_grants_repo, user_groups_repo
 

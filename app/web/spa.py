@@ -2223,6 +2223,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
+    if switch_value("memory_team_hint_scope"):
+        roles["team_hint"] = True
     if _cant_answer_reports_available():
         roles["data_requests"] = True
     if curator_tools_on():

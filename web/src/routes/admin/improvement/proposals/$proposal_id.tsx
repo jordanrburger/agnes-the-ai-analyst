@@ -28,6 +28,7 @@ import {
   reviewCountsOn,
   reviewRoles,
   reviewStatusOn,
+  teamHintOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
 import { reviewFacets } from '../../../../features/improvement/review-facets'
@@ -313,7 +314,7 @@ function ProposalRoute() {
           readable: statusOn,
         })
       }
-      aside={(p) => proposalAside(p, domains.data ?? [])}
+      aside={(p) => proposalAside(p, domains.data ?? [], teamHintOn(bootstrap))}
       loading="Loading proposal"
       failed={<StateView state="failed" message="Failed to load this proposal." />}
       notFound={<StateView state="not_found" message="This proposal no longer exists." />}
