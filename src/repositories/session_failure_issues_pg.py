@@ -96,7 +96,14 @@ class SessionFailureIssuesPgRepository:
             }
             for row in conversations
         ]
-        stmt = pg_insert(SessionFailureIssueConversation).values(values).on_conflict_do_nothing()
+        insert = pg_insert(SessionFailureIssueConversation).values(values)
+        stmt = insert.on_conflict_do_update(
+            index_elements=["issue_id", "source", "thread_id"],
+            set_={
+                "ended_at": sa.func.greatest(SessionFailureIssueConversation.ended_at, insert.excluded.ended_at),
+                "attached_at": insert.excluded.attached_at,
+            },
+        )
         with self._engine.begin() as conn:
             conn.execute(stmt)
 
