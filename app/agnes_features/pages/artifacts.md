@@ -188,7 +188,8 @@ admin approves by hand).
 and `features.artifacts_list_preview` (default off) are editable in
 `/admin/server-config`. An artifact holds at most 9999 live versions by
 default (`artifacts.limits.max_live_versions`); a publish past the cap is
-refused with `409 retention_full` and a hint, never silently evicted.
+refused with `409 retention_full` and a hint, never silently evicted. An admin can change it, and the daily publish
+limit, in `/admin/server-config`.
 
 **Comments, forms and agents.** A form answer is stored as a comment. The
 document's code never holds a write credential; an Agnes-owned confirmation

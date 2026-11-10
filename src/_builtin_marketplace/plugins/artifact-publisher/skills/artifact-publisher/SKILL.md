@@ -352,6 +352,14 @@ shorter, ask them for a longer one. Passwords protect public links only; Editors
 read without it. People outside Agnes can read a public
 link but cannot comment.
 
+**Access requests.** A signed-in person who opens a link they cannot read lands
+on the web request page and asks there; when the instance enables it, the page
+shows the owner, who the request goes to and when the artifact was last updated.
+Owners and admins answer with `agnes artifact access-requests
+list|approve|decline` or the MCP tools `artifact_access_requests` and
+`artifact_access_request_decide`. An agent cannot send an access request on
+someone's behalf.
+
 ## Versions
 
 Editors publish versions. An agent with an explicit content editing grant
@@ -435,7 +443,8 @@ Other version operations: `artifact_versions(id)` (history, `may_publish`),
 summarising a change), `artifact_version_delete(id, n)` (never the head, the
 only version, or one an open passage comment quotes). An artifact keeps at most `artifacts.limits.max_live_versions`
 versions (9999 by default); at the cap a publish is refused (`retention_full`)
-until an old version is deleted.
+until an old version is deleted (documents) or an admin raises the limit in Server
+config; a page has no version delete, so only the raise applies.
 
 ### Feedback form
 
@@ -566,13 +575,13 @@ The full settings list and every other operation: `references/tools.md`.
 | `404 artifact_not_found` / `not_found` | You cannot open it. For a public link, read it through the reader host (`references/reader-host.md`); otherwise ask the owner to share it with the user. |
 | `403 insufficient_level` | Publishing: post a document comment instead. Commenting: ask the owner for the Commenter role. |
 | `409 finalized` | Tell the user it is final; an Editor may reopen it on request. |
-| `409 retention_full` | Ask to delete an old version, then publish. |
+| `409 retention_full` | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
 | `413 too_large` | Load libraries from `/_static/` instead of inlining them; shrink embedded images. |
 | `422 invalid_queries` | Fix the queries named in the findings (`artifact-live-data`). |
 | `422 design_system_invalid` | Send `<id or slug>@<version>` of an existing version (`design_system_get`). |
 | `409 design_system_unavailable` | The base version's design system is gone; ask the user, then send a new one or `clear_design_system=true`. |
 | `400 invalid_content` | Send exactly one of `html`/`markdown`; `markdown_source` only with `html`. |
-| `429 quota_exceeded` | A per-day or per-hour limit; tell the user and retry later. |
+| `429 quota_exceeded` | A per-day or per-hour limit; tell the user and retry after the hour or day rolls over. For the daily version limit an admin can also raise it in Server config. |
 | `409 base_not_head` | Someone published since you read `base_version` (keep `require_head=True`; content-grant agents cannot opt out). Re-read `head_version`, re-apply your change, publish against it — never re-send the same call. |
 | `503 storage_failed` | Nothing was published; retry once. |
 | `503 queries_unavailable` | The base version's live-data bundle (inherited when `queries` is omitted) could not be read; nothing was published. Retry once, or send `queries`. |

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0518_teams_threads"
+    "0518_teams_threads",
+    "0519_session_failure_signatures"
   ],
-  "stamp": "0519_data_app_trash"
+  "stamp": "0520_data_app_trash"
 }

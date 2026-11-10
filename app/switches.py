@@ -1420,6 +1420,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="copilot_model_providers",
+        purpose="rollout",
+        issue=7074,
+        introduced="2026-11-10",
+        config_keys=("features", "copilot_model_providers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Copilot conversations on a named provider's models. On, together with `llm_model_routing`, an agent "
+            "on the Copilot chat engine that pins a model an `openai_compat` named provider lists in "
+            "`ai.providers` runs its conversations on that provider: the broker sends each call to the "
+            "provider's `base_url` with the provider's own key from the vault, checks the agent's budgets and "
+            "records the call in `llm_calls` under the provider's name. A provider's optional `reasoning_effort` "
+            "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
+            "Automatic model tiers, fast replies and background runs stay on Claude. Off: the Copilot engine "
+            "accepts Claude models only, and a call for a named provider's model is refused without contacting "
+            "the provider. Needs the sandbox image of the same release. Read on every call."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         purpose="rollout",
         introduced="2026-10-09",
@@ -1854,6 +1878,27 @@ SWITCHES: tuple[Switch, ...] = (
             "AI call from stored text, with no transcript and no re-extraction, using "
             "`session_analysis.correct_refusal.model`. A Correct Refusal stays visible and leaves failure "
             "rates. Needs `session_analysis` on. Postgres-only. Read on every run."
+        ),
+    ),
+    Switch(
+        name="session_analysis_manual_capture",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-10",
+        config_keys=("session_analysis", "manual_capture", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An admin route that sends one chat conversation's stored signals to corporate memory now, "
+            "through the same capture the session-facets job runs "
+            "(`POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`). It is for a conversation "
+            "whose signals changed while the conversation did not, such as after a re-extraction, which the "
+            "job does not capture again. Each call spends one capture's AI calls. Needs `session_analysis` "
+            "and corporate memory on. Postgres-only. Read on every request."
         ),
     ),
     Switch(
@@ -4281,6 +4326,25 @@ SWITCHES: tuple[Switch, ...] = (
             "Cmd/Ctrl+Enter sends and Esc closes an empty comment box; the passage lock is on a computer, not on a phone; the reader menu shows the Open comments count. "
             "Off: selecting text replaces the passage as before and Cmd/Ctrl+C copies nothing from the document. "
             "Live, read per page load."
+        ),
+    ),
+    Switch(
+        name="artifact_access_request_context",
+        purpose="rollout",
+        issue=7080,
+        introduced="2026-11-10",
+        config_keys=("features", "artifact_access_request_context"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Context on the artifact Request access page: before sending a request, a signed-in person sees who "
+            "owns the artifact, who the request goes to (the owner, or the instance administrators when the owner "
+            "cannot take requests) and when the artifact was last updated. Never the owner's email. "
+            "Off: the page shows only the form. Live, read per request."
         ),
     ),
     Switch(

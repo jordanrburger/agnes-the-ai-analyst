@@ -5,7 +5,8 @@
     "0515_data_app_criticality",
     "0516_data_app_scaling_decisions",
     "0517_powerbi_sync_groups",
-    "0518_teams_threads"
+    "0518_teams_threads",
+    "0519_session_failure_signatures"
   ],
-  "stamp": "0519_data_app_trash"
+  "stamp": "0520_data_app_trash"
 }

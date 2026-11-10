@@ -207,6 +207,14 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
         pytest.param({"limits": {"max_rows_per_query": 50001}}, id="limits-6"),
         pytest.param({"limits": {"max_rows_per_query": 0}}, id="limits-7"),
         pytest.param({"limits": {"max_result_bytes": 33554433}}, id="limits-8"),
+        pytest.param({"limits": {"max_versions_per_day": 0}}, id="versions-0"),
+        pytest.param({"limits": {"max_versions_per_day": 100001}}, id="versions-1"),
+        pytest.param({"limits": {"max_versions_per_day": True}}, id="versions-2"),
+        pytest.param({"limits": {"max_versions_per_day": "5"}}, id="versions-3"),
+        pytest.param({"limits": {"max_live_versions": 0}}, id="versions-4"),
+        pytest.param({"limits": {"max_live_versions": 100001}}, id="versions-5"),
+        pytest.param({"limits": {"max_live_versions": True}}, id="versions-6"),
+        pytest.param({"limits": {"max_live_versions": "5"}}, id="versions-7"),
     ],
 )
 def test_an_invalid_artifacts_value_is_refused_and_nothing_is_written(seeded_app, patch):
@@ -642,3 +650,27 @@ def test_a_pinned_value_is_not_written_into_the_exported_overlay(seeded_app, mon
         .json()["sections"]
     )
     assert exported["artifacts"]["external_access"] == "allow"
+
+
+def test_saved_version_limits_are_used_by_the_next_call_and_null_resets_them(seeded_app):
+    from app.instance_config import artifacts_limits
+
+    assert artifacts_limits()["max_versions_per_day"] == 200
+    assert artifacts_limits()["max_live_versions"] == 9999
+    r = _post(seeded_app, {"limits": {"form_response_max_bytes": 4096}})
+    assert r.status_code == 200, r.text
+    r = _post(seeded_app, {"limits": {"max_versions_per_day": 500, "max_live_versions": 20000}})
+    assert r.status_code == 200, r.text
+    limits = artifacts_limits()
+    assert limits["max_versions_per_day"] == 500
+    assert limits["max_live_versions"] == 20000
+    assert limits["form_response_max_bytes"] == 4096
+    for edge in (1, 100000):
+        r = _post(seeded_app, {"limits": {"max_versions_per_day": edge, "max_live_versions": edge}})
+        assert r.status_code == 200, r.text
+        assert artifacts_limits()["max_versions_per_day"] == edge
+        assert artifacts_limits()["max_live_versions"] == edge
+    r = _post(seeded_app, {"limits": {"max_versions_per_day": None, "max_live_versions": None}})
+    assert r.status_code == 200, r.text
+    assert artifacts_limits()["max_versions_per_day"] == 200
+    assert artifacts_limits()["max_live_versions"] == 9999
