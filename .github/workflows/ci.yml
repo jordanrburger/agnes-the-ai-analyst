@@ -207,7 +207,7 @@ jobs:
           esac
           "${scope[@]}" > "$RUNNER_TEMP/ci_scope.txt"
           if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$FULL_CI_LABEL" != true ]; then
-            python3 -m scripts.ci.draft_lane --main-shards "$MAIN_SHARDS" --pg-shards "$PG_SHARDS" < "$RUNNER_TEMP/ci_scope.txt" > "$RUNNER_TEMP/ci_scope_light.txt"
+            python3 -m scripts.ci.draft_lane < "$RUNNER_TEMP/ci_scope.txt" > "$RUNNER_TEMP/ci_scope_light.txt"
             mv "$RUNNER_TEMP/ci_scope_light.txt" "$RUNNER_TEMP/ci_scope.txt"
           fi
           cat "$RUNNER_TEMP/ci_scope.txt"
