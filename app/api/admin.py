@@ -7971,7 +7971,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "max_sessions_per_update": {
                     "kind": "int",
                     "default": 25,
-                    "hint": "Most conversation links one issue or comment lists; the rest are counted. Clamped 1-200.",
+                    "hint": "Most conversations a report's admin panel lists, newest first. Clamped 1-200.",
                 },
             },
         },

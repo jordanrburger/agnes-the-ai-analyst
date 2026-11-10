@@ -65196,6 +65196,21 @@
             ],
             "title": "Screenshot Path"
           },
+          "session_analysis_conversations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SessionAnalysisConversation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a report session analysis filed without conversation links, the conversations behind it, newest first, up to `session_analysis.failure_issues.max_sessions_per_update`. Only for a caller with Transcript access; null otherwise.",
+            "title": "Session Analysis Conversations"
+          },
           "source_surface": {
             "title": "Source Surface",
             "type": "string"
@@ -110075,6 +110090,34 @@
           "taxonomy"
         ],
         "title": "SessionAnalysisAudit",
+        "type": "object"
+      },
+      "SessionAnalysisConversation": {
+        "properties": {
+          "ended_at": {
+            "title": "Ended At",
+            "type": "string"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "ended_at",
+          "href"
+        ],
+        "title": "SessionAnalysisConversation",
         "type": "object"
       },
       "SessionAnalysisStatus": {

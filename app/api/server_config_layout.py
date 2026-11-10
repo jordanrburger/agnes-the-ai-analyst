@@ -1835,11 +1835,11 @@ FIELDS: dict[str, _Field] = {
         "help": "How many days back each daily run looks for failing conversations. 1 to 365.",
     },
     "session_analysis.failure_issues.max_sessions_per_update": {
-        "label": "Conversation links per report",
+        "label": "Conversations listed per report",
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Most conversation links one report or comment lists; the rest are counted. 1 to 200.",
+        "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
     },
     "session_analysis.findings.enabled": {
         "label": "Flag Topics that need attention",
