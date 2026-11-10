@@ -1150,7 +1150,7 @@ def _effects(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, d
 def _findings_on() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("session_analysis_topic_findings"))
+    return bool(switch_value("session_analysis"))
 
 
 def _skill_proposals_on() -> bool:

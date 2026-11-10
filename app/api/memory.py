@@ -388,7 +388,7 @@ class NodeImpactOut(BaseModel):
     findings: list[NodeFindingOut] = Field(
         default_factory=list,
         description="On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, "
-        "while the `session_analysis_topic_findings` switch is on.",
+        "while session analysis is on.",
     )
     items: list[NodeItemOut] = Field(
         default_factory=list,
@@ -473,7 +473,7 @@ def memory_impact(
         days,
         datetime.now(UTC),
         honest=bool(switch_value("memory_impact_honest_numbers")),
-        findings_on=bool(switch_value("session_analysis_topic_findings")),
+        findings_on=bool(switch_value("session_analysis")),
     )
     if not reads_transcript_derived(_user):
         for key in ("topics", "categories", "themes"):

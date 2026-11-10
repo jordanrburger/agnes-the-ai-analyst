@@ -1168,25 +1168,6 @@ class ClientSessionsPgRepository:
             ).one()
         return {"count": int(count), "oldest": oldest}
 
-    def analysis_backlog_files(self, settled_before: datetime, *, ledger: str, version: int) -> list[dict]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "select s.legacy_key, s.last_received_at "
-                        + _ANALYSIS_PENDING
-                        + "and s.has_file and not coalesce("
-                        "substring(p.file_hash from '^v[0-9]+\\:upload-only:(.*)$') = "
-                        "('r' || s.revision || ':' || s.owner_user_id) "
-                        "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false)"
-                    ),
-                    {"settled": settled_before, "ledger": ledger, "version": version},
-                )
-                .mappings()
-                .all()
-            )
-        return [dict(r) for r in rows]
-
     def owners_by_client_session_id(self, client_session_ids: Sequence[str]) -> dict[str, set[str | None]]:
         ids = [i for i in dict.fromkeys(client_session_ids) if i]
         if not ids:

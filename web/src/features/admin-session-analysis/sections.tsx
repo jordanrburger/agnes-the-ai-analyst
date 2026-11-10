@@ -178,9 +178,6 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
               (status.interval_minutes ? `${status.interval_minutes} min` : '—'),
           },
           { label: 'Sources', value: status.corpora.map(sourceLabel).join(' + ') || '—' },
-          ...(status.telemetry_sessions
-            ? []
-            : [{ label: 'Telemetry sessions', value: 'Not analysed' }]),
           { label: 'Model', value: status.model || '—' },
           {
             label: 'Per run',

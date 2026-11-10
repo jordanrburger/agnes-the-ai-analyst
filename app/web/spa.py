@@ -163,7 +163,7 @@ def _cant_answer_reports_available() -> bool:
 def _topic_findings_available() -> bool:
     from app.switches import switch_value
 
-    return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
+    return _corporate_memory_available() and bool(switch_value("session_analysis"))
 
 
 def _review_counts_enabled() -> bool:

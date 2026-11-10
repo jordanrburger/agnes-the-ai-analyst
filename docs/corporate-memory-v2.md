@@ -1609,7 +1609,7 @@ off by default), both responses carry `honest_numbers: true` and the page reads 
   otherwise.
 - A comparable node whose with-item rate is at least 15 points below the without-item rate
   (session analysis's Needs attention gap) carries `worse_with_items`, its open or acted-on
-  Topic Findings (while `session_analysis_topic_findings` is on) and up to five organisation
+  Topic Findings (while session analysis is on) and up to five organisation
   items that reached it. The page lists those nodes in one warning with the same caveat.
 - A decision counts as a reviewer's only when its `policy_decision` is `review`. Pipeline
   judgement rows carry `approved_auto` and `rejected_auto`, impact carries
