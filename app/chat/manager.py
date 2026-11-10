@@ -1066,6 +1066,7 @@ class LiveSession:
     prompt_free_approvals: set = field(default_factory=set)
     critical_approvals: set = field(default_factory=set)
     critical_consents: set = field(default_factory=set)
+    sharing_approvals: set = field(default_factory=set)
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
@@ -8356,6 +8357,7 @@ class ChatManager:
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
                 live.critical_consents.discard(frame.get("request_id"))
+                live.sharing_approvals.discard(frame.get("request_id"))
                 if frame.get("request_id") in live.critical_approvals:
                     live.critical_approvals.discard(frame.get("request_id"))
                     if frame.get("decision") not in ("allow", "allow_session"):
@@ -11017,12 +11019,17 @@ class ChatManager:
             critical = await asyncio.to_thread(
                 approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")
             )
+            sharing = critical and await asyncio.to_thread(
+                approval_level.opens_sharing, frame.get("tool"), arguments, frame.get("command")
+            )
         except Exception:
             logger.warning("approval level classification failed for session %s", live.chat_id, exc_info=True)
-            critical = True
+            critical, sharing = True, False
         if critical:
             live.critical_approvals.add(request_id)
             frame["allow_session"] = False
+        if sharing:
+            live.sharing_approvals.add(request_id)
 
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
@@ -11038,6 +11045,7 @@ class ChatManager:
                 by_person
                 and decision == "allow"
                 and request_id in live.critical_approvals
+                and request_id in live.sharing_approvals
                 and request_id not in live.critical_consents
             )
             if consents:
