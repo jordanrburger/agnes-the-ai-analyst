@@ -1095,7 +1095,7 @@ async def test_copilot_action_mode_refuses_native_and_foundation_tools(tmp_path,
 async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpaired(tmp_path, monkeypatch):
     from app.chat import copilot_runtime
 
-    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 0.5)
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 0.05)
     frames = []
     stop = TurnStopSignal()
     gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
@@ -1120,6 +1120,7 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     assert bridge.approved_calls == {"call-1"}
     assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "allow"
     assert bridge.approved_calls == {"call-1", "call-2"}
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 30)
     loop = asyncio.get_running_loop()
     reader = threading.Timer(0.05, lambda: loop.call_soon_threadsafe(bridge.observe, event("call-3")))
     early = asyncio.create_task(bridge.pre_tool(payload, {}))
@@ -1129,9 +1130,10 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
     assert bridge.diagnostics["unpaired_tool_calls"] == 1
     held = asyncio.create_task(bridge.pre_tool(payload, {}))
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
+    assert not held.done()
     stop.request_stop()
-    async with asyncio.timeout(0.2):
+    async with asyncio.timeout(5):
         stopped = await held
     assert stopped["permissionDecisionReason"] == "Tool is not authorized for this session"
     start("call-4")
