@@ -20,7 +20,7 @@ def find(path: str, flt: str) -> dict | None:
     return v[0] if v else None
 
 
-def certificate(name: str) -> tuple[str, str]:
+def certificate(name: str) -> tuple[str, str, str]:
     pem = pbi.SECRETS / f"{name}.pem"
     with tempfile.TemporaryDirectory() as tmp:
         expiring = pem.exists() and (
@@ -54,11 +54,13 @@ def certificate(name: str) -> tuple[str, str]:
                 check=True,
                 capture_output=True,
             )
-            pem.write_text(Path(key).read_text() + Path(crt).read_text())
+            text = Path(key).read_text() + Path(crt).read_text()
+        else:
+            text = pem.read_text()
         der = subprocess.run(
-            ["openssl", "x509", "-outform", "der"], input=pem.read_bytes(), check=True, capture_output=True
+            ["openssl", "x509", "-outform", "der"], input=text.encode(), check=True, capture_output=True
         ).stdout
-    return base64.b64encode(der).decode(), hashlib.sha1(der).hexdigest().upper()
+    return text, base64.b64encode(der).decode(), hashlib.sha1(der).hexdigest().upper()
 
 
 def graph_scopes(names: list[str]) -> tuple[str, list[dict]]:
@@ -86,11 +88,12 @@ def ensure_app(a: dict, users: dict) -> dict:
         pbi.graph(f"{GRAPH}/applications/{app['id']}", "patch", body)
     out = pbi.SECRETS / f"{name}.json"
     if a["credential"] == "certificate":
-        key, thumb = certificate(name)
+        text, key, thumb = certificate(name)
         if not any(k.get("customKeyIdentifier", "").upper() == thumb for k in app.get("keyCredentials", [])):
             cred = {"type": "AsymmetricX509Cert", "usage": "Verify", "key": key, "displayName": f"CN={name}"}
             pbi.graph(f"{GRAPH}/applications/{app['id']}", "patch", {"keyCredentials": [cred]})
             print(f"app {name}: certificate uploaded")
+        (pbi.SECRETS / f"{name}.pem").write_text(text)
         out.write_text(json.dumps({"appId": app["appId"], "certificate": f"{name}.pem", "thumbprint": thumb}) + "\n")
     elif not out.exists():
         secret = pbi.graph(

@@ -212,7 +212,7 @@ def main() -> None:
             model_id, changed = ensure_model(c, fc, ws_id, m)
             ws_state.setdefault("models", {})[m["name"]] = model_id
             pbi.save_state(state)
-            if changed and any("snowflake" in t.get("source", {}) for t in m["tables"]):
+            if any("snowflake" in t.get("source", {}) for t in m["tables"]):
                 bind_snowflake(c, fc, ws_id, model_id)
             if changed:
                 refresh(c, ws_id, model_id)
