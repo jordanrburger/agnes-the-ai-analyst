@@ -217,6 +217,7 @@ def test_an_admin_lists_a_proposals_checks(client, admin_headers, proposal_with_
         "status",
         "runs_per_check",
         "created_at",
+        "may_give_away_answer",
     }
     assert (first["title"], first["origin"], first["proposal_id"], first["status"]) == (
         "first",

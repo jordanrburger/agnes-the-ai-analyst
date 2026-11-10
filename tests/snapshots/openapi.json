@@ -79752,7 +79752,8 @@
               {
                 "enum": [
                   "recheck_pending",
-                  "unreliable"
+                  "unreliable",
+                  "recheck_missing"
                 ],
                 "type": "string"
               },
@@ -79760,7 +79761,7 @@
                 "type": "null"
               }
             ],
-            "description": "For a verified result reached by leaving out an unreliable neighbouring check: `recheck_pending` while that check's re-check has not settled, `unreliable` when the re-check did not pass cleanly. Automatic approval waits in both cases; after `unreliable` the proposal waits for a person.",
+            "description": "For a verified result reached by leaving out an unreliable neighbouring check whose item is still active: `recheck_pending` while that check's re-check has not settled, `unreliable` when the re-check did not pass cleanly, `recheck_missing` when no re-check ran within 3 days. Automatic approval waits in every case; after `unreliable` or `recheck_missing` the proposal waits for a person.",
             "title": "Neighbour Hold"
           },
           "neighbour_margin": {

@@ -66002,9 +66002,9 @@ export interface components {
             margin: number;
             /**
              * Neighbour Hold
-             * @description For a verified result reached by leaving out an unreliable neighbouring check: `recheck_pending` while that check's re-check has not settled, `unreliable` when the re-check did not pass cleanly. Automatic approval waits in both cases; after `unreliable` the proposal waits for a person.
+             * @description For a verified result reached by leaving out an unreliable neighbouring check whose item is still active: `recheck_pending` while that check's re-check has not settled, `unreliable` when the re-check did not pass cleanly, `recheck_missing` when no re-check ran within 3 days. Automatic approval waits in every case; after `unreliable` or `recheck_missing` the proposal waits for a person.
              */
-            neighbour_hold?: ("recheck_pending" | "unreliable") | null;
+            neighbour_hold?: ("recheck_pending" | "unreliable" | "recheck_missing") | null;
             /**
              * Neighbour Margin
              * @description How far a neighbouring item's check must drop to fail the proposal (the evaluation's margin); null while the `memory_check_fair_scoring` switch is off, when any drop fails.

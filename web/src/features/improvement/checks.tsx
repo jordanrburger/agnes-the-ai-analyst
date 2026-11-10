@@ -173,6 +173,8 @@ const HOLD_WORDS: Record<string, string> = {
   recheck_pending: `${NOT_COUNTED}; automatic approval waits for that check`,
   unreliable:
     'is unreliable: it was left out and its re-check did not pass cleanly either, so this proposal waits for a person',
+  recheck_missing:
+    "did not pass reliably with its own item, so it was left out; the neighbouring check's re-check has not run, so this proposal waits for a person",
 }
 
 const notCounted = ({

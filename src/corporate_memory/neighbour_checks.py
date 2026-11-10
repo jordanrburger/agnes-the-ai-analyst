@@ -2,16 +2,19 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from src.corporate_memory.check_scoring import ARM_CANDIDATE, ROLE_PROPOSAL, ROLE_RECHECK, ROLE_REGRESSION
 from src.corporate_memory.scope import MemoryReader
-from src.repositories import memory_checks_repo
+from src.repositories import memory_checks_repo, memory_items_repo
+from src.repositories.memory_items_pg import ITEM_ACTIVE
 
 OWN_ITEM_RUNS_READ = 20
 SKIPPED_UNRELIABLE = "skipped_unreliable"
 HOLD_RECHECK_PENDING = "recheck_pending"
 HOLD_UNRELIABLE = "unreliable"
+HOLD_RECHECK_MISSING = "recheck_missing"
+RECHECK_WAIT = timedelta(days=3)
 
 
 @dataclass(frozen=True)
@@ -64,11 +67,18 @@ def skipped_neighbours(runs: Sequence[Mapping]) -> tuple[str, ...]:
     )
 
 
-def neighbour_hold(evaluation: Mapping | None) -> NeighbourHold | None:
+def _neighbour_active(check_id: str) -> bool:
+    reader = MemoryReader.organisation()
+    item_id = (memory_checks_repo().get_check(check_id, reader=reader) or {}).get("item_id")
+    item = memory_items_repo().get(item_id, reader=reader) if item_id else None
+    return item is not None and item.get("status") == ITEM_ACTIVE
+
+
+def neighbour_hold(evaluation: Mapping | None, *, now: datetime | None = None) -> NeighbourHold | None:
     if not evaluation or evaluation.get("status") != "verified":
         return None
     runs = memory_checks_repo().runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
-    skipped = skipped_neighbours(runs)
+    skipped = [check_id for check_id in skipped_neighbours(runs) if _neighbour_active(check_id)]
     if not skipped:
         return None
     after = evaluation.get("finished_at") or evaluation["started_at"]
@@ -77,4 +87,7 @@ def neighbour_hold(evaluation: Mapping | None) -> NeighbourHold | None:
     if unreliable:
         return NeighbourHold(HOLD_UNRELIABLE, unreliable)
     pending = tuple(c for c, passed in outcomes.items() if passed is None)
-    return NeighbourHold(HOLD_RECHECK_PENDING, pending) if pending else None
+    if not pending:
+        return None
+    overdue = (now or datetime.now(UTC)) - after >= RECHECK_WAIT
+    return NeighbourHold(HOLD_RECHECK_MISSING if overdue else HOLD_RECHECK_PENDING, pending)
