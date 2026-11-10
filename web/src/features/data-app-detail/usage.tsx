@@ -6,6 +6,7 @@ import {
   ChartTile,
   FactList,
   KpiTiles,
+  LongList,
   StateView,
   Timestamp,
   type Fact,
@@ -17,6 +18,8 @@ import { dataAppDetailApi } from './api'
 import { DETAIL_QUERY_KEY, USAGE_QUERY_KEY } from './keys'
 import { usageTrackingOf, type DataAppDetail, type DataAppUsage } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { formatPercent } from '../../patterns/numberFormat'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns/quickFilter'
 
 const USAGE_DAYS = 14
 
@@ -56,7 +59,7 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
     value: (
       <>
         {pluralOpens(entry.opens)}, {pluralize(entry.unique_viewers, 'person', 'people')} (
-        {Math.round(entry.share * 100)}%), last <Timestamp value={entry.last_opened_at} />
+        {formatPercent(entry.share)}), last <Timestamp value={entry.last_opened_at} />
       </>
     ),
   }))
@@ -76,7 +79,14 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
       {paths.length > 0 && (
         <section aria-label="Opens per page" style={{ display: 'grid', gap: 8 }}>
           <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Pages</h3>
-          <FactList facts={paths} />
+          <LongList
+            rows={paths}
+            noun={{ one: 'page', other: 'pages' }}
+            searchFrom={QUICK_FILTER_THRESHOLD}
+            matches={(fact, term) => matchesAllTerms(fact.label, term)}
+          >
+            {(visible) => <FactList facts={visible} />}
+          </LongList>
         </section>
       )}
       {viewers.length > 0 && (

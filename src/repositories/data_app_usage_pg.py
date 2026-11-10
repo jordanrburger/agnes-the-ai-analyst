@@ -152,12 +152,12 @@ class DataAppUsagePgRepository:
         max_paths: int = MAX_PATHS_PER_APP,
     ) -> None:
         with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:app_id))"), {"app_id": app_id})
             known = conn.execute(
                 sa.text("SELECT 1 FROM data_app_path_usage_days WHERE app_id = :app_id AND path = :path LIMIT 1"),
                 {"app_id": app_id, "path": path},
             ).first()
             if known is None:
-                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:app_id))"), {"app_id": app_id})
                 distinct = conn.execute(
                     sa.text("SELECT COUNT(DISTINCT path) FROM data_app_path_usage_days WHERE app_id = :app_id"),
                     {"app_id": app_id},

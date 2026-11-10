@@ -641,7 +641,7 @@ The record of how often an App was opened and by whom, shown as Usage on the App
 _Avoid_: Telemetry, readership, views, hits, page views
 
 **App Page**:
-One page of an App, identified by the first part of its path in the App's address (`/tab-1`), counted in App usage while the instance counts every open. Numbers and ids in the path show as `:id`, only the first part of the path counts, so `/customers/acme` is `/customers`, a part with any character outside letters, digits and `.-_~` shows as `:other`, and an App keeps at most 200 different App Pages, replacing the least opened when a new one arrives. Not an Artifact Page, which is a page within an Artifact.
+One page of an App, identified by the first part of its path in the App's address (`/tab-1`), counted in App usage while the instance counts every open. Not an Artifact Page, which is a page within an Artifact.
 _Avoid_: Sub-page, tab (the browser can switch tabs without the App's server seeing a page), route, screen
 
 **Open count**:
