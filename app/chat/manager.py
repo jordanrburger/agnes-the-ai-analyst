@@ -62,7 +62,7 @@ from app.chat.agent_run_chat import (
     record_turn_end_frame,
 )
 from app.chat.answer_card import attach_card
-from app.chat.approval_timeout import plain_refused_result, stamp_action
+from app.chat.approval_timeout import apply_held_action, plain_refused_result, stamp_action
 from app.chat.approval_timeout import reply_mode as approval_timeout_reply
 from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -1055,6 +1055,7 @@ class LiveSession:
     #: answer) races it. Held here, the decision is stamped onto the call
     #: when it lands. Per turn, like ``turn_buffer`` — cleared with it.
     unpaired_approvals: dict[str, str] = field(default_factory=dict)
+    unpaired_timeout_actions: dict[str, str] = field(default_factory=dict)
     #: Approval cards raised but not yet answered, keyed by request_id.
     #: Deliberately NOT in turn_buffer: that is a per-turn replay buffer
     #: with a seq watermark, and a pending approval outlives its turn
@@ -8332,6 +8333,7 @@ class ChatManager:
                     pending[rid] = frame
             if ftype == "tool_call" and live.unpaired_approvals:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
+                apply_held_action(live.unpaired_timeout_actions, frame)
             if ftype == "tool_result":
                 plain_refused_result(live.turn_buffer, frame)
             if ftype == "done":
@@ -8370,7 +8372,7 @@ class ChatManager:
                     )
                 if not _record_approval_on_tool_call(live.turn_buffer, frame):
                     _hold_unpaired_approval(live.unpaired_approvals, frame)
-                stamp_action(live.turn_buffer, frame, retired_request)
+                stamp_action(live.turn_buffer, frame, retired_request, live.unpaired_timeout_actions)
                 if frame.get("decision") == runner.UNATTENDED:
                     # `_resolve_if_unattended` denied this on behalf of an
                     # owner who was never asked — see that method's
@@ -8584,6 +8586,7 @@ class ChatManager:
                 live.turn_buffer.clear()
                 live.live_activity = None
                 live.unpaired_approvals.clear()
+                live.unpaired_timeout_actions.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
@@ -8620,6 +8623,7 @@ class ChatManager:
                 live.turn_buffer.clear()
                 live.live_activity = None
                 live.unpaired_approvals.clear()
+                live.unpaired_timeout_actions.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 self._record_answer_ended(live, finished_turn_id)
@@ -10087,6 +10091,7 @@ class ChatManager:
         live.turn_buffer.clear()
         live.live_activity = None
         live.unpaired_approvals.clear()
+        live.unpaired_timeout_actions.clear()
         live.turn_in_flight = True
         live.turn_started_mono = time.monotonic()
         live.turn_interrupted_notice_persisted = False
@@ -13591,6 +13596,7 @@ class ChatManager:
         live.turn_buffer.clear()
         live.live_activity = None
         live.unpaired_approvals.clear()
+        live.unpaired_timeout_actions.clear()
         live.turn_in_flight = False
         live.turn_interrupted_notice_persisted = False
         # A turn that died without a ``done`` never reaches the pump's status

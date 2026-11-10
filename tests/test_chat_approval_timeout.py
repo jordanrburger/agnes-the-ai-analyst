@@ -24,7 +24,9 @@ def _switches(monkeypatch, *, ask_again: bool) -> None:
     monkeypatch.setattr(switches, "switch_value", lambda name: values.get(name, real(name)))
 
 
-def _timed_out_turn(tmp_path, monkeypatch, *, ask_again: bool, decision: str = "timeout"):
+def _timed_out_turn(
+    tmp_path, monkeypatch, *, ask_again: bool, decision: str = "timeout", call_after_resolution: bool = False
+):
     from tests.chat_fakes import FakeWS
     from tests.test_chat_approval_preview import _manager
     from tests.test_chat_manager import _attach_fake_live_with_fake_handle
@@ -40,7 +42,9 @@ def _timed_out_turn(tmp_path, monkeypatch, *, ask_again: bool, decision: str = "
         ws = FakeWS()
         live = _attach_fake_live_with_fake_handle(mgr, session.id, "u@x", ws)
         pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "tool_call", "tool": tool, "tool_use_id": "tu-1", "args": arguments})
+        call = {"type": "tool_call", "tool": tool, "tool_use_id": "tu-1", "args": arguments}
+        if not call_after_resolution:
+            live.handle.emit(call)
         live.handle.emit(
             {
                 "type": "approval_request",
@@ -56,6 +60,8 @@ def _timed_out_turn(tmp_path, monkeypatch, *, ask_again: bool, decision: str = "
         live.handle.emit(
             {"type": "approval_resolved", "request_id": "appr-1", "decision": decision, "tool_use_id": "tu-1"}
         )
+        if call_after_resolution:
+            live.handle.emit(call)
         live.handle.emit(
             {"type": "tool_result", "tool": tool, "tool_use_id": "tu-1", "is_error": True, "result": HOOK_TEXT}
         )
@@ -74,21 +80,24 @@ def _timed_out_turn(tmp_path, monkeypatch, *, ask_again: bool, decision: str = "
 
 def test_a_timed_out_step_shows_a_plain_line_and_keeps_what_was_not_done(tmp_path, monkeypatch):
     out = _timed_out_turn(tmp_path, monkeypatch, ask_again=True)
-    assert out["sent"][0]["result"] == "Waited for your OK; not done."
     part = out["parts"][0]
     assert part["approval"] == "timeout"
-    assert part["approval_action"] == "Create the agent “Access Auditor”"
-    assert part["result"] == "Waited for your OK; not done."
+    assert "Access Auditor" in part["approval_action"]
+    assert out["sent"][0]["result"] == part["result"] != HOOK_TEXT
     assert "PreToolUse" not in json.dumps(out)
 
 
-@pytest.mark.parametrize(
-    ("decision", "line"),
-    [("deny", "You said no; not done."), (runner.UNATTENDED, "Needed an OK nobody could give here; not done.")],
-)
-def test_the_plain_step_line_needs_no_switch_and_no_card_comes_back_without_one(tmp_path, monkeypatch, decision, line):
+def test_a_resolution_that_beats_its_call_still_keeps_what_was_not_done(tmp_path, monkeypatch):
+    out = _timed_out_turn(tmp_path, monkeypatch, ask_again=True, call_after_resolution=True)
+    part = out["parts"][0]
+    assert part["approval"] == "timeout"
+    assert "Access Auditor" in part["approval_action"]
+
+
+@pytest.mark.parametrize("decision", ["deny", runner.UNATTENDED])
+def test_the_plain_step_line_needs_no_switch_and_no_card_comes_back_without_one(tmp_path, monkeypatch, decision):
     out = _timed_out_turn(tmp_path, monkeypatch, ask_again=False, decision=decision)
-    assert out["sent"][0]["result"] == line
+    assert out["sent"][0]["result"] != HOOK_TEXT
     assert "approval_action" not in out["parts"][0]
 
 

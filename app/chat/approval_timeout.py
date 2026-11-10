@@ -44,13 +44,24 @@ def _buffered_call(turn_buffer: list, key: str) -> dict | None:
     return None
 
 
-def stamp_action(turn_buffer: list, frame: dict, request: dict | None) -> None:
+def stamp_action(turn_buffer: list, frame: dict, request: dict | None, held: dict[str, str]) -> None:
     if frame.get("decision") != "timeout" or not enabled():
         return
     action = action_of(request)
-    call = _buffered_call(turn_buffer, str(frame.get("tool_use_id") or frame.get("request_id") or ""))
-    if action and call is not None:
+    if not action:
+        return
+    key = str(frame.get("tool_use_id") or frame.get("request_id") or "")
+    call = _buffered_call(turn_buffer, key)
+    if call is not None:
         call["approval_action"] = action
+    elif frame.get("tool_use_id"):
+        held[key] = action
+
+
+def apply_held_action(held: dict[str, str], call_frame: dict) -> None:
+    action = held.pop(str(call_frame.get("tool_use_id") or ""), None)
+    if action:
+        call_frame["approval_action"] = action
 
 
 def plain_refused_result(turn_buffer: list, frame: dict) -> None:

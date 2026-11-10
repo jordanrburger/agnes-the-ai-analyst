@@ -825,6 +825,11 @@ export const ChatPage = ({
 
   const suggest = {
     disabled: readOnly || paused,
+    disabledReason: readOnly
+      ? 'This conversation is read-only'
+      : paused
+        ? 'This agent is paused'
+        : undefined,
     onPick: (text: string, turnId: string | null) => {
       touched.current += 1
       seedRef.current = { text, turnId }

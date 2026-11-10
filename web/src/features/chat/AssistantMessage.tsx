@@ -44,7 +44,7 @@ import { nextActionsOf } from './nextActions'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
-import { timedOutFromHistory, timedOutTitle } from './timedOutApproval'
+import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
 
 const COLLAPSE_AFTER_PX = 2500
@@ -62,6 +62,7 @@ export interface ArtifactCards {
 
 export interface Suggest {
   disabled: boolean
+  disabledReason?: string
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
@@ -217,6 +218,7 @@ export const AssistantMessage = ({
                     title={timedOutTitle(card, decisionHandlers.brand)}
                     onSend={suggest?.onSend}
                     disabled={suggest?.disabled || live}
+                    disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
                   />
                 )
               return card && card.decision !== null ? (
@@ -258,6 +260,7 @@ export const AssistantMessage = ({
               title={approval.title}
               onSend={suggest?.onSend}
               disabled={suggest?.disabled}
+              disabledReason={suggest?.disabledReason}
             />
           ))}
           {artifactCards &&
