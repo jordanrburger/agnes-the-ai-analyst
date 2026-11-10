@@ -1937,10 +1937,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Files recurring tool failures and capability gaps found by session analysis as "
-            "issue reports (/admin/issues), mirrored to the support tracker when one is "
-            "configured. One issue per tool or gap, with later failing conversations added as "
-            "comments. Needs `session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
+            "Files recurring platform failures (Agnes's own error codes, such as an approval nobody "
+            "could answer or a link to an internal host) and tool failures found by session "
+            "analysis as issue reports (/admin/issues), mirrored to the support tracker when one is "
+            "configured. One report per code or tool, each conversation in one report only, with "
+            "later failing conversations added as comments. Capability gaps are not filed. Needs "
+            "`session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
         ),
     ),
     Switch(
@@ -5573,6 +5575,31 @@ SWITCHES: tuple[Switch, ...] = (
             "A draft of a bound app reads as its owner. Off: binding answers `409 data_app_service_identity_disabled`; "
             "an app already bound keeps running as its account and an admin can still unbind it. Postgres only. "
             "Read on every request."
+        ),
+    ),
+    Switch(
+        name="memory_check_recovery",
+        purpose="rollout",
+        issue=7102,
+        introduced="2026-11-10",
+        config_keys=("features", "memory_check_recovery"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory checks recover proposals that would otherwise wait for ever. A proposal whose checks ran out "
+            "of the daily check budget is queued again once today's budget has room for it, the one that waited "
+            "longest first and only as many as the remaining budget covers; its budget-stopped runs no longer "
+            "count toward the re-run limit, and after running out on 7 separate UTC days it goes to a person "
+            "instead. An open proposal with no checks and nothing queued is queued once more, then goes to a "
+            "person. An update whose statement is the same as the item's current one is not proposed; the one a "
+            "failing re-check files says the item's check stopped passing, names the check and links to the item. "
+            "Loop health counts what is still open the "
+            "same way Review does and shows what waits on a person and what is stuck, with the oldest age. Off: "
+            "as before. Postgres only. Live, read on every check run and request."
         ),
     ),
 )

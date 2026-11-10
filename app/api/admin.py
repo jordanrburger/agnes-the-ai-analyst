@@ -10578,6 +10578,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the next request."
             ),
         },
+        "memory_check_recovery": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_check_recovery", False),
+            "hint": (
+                "Re-run memory checks that ran out of the daily check budget once there is room, send proposals "
+                "whose checks never run to a person, and show waiting and stuck review work on Loop health. "
+                "Takes effect on the next check run."
+            ),
+        },
         "admin_pause_covers_reads": {
             "kind": "bool",
             "default": _flag_default("features", "admin_pause_covers_reads", False),

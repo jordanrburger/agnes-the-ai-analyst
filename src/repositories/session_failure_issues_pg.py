@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -50,6 +50,27 @@ class SessionFailureIssuesPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(stmt, {"created_by": created_by, "cluster_key": cluster_key}).mappings().first()
         return dict(row) if row else None
+
+    def attached_to_open_issues(self, created_by: str, failure_types: Sequence[str], since: datetime) -> dict[str, str]:
+        stmt = sa.text(
+            """
+            SELECT l.cluster_key, l.attached FROM session_failure_issues l
+            JOIN issue_reports r ON r.id = l.issue_id
+            WHERE r.created_by = :created_by
+              AND l.failure_type = ANY(:failure_types)
+              AND r.status <> 'resolved'
+              AND NOT r.external_replies_closed
+            ORDER BY l.filed_at, l.cluster_key
+            """
+        )
+        taken: dict[str, str] = {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt, {"created_by": created_by, "failure_types": list(failure_types)}).mappings()
+            for row in rows:
+                for key, seen in (row["attached"] or {}).items():
+                    if datetime.fromisoformat(seen) >= since:
+                        taken.setdefault(key, row["cluster_key"])
+        return taken
 
     def get(self, cluster_key: str) -> dict[str, Any] | None:
         table = SessionFailureIssue.__table__
