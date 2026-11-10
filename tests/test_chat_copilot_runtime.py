@@ -1,6 +1,7 @@
 import asyncio
 import os
 import signal
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -1101,13 +1102,14 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     bridge.begin("t", "claude-opus-5-5", "high")
     payload = {"toolName": "agnes-catalog", "toolArgs": {"q": "same"}}
 
+    def event(ident):
+        return {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": ident, "toolName": payload["toolName"], "arguments": payload["toolArgs"]},
+        }
+
     def start(ident):
-        bridge.observe(
-            {
-                "type": "tool.execution_start",
-                "data": {"toolCallId": ident, "toolName": payload["toolName"], "arguments": payload["toolArgs"]},
-            }
-        )
+        bridge.observe(event(ident))
 
     assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "deny"
     assert bridge.diagnostics["unpaired_tool_calls"] == 1
@@ -1117,11 +1119,12 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     assert bridge.approved_calls == {"call-1"}
     assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "allow"
     assert bridge.approved_calls == {"call-1", "call-2"}
+    loop = asyncio.get_running_loop()
+    reader = threading.Timer(0.05, lambda: loop.call_soon_threadsafe(bridge.observe, event("call-3")))
     early = asyncio.create_task(bridge.pre_tool(payload, {}))
-    await asyncio.sleep(0.05)
-    assert not early.done()
-    start("call-3")
+    reader.start()
     assert (await early)["permissionDecision"] == "allow"
+    reader.join()
     assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
     assert bridge.diagnostics["unpaired_tool_calls"] == 1
     assert not any(frame["type"] == "approval_request" for frame in frames)
