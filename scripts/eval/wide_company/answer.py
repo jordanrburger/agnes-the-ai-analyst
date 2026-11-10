@@ -255,7 +255,13 @@ def _answer(
     try:
         return _ask(request, lock, settings, slots, per_answer, driver, tokens, slug, transport, sleep, log, clock)
     finally:
-        outcome = restore_answer_budget(driver, str(agent["id"]), request.answer_budget_usd, before)
+        try:
+            outcome = restore_answer_budget(driver, str(agent["id"]), request.answer_budget_usd, before)
+        except (httpx.HTTPError, CheckRefused) as exc:
+            outcome = (
+                f"could not be put back ({exc}); it may still be {request.answer_budget_usd}, "
+                f"so set it back to {before} by hand"
+            )
         log(f"answer: {slug}'s run budget {outcome}")
 
 
