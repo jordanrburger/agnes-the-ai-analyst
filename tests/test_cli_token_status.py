@@ -235,3 +235,51 @@ def test_root_callback_silent_under_quiet(monkeypatch, tmp_path):
 
     result = runner.invoke(app, ["pull", "--quiet"])
     assert "expires in" not in (result.stderr or "")
+
+
+def test_nudge_for_service_account_names_admin_mint_not_login():
+    token = _make_token(exp=datetime.now(timezone.utc) + timedelta(days=2), email="nightly-publisher@service.local")
+    msg = ts.format_nudge(2.0, service_account=ts.service_account_slug(token))
+    assert "agnes admin service-account token nightly-publisher" in msg
+    assert "agnes auth login" not in msg
+
+
+def test_nudge_for_person_keeps_login_hint():
+    token = _make_token(exp=datetime.now(timezone.utc) + timedelta(days=2))
+    assert ts.service_account_slug(token) is None
+    assert "agnes auth login" in ts.format_nudge(2.0, service_account=ts.service_account_slug(token))
+    assert "agnes auth login" in ts.format_nudge(-1.0)
+
+
+def test_service_account_slug_none_on_garbage():
+    assert ts.service_account_slug("not-a-jwt") is None
+    assert ts.service_account_slug("") is None
+    assert ts.service_account_slug(None) is None
+
+
+def test_root_callback_nudge_for_service_account_token(monkeypatch):
+    token = _make_token(exp=datetime.now(timezone.utc) + timedelta(days=2), email="bot@service.local")
+    monkeypatch.setattr("cli.token_status.get_token", lambda: token)
+    monkeypatch.setattr("sys.argv", ["agnes", "catalog", "--help"])
+    result = runner.invoke(app, ["catalog", "--help"])
+    assert "agnes admin service-account token bot" in result.stderr
+    assert "agnes auth login" not in result.stderr
+
+
+@pytest.mark.parametrize("detail", ["Invalid or expired token", "Token revoked"])
+def test_classify_401_service_account_gets_admin_hint(monkeypatch, detail):
+    from cli.auth_errors import classify_401
+
+    token = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: token)
+    msg = str(classify_401({"detail": detail}))
+    assert "agnes admin service-account token bot" in msg
+    assert "agnes auth login" not in msg
+
+
+def test_classify_401_person_keeps_login_hint(monkeypatch):
+    from cli.auth_errors import classify_401
+
+    token = _make_token()
+    monkeypatch.setattr("cli.config.get_token", lambda: token)
+    assert "agnes auth login" in str(classify_401({"detail": "Invalid or expired token"}))

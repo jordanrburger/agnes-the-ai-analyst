@@ -101,6 +101,23 @@ _REAUTH_MESSAGE_BY_DETAIL: dict[str, str] = {
 }
 
 
+_LOGIN_SUFFIX = " Run: agnes auth login"
+
+
+def _reauth_message(message: str) -> str:
+    from cli.config import get_token
+    from cli.token_status import service_account_renewal_hint, service_account_slug
+
+    try:
+        slug = service_account_slug(get_token())
+    except Exception:
+        slug = None
+    if slug and message.endswith(_LOGIN_SUFFIX):
+        hint = service_account_renewal_hint(slug)
+        return f"{message[: -len(_LOGIN_SUFFIX)]} Please {hint}."
+    return message
+
+
 def _detail_of(body: Any) -> Any:
     """The literal ``detail`` string out of a parsed 401 error body — the
     plain shape FastAPI serializes an ``HTTPException(401, detail=...)``
@@ -138,11 +155,14 @@ def classify_401(body: Any) -> AuthError:
         return NotSignedIn(body=body)
     if isinstance(detail, str) and detail:
         if detail in REAUTH_FIXES_IT_DETAILS:
-            return CredentialExpired(_REAUTH_MESSAGE_BY_DETAIL.get(detail), body=body)
+            mapped = _REAUTH_MESSAGE_BY_DETAIL.get(detail)
+            return CredentialExpired(_reauth_message(mapped) if mapped else None, body=body)
         if _looks_like_prose(detail):
             return CredentialRejected(detail, body=body)
         return CredentialRejected(body=body)
-    return CredentialExpired("The server refused your credential. Run: agnes auth login", body=body)
+    return CredentialExpired(
+        _reauth_message("The server refused your credential. Run: agnes auth login"), body=body
+    )
 
 
 def emit(exc: AuthError, *, as_json: bool) -> NoReturn:
