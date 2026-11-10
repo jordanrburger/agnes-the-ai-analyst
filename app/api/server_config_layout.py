@@ -4093,6 +4093,15 @@ FIELDS: dict[str, _Field] = {
         "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
         "control": "toggle",
     },
+    "features.quick_search": {
+        "label": "Quick search",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
+        "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
+        "control": "toggle",
+    },
     "features.agent_first_prompts": {
         "label": "First prompts for a new agent chat",
         "area": "chat",

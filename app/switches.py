@@ -338,6 +338,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="quick_search",
+        purpose="rollout",
+        issue=6992,
+        introduced="2026-11-09",
+        config_keys=("features", "quick_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ctrl/Cmd K and the rail's search open one palette that finds the agents you can use (by name and "
+            "role), your conversations with them (by agent and last message) and words from your earlier "
+            "plain chats with Agnes, and opens the one you pick. Off: they open the classic search. Read on every page load."
+        ),
+    ),
+    Switch(
         name="answer_card",
         purpose="rollout",
         issue=6794,
