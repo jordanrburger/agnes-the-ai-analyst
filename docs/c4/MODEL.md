@@ -1844,7 +1844,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiVoice` Voice calls — Call presence notifications [in-process]
   - ← `gwChatManager` ChatManager — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
-  - ← `wkRuntime` Job runtime — admin-queue-notifications and sharepoint-crawl-watch [in-process]
+  - ← `wkRuntime` Job runtime — admin-queue-notifications, sharepoint-crawl-watch and service-account-token-expiry [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it [in-process]
   - ← `wkWorkflowWatcher` Workflow watcher — One in-app notification per person and batch [in-process]
@@ -2420,7 +2420,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
-  - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications and sharepoint-crawl-watch [in-process]
+  - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications, sharepoint-crawl-watch and service-account-token-expiry [in-process]
   - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
   - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 - Used by:

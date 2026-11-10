@@ -20,18 +20,44 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.api.tokens import SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
+from app.api.server_config_layout import setting_path
+from app.api.tokens import DEFAULT_PAT_TTL_DAYS, SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
 from app.auth.access import require_admin
 from app.auth.dependencies import require_session_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.super_admin import guard_protected_account
+from app.auth.token_scopes import InvalidTokenScope, normalize_scopes, scopes_of
+from app.resource_types import ResourceType
+from app.switches import get_switch
 from src.audit_helpers import log_safe
-from src.repositories import RequiresPostgresBackend, use_pg, user_groups_repo, users_repo
-from src.service_accounts import is_service_account
+from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP, SYSTEM_SUPER_ADMIN_GROUP
+from src.grant_sources import describe as describe_grant_source
+from src.grant_sources import resolve_source
+from src.repositories import (
+    RequiresPostgresBackend,
+    access_token_repo,
+    data_packages_repo,
+    file_corpora_repo,
+    mcp_sources_repo,
+    resource_grants_repo,
+    use_pg,
+    user_group_members_repo,
+    user_groups_repo,
+    users_repo,
+)
+from src.service_accounts import (
+    SERVICE_ACCOUNTS_V2_SWITCH,
+    default_token_ttl_days,
+    is_service_account,
+    own_group_name,
+    right_display_name,
+    service_accounts_v2_enabled,
+)
 
 # Same shape as agents_admin.py's _SLUG_RE — lowercase, digits, hyphens.
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -57,9 +83,15 @@ router = APIRouter(
 )
 
 
+PURPOSE_MAX_LENGTH = 500
+
+
 class CreateServiceAccountRequest(BaseModel):
     name: str
     slug: str
+    purpose: str | None = Field(default=None, max_length=PURPOSE_MAX_LENGTH)
+    owner_group_id: str | None = None
+    create_group: bool | None = None
 
 
 class ServiceAccountResponse(BaseModel):
@@ -72,9 +104,79 @@ class ServiceAccountResponse(BaseModel):
     token_count: int = 0
     last_used_at: str | None = None
     soonest_expiry: str | None = None
+    purpose: str | None = None
+    owner_group_id: str | None = None
+    owner_group_name: str | None = None
+    group_id: str | None = None
+
+
+class ServiceAccountGroup(BaseModel):
+    id: str
+    name: str
+    is_own_group: bool
+    source: str | None = None
+    added_at: str | None = None
+
+
+class ServiceAccountRight(BaseModel):
+    group_id: str
+    group_name: str | None = None
+    resource_type: str
+    resource_type_display: str = Field(
+        description="The right's name as the Access page shows it, such as `Data packages`."
+    )
+    resource_id: str
+    display_name: str | None = None
+    source: str | None = None
+    source_label: str | None = Field(
+        default=None,
+        description="Which writer made the grant when it was not made by hand on the Access page, such as `Mirrored "
+        "from SharePoint permissions`; empty for a grant made there.",
+    )
+    assigned_at: str | None = None
+
+
+class MintServiceAccountTokenRequest(CreateTokenRequest):
+    expires_in_days: int | None = Field(
+        default=None,
+        description="Days the token lasts, at most 365. Leave it out for the instance's service account token "
+        "lifetime (`service_accounts.default_token_ttl_days`, 90 days by default); `null` with `scope: telemetry` "
+        "never expires.",
+    )
+
+
+class ServiceAccountToken(BaseModel):
+    id: str
+    name: str
+    scope: str | None = Field(
+        default=None,
+        description="The token's tag: `general`, or `telemetry` for a token that reaches only the telemetry ingest.",
+    )
+    scopes: list[str] = Field(
+        default_factory=list,
+        description="The token scopes; empty when the token reaches everything the account's grants allow.",
+    )
+    created_at: str | None = None
+    expires_at: str | None = None
+    last_used_at: str | None = None
+    last_used_ip: str | None = None
+    revoked_at: str | None = None
+
+
+class ServiceAccountDetailResponse(ServiceAccountResponse):
+    groups: list[ServiceAccountGroup] = Field(default_factory=list)
+    rights: list[ServiceAccountRight] = Field(
+        default_factory=list, description="Every grant of the groups the account is in."
+    )
+    tokens: list[ServiceAccountToken] = Field(default_factory=list)
+
+
+def _text(value: Any) -> str | None:
+    return str(value) if value else None
 
 
 def _to_response(row: dict) -> ServiceAccountResponse:
+    profile = service_accounts_v2_enabled()
     return ServiceAccountResponse(
         id=row["id"],
         name=row.get("name"),
@@ -85,7 +187,97 @@ def _to_response(row: dict) -> ServiceAccountResponse:
         token_count=int(row.get("token_count") or 0),
         last_used_at=str(row["last_used_at"]) if row.get("last_used_at") else None,
         soonest_expiry=str(row["soonest_expiry"]) if row.get("soonest_expiry") else None,
+        purpose=row.get("purpose") if profile else None,
+        owner_group_id=row.get("owner_group_id") if profile else None,
+        owner_group_name=row.get("owner_group_name") if profile else None,
+        group_id=row.get("group_id") if profile else None,
     )
+
+
+def _v2_disabled() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": "service_accounts_v2_disabled",
+            "message": "Owner groups, purposes, own groups, token scopes and the detail view of service accounts "
+            "are switched off.",
+            "setting_href": setting_path(".".join(get_switch(SERVICE_ACCOUNTS_V2_SWITCH).config_keys)),
+        },
+    )
+
+
+def _owner_group_id(requested: str | None) -> str | None:
+    groups = user_groups_repo()
+    if requested is None:
+        admin_group = groups.get_by_name(SYSTEM_ADMIN_GROUP)
+        return admin_group["id"] if admin_group else None
+    group = groups.get(requested)
+    if group is None:
+        raise HTTPException(
+            status_code=404, detail={"error": "group_not_found", "message": f"No group has the id {requested!r}."}
+        )
+    if group.get("is_system") and group.get("name") in (SYSTEM_EVERYONE_GROUP, SYSTEM_SUPER_ADMIN_GROUP):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "owner_group_invalid",
+                "message": f"{group['name']!r} cannot be named as the owner of a service account: name a team's "
+                "group, or leave the owner out and Admin owns it.",
+            },
+        )
+    return str(group["id"])
+
+
+def _clean_purpose(purpose: str | None) -> str | None:
+    return (purpose or "").strip() or None
+
+
+def _create_own_group(email: str, name: str, admin: dict) -> str:
+    group = user_groups_repo().create(
+        name=name,
+        description=f"The grants of the service account {email}.",
+        created_by=admin.get("email"),
+    )
+    return str(group["id"])
+
+
+def _display_name(resource_type: str, resource_id: str) -> str | None:
+    lookups = {
+        ResourceType.DATA_PACKAGE.value: data_packages_repo,
+        ResourceType.COLLECTION.value: file_corpora_repo,
+        ResourceType.MCP_SOURCE.value: mcp_sources_repo,
+    }
+    factory = lookups.get(resource_type)
+    row = factory().get(resource_id) if factory else None
+    return row.get("name") if row else None
+
+
+def _source_label(grant: dict) -> str | None:
+    described = describe_grant_source(
+        resolve_source(grant.get("source"), grant.get("assigned_by")), grant["resource_type"]
+    )
+    return described["label"] if described else None
+
+
+def _requested_scopes(requested: list[str] | None) -> list[str]:
+    if not requested:
+        return []
+    if not service_accounts_v2_enabled():
+        raise _v2_disabled()
+    try:
+        return normalize_scopes(requested)
+    except InvalidTokenScope as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "token_scope_invalid", "scope": exc.scope_id, "message": str(exc)},
+        ) from None
+
+
+def _with_default_expiry(payload: MintServiceAccountTokenRequest) -> CreateTokenRequest:
+    if payload.ttl_seconds is not None or "expires_in_days" in payload.model_fields_set:
+        return payload
+    days = default_token_ttl_days() if service_accounts_v2_enabled() else DEFAULT_PAT_TTL_DAYS
+    return payload.model_copy(update={"expires_in_days": days})
 
 
 def _get_service_account_or_404(service_account_id: str) -> dict:
@@ -101,8 +293,13 @@ async def create_service_account(
     admin: dict = Depends(require_admin),
 ):
     """Create a headless identity: `kind='service'`, `active=true`, a
-    synthetic `<slug>@service.local` address, NEVER in the Admin group (its
-    own guard lives in `user_group_members(_pg).add_member`, not here)."""
+    synthetic `<slug>@service.local` address, never in the Admin group, owned
+    by the Admin group unless `owner_group_id` names another group.
+
+    With service accounts v2 on, it also gets its own group `svc:<slug>` with
+    itself as the only member (`create_group: false` skips it; an existing
+    group of that name answers `409 group_name_taken`). With it off, sending
+    `purpose` or `owner_group_id` answers `409 service_accounts_v2_disabled`."""
     name = payload.name.strip()
     slug = payload.slug.strip().lower()
     if not name:
@@ -113,21 +310,56 @@ async def create_service_account(
             detail="slug must be lowercase letters, digits and hyphens (e.g. 'ci-bot')",
         )
     email = f"{slug}@{SERVICE_ACCOUNT_EMAIL_DOMAIN}"
+    v2 = service_accounts_v2_enabled()
+    if not v2 and {"purpose", "owner_group_id"} & payload.model_fields_set:
+        raise _v2_disabled()
 
     repo = users_repo()
     if repo.get_by_email(email):
         raise HTTPException(status_code=409, detail=f"slug '{slug}' is already in use")
+    owner_group_id = _owner_group_id(payload.owner_group_id)
+    group_name = own_group_name(slug)
+    make_group = v2 and payload.create_group is not False
+    if make_group and user_groups_repo().get_by_name(group_name):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "group_name_taken",
+                "message": f"A group named {group_name!r} already exists; rename it, or create the account without "
+                "its own group.",
+            },
+        )
 
     account_id = str(uuid.uuid4())
-    repo.create_service_account(id=account_id, email=email, name=name)
+    group_id = _create_own_group(email, group_name, admin) if make_group else None
+    try:
+        repo.create_service_account(
+            id=account_id,
+            email=email,
+            name=name,
+            owner_group_id=owner_group_id,
+            purpose=_clean_purpose(payload.purpose),
+            own_group_id=group_id,
+        )
+    except Exception:
+        if group_id is not None:
+            user_groups_repo().delete(group_id)
+        raise
+    if group_id is not None:
+        try:
+            user_group_members_repo().add_member(account_id, group_id, source="admin", added_by=admin.get("email"))
+        except Exception:
+            repo.delete(account_id)
+            user_groups_repo().delete(group_id)
+            raise
 
     log_safe(
         user_id=admin["id"],
         action="user.service_account_create",
         resource=f"user:{account_id}",
-        params={"slug": slug, "name": name},
+        params={"slug": slug, "name": name, "owner_group_id": owner_group_id, "group_id": group_id},
     )
-    return _to_response(repo.get_by_id(account_id))
+    return _to_response(repo.get_service_account(account_id))
 
 
 @router.get("", response_model=list[ServiceAccountResponse])
@@ -144,7 +376,7 @@ def list_service_accounts(
 @router.post("/{service_account_id}/tokens", response_model=CreateTokenResponse, status_code=201)
 async def mint_service_account_token(
     service_account_id: str,
-    payload: CreateTokenRequest,
+    payload: MintServiceAccountTokenRequest,
     admin: dict = Depends(require_admin),
     _session_only: dict = Depends(require_session_token),
 ):
@@ -159,6 +391,13 @@ async def mint_service_account_token(
     `"pat"` (nothing here needs a new token kind: pat_resolver's whole
     validity chain — revoked/expired/hash-mismatch/active-check — already
     treats any `users` row as a first-class PAT holder regardless of `kind`).
+
+    With service accounts v2 on, `scopes` narrows the token to the routes
+    those token scopes admit (an unknown or malformed one answers `422
+    token_scope_invalid` naming it; repeats are folded), and a token minted
+    without `expires_in_days` or `ttl_seconds` expires after
+    `service_accounts.default_token_ttl_days`. With it off, `scopes` answers
+    `409 service_accounts_v2_disabled`.
     """
     account = _get_service_account_or_404(service_account_id)
     guard_protected_account(account["id"], admin)
@@ -169,7 +408,8 @@ async def mint_service_account_token(
             status_code=400,
             detail="A telemetry token takes expires_in_days, not ttl_seconds; send expires_in_days null for no expiry",
         )
-    result = mint_pat(account["id"], account["email"], payload)
+    scopes = _requested_scopes(payload.scopes)
+    result = mint_pat(account["id"], account["email"], _with_default_expiry(payload), scopes=scopes)
     log_safe(
         user_id=admin["id"],
         action="token.create",
@@ -178,6 +418,7 @@ async def mint_service_account_token(
             "name": payload.name,
             "surface": payload.surface,
             "scope": payload.scope,
+            "scopes": scopes,
             "for_user_id": account["id"],
         },
     )
@@ -185,11 +426,11 @@ async def mint_service_account_token(
 
 
 class UpdateServiceAccountRequest(BaseModel):
-    """Activation is a state change on the resource (`{"active": bool}`),
-    not a verb segment — tests/test_api_design_rules.py, same rework the
-    share-request lifecycle went through."""
+    """What to change on a service account; a field left out stays as it is."""
 
-    active: bool
+    active: bool | None = None
+    purpose: str | None = Field(default=None, max_length=PURPOSE_MAX_LENGTH)
+    owner_group_id: str | None = None
 
 
 @router.patch("/{service_account_id}", response_model=ServiceAccountResponse)
@@ -198,29 +439,106 @@ async def update_service_account(
     payload: UpdateServiceAccountRequest,
     admin: dict = Depends(require_admin),
 ):
-    """Flip `users.active` — the SAME primitive
-    `POST /api/users/{id}/deactivate` uses. `pat_resolver`'s existing
-    `active` check then kills every one of the account's PATs with zero new
-    code; re-activation clears `deactivated_at`/`deactivated_by`."""
+    """Change a service account. `active: false` deactivates it, which stops
+    every token it holds at once, and `active: true` turns it back on.
+    `purpose` and `owner_group_id` need service accounts v2 (`409
+    service_accounts_v2_disabled` while it is off); `owner_group_id: null`
+    gives the account back to the Admin group, and naming Everyone
+    answers `422 owner_group_invalid`."""
     account = _get_service_account_or_404(service_account_id)
     guard_protected_account(account["id"], admin)
+    profile = {"purpose", "owner_group_id"} & payload.model_fields_set
+    if profile and not service_accounts_v2_enabled():
+        raise _v2_disabled()
+    if payload.active is None and not profile:
+        raise HTTPException(status_code=400, detail="Nothing to change: send active, purpose or owner_group_id")
     repo = users_repo()
-    if payload.active:
+    if profile:
+        owner_group_id = (
+            _owner_group_id(payload.owner_group_id) if "owner_group_id" in profile else account.get("owner_group_id")
+        )
+        purpose = _clean_purpose(payload.purpose) if "purpose" in profile else account.get("purpose")
+        repo.set_service_account_profile(account["id"], owner_group_id, purpose)
+    if payload.active is True:
         repo.update(id=account["id"], active=True, deactivated_at=None, deactivated_by=None)
-    else:
+    elif payload.active is False:
         repo.update(
             id=account["id"],
             active=False,
             deactivated_at=datetime.now(UTC),
             deactivated_by=admin["id"],
         )
+    if payload.active is None:
+        action = "user.service_account_update"
+    else:
+        action = "user.service_account_activate" if payload.active else "user.service_account_deactivate"
     log_safe(
         user_id=admin["id"],
-        action="user.service_account_activate" if payload.active else "user.service_account_deactivate",
+        action=action,
         resource=f"user:{account['id']}",
-        params={"email": account["email"]},
+        params={"email": account["email"], "fields": sorted(payload.model_fields_set)},
     )
-    return _to_response(repo.get_by_id(account["id"]))
+    return _to_response(repo.get_service_account(account["id"]))
+
+
+@router.get("/{service_account_id}", response_model=ServiceAccountDetailResponse)
+def service_account_detail(
+    service_account_id: str,
+    admin: dict = Depends(require_admin),
+):
+    """One service account: its owner group and purpose, the groups it is in,
+    every grant those groups hold, and its tokens with their scope, expiry
+    and last use. Needs
+    service accounts v2 (`409 service_accounts_v2_disabled` while it is off)."""
+    if not service_accounts_v2_enabled():
+        raise _v2_disabled()
+    account = _get_service_account_or_404(service_account_id)
+    groups = [
+        ServiceAccountGroup(
+            id=g["id"],
+            name=g["name"],
+            is_own_group=g["id"] == account.get("own_group_id"),
+            source=g.get("source"),
+            added_at=_text(g.get("added_at")),
+        )
+        for g in user_group_members_repo().list_groups_with_meta_for_user(account["id"])
+    ]
+    group_names = {g.id: g.name for g in groups}
+    rights = [
+        ServiceAccountRight(
+            group_id=grant["group_id"],
+            group_name=group_names.get(grant["group_id"]),
+            resource_type=grant["resource_type"],
+            resource_type_display=right_display_name(grant["resource_type"]),
+            resource_id=grant["resource_id"],
+            display_name=_display_name(grant["resource_type"], grant["resource_id"]),
+            source=grant.get("source"),
+            source_label=_source_label(grant),
+            assigned_at=_text(grant.get("assigned_at")),
+        )
+        for grant in resource_grants_repo().list_for_groups(list(group_names), include_everyone=False)
+    ]
+    tokens = [
+        ServiceAccountToken(
+            id=t["id"],
+            name=t["name"],
+            scope=t.get("scopes"),
+            scopes=scopes_of(t),
+            created_at=_text(t.get("created_at")),
+            expires_at=_text(t.get("expires_at")),
+            last_used_at=_text(t.get("last_used_at")),
+            last_used_ip=t.get("last_used_ip"),
+            revoked_at=_text(t.get("revoked_at")),
+        )
+        for t in access_token_repo().list_for_user(account["id"])
+    ]
+    summary = _to_response(users_repo().get_service_account(account["id"]) or account)
+    return ServiceAccountDetailResponse(
+        **summary.model_dump(),
+        groups=groups,
+        rights=rights,
+        tokens=tokens,
+    )
 
 
 class ArtifactAudienceRequest(BaseModel):

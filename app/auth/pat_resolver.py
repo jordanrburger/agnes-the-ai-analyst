@@ -424,6 +424,7 @@ DATA_APP_SERVICE_SCOPE_PREFIX = "data-app:"
 # and vice versa. Pinned by a test.
 DATA_APP_VIEWER_SCOPE_PREFIX = "data-app-viewer:"
 DATA_APP_VIEWER_TYP = "data_app_viewer"
+TOKEN_SCOPES_CLAIM = "scopes"
 
 # The API surface a hosted data app may reach.
 #
@@ -601,6 +602,21 @@ def resolve_token_to_user(
             logger.warning(
                 "data-app service token refused off-surface: scope=%s path=%s",
                 scope,
+                path or "<no-request>",
+            )
+            return None, "pat_scope_forbidden"
+
+    token_scopes = payload.get(TOKEN_SCOPES_CLAIM)
+    if token_scopes is not None:
+        from app.auth.token_scopes import admits
+
+        path = request.url.path if request is not None else ""
+        method = getattr(request, "method", "") if request is not None else ""
+        if not isinstance(token_scopes, list) or not admits(token_scopes, method, path):
+            logger.warning(
+                "scoped token refused off-scope: scopes=%s method=%s path=%s",
+                token_scopes,
+                method or "<no-request>",
                 path or "<no-request>",
             )
             return None, "pat_scope_forbidden"
@@ -938,6 +954,8 @@ def resolve_token_to_user(
 
     user["pat_kind"] = payload.get("typ")
     user["pat_scope"] = scope
+    if token_scopes:
+        user["token_scopes"] = list(token_scopes)
 
     if payload.get("typ") != "agent_pat":
         _schedule_group_resync(user)

@@ -42,7 +42,9 @@
     "0509_chat_turn_outputs",
     "0510_otlp_refusal_sender",
     "0511_facets_correct_refusal",
-    "0512_policy_required_identity"
+    "0512_policy_required_identity",
+    "0513_service_account_owner",
+    "0514_token_scopes_expiry"
   ],
-  "stamp": "0513_data_app_path_usage_days"
+  "stamp": "0515_data_app_path_usage_days"
 }

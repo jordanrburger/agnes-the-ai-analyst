@@ -31,7 +31,12 @@ class AccessTokenRepository:
         *,
         agent_id: str | None = None,
         surface: str = "all",
+        token_scopes: list[str] | None = None,
     ) -> None:
+        if token_scopes:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("token_scopes")
         self.conn.execute(
             """INSERT INTO personal_access_tokens
             (id, user_id, name, token_hash, prefix, scopes, created_at, expires_at, agent_id, surface)
@@ -163,3 +168,13 @@ class AccessTokenRepository:
             "UPDATE personal_access_tokens SET last_used_at = ?, last_used_ip = ? WHERE id = ?",
             [datetime.now(UTC), ip, token_id],
         )
+
+    def list_service_account_tokens_to_warn(self, now: datetime, until: datetime) -> list[dict[str, Any]]:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")
+
+    def mark_expiry_warned(self, token_id: str, at: datetime | None = None) -> bool:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")

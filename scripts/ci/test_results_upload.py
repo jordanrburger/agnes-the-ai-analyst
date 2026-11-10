@@ -60,6 +60,14 @@ RUN_COLUMNS = [
     "tests_passed_on_rerun",
     "recorded_at",
 ]
+FILE_RUN_COLUMNS = [
+    "run_id",
+    "run_attempt",
+    "job",
+    "shard",
+    "test_file",
+    "recorded_at",
+]
 ARTIFACT_PREFIX = "ci-results-"
 GCS_UPLOAD_BASE = "https://storage.googleapis.com/upload/storage/v1/b"
 FILE_TAG = "agnes-ci-test-results"
@@ -354,15 +362,31 @@ def run_row(context: dict[str, str], parsed: list[dict[str, str]], now: str) -> 
     }
 
 
+def file_run_rows(context: dict[str, str], parsed: list[dict[str, str]], now: str) -> list[dict[str, str]]:
+    files = sorted({row["test_id"].split("::", 1)[0] for row in parsed} - {""})
+    return [
+        {
+            "run_id": context.get("run_id", ""),
+            "run_attempt": context.get("run_attempt", ""),
+            "job": parsed[0]["job"],
+            "shard": parsed[0]["shard"],
+            "test_file": file,
+            "recorded_at": now,
+        }
+        for file in files
+    ]
+
+
 def shard_dirs(results_dir: Path) -> list[Path]:
     return sorted(path for path in results_dir.iterdir() if path.is_dir())
 
 
 def build_tables(
     results_dir: Path, context: dict[str, str], files: list[str], now: str
-) -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
+) -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
     results: list[dict[str, str]] = []
     runs: list[dict[str, str]] = []
+    file_rows: list[dict[str, str]] = []
     for directory in shard_dirs(results_dir):
         try:
             parsed = parse_junit(directory, now)
@@ -372,9 +396,10 @@ def build_tables(
         if not parsed:
             continue
         runs.append(run_row(context, parsed, now))
+        file_rows.extend(file_run_rows(context, parsed, now))
         results.extend({**context, **row} for row in parsed if keep_row(row))
     changed = [{**context, "file_path": path, "recorded_at": now} for path in files]
-    return results, changed, runs
+    return results, changed, runs, file_rows
 
 
 def write_collected(results_dir: Path, out_dir: Path, now: str) -> int:
@@ -397,6 +422,7 @@ TABLES = (
     ("test_results", RESULT_COLUMNS),
     ("changed_files", CHANGED_FILE_COLUMNS),
     ("test_runs", RUN_COLUMNS),
+    ("test_files_run", FILE_RUN_COLUMNS),
 )
 
 
@@ -471,10 +497,10 @@ def main(argv: list[str] | None = None) -> int:
         except (UploadError, subprocess.SubprocessError) as error:
             print(f"::warning::CI test results: changed files not recorded: {error}")
             files = []
-        results, changed, runs = build_tables(args.results_dir, context, files, now)
+        results, changed, runs, file_rows = build_tables(args.results_dir, context, files, now)
         storage = Storage(api_url, token, args.timeout)
         storage.require_bucket(bucket, storage.verify_token())
-        for (table, columns), rows in zip(TABLES, (results, changed, runs), strict=True):
+        for (table, columns), rows in zip(TABLES, (results, changed, runs, file_rows), strict=True):
             if not rows:
                 print(f"{table}: no rows")
                 continue
