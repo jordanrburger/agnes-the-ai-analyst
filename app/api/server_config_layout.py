@@ -3075,6 +3075,15 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.learned_check_results": {
+        "label": "Show check results on Brain › Learned",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Each waiting proposal on Brain › Learned shows its check result, and Approve appears only on "
+        "verified ones. Review no longer leads with Approve on failed or unchecked proposals. Off by default.",
+        "control": "toggle",
+    },
     "features.unsaved_changes_guard": {
         "label": "Ask before discarding typed input",
         "area": "look",

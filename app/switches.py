@@ -2330,6 +2330,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="learned_check_results",
+        purpose="rollout",
+        issue=4475,
+        introduced="2026-11-10",
+        config_keys=("features", "learned_check_results"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain -> Learned shows each waiting proposal's check result in Review's words and offers "
+            "Approve only on verified ones; the rest open in Review or are rejected. Review stops leading "
+            "with Approve on proposals whose checks failed, found no clear gain, wait for the check budget "
+            "or have not run. Needs review counts every waiting memory proposal, and both pages say "
+            "Verified and Reaches. Off: one-click Approve on every waiting proposal, as before."
+        ),
+    ),
+    Switch(
         name="data_apps_allow_same_origin",
         purpose="config",
         config_keys=("data_apps", "allow_same_origin"),
