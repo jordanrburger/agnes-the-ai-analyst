@@ -2,6 +2,7 @@
 
 import json as _json
 import re
+from datetime import UTC, datetime
 from typing import Optional
 
 import typer
@@ -18,6 +19,21 @@ def _parse_ttl(ttl: Optional[str]) -> int:
     if not m:
         raise typer.BadParameter(f"Invalid TTL: {ttl!r}. Use e.g. 30d, 90d or 365d; tokens expire within 365d.")
     return int(m.group(1))
+
+
+def _status(row: dict) -> str:
+    if row.get("revoked_at"):
+        return "revoked"
+    expires_at = row.get("expires_at")
+    if not expires_at:
+        return "active"
+    try:
+        expires = datetime.fromisoformat(expires_at)
+    except ValueError:
+        return "active"
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=UTC)
+    return "expired" if expires <= datetime.now(UTC) else "active"
 
 
 @token_app.command("create")
@@ -78,11 +94,10 @@ def list_tokens(as_json: bool = typer.Option(False, "--json")):
         return
     typer.echo(f"{'ID':36s} {'NAME':20s} {'PREFIX':10s} {'EXPIRES':20s} {'LAST USED':20s} STATUS")
     for r in rows:
-        status = "revoked" if r.get("revoked_at") else "active"
         typer.echo(
             f"{r['id']:36s} {r['name']:20s} {r['prefix']:10s} "
             f"{(r.get('expires_at') or 'never'):20s} "
-            f"{(r.get('last_used_at') or '-'):20s} {status}"
+            f"{(r.get('last_used_at') or '-'):20s} {_status(r)}"
         )
 
 
