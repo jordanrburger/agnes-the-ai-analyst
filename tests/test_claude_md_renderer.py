@@ -300,6 +300,7 @@ def test_context_exposes_all_documented_keys(conn):
         "now",
         "today",
         "graph",
+        "metric_governance",
     ):
         assert key in ctx, f"missing context key: {key}"
 
@@ -1300,3 +1301,23 @@ def test_metric_sql_from_the_overview_is_named_canonical_but_invention_stays_for
 
 def test_the_cli_branch_ignores_the_flag_entirely(conn):
     assert _render(conn, has_cli=True, data_overview=True) == _render(conn, has_cli=True)
+
+
+def test_definition_order_follows_metric_governance(conn, monkeypatch):
+    from tests.metric_governance_helpers import enable_metric_governance
+
+    off = _collapse_ws(_section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow"))
+    assert "Which definition to use first" not in off
+    assert "certified-query" not in off
+
+    enable_metric_governance(monkeypatch)
+    cli = _collapse_ws(_section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow"))
+    assert "Which definition to use first" in cli
+    assert cli.index("An approved metric") < cli.index("A certified query") < cli.index("Any other registered metric")
+    assert '`agnes certified-query list --state certified --query "<keyword>"`' in cli
+
+    mcp = _collapse_ws(
+        _section(render_claude_md(conn, user=_user(), server_url="https://example.com", has_cli=False), "## Metrics Workflow")
+    )
+    assert 'certified_queries_list(state="certified", query="<keyword>")' in mcp
+    assert "`agnes certified-query" not in mcp
