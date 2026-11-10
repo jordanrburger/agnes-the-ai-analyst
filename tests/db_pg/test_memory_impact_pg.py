@@ -327,6 +327,10 @@ def test_honest_numbers_agree_flag_worse_nodes_and_split_automatic_decisions(w):
         "VALUES ('m_used-1', 'm_used', 1, 'Fiscal year starts in April', 's', 'all')"
     )
     w._exec(
+        "INSERT INTO memory_items (id, status, current_revision, provenance) "
+        "VALUES ('m_searched', 'active', 1, 'proposal')"
+    )
+    w._exec(
         "INSERT INTO memory_item_usage (source, thread_id, item_id, revision, kind, first_seen_at) "
         "VALUES ('chat', 'with0', 'm_searched', 1, 'retrieved', :t)",
         t=NOW - timedelta(days=40),
