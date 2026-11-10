@@ -226,8 +226,8 @@ export function CreateServiceAccountDialog({
         />
         <FormGroup.Help>
           {accountsV2
-            ? `Its address will be ${slug || '<slug>'}@service.local, and its grants go to its own group svc:${slug || '<slug>'}.`
-            : `Its address will be ${slug || '<slug>'}@service.local`}
+            ? `Its email will be ${slug || '<slug>'}@service.local, and it gets a group of its own for its grants.`
+            : `Its email will be ${slug || '<slug>'}@service.local`}
         </FormGroup.Help>
       </FormGroup>
       {accountsV2 && (
@@ -453,7 +453,7 @@ export function MintTokenDialog({
             description="Queries, the catalog, table schemas and samples. Untick it and the token can do everything the account may."
             onCheckedChange={(on) => setReadOnly(on === true)}
           >
-            Only read data (read:data)
+            Only read data
           </Checkbox>
           <FormGroup state={'problem' in lifetime ? 'error' : undefined}>
             <Label htmlFor="mint-days">Expires after</Label>

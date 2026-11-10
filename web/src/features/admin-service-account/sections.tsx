@@ -52,7 +52,7 @@ function GroupChip({ id, name }: { id: string; name?: string | null }) {
 
 export function headerFacts(account: ServiceAccountDetail, now: number): StripFact[] {
   return [
-    { label: 'Address', value: account.email },
+    { label: 'Email', value: account.email },
     {
       label: 'Owner group',
       value: account.owner_group_id ? (
@@ -151,6 +151,7 @@ function reachText(token: AccountToken): string {
 
 function TokenState({ token, now }: { token: AccountToken; now: number }) {
   const status = TOKEN_STATUS[tokenStatus(token, now)]
+  if (status.tone === 'ready') return null
   return (
     <>
       <StatusMark tone={status.tone} label={status.label} />
