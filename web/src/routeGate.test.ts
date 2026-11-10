@@ -160,7 +160,7 @@ describe('clientGate', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('asks the API again once the shared settings are stale, so a revoked admin is refused', async () => {
+  it('asks the API on every check even with fresh shared settings, so a revoked admin is refused', async () => {
     let status = 200
     vi.stubGlobal(
       'fetch',
@@ -171,7 +171,7 @@ describe('clientGate', () => {
           }),
       ),
     )
-    const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 0 } } })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000 } } })
     const api = createApiClient('tok', 'http://localhost')
     const path = '/admin/server-config/ai'
     expect(await clientGate(boot(), api, createGateMemory(), path, '', queryClient)).toEqual(OPEN)

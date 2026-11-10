@@ -436,6 +436,7 @@ async function lookUp(
     const data = await queryClient.fetchQuery({
       queryKey: check.queryKey,
       queryFn: () => unwrap(check.get(api, params, search)),
+      staleTime: 0,
       networkMode: 'always',
       retry: false,
     })
