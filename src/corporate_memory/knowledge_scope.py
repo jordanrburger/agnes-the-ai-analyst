@@ -84,6 +84,10 @@ def _listed_names() -> list[str]:
     return list(dict.fromkeys(name.strip() for name in raw if isinstance(name, str) and name.strip()))
 
 
+def listed_group_names() -> frozenset[str]:
+    return frozenset(_listed_names())
+
+
 def load_knowledge_groups() -> KnowledgeGroups | None:
     if not knowledge_groups_on():
         return None

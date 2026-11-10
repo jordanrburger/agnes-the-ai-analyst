@@ -1059,6 +1059,24 @@ def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(s
     assert "outside Sales" in payload["reason"]
 
 
+def test_a_team_lesson_counts_only_listed_groups_while_group_scoping_is_off(store, team_groups, monkeypatch):
+    from app import instance_config
+
+    real = instance_config.get_value
+
+    def value(*keys, **kw):
+        if keys == ("corporate_memory_v2", "knowledge_groups"):
+            return ["Support", "Missing"]
+        return real(*keys, **kw)
+
+    monkeypatch.setattr(instance_config, "get_value", value)
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_team(0, "Escalations go to the duty lead.", "multi_user")])
+    _run(Scripted(_create("Escalations go to the duty lead.")))
+    payload = _lessons(proposals)["Escalations go to the duty lead."]["payload"]
+    assert payload["scope"] == f"group:{team_groups['Support']}" and "scope_held" not in payload
+
+
 def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeypatch):
     from app import switches
     from src.repositories import user_group_members_repo, user_groups_repo
@@ -1070,7 +1088,8 @@ def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeyp
     signals, proposals, _ = store
     _capture(signals, "c1", [_team(0, "Gamma closes on Fridays.", "gamma_user")])
     _capture(signals, "c2", [_team(0, "Alpha closes on Mondays.", "alpha_user")])
-    _run(Scripted(_create("Gamma closes on Fridays."), {**_create("Alpha closes on Mondays."), "domain_ids": ["md_alpha"]}))
+    alpha = {**_create("Alpha closes on Mondays."), "domain_ids": ["md_alpha"]}
+    _run(Scripted(_create("Gamma closes on Fridays."), alpha))
 
     lessons = _lessons(proposals)
     assert lessons["Gamma closes on Fridays."]["payload"]["scope"] == "all"

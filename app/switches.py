@@ -2118,8 +2118,8 @@ SWITCHES: tuple[Switch, ...] = (
             "exactly one group that not everyone belongs to; in several, it waits for a person, and Review offers "
             "each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
             "group makes it wait for a person; nothing widens on its own. Review shows each proposal's audience hint "
-            "and flags one reaching everyone on one person's evidence. Groups listed in "
-            "`corporate_memory_v2.knowledge_groups` take precedence while `memory_group_scoped_knowledge` is on. "
+            "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
+            "lists groups, only those count, and while `memory_group_scoped_knowledge` is on that switch decides. "
             "Off: proposals reach everyone their domains allow, as before. Needs `corporate_memory_v2` on. Read "
             "when a batch of signals starts and on each Review request."
         ),
