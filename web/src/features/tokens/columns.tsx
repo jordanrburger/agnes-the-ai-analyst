@@ -1,6 +1,5 @@
 import { StatusMark, type Column } from '../../patterns'
-import type { StatusTone } from '../../patterns/statusWords'
-import { computeStatus, fmtAbs, initialsFor, relTime, statusTooltip } from './status'
+import { TOKEN_STATUS, computeStatus, fmtAbs, initialsFor, relTime, statusTooltip } from './status'
 import {
   AVATAR,
   CARD_BODY,
@@ -23,19 +22,12 @@ import {
 } from './styles'
 import type { AdminToken, TokenStatus } from './types'
 
-const STATUS_INFO: Record<TokenStatus, { tone: StatusTone; label: string }> = {
-  active: { tone: 'ready', label: 'Active' },
-  expiring: { tone: 'needs-you', label: 'Expiring' },
-  expired: { tone: 'stopped', label: 'Expired' },
-  revoked: { tone: 'stopped', label: 'Revoked' },
-}
-
 export function ownerEmailOf(t: AdminToken): string {
   return t.user_email || 'Deleted user'
 }
 
 function StatusPill({ status }: { status: TokenStatus }) {
-  return <StatusMark {...STATUS_INFO[status]} />
+  return <StatusMark {...TOKEN_STATUS[status]} />
 }
 
 function Owner({ t }: { t: AdminToken }) {

@@ -122151,6 +122151,203 @@
         "title": "SupportSecretsStatus",
         "type": "object"
       },
+      "SyncGroupMembers": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shown to admins; used only when the group is created.",
+            "title": "Description"
+          },
+          "members": {
+            "description": "Entra object IDs of the people who should be in the group.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20000,
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "description": "pbi:<model GUID>, pbi:<model GUID>::all or pbi:<model GUID>:<role>.",
+            "maxLength": 300,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SyncGroupMembers",
+        "type": "object"
+      },
+      "SyncGroupOutcome": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "group_id",
+          "created",
+          "deleted",
+          "added",
+          "removed",
+          "unmatched"
+        ],
+        "title": "SyncGroupOutcome",
+        "type": "object"
+      },
+      "SyncGroupSummary": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "model_id",
+          "member_count"
+        ],
+        "title": "SyncGroupSummary",
+        "type": "object"
+      },
+      "SyncGroupsDelete": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2000,
+            "title": "Names",
+            "type": "array"
+          },
+          "read_at": {
+            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "read_at",
+          "names"
+        ],
+        "title": "SyncGroupsDelete",
+        "type": "object"
+      },
+      "SyncGroupsResult": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupOutcome"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "SyncGroupsResult",
+        "type": "object"
+      },
+      "SyncGroupsWrite": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupMembers"
+            },
+            "maxItems": 2000,
+            "title": "Groups",
+            "type": "array"
+          },
+          "identity": {
+            "description": "The linked identity the members are matched by: entra_oidc:<tenant GUID>.",
+            "title": "Identity",
+            "type": "string"
+          },
+          "read_at": {
+            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "read_at",
+          "identity",
+          "groups"
+        ],
+        "title": "SyncGroupsWrite",
+        "type": "object"
+      },
       "SyncSettingsUpdate": {
         "properties": {
           "datasets": {
@@ -232285,6 +232482,264 @@
         ]
       }
     },
+    "/api/sync/groups": {
+      "get": {
+        "description": "The groups this service account manages for the Power BI sync, with member counts.",
+        "operationId": "list_sync_groups_api_sync_groups_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SyncGroupSummary"
+                  },
+                  "title": "Response List Sync Groups Api Sync Groups Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Sync Groups",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/add-members": {
+      "post": {
+        "description": "Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes.",
+        "operationId": "add_sync_group_members_api_sync_groups_add_members_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Sync Group Members",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/delete": {
+      "post": {
+        "description": "Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants.",
+        "operationId": "delete_sync_groups_api_sync_groups_delete_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsDelete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Sync Groups",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/remove-members": {
+      "post": {
+        "description": "Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction.",
+        "operationId": "remove_sync_group_members_api_sync_groups_remove_members_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Sync Group Members",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
     "/api/sync/manifest": {
       "get": {
         "description": "Return hash-based manifest of all synced data, filtered per user.\n\nSide-effect: stamps ``users.last_pull_at`` so the /home status frame\ncan show when the analyst last pulled. This GET is the canonical\n\"I am about to sync\" signal \u2014 agnes pull hits it first, then\ndownloads parquets whose hash changed. UI bumps (manifest browsed in\na browser session) also count; cheap and accurate enough for a\nhomepage card.",
@@ -234177,6 +234632,18 @@
             "schema": {
               "default": false,
               "title": "Hard",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+            "in": "query",
+            "name": "delete_sync_groups",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+              "title": "Delete Sync Groups",
               "type": "boolean"
             }
           },

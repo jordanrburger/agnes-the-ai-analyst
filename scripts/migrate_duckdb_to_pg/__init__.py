@@ -268,6 +268,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
+    "powerbi_sync_models": ["model_id"],
+    "sync_writer_watermarks": ["owner_id"],
     "materialized_result_bases": ["table_id"],
     # artifacts (0122) — PG-only with no DuckDB source; a version is keyed
     # by (artifact, number), a grant by (artifact, group), and a quota

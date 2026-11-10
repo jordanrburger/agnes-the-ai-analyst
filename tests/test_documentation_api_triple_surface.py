@@ -2544,6 +2544,26 @@ _EXEMPT: dict[str, str] = {
         "is what makes the account's already-minted PATs stop authenticating, "
         "and the GET lists those tokens with where they were last used"
     ),
+    "/api/sync/groups": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/sync/groups/add-members": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/sync/groups/delete": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/sync/groups/remove-members": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
     "/api/admin/sso/config": (
         "external SSO login config (design 2026-08-28) — CLI-reachable via "
         "`agnes admin sso status|set|delete`, deliberately never MCP-exposed: "
