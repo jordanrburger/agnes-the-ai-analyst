@@ -1881,6 +1881,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_manual_capture",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-10",
+        config_keys=("session_analysis", "manual_capture", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An admin route that sends one chat conversation's stored signals to corporate memory now, "
+            "through the same capture the session-facets job runs "
+            "(`POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`). It is for a conversation "
+            "whose signals changed while the conversation did not, such as after a re-extraction, which the "
+            "job does not capture again. Each call spends one capture's AI calls. Needs `session_analysis` "
+            "and corporate memory on. Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis_hierarchy",
         purpose="rollout",
         issue=4330,

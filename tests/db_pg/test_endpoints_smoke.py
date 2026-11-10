@@ -5690,6 +5690,15 @@ class TestSessionAnalysisSmoke:
         )
         assert r.status_code == 409, r.text
 
+    def test_capture_is_refused_while_its_switch_is_off(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].post(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/capture",
+            headers=self._headers(env),
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "session_analysis_manual_capture_disabled"
+
     def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
         """Clustering off closes the gate before session_topics_repo() (PG-only)
         is ever resolved, so DuckDB and Postgres answer identically here —

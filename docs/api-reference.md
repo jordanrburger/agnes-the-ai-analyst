@@ -2039,6 +2039,18 @@ and upserts its `session_facets` row — the per-row counterpart to `run`
 above, for a single `stale` row rather than a batch. It costs one LLM call. With
 `session_analysis_telemetry_sessions` off it answers `409` for an analyst session
 that has telemetry.
+`facets/chat/{thread_id}/capture`, behind the `session_analysis_manual_capture`
+switch (`404` while it is off), sends one chat conversation's stored memory
+signals to corporate memory now, through the capture the session-facets job runs, for a
+conversation the job does not capture again because it has not changed. It
+answers `{status, stored_signals}`, the capture status and how many memory
+signals the stored row held (`unchanged` when nothing was written: the capture
+failed or ran out of time and the stored set was kept, or a newer capture came
+first; calling again is safe): `409` while session analysis, its chat
+corpus or corporate memory is off, when the stored row comes from a prompt
+without memory signals, or when the conversation has continued since its row was
+written; `404` when no row is stored or the conversation can no longer be read.
+It spends one capture's AI calls.
 
 The `topics` routes (design 2026-09-16) read/drive the clustering tier built
 on top of `session_facets`. `GET topics` reports the active run, its topic
@@ -2215,6 +2227,7 @@ switch is off. `409` while session analysis is off. It needs Transcript access a
 - /api/admin/session-analysis/prompt-disclosure
 - /api/admin/session-analysis/facets/{source}/{thread_id}/extraction
 - /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
+- /api/admin/session-analysis/facets/chat/{thread_id}/capture
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit

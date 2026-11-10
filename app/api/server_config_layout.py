@@ -1775,6 +1775,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Use the cheapest model this instance can call.",
     },
+    "session_analysis.manual_capture.enabled": {
+        "label": "Let admins send one conversation to memory",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turns on an admin route that sends one chat conversation's stored signals to "
+        "corporate memory now, for a conversation re-extracted after it was captured. Each call "
+        "spends one capture's AI calls. Off by default.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",
