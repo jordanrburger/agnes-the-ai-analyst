@@ -15,9 +15,9 @@ from cli.config import (
     save_config,
     save_token,
 )
-from cli.error_render import credential_refusal_text, super_admin_refusal_text
+from cli.error_render import credential_refusal_text, refusal_sentence, super_admin_refusal_text
 from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
-from cli.server_moved import is_redirect, moved_server_message
+from cli.server_moved import classify_redirect, is_redirect, moved_server_message
 
 auth_app = typer.Typer(help="Authentication commands")
 
@@ -624,7 +624,7 @@ def _refusal(detail: object) -> tuple[str, str | None]:
     message = detail.get("message")
     if readable is None and isinstance(message, str) and message.strip():
         readable = message
-    return code, readable or (code if code != "request_failed" else None)
+    return code, readable or refusal_sentence(code) or (code if code != "request_failed" else None)
 
 
 def _emit_typed_error(code: str, message: str, *, as_json: bool) -> None:
@@ -1111,8 +1111,9 @@ def refresh_groups(
         raise typer.Exit(1)
 
     if is_redirect(resp.status_code):
-        moved = moved_server_message(resp.status_code, resp.headers.get("Location", ""), server)
-        _emit_typed_error("server_moved", moved, as_json=json_out)
+        location = resp.headers.get("Location", "")
+        moved_code, _ = classify_redirect(location, server)
+        _emit_typed_error(moved_code, moved_server_message(resp.status_code, location, server), as_json=json_out)
         raise typer.Exit(1)
     if resp.status_code != 200:
         code, server_message = _refusal(error_detail_object(resp))
