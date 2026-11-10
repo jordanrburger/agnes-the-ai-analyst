@@ -128,3 +128,142 @@ class ServiceAccountAdminGroupForbidden(Exception):
     def __init__(self, user_id: str):
         self.user_id = user_id
         super().__init__(f"user {user_id!r} is a service account and cannot join the Admin group")
+
+
+class ServiceAccountEveryoneGroupForbidden(Exception):
+    def __init__(self, user_id: str):
+        self.user_id = user_id
+        super().__init__(
+            f"user {user_id!r} is a service account and cannot join the Everyone group: a grant to everyone "
+            "never reaches a service account, so grant what it needs to its own group"
+        )
+
+
+SERVICE_ACCOUNT_EMAIL_DOMAIN = "service.local"
+SERVICE_ACCOUNTS_V2_SWITCH = "service_accounts_v2"
+OWN_GROUP_PREFIX = "svc:"
+
+
+def own_group_name(slug: str) -> str:
+    return f"{OWN_GROUP_PREFIX}{slug}"
+
+
+def service_accounts_v2_enabled() -> bool:
+    from app import switches
+
+    return bool(switches.switch_value(SERVICE_ACCOUNTS_V2_SWITCH))
+
+
+SETTINGS_SECTION = "service_accounts"
+TOKEN_SETTING_BOUNDS: dict[str, tuple[int, int, int]] = {
+    "default_token_ttl_days": (90, 1, 365),
+    "expiry_warning_days": (14, 1, 90),
+}
+
+
+def _token_setting(key: str) -> int:
+    from app.instance_config import clamped_int, get_value
+
+    default, lo, hi = TOKEN_SETTING_BOUNDS[key]
+    return clamped_int(get_value(SETTINGS_SECTION, key, default=default), default=default, lo=lo, hi=hi)
+
+
+def default_token_ttl_days() -> int:
+    return _token_setting("default_token_ttl_days")
+
+
+def expiry_warning_days() -> int:
+    return _token_setting("expiry_warning_days")
+
+
+def service_account_may_hold(resource_type: str) -> bool:
+    from app.resource_types import RESOURCE_TYPES, ResourceType
+
+    try:
+        spec = RESOURCE_TYPES.get(ResourceType(resource_type))
+    except ValueError:
+        return False
+    return bool(spec and spec.service_account_allowed)
+
+
+def right_display_name(resource_type: str) -> str:
+    from app.resource_types import RESOURCE_TYPES, ResourceType
+
+    try:
+        spec = RESOURCE_TYPES.get(ResourceType(resource_type))
+    except ValueError:
+        return resource_type
+    return spec.display_name if spec else resource_type
+
+
+class ServiceAccountRightForbidden(Exception):
+    def __init__(self, user_id: str, resource_type: str, group_id: str):
+        self.user_id = user_id
+        self.resource_type = resource_type
+        self.group_id = group_id
+        super().__init__(
+            f"group {group_id!r} would give service account {user_id!r} the {resource_type!r} right, "
+            "which a service account may not hold"
+        )
+
+
+def describe_right_refusal(refusal: ServiceAccountRightForbidden) -> dict[str, str]:
+    from src.repositories import user_groups_repo, users_repo
+
+    account = users_repo().get_by_id(refusal.user_id) or {}
+    group = user_groups_repo().get(refusal.group_id) or {}
+    account_name = str(account.get("name") or account.get("email") or refusal.user_id)
+    group_name = str(group.get("name") or refusal.group_id)
+    right = right_display_name(refusal.resource_type)
+    return {
+        "detail": (
+            f"{account_name} is a service account, and a service account may hold only data-sharing grants, so it cannot get {right} through {group_name}."
+        ),
+        "account_name": account_name,
+        "group_name": group_name,
+        "resource_type_display": right,
+    }
+
+
+def refuse_service_account_right(
+    group_id: str,
+    *,
+    user_id: str | None = None,
+    resource_type: str | None = None,
+    scope: str | None = None,
+    conn: Any = None,
+) -> None:
+    if scope is not None or (resource_type is not None and service_account_may_hold(resource_type)):
+        return
+    if not service_accounts_v2_enabled():
+        return
+    from src.repositories import user_group_members_repo, users_repo
+
+    if user_id is not None:
+        account_ids = [user_id] if is_service_account(users_repo().get_by_id(user_id)) else []
+    else:
+        account_ids = user_group_members_repo().list_service_account_member_ids(group_id, conn=conn)
+    if not account_ids:
+        return
+    forbidden = resource_type or _first_right_a_service_account_may_not_hold(group_id)
+    if forbidden is not None:
+        raise ServiceAccountRightForbidden(account_ids[0], forbidden, group_id)
+
+
+def _first_right_a_service_account_may_not_hold(group_id: str) -> str | None:
+    from src.repositories import resource_grants_repo
+
+    for grant in resource_grants_repo().list_for_groups([group_id], include_everyone=False):
+        if grant.get("scope") is None and not service_account_may_hold(grant["resource_type"]):
+            return str(grant["resource_type"])
+    return None
+
+
+def active_service_account(ref: str) -> dict | None:
+    from src.repositories import users_repo
+
+    users = users_repo()
+    account = users.get_by_id(ref) or users.get_by_email(f"{ref.lower()}@{SERVICE_ACCOUNT_EMAIL_DOMAIN}")
+    if account is None or not is_service_account(account) or not bool(account.get("active", True)):
+        return None
+    return account

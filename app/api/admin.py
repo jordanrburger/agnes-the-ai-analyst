@@ -51,7 +51,7 @@ from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
 from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
-from app.switches import SWITCHES
+from app.switches import SWITCHES, switch_value
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
@@ -738,7 +738,9 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                 raise _ai_routing_refusal(code, field, message)
 
 
-_PROVIDER_FIELDS = frozenset({"provider", "models", "base_url", "structured_output", "verify_ssl", "vertex"})
+_PROVIDER_FIELDS = frozenset(
+    {"provider", "models", "base_url", "structured_output", "verify_ssl", "vertex", "reasoning_effort"}
+)
 
 
 def _ai_block(config: dict) -> dict:
@@ -779,6 +781,7 @@ def _provider_host_refusal(field: str) -> HTTPException:
 
 
 def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None:
+    from app.chat.copilot_providers import PROVIDER_EFFORTS
     from connectors.llm.providers import PROVIDER_KINDS, PROVIDER_NAME, SECRET_KEYS
     from connectors.llm.runtime import RUNTIME_ONLY_PROVIDERS, SWITCH
     from connectors.llm.vertex_provider import invalid_vertex_setting
@@ -841,7 +844,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             "ai_provider_incomplete", f"{path}.models", "models must list the model ids this provider serves"
         )
     if kind != "openai_compat":
-        for key in ("base_url", "structured_output", "verify_ssl"):
+        for key in ("base_url", "structured_output", "verify_ssl", "reasoning_effort"):
             if key in block:
                 raise _ai_routing_refusal(
                     "ai_provider_invalid", f"{path}.{key}", f"{key} applies to an openai_compat provider only"
@@ -875,6 +878,14 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             )
         if not isinstance(block.get("verify_ssl", True), bool):
             raise _ai_routing_refusal("ai_provider_invalid", f"{path}.verify_ssl", "verify_ssl is true or false")
+        effort = block.get("reasoning_effort")
+        if "reasoning_effort" in block and (not isinstance(effort, str) or effort not in PROVIDER_EFFORTS):
+            raise _ai_routing_refusal(
+                "ai_provider_invalid",
+                f"{path}.reasoning_effort",
+                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}; leave it out for a model that "
+                "takes no reasoning effort",
+            )
     if kind == "vertex":
         vertex = block.get("vertex")
         vertex = vertex if isinstance(vertex, dict) else {}
@@ -896,6 +907,28 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_incomplete", f"{path}.vertex.{bad}", f"the vertex {bad} is malformed"
             )
+
+
+def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: dict) -> None:
+    from app.chat.copilot_providers import provider_models
+    from src.repositories import agents_repo
+
+    served_before, served_after = provider_models(before_ai), provider_models(after_ai)
+    lost = served_before.keys() - served_after.keys()
+    chat = prospective.get("chat")
+    if not lost or not isinstance(chat, dict) or chat.get("harness") != "copilot":
+        return
+    for agent in agents_repo().list(include_managed=True):
+        pin = agent.get("model")
+        pin = pin.strip() if isinstance(pin, str) else ""
+        if agent.get("runtime", "sandbox") != "sandbox" or pin not in lost:
+            continue
+        raise _ai_routing_refusal(
+            "ai_provider_model_still_pinned",
+            f"ai.providers.{served_before[pin].provider}",
+            f"an agent still pins {pin}, which only ai.providers.{served_before[pin].provider} serves to chat; "
+            "change that agent's model first",
+        )
 
 
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
@@ -972,6 +1005,8 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
                     f"{workload} calls the Anthropic SDK with the instance's own credentials and never uses a named "
                     f"provider, so ai.{kind}.{key} cannot send it to {model}, which ai.providers.{names[0]} serves",
                 )
+
+    _refuse_unpinning_chat_models(before_ai, after_ai, prospective)
 
     released: dict[str, list[str]] = {}
     for provider in named_providers(before_ai).values():
@@ -2046,6 +2081,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         "rules_max_chars",
     ):
         rules[("personal_agent", key)] = (int, 1, None)
+    from src.service_accounts import SETTINGS_SECTION, TOKEN_SETTING_BOUNDS
+
+    for key, (_default, lo, hi) in TOKEN_SETTING_BOUNDS.items():
+        rules[(SETTINGS_SECTION, key)] = (int, lo, hi)
     return rules
 
 
@@ -2282,6 +2321,8 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
+        "max_versions_per_day",
+        "max_live_versions",
     }
 )
 
@@ -2307,6 +2348,8 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_sections_per_revision": (1, 20000),
     "max_media_conversions_per_call": (1, 200),
     "max_concurrent_media_conversions": (1, 16),
+    "max_versions_per_day": (1, 100000),
+    "max_live_versions": (1, 100000),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -3804,6 +3847,7 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
     from app.chat.copilot_policy import select_model_policy, select_routing_policy
+    from app.chat.copilot_providers import provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
     from src.repositories import agents_repo, use_pg
@@ -3871,7 +3915,12 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         try:
             if not isinstance(pin, str):
                 raise TypeError("A pinned model must be a model id")
-            select_model_policy(settings, purpose="conversation", pinned_model=pin)
+            select_model_policy(
+                settings,
+                purpose="conversation",
+                pinned_model=pin,
+                provider_models=provider_models(_ai_block(prospective)),
+            )
         except (TypeError, ValueError) as exc:
             refuse("copilot_agent_model_incompatible", "agents." + str(agent["id"]) + ".model", str(exc))
 
@@ -4433,6 +4482,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_handoffs",
     "standing_instructions",
     "search",
+    "service_accounts",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -4471,6 +4521,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
+        "artifacts.limits.max_versions_per_day and max_live_versions (version publish and retention caps) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -4548,6 +4599,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
+        ("limits", "max_versions_per_day"),
+        ("limits", "max_live_versions"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -4733,6 +4786,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_handoffs": "live",
     "standing_instructions": "live",
     "search": "live",
+    "service_accounts": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -7366,6 +7420,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "bytes (65536 to 33554432). A larger text is left as written. Read per call."
                     ),
                 },
+                "max_versions_per_day": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Most versions one person may publish to one artifact per UTC day, its pages included (1 to 100000). "
+                        "A publish over it is refused until midnight UTC. Read per call."
+                    ),
+                },
+                "max_live_versions": {
+                    "kind": "int",
+                    "default": 9999,
+                    "hint": (
+                        "Most versions one artifact keeps (1 to 100000); for a page, every revision of that page "
+                        "counts. A publish at the cap is refused; lowering it never deletes versions. Read per call."
+                    ),
+                },
                 "max_working_copy_bytes": {
                     "kind": "int",
                     "default": 31457280,
@@ -7838,6 +7908,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "The model for this check. Use the cheapest one this instance can call.",
+                },
+            },
+        },
+        "manual_capture": {
+            "kind": "object",
+            "hint": (
+                "An admin route that sends one chat conversation's stored signals to corporate memory "
+                "now, for a conversation re-extracted after it was captured."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "manual_capture", "enabled"), False),
+                    "hint": "Off by default. Each call spends one capture's AI calls.",
                 },
             },
         },
@@ -9100,6 +9184,26 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
+    "service_accounts": {
+        "default_token_ttl_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "Days a service account's token lasts when it is minted without an expiry, 1 to 365 (a token "
+                "never lasts longer than 365 days). People's own tokens are not affected. Needs service accounts "
+                "v2. Read on every mint."
+            ),
+        },
+        "expiry_warning_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": (
+                "Days before a service account's token expires when every admin gets one inbox item naming the "
+                "account, the token, its token scopes, when it expires and where it was last used from, 1 to 90. "
+                "Checked daily; needs service accounts v2."
+            ),
+        },
+    },
     "features": {
         **{
             switch.config_keys[1]: {
@@ -9885,6 +9989,49 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "console UTF-8 setup the full CLI performs."
             ),
         },
+        "data_app_autoscaling_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_autoscaling_enabled", False),
+            "hint": (
+                "The background agent that reviews hosted apps and their logs on a "
+                "schedule and resizes a backend that is too small or needlessly large, "
+                "telling admins what it changed. Off by default while it proves itself: "
+                "turning it on starts in the mode set by data_app_autoscaling_mode, which "
+                "itself defaults to dry_run, so nothing is resized until an admin opts in."
+            ),
+        },
+        "data_app_autoscaling_mode": {
+            "kind": "select",
+            "options": ["dry_run", "notify_only", "auto"],
+            "default": _switch_default_path(("features", "data_app_autoscaling_mode"), "dry_run"),
+            "hint": (
+                "What the autoscaling agent does with a decision: dry_run records "
+                "and reports what it would change, notify_only also tells admins and "
+                "suggests the new size, auto applies the resize and tells admins. Read only "
+                "while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_autoscaling_interval_minutes": {
+            "kind": "int",
+            "default": 1440,
+            "hint": (
+                "Minutes between autoscaling runs (5-1440). Read by the scheduler on every tick. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_autoscaling_cooldown_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": (
+                "Minutes an app is left alone after the agent resized it (0-1440). Read on every run. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_autoscaling_daily_cap": {
+            "kind": "int",
+            "default": 2,
+            "hint": (
+                "Most resizes the agent makes to one app per day (1-10). Read on every run. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
         "issue_reports_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reports_enabled", False),
@@ -10468,6 +10615,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "half-written comment on its passage when other text is selected (computer only). "
                 "Cmd/Ctrl+Enter sends and Esc closes an empty comment box. The reader menu of every document "
                 "shows the Open comments count. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "artifact_access_request_context": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_access_request_context", False),
+            "hint": (
+                "Request access page of an artifact link: show who owns the artifact, who the request goes to "
+                "and when it was last updated before the person sends the request. OFF by default. "
+                "Takes effect on the next page load."
             ),
         },
         "artifact_watch_manager_events": {
@@ -19052,6 +19208,7 @@ def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappi
                 unreadable_mapping_tables=unreadable,
                 rewritten_mapping_names=rewritten,
                 refuse_qualified=refuse_qualified,
+                allow_time_bounds=bool(switch_value("synced_row_rules")),
             )
     except PolicyValidationError as e:
         raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e

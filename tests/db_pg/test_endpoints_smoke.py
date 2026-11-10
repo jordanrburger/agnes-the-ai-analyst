@@ -1572,6 +1572,34 @@ class TestServiceAccountsSmoke:
                 assert resp.status_code == 404, resp.text
                 assert resp.json()["detail"] == "Service account not found"
 
+    def test_detail_answers_per_backend(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "service_accounts_v2" or real(name))
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        created = client.post(
+            "/api/admin/service-accounts", json={"name": "Detail Bot", "slug": "detail-bot"}, headers=headers
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            r = client.get("/api/admin/service-accounts/does-not-exist", headers=headers)
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        r = client.get(f"/api/admin/service-accounts/{created.json()['id']}", headers=headers)
+        assert r.status_code == 200, r.text
+        assert {"groups", "rights", "tokens"} <= set(r.json())
+
+    def test_sync_groups_refuse_a_person_per_backend(self, seeded_app_both):
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        assert client.get("/api/sync/groups", headers=headers).status_code == 403
+        body = {"read_at": "2026-11-10T10:00:00+00:00", "identity": "entra_oidc:x", "groups": []}
+        for phase in ("remove-members", "add-members"):
+            assert client.post(f"/api/sync/groups/{phase}", json=body, headers=headers).status_code == 403
+        delete = {"read_at": "2026-11-10T10:00:00+00:00", "names": []}
+        assert client.post("/api/sync/groups/delete", json=delete, headers=headers).status_code == 403
+
 
 # ---------------------------------------------------------------------------
 # RBAC (groups + grants + access-overview)
@@ -5661,6 +5689,15 @@ class TestSessionAnalysisSmoke:
             headers=self._headers(env),
         )
         assert r.status_code == 409, r.text
+
+    def test_capture_is_refused_while_its_switch_is_off(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].post(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/capture",
+            headers=self._headers(env),
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "session_analysis_manual_capture_disabled"
 
     def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
         """Clustering off closes the gate before session_topics_repo() (PG-only)

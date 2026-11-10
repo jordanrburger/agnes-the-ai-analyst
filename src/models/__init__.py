@@ -150,6 +150,7 @@ from src.models.source_access import (
     SourceUserCredential,
 )
 from src.models.group_sync_state import GroupSyncState
+from src.models.powerbi_sync import PowerBiSyncModel, SyncWriterWatermark
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
@@ -285,7 +286,7 @@ from src.models.telemetry import (
     UsageTurn,
     UserObservabilityView,
 )
-from src.models.teams import TeamsBindingCode, TeamsIdentity
+from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
@@ -527,6 +528,8 @@ __all__ = [
     "SourceOAuthFlow",
     "SourceUserCredential",
     "GroupSyncState",
+    "PowerBiSyncModel",
+    "SyncWriterWatermark",
     "IdempotencyKey",
     "ImprovementProposal",
     "ImprovementProposalEvidence",
@@ -702,4 +705,5 @@ __all__ = [
     "VoiceOutboundCall",
     "TeamsIdentity",
     "TeamsBindingCode",
+    "TeamsThread",
 ]

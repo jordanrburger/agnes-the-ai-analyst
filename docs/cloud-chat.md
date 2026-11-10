@@ -209,6 +209,21 @@ the owner builds the sink through `app/chat/reply_origins.py`, which maps a
 registered origin kind to a sink factory. An api-role replica has no chat manager and
 answers that chat is unavailable.
 
+In a channel or a group chat (manifest scopes `team` and `groupChat`) the bot sees only
+messages that @mention it, strips the mention, and answers only where the Everyone
+group holds a `teams_channel` grant on the place's ID (the channel ID from
+`channelData.channel.id`, or the group chat's conversation ID; default-deny, like
+`slack_channel`). The session is a `teams_thread` one (origin `teams_thread`): a public
+audience, so it reads with its starter's chat access but is refused reads under a
+person's own source identity, keeps no personal memory and gets the public standing
+instructions, as a Slack channel thread does. The Postgres-only `teams_threads` table maps
+a Teams conversation ID to its sessions: a channel thread's ID carries `;messageid=` and
+belongs to the first person who mentioned the bot (another person is told privately to
+start their own post); a group chat holds one session per person, and `new` restarts it.
+Notices for one person (the link code, no access, not enabled, limits) go to a 1:1 chat
+the bot opens with `POST /v3/conversations`; when Teams refuses that, the code is
+replaced in the thread by a request to message the bot directly.
+
 ## Cost & limits
 
 Per-user defaults (the three per-sender limits are editable under
@@ -2126,7 +2141,7 @@ A refusal the engine answers on `POST /api/chat` is passed to the chat by name w
 |---|---|
 | `429` with `type: rate_limit` (the per-person burst limit) | `{kind: "rate_limited", message, retry_after_seconds}` — the delay is the `Retry-After` header, else the largest number of seconds the body's top-level `message` names (a range such as "18-20 seconds" counts as its upper bound); the field is absent when the engine gave none. The web chat renders it as a wait ("Wait 18 seconds and try again"), not a failure |
 | `429` naming `run_budget_exhausted` or `budget_exhausted` | `{kind: "run_budget_exhausted" \| "budget_exhausted", message}` |
-| anything else | `{kind: "engine_error", message}` |
+| anything else | `{kind: "engine_error", message}` — one fixed sentence naming the HTTP status; the engine's response body goes to the server log only, never to the reader |
 
 Before it sends a turn to the engine, the provider checks the session's agent against the same two budgets the broker enforces (`app/api/broker_agent_policy.py::session_budget_refusal`): an agent past its `token_budget_monthly` or a session past its `run_budget_usd` fails the turn at once with `budget_exhausted` or `run_budget_exhausted`, and the engine never receives the message. Without this the engine kept retrying the broker's refusal for about two minutes and then reported a generic failure. A failed check is logged and the turn goes ahead, because the broker still refuses every completion.
 
@@ -2410,6 +2425,74 @@ chat:
 
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
+
+## LLM provider: a named provider's model (Copilot engine)
+
+On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) an
+agent can run on a model that is not Claude, with no translating gateway. It is
+behind the `copilot_model_providers` rollout switch and needs
+`llm_model_routing`, which manages named providers:
+
+```yaml
+features:
+  llm_model_routing_enabled: true
+  copilot_model_providers: true
+ai:
+  providers:
+    local:
+      provider: openai_compat
+      base_url: https://llm.example.internal/v1
+      models: [qwen-3-coder]
+      reasoning_effort: low    # optional
+```
+
+- **Which conversations.** An agent whose pinned model (`agents.model`) a
+  named provider of kind `openai_compat` lists. The agent's conversations and
+  its agent API runs then go to that provider. Everything else on the Copilot
+  engine stays on Claude through `chat.llm.provider`: conversations of an
+  agent with no pinned model, automatic model tiers, fast replies and
+  background runs. So does a pinned Claude model the engine serves itself,
+  even when a named provider lists the same id, and a model two providers
+  list is served by neither.
+- **The wire.** It follows the provider's kind: an `openai_compat` provider is
+  spoken to with the OpenAI Chat Completions API. The in-sandbox Copilot
+  runtime sends `POST /chat/completions` to the loopback relay's `/openai`
+  prefix; the relay adds the session's `main` ticket and the broker route
+  `POST /api/broker/openai/chat/completions` forwards the call to the
+  provider's `base_url` + `/chat/completions`. No other path exists on that
+  route.
+- **The key.** The provider's own vault row, `ai/providers/<name>/api_key`
+  (`agnes admin ai-key set --provider <name>` or the provider's card), read by
+  the broker on every call and sent as a bearer token. The sandbox holds a
+  placeholder key only. Only `Content-Type`, `Accept` and the key go upstream.
+- **What the broker checks.** The ticket is the session's `main` ticket of a
+  Copilot session; the request's model is exactly the agent's pinned model,
+  anything else is `403 model_not_allowed`; the agent's monthly token budget and run
+  budget, as on the Claude path. The broker turns on `stream_options.include_usage`
+  for a streamed call, so the tokens are always reported.
+- **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
+  `high`) is sent with every call for its models. Leave it out for a model
+  that takes no reasoning effort; the call then carries a temperature instead.
+  A model that requires one of the two refuses the other, and the provider's
+  refusal reaches the chat as the turn's error.
+- **No fallback.** With either switch off, no key, a `base_url` whose host is
+  not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, or `verify_ssl: false` on the
+  provider, the broker answers `503` with a code naming the cause
+  (`copilot_model_providers_disabled`, `chat_provider_key_missing`,
+  `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`)
+  and nothing goes to another provider.
+- **What is recorded.** One `llm_calls` row per call with `provider`
+  `openai_compat` and the provider's name in `upstream`, priced with
+  `ai.prices` or the bundled price snapshot; a model neither knows is priced at
+  the most expensive tier. The call counts in the turn's usage and the
+  agent's budgets.
+- **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
+  model it does not know and compacts the conversation before that.
+- **Rollout.** The sandbox image must be of the same release as the server: an
+  older image refuses the turn. With the switch off, a turn of an agent that
+  pins a model that is not Claude fails to start (the agent API answers
+  `502 outcome_unknown`), and chat still starts after a restart. Removing a model from a provider while a sandbox agent still pins it
+  is refused on save (`ai_provider_model_still_pinned`).
 
 ## Operator setup details
 

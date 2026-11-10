@@ -107,7 +107,7 @@ from src.artifacts.import_context import ImportAborted, ImportContext, ImportedV
 from src.artifacts.links import enqueue_index, enqueue_page_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.page_design import render_page
-from src.artifacts.pages import home_page_id
+from src.artifacts.pages import DAILY_VERSION_HINT, home_page_id
 from src.artifacts.properties import PropertiesDisabled, refuse_when_off, validate_properties
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
@@ -990,7 +990,7 @@ class ArtifactsService:
                 # and every further attempt today re-tests the same way.
                 raise QuotaExceeded(
                     f"daily version limit ({self.limits['max_versions_per_day']}) reached for this artifact",
-                    hint="try again tomorrow, or raise artifacts.limits.max_versions_per_day",
+                    hint=DAILY_VERSION_HINT,
                 )
             number = self.repo.allocate_version_number(conn, artifact_id)
             if require_head and base_version is not None:
@@ -1497,8 +1497,12 @@ class ArtifactsService:
         cap = self.limits["max_live_versions"]
         if self.repo.count_versions(artifact_id, states=(state,)) >= cap:
             raise RetentionFull(
-                f"this artifact already has {cap} versions",
-                hint="delete an old version (never the head, a pinned or a commented one) or trash the artifact",
+                f"this artifact has reached its version limit ({cap})",
+                hint=(
+                    "delete enough old versions to fall below the limit (never the head, a pinned or a commented "
+                    "one), trash the artifact, or ask an admin to raise artifacts.limits.max_live_versions in "
+                    "/admin/server-config"
+                ),
             )
 
     # ------------------------------------------------------------------

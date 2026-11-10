@@ -27,6 +27,11 @@ from src.repositories.artifact_pages_pg import AliasCollision
 
 HOME_ALIAS = "home"
 
+DAILY_VERSION_HINT = (
+    "try again after midnight UTC, or ask an admin to raise artifacts.limits.max_versions_per_day above "
+    "today's usage in /admin/server-config"
+)
+
 
 @dataclass(frozen=True)
 class PageRef:
@@ -751,7 +756,7 @@ class ArtifactPagesService:
                         return {**dict(row), "artifact_id": artifact_id}
                     raise ArtifactError("publish_in_progress", 409, "This page publication is still in progress")
             if used > self.artifacts.limits["max_versions_per_day"]:
-                raise QuotaExceeded("Daily artifact publication limit reached")
+                raise QuotaExceeded("Daily artifact publication limit reached", hint=DAILY_VERSION_HINT)
             newest = conn.execute(
                 sa.text("SELECT coalesce(max(number), 0) FROM artifact_page_versions WHERE page_id = :page"),
                 {"page": page_id},
@@ -763,7 +768,10 @@ class ArtifactPagesService:
                 sa.text("SELECT count(*) FROM artifact_page_versions WHERE page_id = :page"), {"page": page_id}
             ).scalar_one()
             if count >= self.artifacts.limits["max_live_versions"]:
-                raise RetentionFull("This page has reached its version limit")
+                raise RetentionFull(
+                    f"this page has reached its version limit ({self.artifacts.limits['max_live_versions']})",
+                    hint="ask an admin to raise artifacts.limits.max_live_versions in /admin/server-config",
+                )
             number = page["latest_version"] + 1
             prefix = f"artifacts/{artifact_id}/pages/{page_id}/v{number}"
             html_key, source_key = f"{prefix}/index.html", f"{prefix}/source.md"

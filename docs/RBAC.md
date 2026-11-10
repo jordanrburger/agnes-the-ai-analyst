@@ -1399,7 +1399,95 @@ DuckDB has no `kind` column (frozen post-A3 schema): every admin
 service-account endpoint answers a typed `501 requires_postgres_backend`
 there. Guards 1–2 are no-ops because a service account cannot exist there.
 
+### Service accounts for automations (`service_accounts_v2`)
+
+Behind the rollout switch `service_accounts_v2` (default off):
+
+- **Owner group and purpose.** `users.owner_group_id` (FK to `user_groups`,
+  `ON DELETE SET NULL`; existing service accounts were given the Admin group)
+  and `users.purpose`, set on create or with `PATCH`. Everyone cannot
+  be named as the owner (`422 owner_group_invalid`).
+- **Own group.** Create also makes `svc:<slug>` with the account as its only
+  member, linked by `users.own_group_id` (`create_group: false` skips it; a
+  taken name is `409 group_name_taken`).
+- **Allowed rights.** `ResourceTypeSpec.service_account_allowed` marks the
+  types a service account may hold: data packages, collections, corpus files,
+  MCP sources and artifacts. `src.service_accounts.refuse_service_account_right`
+  runs inside `add_member` (both repository sides) and in the grant writers
+  (`resource_grants(_pg).create`, the SharePoint consolidation), so adding a
+  service account to a group that holds any other right, or granting such a
+  right to a group a service account is in, is `409
+  service_account_right_forbidden`. A grant with an everyone `scope` is not
+  checked, because the everyone scope never reaches a service account. A
+  service account can never join the Everyone group (`409
+  service_account_everyone_forbidden`), next to the Admin refusal above.
+  Turning the switch on does not re-check what an account acquired while it
+  was off.
+- **Detail.** `GET /api/admin/service-accounts/{id}` (`agnes admin
+  service-account show`) lists the owner, purpose, groups, every grant those
+  groups hold and the tokens with their token scopes.
+
+#### Token scopes
+
+A service account's token can carry token scopes (`scopes` on `POST
+/api/admin/service-accounts/{id}/tokens`, CLI `--scope`), stored in
+`personal_access_tokens.token_scopes` and in the JWT claim `scopes`. On every
+request `resolve_token_to_user` checks the claim before anything else about
+the token: a path no scope admits is refused `401 pat_scope_forbidden`, and
+a caller that passes no request (git smart-HTTP, MCP over HTTP) is refused
+too, so a scoped token reaches only REST routes its scopes name. Scopes only
+narrow: RBAC still runs on the account's own grants.
+
+| Token scope | Admits |
+|---|---|
+| `read:data` | reads only (`GET`, plus `POST` on the query and scan endpoints) on the hosted-app read surface without the app's own tables and files: `/api/query`, the catalog, v2 catalog, scan, schema and sample, data downloads, metrics, glossary, read-only semantic-model members |
+| `write:sync-groups` | `/api/sync/groups` and below: the Power BI sync job keeps the `pbi:` groups of the models it owns (see `docs/api-reference.md`). Server-minted only (`SERVER_MINTED_SCOPES`): the hand-mint path refuses it, and the route also requires the caller to be a service account carrying it |
+
+Only `read:data` can be minted by hand; anything else, `write:sync-groups` included, is `422 token_scope_invalid`,
+and `scopes` on `POST /auth/tokens` (a person's own token) is `422
+token_scopes_service_accounts_only`. Audit rows of a request made with a
+scoped token carry `token_scopes` in `params`. A service account's token
+minted without an expiry lasts `service_accounts.default_token_ttl_days`
+(90, 1–365), and the daily `service-account-token-expiry` job gives every
+admin one inbox item `service_accounts.expiry_warning_days` (14, 1–90)
+before such a token expires (`personal_access_tokens.expiry_warned_at`
+records it; revoking the token resolves the item).
+
 ---
+
+### Hosted apps bound to a service account
+
+Behind the rollout switch `data_app_service_identity`, a hosted App's
+`data_identity` can be `service_account:<id>` (a Service app). Only an admin
+sets it, with `PATCH /api/data-apps/{slug}` `data_identity:
+service_account:<id or slug>` (`agnes app set-identity`, MCP
+`data_app_set_data_identity`, the app's page), and only an admin moves the
+App back to `owner` or `viewer`; anyone else gets `403
+data_identity_admin_only`. Binding also passes the protected-account guard,
+like minting a token for the account does.
+
+The App's runtime token (`scope: data-app:<slug>`, `surface="stack"`) and
+its container's git credential are then minted for the account, not the
+owner, so the App reads with the account's grants. The resolver accepts a
+`data-app:<slug>` token only when its holder is the App's current runtime
+principal (the bound account, otherwise the owner), so the owner's previous
+token stops at once. The tables and files routes accept the bound App's own
+token as the App; every other route judges it as the account. The account
+may clone the App's repository.
+
+Binding, unbinding and deleting the App revoke the App's runtime and git
+tokens; deactivating the account (on its service account page or as a user)
+revokes the tokens of every App bound to it, and a redeploy then answers
+`409 service_account_unavailable`. Reactivating does not re-mint: a redeploy
+or the daily credential renewal does. Transferring a bound App to another owner keeps
+it running with its tokens (its runtime identity does not change); its
+drafts, which read as the owner, are stopped as before. A draft of a bound App reads as its
+owner. Adding a Collaborator to a bound App needs
+`confirm_owner_data_access`; the broad-share confirmation stays for
+owner-mode Apps only, because the admin's bind is that consent. The App does
+not count as owned by the account, so the account reads the App's own tables
+only through a data package that holds them. Audited as
+`data_app.identity_bound` and `data_app.identity_unbound`.
 
 ## Bootstrapping the first admin
 

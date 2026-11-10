@@ -673,7 +673,7 @@ resolution order, the cascade, the fallback and the refusals.
 | Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Tiers or models, comma-separated and tried in order, that a call moves to when its model is unreachable, rate-limited, out of quota or failing upstream, per the same keys; needs a route under the same key and, while the switch is on, priced models | `ai.fallbacks` | `{}` (no fallback: a failed call fails) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
-| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built |
+| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat` provider also takes `reasoning_effort` (`low`, `medium` or `high`), sent with the chat calls of a Copilot agent that pins one of its models while `copilot_model_providers` is on; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
 
 ### Copilot model routing
 
@@ -1117,6 +1117,21 @@ and the lending form says so.
 fixed set of cases through the decision function and reports its answers, so
 a model can be checked before members rely on it. It calls the configured
 model, so it costs model tokens.
+
+### Service account tokens
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Days a service account's token lasts when it is minted without an expiry, 1 to 365 | `service_accounts.default_token_ttl_days` | `90` | `src.service_accounts.default_token_ttl_days()` |
+| Days before a service account's token expires when every admin gets one Needs you item about it, 1 to 90 | `service_accounts.expiry_warning_days` | `14` | `src.service_accounts.expiry_warning_days()` |
+
+Both apply only while the `service_accounts_v2` switch is on (with it off, a
+token minted without an expiry lasts 90 days and nothing is warned of).
+People's own tokens are not affected, and no token lasts longer than 365
+days. Both are read on every call (the lifetime at every mint, the warning
+window by the daily `service-account-token-expiry` job), editable in
+`/admin/server-config` under Sign-in & access, with no environment
+override. See [`RBAC.md`](RBAC.md#token-scopes).
 
 ## Annotated `instance.yaml` examples
 

@@ -692,6 +692,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
     "/api/admin/data-apps/usage": ("admin apps usage", "admin_data_apps_usage"),
+    "/api/admin/data-apps/autoscaling/decisions": ("admin apps autoscaling", "admin_data_app_scaling_decisions"),
     "/api/admin/data-apps/{slug}/transfer-ownership": ("admin apps transfer", "admin_data_app_transfer"),
     "/api/admin/data-apps/gc": ("admin apps gc", "admin_data_apps_gc"),
     # The unified Library (desktop/web IA parity, spec §5.1-§5.2). The three
@@ -1510,6 +1511,10 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/admin/data-apps/autoscaling/passes": (
+        "the scheduler's trigger for the autoscaling pass, fired by the scheduler sidecar on the instance's own "
+        "interval; an agent or person reads its outcome in the decisions and the admin notification, not by running it"
+    ),
     "/api/v1/agent-handoffs/{handoff_id}/allow": (
         "the person's one-time permission for one agent to hand work to another, answered in the chat card. No CLI "
         "or MCP analogue by design: an agent must never be able to grant its own permission"
@@ -2151,6 +2156,14 @@ _EXEMPT: dict[str, str] = {
         "for a single row, not a scriptable task; and it SPENDS MONEY per "
         "call, so an agent must not hold that lever"
     ),
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": (
+        "admin operator action behind the session_analysis_manual_capture "
+        "switch: sends ONE chat conversation's stored signals to corporate "
+        "memory, for a conversation re-extracted after it was captured. Same "
+        "reasoning as /reextract above -- a single-row repair, not a "
+        "scriptable task; and it SPENDS MONEY per call and rewrites stored "
+        "memory signals, so an agent must not hold that lever"
+    ),
     "/api/admin/session-analysis/topics": (
         "admin-console read behind /admin/session-analysis: the topic mix for "
         "the active clustering run, same posture as "
@@ -2518,11 +2531,33 @@ _EXEMPT: dict[str, str] = {
         "privilege-escalation seam that paragraph names"
     ),
     "/api/admin/service-accounts/{service_account_id}": (
-        'PATCH `{"active": bool}` flips a service account\'s `users.active` '
-        "(issue #1534) — CLI-reachable via `agnes admin service-account "
-        "deactivate|activate`, deliberately never MCP-exposed: same class as "
-        "the credential-provisioning writes above, since deactivating is what "
-        "makes the account's already-minted PATs stop authenticating"
+        "PATCH flips a service account's `users.active` and sets its purpose "
+        "and owner group (issue #1534), GET reads its owner, groups, rights and "
+        "tokens — CLI-reachable via `agnes admin service-account "
+        "deactivate|activate|update|show`, deliberately never MCP-exposed: same "
+        "class as the credential-provisioning writes above, since deactivating "
+        "is what makes the account's already-minted PATs stop authenticating, "
+        "and the GET lists those tokens with where they were last used"
+    ),
+    "/api/sync/groups": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/sync/groups/add-members": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/sync/groups/delete": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/sync/groups/remove-members": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
     ),
     "/api/admin/sso/config": (
         "external SSO login config (design 2026-08-28) — CLI-reachable via "
@@ -4712,6 +4747,7 @@ _EXEMPT: dict[str, str] = {
     # relay never needs a real credential.
     "/api/broker/anthropic": _BROKER_REASON,
     "/api/broker/anthropic/{subpath}": _BROKER_REASON,
+    "/api/broker/openai/chat/completions": _BROKER_REASON,
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,

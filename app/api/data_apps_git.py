@@ -48,6 +48,7 @@ from app.marketplace_server.git_router import (
 )
 from app.resource_types import ResourceType
 from src.data_apps.git_repos import repo_path
+from src.data_apps.identity import service_account_of
 from src.repositories import data_apps_repo
 
 logger = logging.getLogger(__name__)
@@ -185,7 +186,13 @@ async def _data_apps_git(slug: str, path: str, request: Request):
             # for admins, so an admin still pushes.
             allowed = (is_owner or admin or collaborator) and _can_author(user)
         else:
-            allowed = is_owner or admin or collaborator or can_view_data_app(user["id"], app_row)
+            allowed = (
+                is_owner
+                or admin
+                or collaborator
+                or service_account_of(app_row) == user["id"]
+                or can_view_data_app(user["id"], app_row)
+            )
         return user, app_row, allowed
 
     user, app_row, allowed = await run_in_threadpool(_resolve_auth_and_app)

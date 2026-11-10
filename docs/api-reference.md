@@ -1203,7 +1203,18 @@ its own group grants and its own independently-revocable PATs, never an
 interactive session and never Admin-group-eligible.
 
 - `POST /api/admin/service-accounts` — create (`name`, `slug`); the row gets
-  a synthetic `<slug>@service.local` address.
+  a synthetic `<slug>@service.local` address. With `service_accounts_v2` on
+  it also takes `purpose` (at most 500 characters), `owner_group_id` (default
+  the Admin group; Everyone is `422 owner_group_invalid`, an unknown
+  id `404 group_not_found`) and `create_group` (default true: a `svc:<slug>`
+  group with the account as its only member, `409 group_name_taken` when the
+  name exists); with it off, `purpose` or `owner_group_id` is `409
+  service_accounts_v2_disabled`.
+- `GET /api/admin/service-accounts/{service_account_id}` — the account with
+  its owner group, purpose, groups (`is_own_group`), every grant those groups
+  hold (`rights`), its tokens with their token scopes and the hosted apps
+  bound to it (`bound_apps`: `slug`, `name`, `state`, `state_label`). `409
+  service_accounts_v2_disabled` while the switch is off.
 - `GET /api/admin/service-accounts` — list, with a per-account PAT summary
   (count, `last_used_at`, soonest `expires_at`).
 - `POST /api/admin/service-accounts/{service_account_id}/tokens` — mint a
@@ -1212,14 +1223,25 @@ interactive session and never Admin-group-eligible.
   default), `bootstrap-analyst` or `telemetry`; any other scope is `400`. A
   `telemetry` token expires after 90 days unless the body sets
   `expires_in_days` (`null` for no expiry); `ttl_seconds` is `400` for it.
+  With `service_accounts_v2` on, `scopes` (`["read:data"]`) limits the token
+  to the routes its token scopes admit (`422 token_scope_invalid` for any
+  other value; `409 service_accounts_v2_disabled` while the switch is off),
+  and a token minted without `expires_in_days` or `ttl_seconds` lasts
+  `service_accounts.default_token_ttl_days`. The response carries `scopes`.
   With super admin mode on, a service account that holds Transcript access
   or Audit log access is a
   protected account: minting for it and the `PATCH` below need a super admin
   (`403 super_admin_required`).
 - `PATCH /api/admin/service-accounts/{service_account_id}` — body
-  `{"active": bool}`; the same `users.active` flip
+  `{"active"?: bool, "purpose"?: str, "owner_group_id"?: str | null}`, at
+  least one; `purpose` and `owner_group_id` need `service_accounts_v2` (`409
+  service_accounts_v2_disabled`), `owner_group_id: null` gives the account
+  back to Admin. `active` is the same `users.active` flip
   `POST /api/users/{user_id}/deactivate` uses (deactivating stops every PAT
   the account holds; re-activation clears `deactivated_at`/`deactivated_by`).
+  Deactivating, here or through `/api/users`, also revokes the runtime and
+  git tokens of every hosted app bound to the account; the audit row's
+  `bound_apps` names them.
 - Revoking one of its tokens reuses the existing
   `DELETE /auth/admin/tokens/{token_id}` (admin-on-behalf already works
   there — no new endpoint).
@@ -1233,6 +1255,49 @@ interactive session and never Admin-group-eligible.
 
 See [`docs/RBAC.md`](RBAC.md#service-accounts) for the identity model and
 the guards (no interactive session, no Admin group, PAT-only minting).
+
+### `/api/sync/groups` — Power BI sync groups
+
+Machine endpoints of the Power BI row rules sync job. The caller must be a
+service account whose token carries the `write:sync-groups` token scope;
+anything else is `403 token_scope_required`. Agnes mints that scope only for
+a job run: the hand-mint path (`POST /api/admin/service-accounts/{id}/tokens`,
+the CLI, the Mint dialog) refuses it with `422 token_scope_invalid`. Needs the
+`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
+and Postgres app-state.
+
+Group names are `pbi:<model GUID>` (the model group), `pbi:<model GUID>::all`
+(the all-rows group) or `pbi:<model GUID>:<role>` (a role group; the role does
+not start with `:`); any other name is `422 sync_group_name_invalid`, and a
+name listed twice in one call is `422 sync_group_name_repeated`. The first
+service account that writes a model's groups owns every name of that model;
+another account gets `409 sync_group_not_owned`. Nobody else can create or
+rename a group into the `pbi:` prefix, and the admin cannot change these groups
+(`409 powerbi_managed_readonly`).
+
+Every write carries `read_at`, the time the sync read Power BI (with a time
+zone). One that is older than the account's last write is `409 stale_read_time`
+(with `last_read_at`); one more than 60 s in the future is `422
+read_time_in_future`. Members are Entra object IDs matched through the linked
+identity `identity` (`entra_oidc:<tenant GUID>`); an ID with no linked person
+is skipped and counted in `unmatched`. Each call is one transaction.
+
+- `GET /api/sync/groups` — the caller's groups: `id`, `name`, `description`,
+  `model_id`, `member_count`.
+- `POST /api/sync/groups/remove-members` — body `{read_at, identity, groups:
+  [{name, members}]}`; removes every current member not in `members`, never
+  adds; an absent group is skipped. The first phase of a run.
+- `POST /api/sync/groups/add-members` — same body (`description` per group is
+  used when the group is created); creates a missing group and adds the missing
+  members, never removes. The phase after the rules are written.
+- `POST /api/sync/groups/delete` — body `{read_at, names}`; deletes the groups
+  with their members and grants. The last phase.
+
+Each answers `{groups: [{name, group_id, created, deleted, added, removed,
+unmatched}]}`. `DELETE /api/users/{user_id}` of a service account that owns
+such groups is `409 owns_sync_groups` (with `group_count`) unless
+`delete_sync_groups=true`, which deletes the groups, their members and grants
+first.
 
 ### `/api/admin/users` — User management
 
@@ -1974,6 +2039,18 @@ and upserts its `session_facets` row — the per-row counterpart to `run`
 above, for a single `stale` row rather than a batch. It costs one LLM call. With
 `session_analysis_telemetry_sessions` off it answers `409` for an analyst session
 that has telemetry.
+`facets/chat/{thread_id}/capture`, behind the `session_analysis_manual_capture`
+switch (`404` while it is off), sends one chat conversation's stored memory
+signals to corporate memory now, through the capture the session-facets job runs, for a
+conversation the job does not capture again because it has not changed. It
+answers `{status, stored_signals}`, the capture status and how many memory
+signals the stored row held (`unchanged` when nothing was written: the capture
+failed or ran out of time and the stored set was kept, or a newer capture came
+first; calling again is safe): `409` while session analysis, its chat
+corpus or corporate memory is off, when the stored row comes from a prompt
+without memory signals, or when the conversation has continued since its row was
+written; `404` when no row is stored or the conversation can no longer be read.
+It spends one capture's AI calls.
 
 The `topics` routes (design 2026-09-16) read/drive the clustering tier built
 on top of `session_facets`. `GET topics` reports the active run, its topic
@@ -2150,6 +2227,7 @@ switch is off. `409` while session analysis is off. It needs Transcript access a
 - /api/admin/session-analysis/prompt-disclosure
 - /api/admin/session-analysis/facets/{source}/{thread_id}/extraction
 - /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
+- /api/admin/session-analysis/facets/chat/{thread_id}/capture
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit
@@ -3719,6 +3797,16 @@ but every missing document has a recorded reason), `"missing"` (an
 unexplained gap), or `"unknown"` (expected itself could not be resolved).
 Any attribution shortcut taken for this particular connection is named in
 the response's own `caveats` list, never silent.
+
+`uncovered_folders` lists folders the crawl never reaches although they sit
+next to confirmed scopes: for every parent folder that holds at least two
+confirmed folder scopes and is not itself inside a scope, each child folder
+that is not a scope, as `{drive_id, parent_id, parent_path, item_id, name,
+path, scoped_siblings, nested_scopes}` (`nested_scopes` counts scopes deeper
+inside that folder, which are crawled). The parents come from the same Graph
+item lookup that resolves each folder scope's `web_url`, plus one children
+listing per qualifying parent. At most 1,000 entries; a longer list is named
+in `caveats`.
 
 `min_modified` (`YYYY-MM-DD`, `400 invalid_min_modified` otherwise) defaults
 to the connection's own resolved crawl cutoff (`resolve_min_modified` — same
@@ -5987,7 +6075,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id} — suggested questions on `PATCH` (Editor): `chat_suggested_questions`, a list of at most 5 one-line questions of at most 200 characters each (trimmed, blank and duplicate items dropped; `422 invalid_chat_questions` otherwise; `[]` or an explicit `null` clears, an omitted key leaves them; setting a non-empty list answers `409 artifact_chat_disabled` while `artifacts.chat.enabled` is off, clearing is allowed). Every artifact row carries `chat_suggested_questions` (a list, possibly empty; empty for every reader while `artifacts.chat.enabled` is off, the stored list kept) for every reader — the artifact's conversation in the chat offers them as chips that put the question in the composer for the reader to send, until the conversation has a message; returned regardless of the instance switch (only the writes are gated). Mirrors MCP `artifact_settings(chat_suggested_questions=[...])` and `agnes artifact settings --chat-question … / --no-chat-questions`.
 - /api/artifacts/{artifact_id}/tags — `PUT {tags?, add?, remove?}` sets the caller's private tags on an artifact they can read (`404 artifact_not_found` otherwise); tags are trimmed, lower-cased, 1-40 characters, at most 20 per artifact (`400 invalid_tag`). Returns `{artifact_id, tags}`.
 - /api/artifacts/access-requests — `POST {share_id, message?}` asks the owner of the artifact behind a share link for Reader access (any signed-in person; an agent or other restricted credential gets `403`, a view-as session `404`): `{id, status, created_at}` with `201`, or `200` and the existing request when one from the caller is already pending. `404 not_found` when the link is not the artifact's current one, the artifact is in the bin, or the caller may not ask, so nothing about the artifact is revealed; `409 request_declined_recently` inside 7 days of a decline; `422 message_too_long` past 1000 characters; `429 quota_exceeded` past 150 requests a day. The owner is notified by email and chat after the response. `GET ?artifact_id=&status=pending&limit=&offset=` lists the requests for artifacts the caller owns (an Admin sees all): `{items: [{id, artifact_id, artifact_title, requester: {id, name, email}, message, status, created_at, decided_at}]}`; a pending request whose requester already has access, was deactivated, or whose artifact is in the bin is left out; `status` is `pending|approved|declined|resolved|cancelled`; the read is audited. CLI `agnes artifact access-requests list`, MCP `artifact_access_requests`.
-- /api/artifacts/access-requests/mine — `GET ?share_id=` the caller's own state for a share link: `{state: form|pending|declined|has_access, request: {id, created_at} | null}`, sent with `Cache-Control: no-store`. `404 not_found` when the link is not current or the caller may not ask. Backs the request page; no CLI or MCP tool.
+- /api/artifacts/access-requests/mine — `GET ?share_id=` the caller's own state for a share link: `{state: form|pending|declined|has_access, request: {id, created_at} | null, reader_url, context}`, sent with `Cache-Control: no-store`. `context` is `{owner_name, recipient: owner|admins, updated_at}` for `form`, `pending` and `declined` while the rollout switch `artifact_access_request_context` is on, otherwise `null`: `owner_name` is the owner's display name, `null` when missing or shaped like an email (never an email); `recipient` is `admins` when the owner is deactivated, missing or not a person account; `updated_at` is the date the reader shows. The read is audited as `artifact.access_request.view`. `404 not_found` when the link is not current or the caller may not ask. Backs the request page; no CLI or MCP tool.
 - /api/artifacts/access-requests/{request_id}/decision — `POST {decision: "approve" | "decline"}` (any other value is `422`), artifact owner or Admin. `approve` grants the requester Reader access: adds one grant, keeps every other, and tells the requester through the usual "shared with you" notice. Returns `{id, artifact_id, status, created_at, decided_at, granted_level}`; `status` is `resolved` and nothing is added when the requester already had access. `404 not_found` for anyone who may not decide, `403` in a view-as session, `409 request_closed` when the request was already answered or is no longer open (artifact in the bin, requester deactivated), `409 audience_exceeded` when the artifact's audience rule forbids the grant. `decline` closes the request; the requester gets one neutral notice with no reviewer or reason, and may ask again after 7 days. CLI `agnes artifact access-requests approve|decline`, MCP `artifact_access_request_decide`.
 - /api/artifacts/{artifact_id}/actions — `GET` the report actions the artifact's head version declares: `{version, actions: [{id, label, inputs}]}`; any reader may list them. `409 feature_disabled` while the `report_actions` switch is off. Declarations are published with the version (`actions` on `POST /api/artifacts` and `POST /api/artifacts/{id}/versions`: `[{id, label, agent_id, task, inputs}]`, `task` holding `{alias}` placeholders and `inputs` mapping each alias to a query name of the same version; omitted keeps the base version's actions, `[]` removes them; `422 invalid_actions` for a bad declaration). CLI `agnes artifact actions`, MCP `artifact_actions`.
 - /api/artifacts/{artifact_id}/actions/{action_id}/prepare — `POST {expected_version?, results?: {alias: result_id}}` resolves each input on the server from the caller's own results (the report's current numbers when an alias is not mapped), renders the task and returns the private preview `{id, artifact_id, share_id, version, action_id, action_label, task, inputs, agent, expires_at}`: the exact `task`, per-input row counts, truncation and computed time. Nothing is sent or run. A newer prepare of the same action replaces the open preview; a preview lives 10 minutes. Browser session only (a PAT, an agent session or view-as is refused); `409 action_version_changed` when `expected_version` is not the head, `409 action_input_unavailable` for a withheld, expired or missing result, `403 agent_not_runnable`.
@@ -8403,7 +8491,17 @@ that includes `data_identity` — a `description`-only PATCH is unaffected.
 CLI: `agnes app set-identity <slug> owner|viewer` prints
 `Data identity: <value>` plus a `Redeploy: …` line; the friendly PG-only
 message is `Requires the Postgres app-state backend…`. MCP:
-`data_app_set_data_identity(slug, data_identity)`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Set it on the parent: a direct PATCH on a draft answers `400 draft_has_no_data_identity`, and the per-draft redeploy outcomes of a parent's change are under `redeploy.drafts`.
+`data_app_set_data_identity(slug, data_identity)`. With the switch
+`data_app_service_identity` on, an admin may send
+`"service_account:<id or slug>"` to bind the app to that service account (its
+runtime and git tokens are then minted for the account and the previous ones
+revoked); `GET /{slug}` then answers `data_identity: "service_account"` and
+`service_account: {id, name, active}`. Binding, or moving a bound app back
+to `owner`/`viewer`, is admin-only (`403 data_identity_admin_only`); an
+unknown or inactive account is `422 service_account_unknown`; with the switch
+off binding is `409 data_app_service_identity_disabled` (unbinding still
+works); a redeploy of an app whose account is deactivated is `409
+service_account_unavailable`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Set it on the parent: a direct PATCH on a draft answers `400 draft_has_no_data_identity`, and the per-draft redeploy outcomes of a parent's change are under `redeploy.drafts`.
 
 **Linked (externally-hosted) apps (v108):** a `repo_mode='linked'` row points at
 an app running elsewhere via an `external_url`, with no git repo/runtime —
@@ -8480,6 +8578,8 @@ Linked rows come from two places, and which one a row came from is the
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
 - /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.
+- /api/admin/data-apps/autoscaling/passes — `POST` (Admin; fired by the scheduler on `features.data_app_autoscaling_interval_minutes`) runs one autoscaling pass over the hosted data apps and returns `{ran, reason, run_id, mode, evaluated, actions, applied, notified}`. Needs the `data_app_autoscaling` switch; with it off `ran` is `false` and nothing is read. `dry_run` and `notify_only` record and report decisions without resizing; `auto` resizes one size class and redeploys. One audit row per pass (`data_app.autoscaling_run`) and one per resize (`data_app.autoscaled`).
+- /api/admin/data-apps/autoscaling/decisions — `GET` (admin; optional `app` slug, `limit` 1-500, default 100) → `{decisions, total}`, newest first: each decision has `slug`, `run_id`, `created_at`, `mode`, `criticality`, `classification`, `action` (`none`, `scale_up`, `scale_down`, `needs_human`), `reason`, `from_size`, `to_size`, `applied` and the `signals` it used. CLI `agnes admin apps autoscaling`, MCP `admin_data_app_scaling_decisions`. The settings `PATCH /api/data-apps/{slug}` also takes `criticality` (1-3; Postgres only; author or Admin), shown on the app as `criticality`.
 - /api/data-apps/compact-tables
 - /api/data-apps/reap-idle
 - /api/data-apps/rotate-credentials
@@ -9194,6 +9294,23 @@ native sandbox's `main`, which also authenticates `/api/broker/agnes-api` and
 would expose the caller's whole non-admin `/api/*` replay surface to the
 sandbox. The real credential is injected there, model-gated, budgeted and
 metered server-side.
+
+- /api/broker/openai/chat/completions — `POST`, authenticated by the `main`
+  broker ticket of a Copilot chat session, behind the `copilot_model_providers`
+  switch. The body is an OpenAI Chat Completions request from the in-sandbox
+  Copilot runtime, which reaches the route through the relay's `/openai`
+  prefix. The broker forwards it to the `base_url` of the `openai_compat`
+  named provider that lists the model, with that provider's key from the vault,
+  and streams the answer back. The model must be the session agent's pinned
+  model (`403 model_not_allowed`); the agent's monthly token budget and run
+  budget apply (`429` with `x-agnes-budget-refusal`); a session that is not a
+  Copilot session is `403 copilot_model_scope_mismatch`; a body that is not a
+  JSON object naming a model is `400 provider_body_invalid`. With the switch or
+  model routing off, no key, a host that is not allowed or `verify_ssl: false`
+  the answer is `503` with a code naming the cause, and nothing is forwarded;
+  an unreachable provider is `503 llm_upstream_unreachable`. Every call is one
+  `llm_calls` row with the provider's name in `upstream`. No other path under
+  `/api/broker/openai` exists.
 
 ### `/api/knowledge` — Unified knowledge search
 

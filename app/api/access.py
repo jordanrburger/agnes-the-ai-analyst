@@ -84,6 +84,9 @@ from src.grant_scopes import normalize as normalize_scope
 from src.grant_sources import ACCESS_PAGE, resolve_source
 from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import section_for as grant_section
+from src.powerbi_sync.names import PREFIX as POWERBI_PREFIX
+from src.powerbi_sync.names import SYNC_CREATOR as POWERBI_SYNC_CREATOR
+from src.powerbi_sync.names import is_reserved as is_powerbi_sync_name
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -149,6 +152,11 @@ _SYNC_MANAGED_SENTINELS: dict = {
         "the Entra admin center",
     ),
     "system:okta-sync": ("okta_managed_readonly", "Okta group sync", "the Okta admin console"),
+    POWERBI_SYNC_CREATOR: (
+        "powerbi_managed_readonly",
+        "the Power BI row rules sync",
+        "Power BI; the next sync run overwrites any change made here",
+    ),
 }
 
 
@@ -985,6 +993,14 @@ def _single_group_response(g: dict, user: dict) -> GroupResponse:
 def _reject_reserved_name(name: str) -> None:
     if is_reserved_group_name(name):
         raise HTTPException(status_code=409, detail=f"The name {name.strip()!r} is reserved for the super admin group")
+    if is_powerbi_sync_name(name):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "group_name_reserved",
+                "message": f"Names starting with {POWERBI_PREFIX!r} are reserved for groups the Power BI sync manages.",
+            },
+        )
 
 
 @router.get("/groups", response_model=list[GroupResponse])

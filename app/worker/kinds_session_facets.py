@@ -919,10 +919,7 @@ def _sweep_pending_captures(extractor, *, model: str, deadline: float, max_concu
         return 0
     if not due:
         return 0
-    records = {
-        str(conv.get("thread_id") or ""): record_from_conversation(conv)
-        for conv in _chat_records([row["thread_id"] for row in due])
-    }
+    records = chat_capture_records([row["thread_id"] for row in due])
 
     def _retry(row) -> bool:
         if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
@@ -960,6 +957,10 @@ def _chat_records(thread_ids: list[str]) -> list[dict]:
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
     return records_for_session_ids(bundle, thread_ids)
+
+
+def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]:
+    return {str(conv.get("thread_id") or ""): record_from_conversation(conv) for conv in _chat_records(thread_ids)}
 
 
 def _model_failure_fields(row: dict) -> tuple[str, str]:

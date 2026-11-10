@@ -2119,6 +2119,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-apps/autoscaling/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Autoscaling Decisions */
+        get: operations["list_autoscaling_decisions_api_admin_data_apps_autoscaling_decisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/data-apps/autoscaling/passes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Autoscaling */
+        post: operations["run_autoscaling_api_admin_data_apps_autoscaling_passes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-apps/gc": {
         parameters: {
             query?: never;
@@ -8115,8 +8149,13 @@ export interface paths {
         /**
          * Create Service Account
          * @description Create a headless identity: `kind='service'`, `active=true`, a
-         *     synthetic `<slug>@service.local` address, NEVER in the Admin group (its
-         *     own guard lives in `user_group_members(_pg).add_member`, not here).
+         *     synthetic `<slug>@service.local` address, never in the Admin group, owned
+         *     by the Admin group unless `owner_group_id` names another group.
+         *
+         *     With service accounts v2 on, it also gets its own group `svc:<slug>` with
+         *     itself as the only member (`create_group: false` skips it; an existing
+         *     group of that name answers `409 group_name_taken`). With it off, sending
+         *     `purpose` or `owner_group_id` answers `409 service_accounts_v2_disabled`.
          */
         post: operations["create_service_account_api_admin_service_accounts_post"];
         delete?: never;
@@ -8132,7 +8171,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Service Account Detail
+         * @description One service account: its owner group and purpose, the groups it is in,
+         *     every grant those groups hold, and its tokens with their scope, expiry
+         *     and last use. Needs
+         *     service accounts v2 (`409 service_accounts_v2_disabled` while it is off).
+         */
+        get: operations["service_account_detail_api_admin_service_accounts__service_account_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8140,10 +8186,12 @@ export interface paths {
         head?: never;
         /**
          * Update Service Account
-         * @description Flip `users.active` — the SAME primitive
-         *     `POST /api/users/{id}/deactivate` uses. `pat_resolver`'s existing
-         *     `active` check then kills every one of the account's PATs with zero new
-         *     code; re-activation clears `deactivated_at`/`deactivated_by`.
+         * @description Change a service account. `active: false` deactivates it, which stops
+         *     every token it holds at once, and `active: true` turns it back on.
+         *     `purpose` and `owner_group_id` need service accounts v2 (`409
+         *     service_accounts_v2_disabled` while it is off); `owner_group_id: null`
+         *     gives the account back to the Admin group, and naming Everyone
+         *     answers `422 owner_group_invalid`.
          */
         patch: operations["update_service_account_api_admin_service_accounts__service_account_id__patch"];
         trace?: never;
@@ -8193,6 +8241,13 @@ export interface paths {
          *     `"pat"` (nothing here needs a new token kind: pat_resolver's whole
          *     validity chain — revoked/expired/hash-mismatch/active-check — already
          *     treats any `users` row as a first-class PAT holder regardless of `kind`).
+         *
+         *     With service accounts v2 on, `scopes` narrows the token to the routes
+         *     those token scopes admit (an unknown or malformed one answers `422
+         *     token_scope_invalid` naming it; repeats are folded), and a token minted
+         *     without `expires_in_days` or `ttl_seconds` expires after
+         *     `service_accounts.default_token_ttl_days`. With it off, `scopes` answers
+         *     `409 service_accounts_v2_disabled`.
          */
         post: operations["mint_service_account_token_api_admin_service_accounts__service_account_id__tokens_post"];
         delete?: never;
@@ -8294,6 +8349,36 @@ export interface paths {
         get: operations["facets_api_admin_session_analysis_facets_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Capture
+         * @description Send one chat conversation's stored signals to corporate memory now, synchronously.
+         *
+         *     Runs the capture the session-facets job runs, on the signals of the stored facet row, for a
+         *     conversation the job does not capture again because it has not changed since its last capture,
+         *     such as after a re-extraction. Returns the capture status and how many memory signals the stored row
+         *     held, never content. `unchanged` means nothing was written: the capture failed or ran out of time
+         *     and the stored set was kept, or a newer capture of the conversation came first. It is not queued
+         *     for the job; calling again is safe, and a conversation that has continued is refused. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+         *     `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
+         *     comes from a prompt without memory signals, or when the conversation has continued since the
+         *     row was written; `404` when there is no stored row or the conversation can no longer be read.
+         */
+        post: operations["capture_api_admin_session_analysis_facets_chat__thread_id__capture_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16936,6 +17021,26 @@ export interface paths {
          * @description Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox.
          */
         post: operations["broker_knowledge_repository_git_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/broker/openai/chat/completions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Chat Completions
+         * @description Forward one Chat Completions call of a Copilot chat session to the named provider that lists its model.
+         */
+        post: operations["broker_openai_chat_completions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29208,6 +29313,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sync/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sync Groups
+         * @description The groups this service account manages for the Power BI sync, with member counts.
+         */
+        get: operations["list_sync_groups_api_sync_groups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/groups/add-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Sync Group Members
+         * @description Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes.
+         */
+        post: operations["add_sync_group_members_api_sync_groups_add_members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/groups/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Sync Groups
+         * @description Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants.
+         */
+        post: operations["delete_sync_groups_api_sync_groups_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/groups/remove-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Sync Group Members
+         * @description Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction.
+         */
+        post: operations["remove_sync_group_members_api_sync_groups_remove_members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sync/manifest": {
         parameters: {
             query?: never;
@@ -39076,6 +39261,25 @@ export interface components {
             /** Source Id */
             source_id: string;
         };
+        /** AccessRequestContext */
+        AccessRequestContext: {
+            /**
+             * Owner Name
+             * @description The owner's display name; null when it is missing or looks like an email.
+             */
+            owner_name?: string | null;
+            /**
+             * Recipient
+             * @description Who can answer the request: the owner, or the instance administrators when the owner cannot.
+             * @enum {string}
+             */
+            recipient: "owner" | "admins";
+            /**
+             * Updated At
+             * @description When the artifact was last updated.
+             */
+            updated_at?: string | null;
+        };
         /** AccessRequestCreate */
         AccessRequestCreate: {
             /**
@@ -39165,6 +39369,8 @@ export interface components {
         };
         /** AccessRequestMine */
         AccessRequestMine: {
+            /** @description Owner, recipient and last update of the artifact; null while the rollout switch `artifact_access_request_context` is off and when state is `has_access`. */
+            context?: components["schemas"]["AccessRequestContext"] | null;
             /** Reader Url */
             reader_url?: string | null;
             request?: components["schemas"]["AccessRequestRef"] | null;
@@ -45884,6 +46090,37 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** AutoscalingRunResponse */
+        AutoscalingRunResponse: {
+            /**
+             * Actions
+             * @default 0
+             */
+            actions: number;
+            /**
+             * Applied
+             * @default 0
+             */
+            applied: number;
+            /**
+             * Evaluated
+             * @default 0
+             */
+            evaluated: number;
+            /** Mode */
+            mode?: string | null;
+            /**
+             * Notified
+             * @default 0
+             */
+            notified: number;
+            /** Ran */
+            ran: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+        };
         /** AvatarLooksResponse */
         AvatarLooksResponse: {
             /**
@@ -46935,6 +47172,16 @@ export interface components {
             remaining_files: number;
             /** Waiting Notes */
             waiting_notes: number;
+        };
+        /** CaptureResult */
+        CaptureResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "off" | "stored" | "unchanged" | "pending" | "abandoned";
+            /** Stored Signals */
+            stored_signals: number;
         };
         /** CardFilter */
         CardFilter: {
@@ -51665,8 +51912,14 @@ export interface components {
         };
         /** CreateServiceAccountRequest */
         CreateServiceAccountRequest: {
+            /** Create Group */
+            create_group?: boolean | null;
             /** Name */
             name: string;
+            /** Owner Group Id */
+            owner_group_id?: string | null;
+            /** Purpose */
+            purpose?: string | null;
             /** Slug */
             slug: string;
         };
@@ -51727,6 +51980,11 @@ export interface components {
              */
             scope: string;
             /**
+             * Scopes
+             * @description Token scopes: the routes the token may call, never wider than its account's grants (`read:data`). Only a service account's token takes them; on `POST /auth/tokens` any scope answers `422 token_scopes_service_accounts_only`.
+             */
+            scopes?: string[] | null;
+            /**
              * Surface
              * @default all
              */
@@ -51746,6 +52004,11 @@ export interface components {
             name: string;
             /** Prefix */
             prefix: string;
+            /**
+             * Scopes
+             * @description The token scopes; empty when the token has none.
+             */
+            scopes?: string[];
             /** Token */
             token: string;
         };
@@ -52173,11 +52436,14 @@ export interface components {
             cpu_limit?: string | null;
             /** Created At */
             created_at?: string | null;
+            /** Criticality */
+            criticality?: number | null;
             /**
              * Data Identity
+             * @description Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).
              * @enum {string}
              */
-            data_identity: "owner" | "viewer";
+            data_identity: "owner" | "viewer" | "service_account";
             /**
              * Data Package Ids
              * @default []
@@ -52265,6 +52531,8 @@ export interface components {
              * @default false
              */
             sent_to_me: boolean;
+            /** @description The service account the app runs as; null when it is not bound to one. */
+            service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             /** Size */
             size?: string | null;
             /** Sleep Mode */
@@ -52450,11 +52718,14 @@ export interface components {
             cpu_limit?: string | null;
             /** Created At */
             created_at?: string | null;
+            /** Criticality */
+            criticality?: number | null;
             /**
              * Data Identity
+             * @description Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).
              * @enum {string}
              */
-            data_identity: "owner" | "viewer";
+            data_identity: "owner" | "viewer" | "service_account";
             /**
              * Data Package Ids
              * @default []
@@ -52539,6 +52810,8 @@ export interface components {
              * @default false
              */
             sent_to_me: boolean;
+            /** @description The service account the app runs as; null when it is not bound to one. */
+            service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             /** Size */
             size?: string | null;
             /** Sleep Mode */
@@ -52581,11 +52854,14 @@ export interface components {
             cpu_limit?: string | null;
             /** Created At */
             created_at?: string | null;
+            /** Criticality */
+            criticality?: number | null;
             /**
              * Data Identity
+             * @description Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).
              * @enum {string}
              */
-            data_identity: "owner" | "viewer";
+            data_identity: "owner" | "viewer" | "service_account";
             /**
              * Data Package Ids
              * @default []
@@ -52658,6 +52934,8 @@ export interface components {
             resources?: components["schemas"]["DataAppResources"] | null;
             /** Runtime Tag */
             runtime_tag?: string | null;
+            /** @description The service account the app runs as; null when it is not bound to one. */
+            service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             /** Size */
             size?: string | null;
             /** Sleep Mode */
@@ -52703,7 +52981,7 @@ export interface components {
              * Data Identity
              * @enum {string}
              */
-            data_identity: "owner" | "viewer";
+            data_identity: "owner" | "viewer" | "service_account";
             /**
              * Period
              * @enum {string}
@@ -52790,6 +53068,18 @@ export interface components {
         DataAppSecretsListOut: {
             /** Secrets */
             secrets: components["schemas"]["DataAppSecretOut"][];
+        };
+        /** DataAppServiceAccountRef */
+        DataAppServiceAccountRef: {
+            /**
+             * Active
+             * @description Whether the account is active; while it is not, the app cannot read data.
+             */
+            active: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
         };
         /**
          * DataAppStopOut
@@ -66497,6 +66787,33 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** MintServiceAccountTokenRequest */
+        MintServiceAccountTokenRequest: {
+            /**
+             * Expires In Days
+             * @description Days the token lasts, at most 365. Leave it out for the instance's service account token lifetime (`service_accounts.default_token_ttl_days`, 90 days by default); `null` with `scope: telemetry` never expires.
+             */
+            expires_in_days?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Scope
+             * @default general
+             */
+            scope: string;
+            /**
+             * Scopes
+             * @description Token scopes: the routes the token may call, never wider than its account's grants (`read:data`). Only a service account's token takes them; on `POST /auth/tokens` any scope answers `422 token_scopes_service_accounts_only`.
+             */
+            scopes?: string[] | null;
+            /**
+             * Surface
+             * @default all
+             */
+            surface: string;
+            /** Ttl Seconds */
+            ttl_seconds?: number | null;
+        };
         /** MissedCreate */
         MissedCreate: {
             /**
@@ -68876,8 +69193,13 @@ export interface components {
              * @default false
              */
             confirm_broad_share: boolean;
-            /** Data Identity */
-            data_identity?: ("owner" | "viewer") | null;
+            /** Criticality */
+            criticality?: number | null;
+            /**
+             * Data Identity
+             * @description `owner`, `viewer`, or `service_account:<id or slug>` to run the app as that service account (an admin only).
+             */
+            data_identity?: string | null;
             /** Data Package Ids */
             data_package_ids?: string[] | null;
             /** Description */
@@ -73562,6 +73884,45 @@ export interface components {
             /** Library Url */
             library_url: string;
         };
+        /** ScalingDecision */
+        ScalingDecision: {
+            /** Action */
+            action: string;
+            /** Applied */
+            applied: boolean;
+            /** Classification */
+            classification: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Criticality */
+            criticality: number;
+            /** From Size */
+            from_size: string;
+            /** Mode */
+            mode: string;
+            /** Reason */
+            reason: string;
+            /** Run Id */
+            run_id: string;
+            /** Signals */
+            signals?: {
+                [key: string]: unknown;
+            };
+            /** Slug */
+            slug: string;
+            /** To Size */
+            to_size?: string | null;
+        };
+        /** ScalingDecisionsResponse */
+        ScalingDecisionsResponse: {
+            /** Decisions */
+            decisions: components["schemas"]["ScalingDecision"][];
+            /** Total */
+            total: number;
+        };
         /**
          * ScheduleOut
          * @description Public shape of one schedule row — mirrors :func:`_serialize`.
@@ -75629,6 +75990,79 @@ export interface components {
              */
             warnings: string[];
         };
+        /** ServiceAccountBoundApp */
+        ServiceAccountBoundApp: {
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** State */
+            state: string;
+            /**
+             * State Label
+             * @description The app's state in words, as its page shows it, such as `not deployed`.
+             */
+            state_label: string;
+        };
+        /** ServiceAccountDetailResponse */
+        ServiceAccountDetailResponse: {
+            /** Active */
+            active: boolean;
+            /**
+             * Bound Apps
+             * @description The hosted apps an admin bound to this account, which run as it.
+             */
+            bound_apps?: components["schemas"]["ServiceAccountBoundApp"][];
+            /** Created At */
+            created_at: string;
+            /** Deactivated At */
+            deactivated_at?: string | null;
+            /** Email */
+            email: string;
+            /** Group Id */
+            group_id?: string | null;
+            /** Groups */
+            groups?: components["schemas"]["ServiceAccountGroup"][];
+            /** Id */
+            id: string;
+            /** Last Used At */
+            last_used_at?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Owner Group Id */
+            owner_group_id?: string | null;
+            /** Owner Group Name */
+            owner_group_name?: string | null;
+            /** Purpose */
+            purpose?: string | null;
+            /**
+             * Rights
+             * @description Every grant of the groups the account is in.
+             */
+            rights?: components["schemas"]["ServiceAccountRight"][];
+            /** Soonest Expiry */
+            soonest_expiry?: string | null;
+            /**
+             * Token Count
+             * @default 0
+             */
+            token_count: number;
+            /** Tokens */
+            tokens?: components["schemas"]["ServiceAccountToken"][];
+        };
+        /** ServiceAccountGroup */
+        ServiceAccountGroup: {
+            /** Added At */
+            added_at?: string | null;
+            /** Id */
+            id: string;
+            /** Is Own Group */
+            is_own_group: boolean;
+            /** Name */
+            name: string;
+            /** Source */
+            source?: string | null;
+        };
         /** ServiceAccountResponse */
         ServiceAccountResponse: {
             /** Active */
@@ -75639,12 +76073,20 @@ export interface components {
             deactivated_at?: string | null;
             /** Email */
             email: string;
+            /** Group Id */
+            group_id?: string | null;
             /** Id */
             id: string;
             /** Last Used At */
             last_used_at?: string | null;
             /** Name */
             name?: string | null;
+            /** Owner Group Id */
+            owner_group_id?: string | null;
+            /** Owner Group Name */
+            owner_group_name?: string | null;
+            /** Purpose */
+            purpose?: string | null;
             /** Soonest Expiry */
             soonest_expiry?: string | null;
             /**
@@ -75652,6 +76094,60 @@ export interface components {
              * @default 0
              */
             token_count: number;
+        };
+        /** ServiceAccountRight */
+        ServiceAccountRight: {
+            /** Assigned At */
+            assigned_at?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Group Id */
+            group_id: string;
+            /** Group Name */
+            group_name?: string | null;
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Type */
+            resource_type: string;
+            /**
+             * Resource Type Display
+             * @description The right's name as the Access page shows it, such as `Data packages`.
+             */
+            resource_type_display: string;
+            /** Source */
+            source?: string | null;
+            /**
+             * Source Label
+             * @description Which writer made the grant when it was not made by hand on the Access page, such as `Mirrored from SharePoint permissions`; empty for a grant made there.
+             */
+            source_label?: string | null;
+        };
+        /** ServiceAccountToken */
+        ServiceAccountToken: {
+            /** Created At */
+            created_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Id */
+            id: string;
+            /** Last Used At */
+            last_used_at?: string | null;
+            /** Last Used Ip */
+            last_used_ip?: string | null;
+            /** Name */
+            name: string;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /**
+             * Scope
+             * @description The token's tag: `general`, or `telemetry` for a token that reaches only the telemetry ingest.
+             */
+            scope?: string | null;
+            /**
+             * Scopes
+             * @description The token scopes; empty when the token reaches everything the account's grants allow.
+             */
+            scopes?: string[];
         };
         /** ServingProcess */
         ServingProcess: {
@@ -79802,6 +80298,86 @@ export interface components {
             /** Secrets */
             secrets: components["schemas"]["SupportSecretStatus"][];
         };
+        /** SyncGroupMembers */
+        SyncGroupMembers: {
+            /**
+             * Description
+             * @description Shown to admins; used only when the group is created.
+             */
+            description?: string | null;
+            /**
+             * Members
+             * @description Entra object IDs of the people who should be in the group.
+             */
+            members?: string[];
+            /**
+             * Name
+             * @description pbi:<model GUID>, pbi:<model GUID>::all or pbi:<model GUID>:<role>.
+             */
+            name: string;
+        };
+        /** SyncGroupOutcome */
+        SyncGroupOutcome: {
+            /** Added */
+            added: number;
+            /** Created */
+            created: boolean;
+            /** Deleted */
+            deleted: boolean;
+            /** Group Id */
+            group_id: string | null;
+            /** Name */
+            name: string;
+            /** Removed */
+            removed: number;
+            /** Unmatched */
+            unmatched: number;
+        };
+        /** SyncGroupSummary */
+        SyncGroupSummary: {
+            /** Description */
+            description: string | null;
+            /** Id */
+            id: string;
+            /** Member Count */
+            member_count: number;
+            /** Model Id */
+            model_id: string;
+            /** Name */
+            name: string;
+        };
+        /** SyncGroupsDelete */
+        SyncGroupsDelete: {
+            /** Names */
+            names: string[];
+            /**
+             * Read At
+             * Format: date-time
+             * @description When the sync read Power BI, with a time zone. Older than the last write: 409.
+             */
+            read_at: string;
+        };
+        /** SyncGroupsResult */
+        SyncGroupsResult: {
+            /** Groups */
+            groups: components["schemas"]["SyncGroupOutcome"][];
+        };
+        /** SyncGroupsWrite */
+        SyncGroupsWrite: {
+            /** Groups */
+            groups: components["schemas"]["SyncGroupMembers"][];
+            /**
+             * Identity
+             * @description The linked identity the members are matched by: entra_oidc:<tenant GUID>.
+             */
+            identity: string;
+            /**
+             * Read At
+             * Format: date-time
+             * @description When the sync read Power BI, with a time zone. Older than the last write: 409.
+             */
+            read_at: string;
+        };
         /** SyncSettingsUpdate */
         SyncSettingsUpdate: {
             /** Datasets */
@@ -82567,13 +83143,15 @@ export interface components {
         };
         /**
          * UpdateServiceAccountRequest
-         * @description Activation is a state change on the resource (`{"active": bool}`),
-         *     not a verb segment — tests/test_api_design_rules.py, same rework the
-         *     share-request lifecycle went through.
+         * @description What to change on a service account; a field left out stays as it is.
          */
         UpdateServiceAccountRequest: {
             /** Active */
-            active: boolean;
+            active?: boolean | null;
+            /** Owner Group Id */
+            owner_group_id?: string | null;
+            /** Purpose */
+            purpose?: string | null;
         };
         /** UpdateTableRequest */
         UpdateTableRequest: {
@@ -90150,6 +90728,100 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_autoscaling_decisions_api_admin_data_apps_autoscaling_decisions_get: {
+        parameters: {
+            query?: {
+                /** @description Only this app's slug */
+                app?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScalingDecisionsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_autoscaling_api_admin_data_apps_autoscaling_passes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscalingRunResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -104371,6 +105043,53 @@ export interface operations {
             };
         };
     };
+    service_account_detail_api_admin_service_accounts__service_account_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountDetailResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_service_account_api_admin_service_accounts__service_account_id__patch: {
         parameters: {
             query?: never;
@@ -104533,7 +105252,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateTokenRequest"];
+                "application/json": components["schemas"]["MintServiceAccountTokenRequest"];
             };
         };
         responses: {
@@ -104770,6 +105489,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FacetPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    capture_api_admin_session_analysis_facets_chat__thread_id__capture_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureResult"];
                 };
             };
             /** @description Not authenticated */
@@ -121920,6 +122686,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    broker_openai_chat_completions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's completion, passed through as it arrives */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -147224,6 +148024,198 @@ export interface operations {
             };
         };
     };
+    list_sync_groups_api_sync_groups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGroupSummary"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_sync_group_members_api_sync_groups_add_members_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncGroupsWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGroupsResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_sync_groups_api_sync_groups_delete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncGroupsDelete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGroupsResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_sync_group_members_api_sync_groups_remove_members_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncGroupsWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGroupsResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sync_manifest_api_sync_manifest_get: {
         parameters: {
             query?: never;
@@ -148678,6 +149670,8 @@ export interface operations {
         parameters: {
             query?: {
                 hard?: boolean;
+                /** @description Also delete the Power BI sync groups this service account owns, with their members and grants. */
+                delete_sync_groups?: boolean;
             };
             header?: {
                 authorization?: string | null;

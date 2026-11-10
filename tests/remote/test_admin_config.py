@@ -40,7 +40,9 @@ CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
+    "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
+    "copilot_model_providers": "needs a Copilot chat session and a named provider with a real key; its broker route takes a sandbox ticket, so the personas have nothing to probe",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
@@ -319,6 +321,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
     "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
+    "artifact_access_request_context": SweptFlag(("features", "artifact_access_request_context")),
     "artifact_knowledge_spaces": SweptFlag(
         ("features", "artifact_knowledge_spaces"),
         (
@@ -363,6 +366,19 @@ SWEEP: dict[str, SweptFlag] = {
                 (409,),
                 (400, 404, 422),
                 off_code="directory_disabled",
+            ),
+        ),
+    ),
+    "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
+    "service_accounts_v2": SweptFlag(
+        ("features", "service_accounts_v2"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/service-accounts/{slug_prefix}none",
+                (409,),
+                (404,),
+                off_code="service_accounts_v2_disabled",
             ),
         ),
     ),
@@ -556,6 +572,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "session_analysis_correct_refusal": SweptFlag(("session_analysis", "correct_refusal", "enabled")),
+    "session_analysis_manual_capture": SweptFlag(("session_analysis", "manual_capture", "enabled")),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),

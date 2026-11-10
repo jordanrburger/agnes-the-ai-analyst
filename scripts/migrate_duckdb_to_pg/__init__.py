@@ -134,6 +134,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
     "teams_identities": ["user_id"],
     "teams_binding_codes": ["tenant_id", "aad_object_id"],
+    "teams_threads": ["chat_id"],
     "agent_instruction_artifacts": ["agent_id"],
     "ui_preview_feedback": ["preview_key", "user_id"],
     "workflows": ["artifact_id"],
@@ -268,6 +269,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
+    "powerbi_sync_models": ["model_id"],
+    "sync_writer_watermarks": ["owner_id"],
     "materialized_result_bases": ["table_id"],
     # artifacts (0122) — PG-only with no DuckDB source; a version is keyed
     # by (artifact, number), a grant by (artifact, group), and a quota

@@ -1446,6 +1446,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
     },
+    "artifacts.limits.max_versions_per_day": {
+        "label": "Versions per artifact per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one person may publish to one artifact per UTC day, its pages included, "
+        "1 to 100,000. A publish over it is refused until midnight UTC.",
+    },
+    "artifacts.limits.max_live_versions": {
+        "label": "Versions kept per artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one artifact keeps, 1 to 100,000; for a page, every revision of that page "
+        "counts. A publish at the cap is refused; lowering it never deletes versions.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
@@ -1768,6 +1784,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Use the cheapest model this instance can call.",
+    },
+    "session_analysis.manual_capture.enabled": {
+        "label": "Let admins send one conversation to memory",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turns on an admin route that sends one chat conversation's stored signals to "
+        "corporate memory now, for a conversation re-extracted after it was captured. Each call "
+        "spends one capture's AI calls. Off by default.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -2972,6 +2997,57 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.data_app_autoscaling_enabled": {
+        "label": "Autoscale hosted app backends",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Turns on the background agent that reviews hosted apps and their logs on a schedule and resizes a "
+        "backend that is too small or needlessly large, telling admins what it changed. It starts in the mode "
+        "chosen below, which defaults to dry run, so nothing is resized until you opt in. Needs a Postgres-backed "
+        "instance. Off by default.",
+        "control": "toggle",
+    },
+    "features.data_app_autoscaling_mode": {
+        "label": "What the autoscaling agent does",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Dry run records what it would change, notify only also tells admins and suggests the new size, "
+        "auto applies the resize and tells admins. Used only while autoscaling is on.",
+        "control": "radio",
+        "option_labels": {
+            "dry_run": ["Dry run", "Record decisions only"],
+            "notify_only": ["Notify only", "Tell admins what to change"],
+            "auto": ["Automatic", "Resize and tell admins"],
+        },
+    },
+    "features.data_app_autoscaling_interval_minutes": {
+        "label": "Autoscaling run interval",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "minutes",
+        "control": "number",
+        "help": "Minutes between autoscaling runs, 5 to 1440. Applies without a restart.",
+    },
+    "features.data_app_autoscaling_cooldown_minutes": {
+        "label": "Autoscaling cooldown",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "minutes",
+        "control": "number",
+        "help": "Minutes an app is left alone after the agent resized it, 0 to 1440. Applies without a restart.",
+    },
+    "features.data_app_autoscaling_daily_cap": {
+        "label": "Autoscaling resizes per app per day",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Most resizes the agent makes to one app per day, 1 to 10. Applies without a restart.",
+    },
     "features.data_app_labels_enabled": {
         "label": "My labels on apps",
         "area": "integrations",
@@ -3453,13 +3529,14 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.synced_row_rules": {
-        "label": "Rules that require SSO sign-in",
+        "label": "Rules synced from Power BI",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
         "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
-        "people without that link are refused with a hint to sign in with SSO. Off, no new requirement can be "
-        "set, and one already set stays in force.",
+        "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
+        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
+        "in force.",
         "control": "toggle",
     },
     "features.mcp_display_names": {
@@ -5138,6 +5215,15 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_access_request_context": {
+        "label": "Context on the Request access page",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The page a person lands on after opening an artifact link they cannot read shows who owns the "
+        "artifact, who the request goes to and when it was last updated, before they send the request.",
+        "control": "toggle",
+    },
     "features.artifact_watch_manager_events": {
         "label": "Read and Expiry on watch channels",
         "area": "integrations",
@@ -5315,6 +5401,43 @@ FIELDS: dict[str, _Field] = {
         "help": "An agent reads one artifact's outline, decisions, comments, links, versions and live data "
         "queries in one call, limited to what the person it works for may see.",
         "control": "toggle",
+    },
+    "features.data_app_service_identity": {
+        "label": "Service apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "An admin can bind a hosted app to a service account; the app then reads with that account's grants "
+        "instead of its owner's.",
+        "control": "toggle",
+    },
+    "features.service_accounts_v2": {
+        "label": "Service accounts for automations",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Each service account gets an owner group, a purpose and its own group, can hold only data-sharing "
+        "grants (data packages, collections, MCP servers, artifacts), takes token scopes on its tokens, and has a "
+        "detail view listing its groups, grants and tokens.",
+        "control": "toggle",
+    },
+    "service_accounts.default_token_ttl_days": {
+        "label": "Service account token lifetime",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long a service account's token lasts when it is minted without an expiry, 1 to 365 days. "
+        "Needs service accounts for automations.",
+    },
+    "service_accounts.expiry_warning_days": {
+        "label": "Warn before a service account token expires",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Admins get an inbox item this many days before a service account's token expires, 1 to 90 days. "
+        "Needs service accounts for automations.",
     },
     "features.usage_visible_to_everyone": {
         "label": "Everyone sees everyone's sessions",
@@ -5754,6 +5877,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
         "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
+    },
+    "features.copilot_model_providers": {
+        "label": "Copilot on named providers",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI-compatible named provider: pin "
+        "the model on the agent and list it under that provider. Needs Route AI calls by task, the provider's key "
+        "and an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
+        "default.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",

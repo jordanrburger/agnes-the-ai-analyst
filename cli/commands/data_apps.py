@@ -677,6 +677,8 @@ def show_app(
     # answers `403 no_grant` if you don't have one).
     if a.get("data_package_ids"):
         typer.echo(f"Packages:    {', '.join(a['data_package_ids'])}")
+    if a.get("service_account"):
+        typer.echo(f"Runs as:     {_identity_label(a)}")
 
 
 # ---------------------------------------------------------------------------
@@ -1285,6 +1287,8 @@ def _print_settings_result(body: dict) -> None:
     typer.echo(f"Sleep mode:   {body.get('sleep_mode')}")
     typer.echo(f"Files cache TTL: {body.get('files_cache_ttl_s') or 0}s")
     typer.echo(f"Usage tracking: {'on' if body.get('usage_tracking') else 'off'}")
+    if body.get("criticality"):
+        typer.echo(f"Criticality:  {body['criticality']}")
     size_line = _size_summary(body)
     if size_line:
         typer.echo(f"Size:         {size_line}")
@@ -1312,6 +1316,13 @@ def set_settings(
         None,
         "--files-cache-ttl-s",
         help="Seconds browsers may cache the app's served files (0-86400; 0 disables caching). Postgres app-state only.",
+    ),
+    criticality: int | None = typer.Option(
+        None,
+        "--criticality",
+        min=1,
+        max=3,
+        help="How critical the app is: 1 (most) to 3 (default). The autoscaling agent grows a more critical app sooner.",
     ),
     size: SizeChoice | None = typer.Option(
         None, "--size", help="Size class: xsmall, small, medium or large (Admin only; needs a redeploy)"
@@ -1343,6 +1354,8 @@ def set_settings(
         body["sleep_mode"] = sleep_mode
     if files_cache_ttl_s is not None:
         body["files_cache_ttl_s"] = files_cache_ttl_s
+    if criticality is not None:
+        body["criticality"] = criticality
     if size is not None:
         body["size"] = size.value
     if env:
@@ -1357,7 +1370,7 @@ def set_settings(
         body["usage_tracking"] = usage_tracking
     if not body:
         typer.echo(
-            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --files-cache-ttl-s, --size, --env, --unset-env, --description, --usage-tracking.",
+            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --files-cache-ttl-s, --criticality, --size, --env, --unset-env, --description, --usage-tracking.",
             err=True,
         )
         raise typer.Exit(1)
@@ -1773,7 +1786,7 @@ def _print_redeploy(redeploy: dict | None) -> None:
 @data_apps_app.command("set-identity", rich_help_panel=_SECTION_ACCESS)
 def set_identity(
     slug: str = typer.Argument(..., help="App slug"),
-    data_identity: str = typer.Argument(..., help="'owner' or 'viewer'"),
+    data_identity: str = typer.Argument(..., help="'owner', 'viewer' or 'service_account:<id or slug>' (admin only)"),
     confirm_broad_share: bool = typer.Option(
         False,
         "--confirm-broad-share",
@@ -1789,14 +1802,17 @@ def set_identity(
     creator — the app sees everything its owner can. ``viewer`` narrows that
     to the caller currently loading the app, so a shared app's data access
     follows whoever is looking at it rather than always its creator.
+    ``service_account:<id or slug>`` (an admin only, while service apps are
+    switched on) binds the app to that service account: the app reads with
+    the account's grants, and its owner's tokens for it are revoked.
     Redeploys the app when it's already running (see the ``Redeploy:`` line).
 
     Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
     instance answers a friendly "requires the Postgres app-state backend"
     error instead.
     """
-    if data_identity not in ("owner", "viewer"):
-        typer.echo("data_identity must be 'owner' or 'viewer'.", err=True)
+    if data_identity not in ("owner", "viewer") and not data_identity.startswith("service_account:"):
+        typer.echo("data_identity must be 'owner', 'viewer' or 'service_account:<id or slug>'.", err=True)
         raise typer.Exit(1)
 
     resp = api_patch(
@@ -1812,8 +1828,16 @@ def set_identity(
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    typer.echo(f"Data identity: {body.get('data_identity', data_identity)}")
+    typer.echo(f"Data identity: {_identity_label(body) or data_identity}")
     _print_redeploy(body.get("redeploy"))
+
+
+def _identity_label(app: dict) -> str | None:
+    account = app.get("service_account")
+    if not account:
+        return app.get("data_identity")
+    state = "" if account.get("active") else ", deactivated"
+    return f"service account {account.get('name') or account['id']} ({account['id']}{state})"
 
 
 # ---------------------------------------------------------------------------

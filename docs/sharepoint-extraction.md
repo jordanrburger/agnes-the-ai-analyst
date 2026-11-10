@@ -1552,6 +1552,15 @@ snapshot mid-crawl, not a settled number. `agnes admin sharepoint
 completeness <connection_id> [--min-modified YYYY-MM-DD] [--refresh]
 [--json]` is the same check from a terminal.
 
+**Uncovered folders.** The crawler, the delta walk and webhooks only
+see items inside a confirmed scope. A connection confirmed as many folder
+scopes under one parent (one scope per customer folder, say) never crawls a
+folder created next to them later. The report lists such folders as
+`uncovered_folders`: for each parent that holds two or more folder scopes and
+is not inside a scope itself, every child folder that is not a scope. Add the
+ones you want as scopes; exclude paths do not help, because they only apply
+to fact extraction, not to the crawl.
+
 Answers on both app-state backends (crawl state, `corpus_files` and the job
 queue are all backend-agnostic — unlike run history above, this does NOT
 need Postgres). See `connectors/sharepoint/completeness.py`'s module
