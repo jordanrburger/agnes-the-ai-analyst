@@ -38,9 +38,15 @@ of the developer's attention. See ``CONTRIBUTING.md`` → *Verification loop*.
 
 from __future__ import annotations
 
+import datetime
+import faulthandler
 import json
 import os
+import platform
+import socket
 import statistics
+import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -572,3 +578,101 @@ def pytest_terminal_summary(terminalreporter) -> None:  # type: ignore[no-untype
     report = terminalreporter.config.stash.get(_LANE_REPORT, None)
     if report:
         terminalreporter.write_line(report)
+
+
+_STALL_LEAD_SECONDS = 10.0
+
+
+_HOST_FACTS_LOGGED = False
+
+
+def _ci_stall_dump_enabled() -> bool:
+    return bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
+
+
+def _cgroup_cpu_quota() -> str:
+    for path in ("/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpu/cpu.cfs_quota_us"):
+        try:
+            with open(path) as fh:
+                return fh.read().strip().replace("\n", " ")
+        except OSError:
+            continue
+    return "unreadable"
+
+
+def _duckdb_default_threads() -> str:
+    try:
+        import duckdb
+
+        con = duckdb.connect(":memory:")
+        try:
+            return str(con.execute("select current_setting('threads')").fetchone()[0])
+        finally:
+            con.close()
+    except Exception as exc:
+        return f"unavailable({type(exc).__name__})"
+
+
+def _host_facts_line() -> str:
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    node = os.environ.get("NODE_NAME") or os.environ.get("KUBERNETES_NODE_NAME") or "unset"
+    return (
+        f"ci-host-facts worker={worker} host={socket.gethostname()} node={node} "
+        f"os_cpu_count={os.cpu_count()} sched_affinity="
+        f"{len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else 'n/a'} "
+        f"cgroup_cpu_max={_cgroup_cpu_quota()} duckdb_threads={_duckdb_default_threads()} "
+        f"python={platform.python_version()}"
+    )
+
+
+def _stall_timeout_seconds(config: pytest.Config) -> float | None:
+    raw = config.getoption("timeout", None)
+    if raw is None:
+        raw = config.getini("timeout")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _dump_all_threads(config: pytest.Config, nodeid: str, delay: float) -> None:
+    capman = config.pluginmanager.get_plugin("capturemanager")
+    out = sys.__stderr__
+    if capman is not None:
+        capman.suspend_global_capture()
+    try:
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        out.write(
+            f"\n=== ci-stall-dump {stamp} worker={os.environ.get('PYTEST_XDIST_WORKER', 'main')} "
+            f"pid={os.getpid()} test={nodeid} still running after {delay:.0f}s ===\n"
+        )
+        out.flush()
+        faulthandler.dump_traceback(file=out, all_threads=True)
+        out.write("=== end ci-stall-dump ===\n")
+        out.flush()
+    finally:
+        if capman is not None:
+            capman.resume_global_capture()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):  # type: ignore[no-untyped-def]
+    global _HOST_FACTS_LOGGED
+    timer: threading.Timer | None = None
+    if _ci_stall_dump_enabled():
+        if not _HOST_FACTS_LOGGED:
+            _HOST_FACTS_LOGGED = True
+            sys.__stderr__.write(_host_facts_line() + "\n")
+            sys.__stderr__.flush()
+        timeout = _stall_timeout_seconds(item.config)
+        if timeout is not None:
+            delay = max(timeout - _STALL_LEAD_SECONDS, timeout / 2)
+            timer = threading.Timer(delay, _dump_all_threads, args=(item.config, item.nodeid, delay))
+            timer.daemon = True
+            timer.start()
+    try:
+        return (yield)
+    finally:
+        if timer is not None:
+            timer.cancel()
