@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { MintTokenDialog } from './dialogs'
+import { CreateServiceAccountDialog, MintTokenDialog } from './dialogs'
 
 const ACCOUNT = {
   id: 'sa1',
@@ -66,5 +66,28 @@ describe('MintTokenDialog', () => {
       scopes: [],
       expiresInDays: null,
     })
+  })
+})
+
+describe('CreateServiceAccountDialog', () => {
+  it('creates the account without its own group when the box is unticked', async () => {
+    const onSubmit = vi.fn()
+    render(
+      <CreateServiceAccountDialog
+        open
+        busy={false}
+        error={null}
+        accountsV2
+        groups={{ data: [], isError: false, refetch: () => {} }}
+        onCancel={() => {}}
+        onSubmit={onSubmit}
+      />,
+    )
+    await userEvent.type(await screen.findByLabelText('Name'), 'HR sync')
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: /Create its own group svc:hr-sync/ }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }))
+    expect(onSubmit).toHaveBeenCalledWith({ name: 'HR sync', slug: 'hr-sync', create_group: false })
   })
 })

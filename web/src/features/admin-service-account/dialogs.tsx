@@ -165,6 +165,7 @@ export function CreateServiceAccountDialog({
   const [slugTouched, setSlugTouched] = useState(false)
   const [purpose, setPurpose] = useState('')
   const [owner, setOwner] = useState<string | null>(null)
+  const [ownGroup, setOwnGroup] = useState(true)
   useEffect(() => {
     if (open) {
       setName('')
@@ -172,6 +173,7 @@ export function CreateServiceAccountDialog({
       setSlugTouched(false)
       setPurpose('')
       setOwner(null)
+      setOwnGroup(true)
     }
   }, [open])
   const submit = () =>
@@ -180,6 +182,7 @@ export function CreateServiceAccountDialog({
       slug: slug.trim(),
       ...(accountsV2 && purpose.trim() ? { purpose: purpose.trim() } : {}),
       ...(accountsV2 && owner ? { owner_group_id: owner } : {}),
+      ...(accountsV2 ? { create_group: ownGroup } : {}),
     })
   return (
     <FormDialog
@@ -224,11 +227,7 @@ export function CreateServiceAccountDialog({
             setSlug(value)
           }}
         />
-        <FormGroup.Help>
-          {accountsV2
-            ? `Its email will be ${slug || '<slug>'}@service.local, and it gets a group of its own for its grants.`
-            : `Its email will be ${slug || '<slug>'}@service.local`}
-        </FormGroup.Help>
+        <FormGroup.Help>{`Its email will be ${slug || '<slug>'}@service.local`}</FormGroup.Help>
       </FormGroup>
       {accountsV2 && (
         <>
@@ -240,6 +239,13 @@ export function CreateServiceAccountDialog({
             unowned={false}
             onChange={setOwner}
           />
+          <Checkbox
+            checked={ownGroup}
+            description="Grant it what it needs there, so everything it reaches is on one line of Access."
+            onCheckedChange={(on) => setOwnGroup(on === true)}
+          >
+            {`Create its own group svc:${slug || '<slug>'}`}
+          </Checkbox>
         </>
       )}
       <ErrorLine message={error} />

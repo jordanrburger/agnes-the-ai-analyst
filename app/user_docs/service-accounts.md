@@ -20,7 +20,8 @@ name, a slug, a purpose and an owner group, or use the CLI (below). Its
 address becomes `<slug>@service.local`.
 
 {{ brand }} also creates a group named `svc:<slug>` with the account as its
-only member (`--no-group` on the CLI skips it). Grant that group what the
+only member (untick **Create its own group** in the dialog, or `--no-group`
+on the CLI, to skip it). Grant that group what the
 automation needs on [Access](/admin/access), so everything the account can
 reach is on one line. You can still add the account to other groups, for
 example when a sync should read what a team reads.
