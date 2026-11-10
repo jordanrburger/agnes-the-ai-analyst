@@ -10,6 +10,7 @@ from app.api.artifacts import _actor, _require_knowledge_spaces, _require_read, 
 from app.api.artifacts_models import ArtifactPageLink
 from app.artifacts.access import require_artifacts_enabled
 from app.cursor import MAX_OFFSET
+from src.artifacts.embeds import publish_notices
 from src.artifacts.errors import ArtifactError
 
 router = APIRouter(
@@ -75,6 +76,10 @@ class PagePublish(BaseModel):
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
     properties: dict[str, Any] | None = None
+
+
+class PagePublished(PageItem):
+    notices: list[dict[str, str]] = Field(default_factory=list)
 
 
 class PageContent(BaseModel):
@@ -165,7 +170,7 @@ def read_page(
         raise _translate(exc) from exc
 
 
-@router.post("/{artifact_id}/pages/{page_id}/versions", status_code=201, response_model=PageItem)
+@router.post("/{artifact_id}/pages/{page_id}/versions", status_code=201, response_model=PagePublished)
 def publish_page(
     artifact_id: str,
     page_id: str,
@@ -178,7 +183,11 @@ def publish_page(
             actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id, **body.model_dump()
         )
         item = svc.get(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)
-        return {**item, "published_version": published.get("number")}
+        return {
+            **item,
+            "published_version": published.get("number"),
+            "notices": publish_notices(body.html, user[1]),
+        }
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
