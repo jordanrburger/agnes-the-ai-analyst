@@ -46,6 +46,7 @@ __all__ = [
     "row_scope_note_from_header",
     "scan_truncated_error",
     "sharepoint_connection_not_found_hint",
+    "source_gap_not_found_hint",
     "unregistered_table_hint",
     "volatile_count_lines",
 ]
@@ -148,6 +149,10 @@ def memory_proposal_not_found_hint() -> str:
 
 def open_question_not_found_hint() -> str:
     return "No such open knowledge question. List them: agnes admin memory questions list --all"
+
+
+def source_gap_not_found_hint() -> str:
+    return "No such open source gap. List them: agnes admin memory gaps list"
 
 
 def memory_item_not_received_hint() -> str:

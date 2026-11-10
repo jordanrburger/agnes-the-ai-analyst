@@ -16,7 +16,7 @@ from src.repositories import (
 )
 from src.session_analysis.deterministic import FILING_SIGNATURES
 from src.session_analysis.failure_issues import (
-    SOURCE_SURFACE,
+    SIGNALS_SURFACE,
     SYSTEM_REPORTER_ID,
     TRACKED_FAILURE_TYPES,
     FailureCluster,
@@ -54,7 +54,7 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
             facets.failing_conversations(TRACKED_FAILURE_TYPES, since, FILING_SIGNATURES), known_tool_names()
         )
         base_url = get_public_url()
-        taken = links.attached_to_open_issues(SYSTEM_REPORTER_ID, filing_failure_types(), since)
+        taken = links.attached_to_open_issues(SYSTEM_REPORTER_ID, SIGNALS_SURFACE, filing_failure_types(), since)
         filed = appended = 0
         for cluster in clusters.values():
             cluster.conversations = [
@@ -113,7 +113,7 @@ def known_tool_names() -> Callable[[str], bool]:
 def _claimed(cluster: FailureCluster, *, since: datetime, links: Any, issues: Any) -> dict[str, str]:
     link = links.get(cluster.key)
     issue = issues.get(link["issue_id"]) if link else None
-    if issue is None or issue_closed_at(issue) is not None:
+    if issue is None or issue.get("source_surface") != SIGNALS_SURFACE or issue_closed_at(issue) is not None:
         return {}
     attached = link.get("attached") or {}
     return {key: cluster.key for key, seen in attached.items() if datetime.fromisoformat(seen) >= since}
@@ -131,8 +131,10 @@ def _process(
 ) -> str | None:
     link = links.get(cluster.key)
     issue = issues.get(link["issue_id"]) if link else None
+    if issue is not None and issue.get("source_surface") != SIGNALS_SURFACE:
+        issue = None
     if issue is None or issue_closed_at(issue) is not None:
-        orphan = links.open_issue_for(cluster.key, SYSTEM_REPORTER_ID)
+        orphan = links.open_issue_for(cluster.key, SYSTEM_REPORTER_ID, SIGNALS_SURFACE)
         if orphan is not None:
             _adopt(cluster, orphan, now=now, links=links)
             link, issue = links.get(cluster.key), orphan
@@ -141,10 +143,8 @@ def _process(
             cluster,
             link=link,
             issue=issue,
-            cfg=cfg,
             since=since,
             now=now,
-            base_url=base_url,
             links=links,
             issues=issues,
         )
@@ -164,10 +164,8 @@ def _append(
     *,
     link: dict[str, Any],
     issue: dict[str, Any],
-    cfg: dict[str, int],
     since: datetime,
     now: datetime,
-    base_url: str,
     links: Any,
     issues: Any,
 ) -> str | None:
@@ -180,10 +178,9 @@ def _append(
         if attached != stored:
             links.set_attached(cluster.key, attached, now=now)
         return None
-    body = evidence_comment(
-        cluster, new, base_url=base_url, link_limit=cfg["max_sessions_per_update"], build=APP_VERSION
-    )
+    body = evidence_comment(cluster, new, build=APP_VERSION)
     attached.update({evidence_key(row): _stamp(row) for row in new})
+    links.record_conversations(issue["id"], new, now=now)
     links.set_attached(cluster.key, attached, now=now)
     try:
         comment = issues.add_comment(
@@ -219,18 +216,17 @@ def _file(
             cluster,
             conversations,
             window_days=cfg["window_days"],
-            base_url=base_url,
-            link_limit=cfg["max_sessions_per_update"],
             previous=previous,
             build=APP_VERSION,
         ),
         kind="bug",
         created_by=SYSTEM_REPORTER_ID,
         created_by_email=None,
-        source_surface=SOURCE_SURFACE,
+        source_surface=SIGNALS_SURFACE,
         page_url=None,
         context=issue_context(cluster, conversations, APP_VERSION),
     )
+    links.record_conversations(row["id"], conversations, now=now)
     links.link(
         cluster_key=cluster.key,
         failure_type=cluster.failure_type,
@@ -254,12 +250,14 @@ def _file(
 
 
 def _adopt(cluster: FailureCluster, issue: dict[str, Any], *, now: datetime, links: Any) -> None:
+    earlier = [r for r in cluster.conversations if r["ended_at"] <= issue["created_at"]]
+    links.record_conversations(issue["id"], earlier, now=now)
     links.link(
         cluster_key=cluster.key,
         failure_type=cluster.failure_type,
         subject=cluster.subject,
         issue_id=issue["id"],
-        attached={evidence_key(r): _stamp(r) for r in cluster.conversations if r["ended_at"] <= issue["created_at"]},
+        attached={evidence_key(r): _stamp(r) for r in earlier},
         now=now,
     )
 

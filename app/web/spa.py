@@ -2230,6 +2230,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["team_hint"] = True
     if _cant_answer_reports_available():
         roles["data_requests"] = True
+    if _corporate_memory_available() and switch_value("memory_curator_routing"):
+        roles["curator_routing"] = True
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}

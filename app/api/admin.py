@@ -7971,7 +7971,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "max_sessions_per_update": {
                     "kind": "int",
                     "default": 25,
-                    "hint": "Most conversation links one issue or comment lists; the rest are counted. Clamped 1-200.",
+                    "hint": "Most conversations a report's admin panel lists, newest first. Clamped 1-200.",
                 },
             },
         },
@@ -8311,6 +8311,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
+            ),
+        },
+        "curator_routing": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Suggest a domain for open questions and source gaps for admins to confirm, sort questions by "
+                "how many people asked, offer duplicates for merging, and let admins resolve or dismiss gaps."
             ),
         },
         "impact_honest_numbers": {

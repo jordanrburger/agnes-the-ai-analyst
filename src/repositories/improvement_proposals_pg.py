@@ -802,6 +802,26 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def evidence_threads(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, set[str]]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(proposal_ids))
+        threads: dict[str, set[str]] = {pid: set() for pid in wanted}
+        if not wanted:
+            return threads
+        evidence = self._evidence
+        stmt = sa.select(evidence.c.proposal_id, evidence.c.source, evidence.c.thread_id).where(
+            evidence.c.proposal_id.in_(wanted),
+            evidence.c.proposal_id.in_(self._admitted(reader)),
+            evidence.c.withdrawn_at.is_(None),
+            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            evidence.c.thread_id.is_not(None),
+            evidence.c.source.is_not(None),
+        )
+        with self._engine.connect() as conn:
+            for proposal_id, source, thread_id in conn.execute(stmt):
+                threads[proposal_id].add(f"{source}/{thread_id}")
+        return threads
+
     def evidence_summary(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
         reader.require_organisation()
         wanted = list(dict.fromkeys(proposal_ids))
@@ -1653,7 +1673,7 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def set_payload_value(self, proposal_id: str, key: str, value: Any) -> bool:
+    def set_payload_value(self, proposal_id: str, key: str, value: Any, *, conn: Connection | None = None) -> bool:
         proposals = self._proposals
         payload = (
             proposals.c.payload.op("-")(key)
@@ -1667,8 +1687,8 @@ class ImprovementProposalsPgRepository:
             .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
             .values(payload=payload, updated_at=sa.func.now())
         )
-        with self._engine.begin() as conn:
-            return (conn.execute(stmt).rowcount or 0) == 1
+        with self._conn(conn) as c:
+            return (c.execute(stmt).rowcount or 0) == 1
 
     def add_cosign(self, proposal_id: str, domain_id: str, entry: dict[str, str], *, statement: str) -> bool:
         proposals = self._proposals

@@ -3135,6 +3135,26 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin set or cleared the owning domain of an open knowledge question's group.",
     ),
+    "memory.source_gap_domain_set": AuditEvent(
+        "memory.source_gap_domain_set",
+        "mutation",
+        "An admin set or cleared the domain of an open source gap, which decides the curators it reaches.",
+    ),
+    "memory.open_question_domains_confirmed": AuditEvent(
+        "memory.open_question_domains_confirmed",
+        "mutation",
+        "An admin confirmed the suggested domains of open knowledge questions, so their curators see them.",
+    ),
+    "memory.source_gap_domains_confirmed": AuditEvent(
+        "memory.source_gap_domains_confirmed",
+        "mutation",
+        "An admin confirmed the suggested domains of open source gaps.",
+    ),
+    "memory.source_gaps_merged": AuditEvent(
+        "memory.source_gaps_merged",
+        "mutation",
+        "An admin merged open source gaps into one, which kept the conversations of all of them.",
+    ),
     "memory.item_retire": AuditEvent(
         "memory.item_retire",
         "mutation",

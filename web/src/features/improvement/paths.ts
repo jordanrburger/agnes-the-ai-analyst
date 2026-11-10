@@ -96,6 +96,10 @@ export function topicFindingsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.topic_findings === true
 }
 
+export function curatorRoutingOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.curator_routing === true
+}
+
 export function dataRequestsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.data_requests === true
 }

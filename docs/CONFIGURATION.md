@@ -852,7 +852,7 @@ Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
 `1`-`1000`) are the filing threshold within `window_days` (default `14`,
 clamped `1`-`365`); `max_sessions_per_update` (default `25`, clamped
-`1`-`200`) caps the conversation links one report or comment lists. Read on
+`1`-`200`) caps the conversations a report's admin panel lists, newest first. Read on
 every run. See
 [`session-analysis.md`](session-analysis.md#recurring-failures-become-issues).
 
