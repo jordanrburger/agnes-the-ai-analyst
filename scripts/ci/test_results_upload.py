@@ -60,6 +60,14 @@ RUN_COLUMNS = [
     "tests_passed_on_rerun",
     "recorded_at",
 ]
+FILE_RUN_COLUMNS = [
+    "run_id",
+    "run_attempt",
+    "job",
+    "shard",
+    "test_file",
+    "recorded_at",
+]
 ARTIFACT_PREFIX = "ci-results-"
 GCS_UPLOAD_BASE = "https://storage.googleapis.com/upload/storage/v1/b"
 FILE_TAG = "agnes-ci-test-results"
@@ -377,6 +385,28 @@ def build_tables(
     return results, changed, runs
 
 
+def build_file_rows(results_dir: Path, context: dict[str, str], now: str) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for directory in shard_dirs(results_dir):
+        try:
+            parsed = parse_junit(directory, now)
+        except (ET.ParseError, OSError):
+            continue
+        files = sorted({row["test_id"].split("::", 1)[0] for row in parsed if row["test_id"].split("::", 1)[0]})
+        rows.extend(
+            {
+                "run_id": context["run_id"],
+                "run_attempt": context["run_attempt"],
+                "job": parsed[0]["job"],
+                "shard": parsed[0]["shard"],
+                "test_file": file,
+                "recorded_at": now,
+            }
+            for file in files
+        )
+    return rows
+
+
 def write_collected(results_dir: Path, out_dir: Path, now: str) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = 0
@@ -397,6 +427,7 @@ TABLES = (
     ("test_results", RESULT_COLUMNS),
     ("changed_files", CHANGED_FILE_COLUMNS),
     ("test_runs", RUN_COLUMNS),
+    ("test_files_run", FILE_RUN_COLUMNS),
 )
 
 
@@ -472,9 +503,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::warning::CI test results: changed files not recorded: {error}")
             files = []
         results, changed, runs = build_tables(args.results_dir, context, files, now)
+        file_rows = build_file_rows(args.results_dir, context, now)
         storage = Storage(api_url, token, args.timeout)
         storage.require_bucket(bucket, storage.verify_token())
-        for (table, columns), rows in zip(TABLES, (results, changed, runs), strict=True):
+        for (table, columns), rows in zip(TABLES, (results, changed, runs, file_rows), strict=True):
             if not rows:
                 print(f"{table}: no rows")
                 continue

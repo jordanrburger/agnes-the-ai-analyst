@@ -81,6 +81,12 @@ def test_only_failures_and_rerun_recoveries_become_result_rows_and_every_shard_g
     assert by_job["test-pg"]["tests_run"] == "5"
     assert by_job["test-pg"]["tests_failed"] == "2"
     assert by_job["test-pg"]["tests_passed_on_rerun"] == "1"
+    files = upload.build_file_rows(tmp_path, {"run_id": "9", "run_attempt": "1"}, "now")
+    assert {(row["job"], row["test_file"]) for row in files} == {
+        (job, path)
+        for job in ("test-pg", "cq-plus-shard")
+        for path in ("connectors/jira/tests/test_y.py", "tests/test_z.py", "tests/api/test_x.py")
+    }
 
 
 def test_collected_lists_hold_every_node_id_of_a_shard(tmp_path):

@@ -85,8 +85,9 @@ def expected_rosters(attempts: list[Attempt]) -> dict[str, set[tuple[str, str]]]
 
 
 class RunIndex:
-    def __init__(self, attempts: Iterable[Attempt]) -> None:
+    def __init__(self, attempts: Iterable[Attempt], files_run: dict[str, set[str]] | None = None) -> None:
         listed = list(attempts)
+        self.files_run = files_run or {}
         self.attempts = {attempt.key: attempt for attempt in listed}
         rosters = expected_rosters(listed)
         self.complete = sorted(
@@ -105,8 +106,15 @@ class RunIndex:
     def complete_runs(self) -> int:
         return len({attempt.run_id for attempt in self.complete})
 
-    def runs_with_jobs(self, jobs: set[str]) -> int:
-        return len({attempt.run_id for attempt in self.complete if any(job in jobs for job, _ in attempt.jobs)})
+    def runs_with_jobs(self, jobs: set[str], test_file: str = "") -> int:
+        counted = set()
+        for attempt in self.complete:
+            if not any(job in jobs for job, _ in attempt.jobs):
+                continue
+            if attempt.run_id in self.files_run and test_file and test_file not in self.files_run[attempt.run_id]:
+                continue
+            counted.add(attempt.run_id)
+        return len(counted)
 
 
 @dataclass
@@ -179,7 +187,10 @@ def load_runs(source: Source, since: datetime) -> RunIndex:
         ran = row.get("tests_run", "")
         if not ran.isdigit() or int(ran) == 0:
             attempt.has_empty_job = True
-    return RunIndex(attempts.values())
+    files_run: dict[str, set[str]] = defaultdict(set)
+    for row in source.rows("test_files_run", since):
+        files_run[row["run_id"]].add(row["test_file"])
+    return RunIndex(attempts.values(), files_run)
 
 
 def load_changed(source: Source, since: datetime) -> dict[str, set[str]]:
@@ -237,7 +248,7 @@ def score_tests(
         evidence = evidence_for(test_id, rows, changed, index)
         if not evidence:
             continue
-        runs = index.runs_with_jobs({row.job for row in rows})
+        runs = index.runs_with_jobs({row.job for row in rows}, source_file(test_id))
         weighted = sum(EVENT_WEIGHTS[item.kind] for item in evidence)
         scores.append(TestScore(test_id, posterior_score(weighted, runs), runs, weighted, evidence))
     return sorted(scores, key=lambda item: (-item.score, item.test_id))

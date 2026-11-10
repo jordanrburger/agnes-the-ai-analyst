@@ -75,6 +75,22 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
             {"run_id": "2", "file_path": "src/other.py"},
         ],
     )
+
+    def ran(run_id: str, test_file: str, job: str = "test-shard") -> dict[str, str]:
+        return {"run_id": run_id, "run_attempt": "1", "job": job, "shard": "1", "test_file": test_file}
+
+    write_table(
+        tmp_path,
+        "test_files_run",
+        [
+            ran("1", "tests/test_a.py"),
+            ran("1", "tests/test_b.py"),
+            ran("2", "tests/test_a.py"),
+            ran("2", "tests/test_b.py"),
+            ran("2", "tests/test_pg.py", "test-pg"),
+            ran("3", "tests/test_x.py"),
+        ],
+    )
     report_path = tmp_path / "report.json"
     flakiness_score.main(
         [
@@ -97,7 +113,8 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
     assert report["retired"] == ["tests/test_a.py::test_deleted"]
     assert "tests/test_a.py::test_deleted" not in report["flaky_test_ids"]
     runs = {item["test_id"]: item["runs"] for item in report["top"]}
-    assert runs["tests/test_pg.py::test_other_job"] == 1 < runs["tests/test_a.py::test_rerun"]
+    assert runs["tests/test_pg.py::test_other_job"] == 1
+    assert runs["tests/test_a.py::test_rerun"] == runs["tests/test_b.py::test_unrelated"] == 2
     flagged = [test_id for test_id in flagged if test_id != "tests/test_pg.py::test_other_job"]
     assert flagged == ["tests/test_a.py::test_rerun", "tests/test_b.py::test_unrelated"]
     assert [entry["test"] for entry in report["suggested_quarantine"]] == [item["test_id"] for item in report["top"]]
