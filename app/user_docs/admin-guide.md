@@ -1153,7 +1153,29 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   into one question**. A row marked **similar** has look-alike questions that
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
-  merged until you choose to. With super admin mode on, all of this needs
+  merged until you choose to. When your organization has turned on **Route open
+  questions and source gaps to curators**, a question with no domain shows a
+  **Suggested** domain, taken from the source gaps found in the same
+  conversations or from the domain whose description and knowledge match its
+  wording. Only admins see a suggestion: the domain's curators see the question
+  once you confirm it, by picking it in the panel or by selecting rows and
+  choosing **Confirm suggested domains**. Questions then sort by how many people asked, then how
+  many conversations, then how long they have waited; a row marked **similar**
+  lists every question in the same cluster of look-alikes, so **Merge all**
+  takes the whole cluster; the panel lists the source gaps that would answer
+  the question; and entries that only state that something is missing ("no
+  definition exists for …") move to a **Not questions** view, out of the open
+  count and the curators' list. On the Source gaps tab, the **Status** filter
+  shows Open, Resolved or Dismissed gaps, most people first. A gap that needs a
+  fix at the source has **Resolve**, a knowledge gap keeps **Promote**, and
+  every open gap can be dismissed, given a domain (**Set domain…**, or
+  **Confirm suggested domains** for the selected gaps) or merged
+  with the look-alike gaps it is marked **similar** to; a merge keeps one gap
+  with the people and conversations of all of them. The **Answers** column
+  names the open questions the gap would answer. From the CLI: `agnes admin
+  memory gaps list --status open|resolved|dismissed`, `domain <id> <domain>`,
+  `confirm-domains <id>…` (also under `questions`),
+  `merge <id> <id>…`, `resolve <id>` and `dismiss <id>`. With super admin mode on, all of this needs
   Transcript access: an admin without it sees the Open questions tab only when
   they curate a memory domain, and then reads that domain's questions without
   their conversations and without these actions, as a curator does. An open

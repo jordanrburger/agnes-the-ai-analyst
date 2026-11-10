@@ -793,6 +793,26 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def evidence_threads(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, set[str]]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(proposal_ids))
+        threads: dict[str, set[str]] = {pid: set() for pid in wanted}
+        if not wanted:
+            return threads
+        evidence = self._evidence
+        stmt = sa.select(evidence.c.proposal_id, evidence.c.source, evidence.c.thread_id).where(
+            evidence.c.proposal_id.in_(wanted),
+            evidence.c.proposal_id.in_(self._admitted(reader)),
+            evidence.c.withdrawn_at.is_(None),
+            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            evidence.c.thread_id.is_not(None),
+            evidence.c.source.is_not(None),
+        )
+        with self._engine.connect() as conn:
+            for proposal_id, source, thread_id in conn.execute(stmt):
+                threads[proposal_id].add(f"{source}/{thread_id}")
+        return threads
+
     def evidence_summary(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
         reader.require_organisation()
         wanted = list(dict.fromkeys(proposal_ids))
