@@ -303,7 +303,7 @@ def test_slack_connected_shows_in_integrations(seeded_app, quiet, monkeypatch):
 
 
 def test_privacy_summary_for_forever_and_days(seeded_app, quiet, monkeypatch):
-    assert _overview(seeded_app)["areas"]["privacy"]["summary"] == "Conversations kept forever"
+    assert _overview(seeded_app)["areas"]["privacy"]["summary"] == "Session transcripts kept forever"
     assert "retention_forever" not in _attention(_overview(seeded_app))
     real = __import__("app.instance_config", fromlist=["get_value"]).get_value
 
@@ -311,7 +311,7 @@ def test_privacy_summary_for_forever_and_days(seeded_app, quiet, monkeypatch):
         return 30 if keys == ("retention", "session_transcripts_days") else real(*keys, default=default)
 
     monkeypatch.setattr("app.instance_config.get_value", fake)
-    assert _overview(seeded_app)["areas"]["privacy"] == {"status": "ok", "summary": "Conversations kept 30 days"}
+    assert _overview(seeded_app)["areas"]["privacy"] == {"status": "ok", "summary": "Session transcripts kept 30 days"}
 
 
 def test_setup_has_six_steps_and_a_default_spend_limit_is_not_done(seeded_app, quiet):
