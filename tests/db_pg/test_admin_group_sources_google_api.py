@@ -169,10 +169,16 @@ def test_turn_on_needs_a_passing_probe_and_turn_off_purges_memberships(env):
     group = user_groups_repo().ensure("acme_analysts@example.com")
     user_group_members_repo().replace_google_sync_groups("analyst1", [group["id"]], added_by="system:google-sync")
     assert client.get(BASE, headers=_h(admin_token)).json()["google_memberships"] == 1
+    from src.repositories import google_group_sync_state_repo
+
+    fetch_started = google_group_sync_state_repo().db_now()
     off = client.put(f"{BASE}/state", json={"enabled": False}, headers=_h(admin_token)).json()
     assert (off["enabled"], off["removed_memberships"]) == (False, 1)
     assert client.get(BASE, headers=_h(admin_token)).json()["google_memberships"] == 0
     assert user_groups_repo().get_by_name("acme_analysts@example.com") is not None
+    assert not google_group_sync_state_repo().apply_snapshot(
+        "analyst1", [group["id"]], fetch_started, "system:google-sync"
+    )
 
 
 def test_taking_over_copies_blank_fields_from_the_environment(env, monkeypatch):
@@ -185,6 +191,28 @@ def test_taking_over_copies_blank_fields_from_the_environment(env, monkeypatch):
     assert client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token)).json()["enabled"] is True
     taken = client.get(BASE, headers=_h(admin_token)).json()
     assert (taken["managed"], taken["subject"], taken["group_prefix"]) == (True, "boss@example.com", "env_")
+
+
+def test_a_cleared_admin_group_is_not_copied_from_the_environment(env, monkeypatch):
+    client, admin_token, _, _, _ = env
+    monkeypatch.setenv("AGNES_GROUP_ADMIN_EMAIL", "acme_analysts@example.com")
+    _configure(client, admin_token, admin_group="")
+    assert client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token)).json()["enabled"] is True
+    assert client.get(BASE, headers=_h(admin_token)).json()["admin_group"] == ""
+
+
+def test_a_stored_key_is_not_used_by_the_sync_before_takeover(env, monkeypatch):
+    client, admin_token, _, service, _ = env
+    monkeypatch.setenv("GOOGLE_ADMIN_SDK_SUBJECT", "boss@example.com")
+    monkeypatch.setenv("GOOGLE_ADMIN_SDK_SA_EMAIL", SA_EMAIL)
+    resp = client.put(f"{BASE}/service-account-key", json={"value": _key_json()}, headers=_h(admin_token))
+    assert resp.status_code == 204, resp.text
+    import app.auth.group_sync as gs
+
+    keys: list = []
+    monkeypatch.setattr(gs, "build_directory_service", lambda subject, sa, key: keys.append(key) or service)
+    gs.fetch_user_groups_outcome("analyst@test.com")
+    assert keys == [None]
 
 
 def test_changing_the_admin_address_turns_the_source_off_without_purging(env):

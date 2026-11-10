@@ -49,7 +49,7 @@ router = APIRouter(prefix="/api/me", tags=["me"])
 def _google_group_prefix() -> str:
     from app.auth.group_sources import google_config
 
-    return google_config.load().group_prefix
+    return google_config.active().group_prefix
 
 
 def _external_identity_for(account_id: str) -> dict | None:

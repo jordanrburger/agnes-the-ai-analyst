@@ -59,7 +59,9 @@ def _refresh_code(exc: Exception) -> str:
     return "token_rejected"
 
 
-def effective_for_test(saved: GoogleConfig, env: GoogleConfig, *, taken_over: bool) -> GoogleConfig:
+def effective_for_test(
+    saved: GoogleConfig, env: GoogleConfig, *, taken_over: bool, admin_group_saved: bool
+) -> GoogleConfig:
     if taken_over:
         return saved
     return GoogleConfig(
@@ -68,7 +70,7 @@ def effective_for_test(saved: GoogleConfig, env: GoogleConfig, *, taken_over: bo
         subject=saved.subject or env.subject,
         sa_email=saved.sa_email or env.sa_email,
         group_prefix=saved.group_prefix or env.group_prefix,
-        admin_group=saved.admin_group or env.admin_group,
+        admin_group=saved.admin_group if admin_group_saved else env.admin_group,
     )
 
 

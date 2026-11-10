@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 SECTION = "group_sources"
@@ -106,6 +106,19 @@ def managed() -> bool:
 
 def load() -> GoogleConfig:
     return saved() if managed() else environment()
+
+
+def active() -> GoogleConfig:
+    cfg = load()
+    if cfg.managed and not cfg.enabled:
+        return replace(cfg, group_prefix="", admin_group="")
+    return cfg
+
+
+def admin_group_saved() -> bool:
+    from app import instance_config
+
+    return instance_config.get_value(SECTION, KEY, "admin_group", default=None) is not None
 
 
 def parse_service_account_key(value: str) -> dict[str, Any]:

@@ -705,7 +705,7 @@ def me_profile_refetch_groups(
 
     from app.auth.group_sources import google_config
 
-    prefix = google_config.load().group_prefix
+    prefix = google_config.active().group_prefix
     if prefix:
         relevant = [g.lower() for g in fetched_list if g.lower().startswith(prefix)]
     else:

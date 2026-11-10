@@ -168,14 +168,15 @@ def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
 
     from app.auth.group_sources import google_config
 
-    subject = google_config.load().subject
+    cfg = google_config.load()
+    subject = cfg.subject
     if not subject:
         raise GroupFetchUnavailable(
             f"no Workspace admin address to impersonate ({SUBJECT_ENV} or group_sources.google.subject)"
         )
 
     key = None
-    if google_config.switch_on():
+    if cfg.managed:
         try:
             key = google_config.service_account_key()
         except Exception as e:
@@ -183,7 +184,7 @@ def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
 
     sa_email = None
     if key is None:
-        sa_email = _detect_sa_email()
+        sa_email = _detect_sa_email(cfg.sa_email)
         if not sa_email:
             raise GroupFetchUnavailable(
                 "could not determine the VM service account email "
@@ -246,9 +247,7 @@ def fetch_group_answer(email: str) -> GroupAnswer:
 def _gate() -> tuple[str, str]:
     from app.auth.group_sources import google_config
 
-    cfg = google_config.load()
-    if cfg.managed and not cfg.enabled:
-        return "", ""
+    cfg = google_config.active()
     return cfg.group_prefix, cfg.admin_group
 
 

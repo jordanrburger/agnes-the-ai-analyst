@@ -171,9 +171,12 @@ class GoogleGroupSyncStatePgRepository:
                 .mappings()
                 .first()
             )
+        last_success = totals["last_success_at"]
+        if failure and last_success is not None and failure["attempted_at"] <= last_success:
+            failure = None
         return {
             "synced_users": int(totals["synced_users"] or 0),
-            "last_success_at": totals["last_success_at"],
+            "last_success_at": last_success,
             "last_failure_at": failure["attempted_at"] if failure else None,
             "last_failure_outcome": failure["last_outcome"] if failure else None,
         }
@@ -187,13 +190,14 @@ class GoogleGroupSyncStatePgRepository:
             )
 
     def purge_memberships(self) -> int:
-        """Delete every ``google_sync`` membership and move ``applied_fetch_at``
-        to now, so a fetch that started before this call cannot write its
-        snapshot back; ``attempted_at`` is cleared so a later turn-on resyncs
-        users on their next request."""
         with self._engine.begin() as conn:
             removed = conn.execute(sa.text("DELETE FROM user_group_members WHERE source = 'google_sync'")).rowcount
             conn.execute(
-                sa.text("UPDATE google_group_sync_state SET applied_fetch_at = clock_timestamp(), attempted_at = NULL")
+                sa.text(
+                    "INSERT INTO google_group_sync_state (user_id, applied_fetch_at) "
+                    "SELECT id, clock_timestamp() FROM users "
+                    "ON CONFLICT (user_id) DO UPDATE "
+                    "SET applied_fetch_at = EXCLUDED.applied_fetch_at, attempted_at = NULL"
+                )
             )
         return int(removed or 0)

@@ -400,7 +400,8 @@ An instance configured by environment variables keeps working as it does
 today until an admin turns the managed source on. Saving the settings does not
 change the mode; only **Turn on** does. When it turns on, Agnes copies any
 setting you left blank from the environment first, so the behaviour does not
-change silently. `GOOGLE_ADMIN_SDK_MOCK_GROUPS` still short-circuits the fetch
+change silently. An admin group you cleared on purpose stays cleared: a blank
+field never gives anyone more access than the environment did. `GOOGLE_ADMIN_SDK_MOCK_GROUPS` still short-circuits the fetch
 in either mode, for development and CI.
 
 The source needs the Postgres app-state backend; on the DuckDB backend its
@@ -416,6 +417,8 @@ environment path.
 - **Key**: an admin stores a service-account JSON key in the vault. Agnes
   signs the delegation token with it, so the instance does not need to run on
   Google Cloud. A stored key wins over keyless; `sa_email` is then ignored.
+  Until the source is turned on, only **Test** uses the key; the sync keeps
+  running from the environment, keyless.
   Removing the key returns the source to keyless and does not turn it off.
 
 The key is stored encrypted in the vault (row
@@ -429,7 +432,7 @@ save that the file is a service-account key (`type`, `client_email`,
 
 | Step | Panel (`/admin/server-config`, Access, Google card) | CLI |
 |---|---|---|
-| 1. Send the request text to the Workspace admin (below) | **Copy request for IT** | `agnes admin group-source google show` prints it |
+| 1. Send the request text to the Workspace admin (below) | **Copy request for IT** | `agnes admin group-source google request` prints it |
 | 2. Enter the admin email to impersonate; optionally the service-account email, the group prefix and the admin group, then save | Fields, then **Save** | `agnes admin group-source google configure --subject <email> --sa-email <email> --prefix <prefix> --admin-group <group email>` |
 | 3. Optionally upload the service-account key | **Upload key** | `agnes admin group-source google set-key --file key.json` (or stdin; never on the command line) |
 | 4. Test: Agnes lists the groups of your own address and shows which match the prefix | **Test** | `agnes admin group-source google test` (`--login` for another address) |

@@ -452,12 +452,13 @@ def google_show(as_json: bool = typer.Option(False, "--json", help="Machine-read
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     env = body["environment"]
+    active = env if env["active"] else body
     typer.echo(f"Settings from:  {'instance.yaml' if body['managed'] else 'environment variables'}")
     typer.echo(f"Enabled:        {'yes' if body['enabled'] else 'no'}")
-    typer.echo(f"Admin address:  {body['subject'] or '(not set)'}")
-    typer.echo(f"Service acct:   {body['sa_email'] or '(VM service account)'}")
-    typer.echo(f"Group prefix:   {body['group_prefix'] or '(all groups)'}")
-    typer.echo(f"Admin group:    {body['admin_group'] or '(none)'}")
+    typer.echo(f"Admin address:  {active['subject'] or '(not set)'}")
+    typer.echo(f"Service acct:   {active['sa_email'] or '(VM service account)'}")
+    typer.echo(f"Group prefix:   {active['group_prefix'] or '(all groups)'}")
+    typer.echo(f"Admin group:    {active['admin_group'] or '(none)'}")
     if body["key_client_email"]:
         key = f"stored ({body['key_client_email']})"
     elif body["key_present"]:
@@ -472,9 +473,9 @@ def google_show(as_json: bool = typer.Option(False, "--json", help="Machine-read
         typer.echo(f"Last failure:   {body['last_failure_outcome']} at {body['last_failure_at']}")
     if env["active"]:
         typer.echo(
-            f"Running from the environment (admin address {env['subject'] or 'not set'}, prefix "
-            f"{env['group_prefix'] or 'none'}, admin group {env['admin_group'] or 'none'}); "
-            "`enable` takes the settings over."
+            f"Saved for takeover: admin address {body['subject'] or 'not set'}, prefix "
+            f"{body['group_prefix'] or 'none'}, admin group {body['admin_group'] or 'none'}; "
+            "`enable` switches to these, filling blank ones from the environment."
         )
 
 

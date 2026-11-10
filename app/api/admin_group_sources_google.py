@@ -201,7 +201,10 @@ def _probe_result(result: google.ProbeResult, *, enabled: bool) -> GoogleTestRes
 
 def _test_config() -> google_config.GoogleConfig:
     return google.effective_for_test(
-        google_config.saved(), google_config.environment(), taken_over=google_config.has_enabled_key()
+        google_config.saved(),
+        google_config.environment(),
+        taken_over=google_config.has_enabled_key(),
+        admin_group_saved=google_config.admin_group_saved(),
     )
 
 

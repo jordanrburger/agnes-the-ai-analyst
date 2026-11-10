@@ -1,7 +1,6 @@
 """User management endpoints (#11)."""
 
 import logging
-import os
 import uuid
 from datetime import UTC, datetime
 
@@ -220,7 +219,7 @@ def _is_sso_user(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) ->
         return False
     from app.auth.group_sources import google_config
 
-    admin_mapped = bool(google_config.load().admin_group)
+    admin_mapped = bool(google_config.active().admin_group)
     for _row in rows:
         name = _row["name"]
         is_system = _row["is_system"]

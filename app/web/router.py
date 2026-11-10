@@ -491,8 +491,8 @@ def _config_proxy() -> type:
         # strips the prefix and `@domain` for the big line, keeps the
         # full email as subtitle). Read at template render time so an
         # operator can flip these via env without an image rebuild.
-        AGNES_GOOGLE_GROUP_PREFIX = google_config.load().group_prefix
-        AGNES_GROUP_ADMIN_EMAIL = google_config.load().admin_group
+        AGNES_GOOGLE_GROUP_PREFIX = google_config.active().group_prefix
+        AGNES_GROUP_ADMIN_EMAIL = google_config.active().admin_group
 
         @staticmethod
         def theme_overrides():
