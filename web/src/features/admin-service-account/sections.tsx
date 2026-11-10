@@ -1,7 +1,9 @@
 import { Badge, Button } from '@keboola/design'
+import type { ReactNode } from 'react'
 import {
-  IndexBody,
+  IndexSection,
   Note,
+  QUICK_FILTER_THRESHOLD,
   ResourceChip,
   ResourceName,
   StateView,
@@ -10,8 +12,10 @@ import {
   TitleCell,
   type Column,
   type DetailSection,
+  type RowActionsProp,
   type StripFact,
 } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import { pluralize } from '../../patterns/pluralize'
 import { accessHref, membershipSourceLabel } from '../admin-user-detail/sections'
 import { TOKEN_STATUS, computeStatus } from '../tokens/status'
@@ -188,6 +192,47 @@ function tokenColumns(now: number): Column<AccountToken>[] {
   ]
 }
 
+function RelatedTable<T>({
+  noun,
+  rows,
+  columns,
+  rowKey,
+  searchText,
+  empty,
+  rowActions,
+}: {
+  noun: string
+  rows: T[]
+  columns: Column<T>[]
+  rowKey: (row: T) => string
+  searchText: (row: T) => string[]
+  empty: ReactNode
+  rowActions?: RowActionsProp<T>
+}) {
+  const { term, setTerm } = useUrlSearchTerm(noun)
+  return (
+    <IndexSection
+      headless
+      title={noun}
+      query={{ data: rows, isPending: false, isError: false, error: null }}
+      search={
+        rows.length > QUICK_FILTER_THRESHOLD
+          ? { label: `Search ${noun}`, value: term, onChange: setTerm, searchText }
+          : undefined
+      }
+      empty={empty}
+      nothingFound={`No ${noun} match this search.`}
+      body={{
+        columns,
+        rowKey,
+        tableClassName: 'ds-table',
+        messages: { loading: `Loading ${noun}`, empty: `No ${noun}` },
+        rowActions,
+      }}
+    />
+  )
+}
+
 function countMeta(count: number, one: string, many: string): string | undefined {
   return count > 0 ? pluralize(count, one, many) : undefined
 }
@@ -216,22 +261,21 @@ export function accountSections({
       title: 'Groups',
       meta: countMeta(groups.length, 'group', 'groups'),
       description: 'The groups it is in. Every grant below comes through one of them.',
-      body:
-        groups.length > 0 ? (
-          <IndexBody
-            columns={groupColumns}
-            rows={groups}
-            rowKey={(group) => group.id}
-            state="ready"
-            tableClassName="ds-table"
-            messages={{ loading: 'Loading groups', empty: 'No groups' }}
-          />
-        ) : (
-          <StateView
-            state="empty"
-            message="It is in no group, so it reaches nothing. Add it to a group on Access."
-          />
-        ),
+      body: (
+        <RelatedTable
+          noun="groups"
+          rows={groups}
+          columns={groupColumns}
+          rowKey={(group) => group.id}
+          searchText={(group) => [group.name]}
+          empty={
+            <StateView
+              state="empty"
+              message="It is in no group, so it reaches nothing. Add it to a group on Access."
+            />
+          }
+        />
+      ),
     },
     {
       id: 'grants',
@@ -239,22 +283,26 @@ export function accountSections({
       meta: countMeta(grants.length, 'grant', 'grants'),
       description:
         'Everything its groups are granted. A service account may hold only data-sharing grants.',
-      body:
-        grants.length > 0 ? (
-          <IndexBody
-            columns={grantColumns}
-            rows={grants}
-            rowKey={(grant) => `${grant.group_id}:${grant.resource_type}:${grant.resource_id}`}
-            state="ready"
-            tableClassName="ds-table"
-            messages={{ loading: 'Loading grants', empty: 'No grants' }}
-          />
-        ) : (
-          <StateView
-            state="empty"
-            message="Its groups are granted nothing yet. On Access, grant its own group what the automation needs."
-          />
-        ),
+      body: (
+        <RelatedTable
+          noun="grants"
+          rows={grants}
+          columns={grantColumns}
+          rowKey={(grant) => `${grant.group_id}:${grant.resource_type}:${grant.resource_id}`}
+          searchText={(grant) => [
+            grant.display_name ?? '',
+            grant.resource_id,
+            grant.resource_type_display,
+            grant.group_name ?? '',
+          ]}
+          empty={
+            <StateView
+              state="empty"
+              message="Its groups are granted nothing yet. On Access, grant its own group what the automation needs."
+            />
+          }
+        />
+      ),
     },
     {
       id: 'tokens',
@@ -268,36 +316,35 @@ export function accountSections({
           Mint token
         </Button>
       ),
-      body:
-        tokens.length > 0 ? (
-          <IndexBody
-            columns={tokenColumns(now)}
-            rows={tokens}
-            rowKey={(token) => token.id}
-            state="ready"
-            tableClassName="ds-table"
-            messages={{ loading: 'Loading tokens', empty: 'No tokens' }}
-            rowActions={{
-              label: (token) => `Actions for ${token.name}`,
-              menu: (token) =>
-                token.revoked_at
-                  ? []
-                  : [
-                      {
-                        label: 'Revoke',
-                        danger: true,
-                        disabled: busy,
-                        onSelect: () => onRevoke(token),
-                      },
-                    ],
-            }}
-          />
-        ) : (
-          <StateView
-            state="empty"
-            message="No tokens yet. Mint one for the automation that runs as this account."
-          />
-        ),
+      body: (
+        <RelatedTable
+          noun="tokens"
+          rows={tokens}
+          columns={tokenColumns(now)}
+          rowKey={(token) => token.id}
+          searchText={(token) => [token.name, reachText(token)]}
+          empty={
+            <StateView
+              state="empty"
+              message="No tokens yet. Mint one for the automation that runs as this account."
+            />
+          }
+          rowActions={{
+            label: (token) => `Actions for ${token.name}`,
+            menu: (token) =>
+              token.revoked_at
+                ? []
+                : [
+                    {
+                      label: 'Revoke',
+                      danger: true,
+                      disabled: busy,
+                      onSelect: () => onRevoke(token),
+                    },
+                  ],
+          }}
+        />
+      ),
     },
   ]
 }
