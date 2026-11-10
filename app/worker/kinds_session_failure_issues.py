@@ -54,7 +54,7 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
             facets.failing_conversations(TRACKED_FAILURE_TYPES, since, FILING_SIGNATURES), known_tool_names()
         )
         base_url = get_public_url()
-        taken = links.attached_to_open_issues(SYSTEM_REPORTER_ID, filing_failure_types(), since)
+        taken = links.attached_to_open_issues(SYSTEM_REPORTER_ID, SIGNALS_SURFACE, filing_failure_types(), since)
         filed = appended = 0
         for cluster in clusters.values():
             cluster.conversations = [
@@ -98,7 +98,7 @@ def known_tool_names() -> Callable[[str], bool]:
 def _claimed(cluster: FailureCluster, *, since: datetime, links: Any, issues: Any) -> dict[str, str]:
     link = links.get(cluster.key)
     issue = issues.get(link["issue_id"]) if link else None
-    if issue is None or issue_closed_at(issue) is not None:
+    if issue is None or issue.get("source_surface") != SIGNALS_SURFACE or issue_closed_at(issue) is not None:
         return {}
     attached = link.get("attached") or {}
     return {key: cluster.key for key, seen in attached.items() if datetime.fromisoformat(seen) >= since}
@@ -116,8 +116,10 @@ def _process(
 ) -> str | None:
     link = links.get(cluster.key)
     issue = issues.get(link["issue_id"]) if link else None
+    if issue is not None and issue.get("source_surface") != SIGNALS_SURFACE:
+        issue = None
     if issue is None or issue_closed_at(issue) is not None:
-        orphan = links.open_issue_for(cluster.key, SYSTEM_REPORTER_ID)
+        orphan = links.open_issue_for(cluster.key, SYSTEM_REPORTER_ID, SIGNALS_SURFACE)
         if orphan is not None:
             _adopt(cluster, orphan, now=now, links=links)
             link, issue = links.get(cluster.key), orphan

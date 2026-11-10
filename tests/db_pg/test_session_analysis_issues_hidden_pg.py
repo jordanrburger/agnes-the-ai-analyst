@@ -104,7 +104,11 @@ def test_a_report_without_conversation_links_is_readable_and_its_links_need_the_
         now=datetime.now(UTC),
     )
 
+    from src.issue_privacy import withheld_from_sinks
+
+    assert not withheld_from_sinks(filed)
     super_admin_on(["root@example.com"])
+    assert withheld_from_sinks(filed)
     detail = client.get(f"/api/issues/{filed['id']}", headers=admin)
     assert detail.status_code == 200, detail.text
     assert detail.json()["session_analysis_conversations"] is None

@@ -129,7 +129,7 @@ conversation is in one report only. Things a person lacked (data, access, a
 connection) are not filed: you see them on Session analysis. The report holds
 only the error's code, the tools, who started the conversations and counts,
 never what was said; its panel lists the conversations, each opening on
-[Session analysis](/admin/session-analysis), for admins with Transcript
+[Session analysis](/admin/session-analysis), for people with Transcript
 access. It gets a comment when more fail the same way. Without triage it goes
 to the support team like any other report, with triage where triage sends it,
 and never to the support team while super admin mode is on.
@@ -214,7 +214,7 @@ Each report costs one call on your instance's AI key.
 
 With triage, a report filed from a page that shows conversation transcripts or
 the audit log, and a failure report session analysis filed with conversation
-links in it (before failure reports listed them on their panel instead), skips triage and goes
+links in it, skips triage and goes
 straight to the coordinators, and it can't be reassigned to a team where nobody
 holds the right to see it. While [super admin mode](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)
 is on, such a report also never goes to the support team.

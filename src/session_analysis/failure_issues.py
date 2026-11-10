@@ -225,7 +225,7 @@ def issue_body(
         lines += ["", f"Issue #{previous['number']} covered this before and was closed; it has recurred since."]
     lines += [
         "",
-        "The conversations are listed on this report's panel in Agnes, for administrators with Transcript access.",
+        "The conversations are listed on this report's panel in Agnes, for people with Transcript access.",
         "Filed automatically by session analysis. Later failing conversations are added here as comments.",
     ]
     return "\n".join(lines)

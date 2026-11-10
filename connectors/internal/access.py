@@ -44,7 +44,6 @@ from src.query_deadline import arm_query_deadline, interrupted_reason, query_can
 from src.request_memo import without_request_memo
 from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
-from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
 from src.sql_ident import quote_ident
 from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
@@ -514,8 +513,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "Own rows only — a reporter sees the issues they filed, and, with participants on, the issues they take part "
             "in as a participant (except the restricted ones below); an admin sees all from the browser or "
             "`agnes init --as-admin`, "
-            "except the issues session analysis files automatically and reports filed from a transcript or "
-            "audit log page, which need the transcript access right. "
+            "except the issues session analysis filed with conversation links (source_surface session_analysis) and "
+            "reports filed from a transcript or audit log page, which need the transcript access right. "
             "Inside a chat sandbox this table is empty by design — an agent's "
             "restricted identity matches no reporter; use the report_issue / "
             "list_my_issues tools there instead. "
@@ -578,15 +577,17 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         filter_kind="user_id",
         participant_rows=f"issue_id IN {_PARTICIPANT_ISSUES}",
         transcript_derived_rows=(
-            f"issue_owner_id = '{SESSION_ANALYSIS_REPORTER_ID}' "
-            f"OR issue_id IN (SELECT id FROM issue_reports WHERE {_RESTRICTED_ISSUE_PAGES})"
+            f"issue_id IN (SELECT id FROM issue_reports WHERE source_surface = '{SESSION_ANALYSIS_SURFACE}' "
+            f"OR {_RESTRICTED_ISSUE_PAGES})"
         ),
         display_name="Comments on my issue reports",
         description=(
             "Public replies on issue reports — by the reporter, a participant, a responder or an admin. Own rows only: "
             "a reporter sees every comment on the issues they filed, and a participant every comment on the issues they "
             "take part in; an admin sees all from the browser or `agnes init --as-admin`, "
-            "except the comments on issues session analysis files automatically, which need the transcript access right. "
+            "except the comments on issues session analysis filed with conversation links (source_surface "
+            "session_analysis) and on issues filed from a transcript or audit log page, which need the transcript access "
+            "right. "
             "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
             "Server-side only (Postgres backend); not synced by agnes pull."
         ),

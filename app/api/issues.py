@@ -2181,19 +2181,23 @@ async def get_issue(
 
 
 def _session_analysis_conversations(row: dict, user: Any) -> list[dict] | None:
-    surfaces = (SESSION_ANALYSIS_SURFACE, SESSION_ANALYSIS_SIGNALS_SURFACE)
-    if row.get("source_surface") not in surfaces or not _reads_session_analysis_issues(user):
+    if row.get("source_surface") != SESSION_ANALYSIS_SIGNALS_SURFACE or not _reads_session_analysis_issues(user):
         return None
-    from app.instance_config import SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS, get_session_analysis_failure_issues_config
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.instance_config import SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS, clamped_int, get_value
     from src.repositories import RequiresPostgresBackend, session_failure_issues_repo
     from src.session_analysis.failure_issues import panel_conversations
 
-    limit = (get_session_analysis_failure_issues_config() or {}).get(
-        "max_sessions_per_update", SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS["max_sessions_per_update"][0]
-    )
+    default, lo, hi = SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS["max_sessions_per_update"]
+    raw = get_value("session_analysis", "failure_issues", "max_sessions_per_update", default=default)
+    limit = clamped_int(raw, default=default, lo=lo, hi=hi)
     try:
         return panel_conversations(session_failure_issues_repo().conversations_for_issue(row["id"], limit))
     except RequiresPostgresBackend:
+        return None
+    except SQLAlchemyError:
+        logger.warning("could not read the session-analysis conversations of issue %s", row["id"], exc_info=True)
         return None
 
 

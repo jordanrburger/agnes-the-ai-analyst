@@ -210,10 +210,43 @@ def test_a_report_filed_before_its_link_was_written_is_adopted_not_filed_again(p
         kind="bug",
         created_by=SYSTEM_REPORTER_ID,
         created_by_email=None,
-        source_surface="session_analysis",
+        source_surface="session_analysis_signals",
         page_url=None,
         context={"session_analysis_cluster": "tool_error:run_query"},
     )
 
     assert job.run(now=NOW)["filed"] == 0
     assert [row["id"] for row in _issues()] == [orphan["id"]]
+
+
+def test_a_report_filed_with_links_before_this_change_is_frozen(pg_app):
+    from src.repositories import issue_reports_repo, session_failure_issues_repo
+
+    old = issue_reports_repo().create(
+        title="Recurring tool failure: run_query",
+        body="links",
+        kind="bug",
+        created_by=SYSTEM_REPORTER_ID,
+        created_by_email=None,
+        source_surface="session_analysis",
+        page_url=None,
+        context={"session_analysis_cluster": "tool_error:run_query"},
+    )
+    session_failure_issues_repo().link(
+        cluster_key="tool_error:run_query",
+        failure_type="tool_error",
+        subject="run_query",
+        issue_id=old["id"],
+        attached={"chat:t0": (NOW - timedelta(days=2)).isoformat()},
+        now=NOW,
+    )
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        _failure(f"t{i}", user, ended=NOW - timedelta(days=2))
+
+    assert job.run(now=NOW)["filed"] == 1
+
+    fresh = next(issue for issue in _issues() if issue["id"] != old["id"])
+    assert fresh["source_surface"] == "session_analysis_signals"
+    assert _threads(fresh) == {"t0", "t1", "t2"}
+    assert f"#{old['number']}" not in fresh["body"]
+    assert issue_reports_repo().list_comments(old["id"]) == []
