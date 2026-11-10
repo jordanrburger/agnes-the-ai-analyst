@@ -222,7 +222,7 @@ class UserGroupMembersRepository:
         omitted, so the pair does not silently diverge in code even though
         it is guaranteed to agree in behavior.
         """
-        from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
+        from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP, SYSTEM_SUPER_ADMIN_GROUP
         from src.service_accounts import (
             ServiceAccountAdminGroupForbidden,
             ServiceAccountEveryoneGroupForbidden,
@@ -231,6 +231,7 @@ class UserGroupMembersRepository:
 
         refusals: dict[str, type[Exception]] = {
             SYSTEM_ADMIN_GROUP: ServiceAccountAdminGroupForbidden,
+            SYSTEM_SUPER_ADMIN_GROUP: ServiceAccountAdminGroupForbidden,
             SYSTEM_EVERYONE_GROUP: ServiceAccountEveryoneGroupForbidden,
         }
         group_row = self.conn.execute("SELECT name FROM user_groups WHERE id = ?", [group_id]).fetchone()

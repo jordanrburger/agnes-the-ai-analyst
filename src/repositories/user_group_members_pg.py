@@ -186,7 +186,7 @@ class UserGroupMembersPgRepository:
         than N call-site checks). Live on this backend: ``users.kind`` is a
         real PG-only column, so this is where a service account actually
         gets refused."""
-        from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
+        from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP, SYSTEM_SUPER_ADMIN_GROUP
         from src.service_accounts import (
             ServiceAccountAdminGroupForbidden,
             ServiceAccountEveryoneGroupForbidden,
@@ -195,6 +195,7 @@ class UserGroupMembersPgRepository:
 
         refusals: dict[str, type[Exception]] = {
             SYSTEM_ADMIN_GROUP: ServiceAccountAdminGroupForbidden,
+            SYSTEM_SUPER_ADMIN_GROUP: ServiceAccountAdminGroupForbidden,
             SYSTEM_EVERYONE_GROUP: ServiceAccountEveryoneGroupForbidden,
         }
         with self._engine.connect() as conn:

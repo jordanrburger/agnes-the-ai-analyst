@@ -35,7 +35,7 @@ from app.auth.token_scopes import InvalidTokenScope, normalize_scopes, scopes_of
 from app.resource_types import ResourceType
 from app.switches import get_switch
 from src.audit_helpers import log_safe
-from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
+from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP, SYSTEM_SUPER_ADMIN_GROUP
 from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import resolve_source
 from src.repositories import (
@@ -216,7 +216,7 @@ def _owner_group_id(requested: str | None) -> str | None:
         raise HTTPException(
             status_code=404, detail={"error": "group_not_found", "message": f"No group has the id {requested!r}."}
         )
-    if group.get("is_system") and group.get("name") == SYSTEM_EVERYONE_GROUP:
+    if group.get("is_system") and group.get("name") in (SYSTEM_EVERYONE_GROUP, SYSTEM_SUPER_ADMIN_GROUP):
         raise HTTPException(
             status_code=422,
             detail={
