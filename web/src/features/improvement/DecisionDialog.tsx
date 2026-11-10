@@ -232,24 +232,27 @@ export function DecisionDialog({
           />
           {(proposal.team_hint_choices ?? []).length > 0 && (
             <FormGroup>
-              <Label>Who receives it</Label>
+              <Label id="imp-scope-choice">Suggested scope</Label>
               <ToggleGroup
                 type="single"
-                aria-label="Who receives it"
+                aria-labelledby="imp-scope-choice"
+                aria-describedby="imp-scope-choice-help"
                 value={draft.scope}
                 disabled={busy}
                 onValueChange={(value: string) => value && set({ scope: value })}
               >
-                <ToggleGroup.Item value={EVERYONE}>Everyone</ToggleGroup.Item>
+                <ToggleGroup.Item value={EVERYONE}>
+                  {effects ? 'No extra limit' : 'Everyone'}
+                </ToggleGroup.Item>
                 {(proposal.team_hint_choices ?? []).map((choice) => (
                   <ToggleGroup.Item key={choice.id} value={GROUP_PREFIX + choice.id}>
                     {choice.name}
                   </ToggleGroup.Item>
                 ))}
               </ToggleGroup>
-              <span className="tw:text-xs tw:text-muted-foreground">
+              <FormGroup.Help id="imp-scope-choice-help">
                 Hinted as one team's knowledge, and the author is in each of these groups.
-              </span>
+              </FormGroup.Help>
             </FormGroup>
           )}
           <FormGroup>

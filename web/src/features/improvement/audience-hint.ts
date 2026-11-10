@@ -17,7 +17,9 @@ const HINT_LABELS: Record<string, string> = {
 }
 
 export function audienceHintText(proposal: HintFacts): string {
-  const hint = proposal.audience_hint ? (HINT_LABELS[proposal.audience_hint] ?? `Hint: ${proposal.audience_hint}`) : ''
+  const hint = proposal.audience_hint
+    ? (HINT_LABELS[proposal.audience_hint] ?? `Hint: ${proposal.audience_hint}`)
+    : ''
   const people = proposal.evidence_people ?? 0
   return [hint, people > 0 ? pluralize(people, 'person', 'people') : ''].filter(Boolean).join(' · ')
 }
@@ -27,7 +29,7 @@ export function teamHintText(proposal: HintFacts): string {
     return `Kept to ${proposal.team_hint_group.name}: hinted as one team's knowledge`
   const choices = proposal.team_hint_choices ?? []
   if (choices.length > 0)
-    return `Waiting: hinted as one team's knowledge, and the author is in ${choices.map((choice) => choice.name).join(', ')}`
+    return `Needs a choice of group: hinted as one team's knowledge, and the author is in ${choices.map((choice) => choice.name).join(', ')}`
   return ''
 }
 
