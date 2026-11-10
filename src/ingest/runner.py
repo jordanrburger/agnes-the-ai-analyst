@@ -172,15 +172,6 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     Returns ``(chunk_count, embedded)``. Idempotent: clears the file's prior
     chunks first. Embedding is best-effort (optional extra); failure → vectors
     NULL and lexical-only retrieval, never an ingest failure.
-
-    ``corpus_id`` is re-read from the file row here rather than trusted from
-    the caller. ``ingest_file`` reads it once at the top and everything slow
-    happens in between (conversion, OCR, embedding), so a file MOVED to
-    another collection in that window would otherwise have these chunks
-    written under the collection it has already left: the move re-homes the
-    rows that exist when it runs and cannot touch rows written after it, so
-    the ingest would silently restore the very leak the move closed
-    (``app/api/collections.py::move_file``).
     """
     chunks = chunk_text(source)
     chunks_repo = corpus_chunks_repo()
@@ -313,7 +304,12 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         corpus_id = _live_corpus_id(file_id)
     except IngestTargetGone:
         current = cf_repo.get(file_id) or {}
-        if any(current.get(key) != row.get(key) for key in ("sha256", "processing_status", "updated_at")):
+        guarded = (
+            ("sha256", "processing_status", "updated_at")
+            if row.get("processing_status") == "processing"
+            else ("sha256", "processing_status")
+        )
+        if any(current.get(key) != row.get(key) for key in guarded):
             return current.get("processing_status") or "missing"
         cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
         return "needs_review"
