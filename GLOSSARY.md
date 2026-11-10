@@ -1159,7 +1159,7 @@ A failed conversation in which the assistant rightly withheld what was asked: so
 _Avoid_: Refusal (alone), safe failure, policy block, false failure
 
 **Failure Signature**:
-A code for one of Agnes's own fixed errors found in a conversation's tool output, such as an approval nobody could answer, an unpaired Copilot tool call, a missing upload or a rejected source sign-in, or for a link the assistant gave to a host a browser cannot open, with the names of the tools that returned it. It is a Conversation Facet computed without an LLM and stores only codes and tool names. Some codes file a failure report and some are only counted.
+A Conversation Facet naming one of Agnes's own known errors in a conversation, such as an approval nobody could answer or a link to a host a browser cannot open, with the tools that returned it. Some file a failure report; the rest are only counted.
 _Avoid_: Error signature, error code (alone), failure cause
 
 **Topic Finding**:
