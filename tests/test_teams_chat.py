@@ -654,3 +654,4 @@ def test_a_personal_notice_never_lands_in_a_shared_chat(outbox, shared, linked, 
     monkeypatch.setattr(access, "can_access", lambda *a, **k: False)
     asyncio.run(_dispatch(events.parse_activity(_shared_payload("dana", "hi")), _app(FakeManager())))
     assert outbox.sent == [events.direct_chat_needed_message("Agnes")]
+    assert outbox.to == ["19:general@thread.tacv2;messageid=100"]
