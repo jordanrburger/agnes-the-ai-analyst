@@ -1346,7 +1346,7 @@ def _session_options(
     ]
     if lazy:
         prompt.append(
-            "Use agnes_tools_search for a capability whose concrete tool is not listed, including agent creation, skills, schedules, jobs and external services. It only discovers metadata; call the returned canonical tool separately with its required approval."
+            "Your listed tools are only a starting subset of what Agnes can do. When a request needs a capability whose concrete tool is not listed, including agent creation, skills, schedules, jobs, artifacts and external services, call agnes_tools_search first, naming the action rather than only the object, for example \"share artifact\" or \"artifact_settings\" rather than \"artifact\". When more_available is true and the tool you need is not in the result, search again with narrower words. Never tell the person a tool does not exist or that you cannot do something until those searches came back without it. It only discovers metadata; call the returned canonical tool separately with its required approval."
         )
     if instructions:
         prompt.append(instructions)
