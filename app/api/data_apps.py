@@ -3686,6 +3686,13 @@ async def create_draft(
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
+    latest_parent = repo.get_by_slug(slug, include_trashed=True)
+    if latest_parent is None or latest_parent.get("trashed_at") is not None:
+        repo.delete(draft_id)
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "data_app_trashed", "message": "The app is in trash. Restore it first."},
+        )
     try:
         await run_in_threadpool(_claim_fresh_slug, draft_slug)
     except Exception:
@@ -3913,6 +3920,9 @@ async def trash_data_app(
             await run_in_threadpool(repo.set_state, current["id"], "stopped")
         if not await run_in_threadpool(repo.trash, current["id"], user["id"]):
             raise HTTPException(status_code=409, detail="operation_in_progress")
+        if current.get("repo_mode") != "linked":
+            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
+                await _teardown_draft(repo, slug, draft, conn, user["id"])
         _audit(conn, user["id"], "data_app.trash", f"data_app:{slug}")
         trashed = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
         return {"slug": slug, "trashed_at": trashed["trashed_at"] if trashed else None}
