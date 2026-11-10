@@ -122,18 +122,18 @@ def test_routing_links_sorts_merges_and_closes(routed_world):
 
     questions = list_open_questions(include_decided=False, limit=50)
     assert questions[0].subject.startswith("is the fiscal year")
-    watched = next(q for q in questions if "monitored" in q.subject)
-    assert watched.suggested_domain_id == "md_data"
-    assert gap in {gap_id for gap_id, _ in watched.linked_gaps}
+    monitored = next(q for q in questions if "monitored" in q.subject)
+    assert monitored.suggested_domain_id == "md_data"
+    assert gap in {gap_id for gap_id, _ in monitored.linked_gaps}
     assert not next(q for q in questions if q.subject.startswith("no documented")).is_question
     assert count_open_questions() == 2
     assert list_domain_questions({"md_data"}, limit=50) == []
-    assert confirm_suggested_domains([watched.question_id], actor_id="admin1") == 1
-    assert [q.question_id for q in list_domain_questions({"md_data"}, limit=50)] == [watched.question_id]
+    assert confirm_suggested_domains([monitored.question_id], actor_id="admin1") == 1
+    assert [q.question_id for q in list_domain_questions({"md_data"}, limit=50)] == [monitored.question_id]
 
     open_gaps = {g.gap_id: g for g in list_source_gaps("open")}
     assert {other_id for other_id, _ in open_gaps[gap].suggested_merges} == {twin}
-    assert watched.question_id in {qid for qid, _ in open_gaps[gap].linked_questions}
+    assert monitored.question_id in {qid for qid, _ in open_gaps[gap].linked_questions}
 
     merged = merge_source_gaps([gap, twin], actor_id="admin1")
     assert (merged.people, merged.conversations) == (2, 2)
