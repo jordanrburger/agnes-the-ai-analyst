@@ -9396,6 +9396,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF keeps the technical name as the only name, typed by hand."
             ),
         },
+        "sharepoint_parent_scope_proposal": {
+            "kind": "bool",
+            "default": _flag_default("features", "sharepoint_parent_scope_proposal", False),
+            "hint": (
+                "When most of a SharePoint folder's subfolders are scopes, suggest the parent folder as the scope "
+                "instead, so subfolders created later are crawled too. OFF shows no suggestion."
+            ),
+        },
         "quick_search": {
             "kind": "bool",
             "default": _flag_default("features", "quick_search", False),

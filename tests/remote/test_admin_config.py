@@ -269,6 +269,7 @@ SWEEP: dict[str, SweptFlag] = {
     "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
     "slack_rich_replies": SweptFlag(("features", "slack_rich_replies")),
     "mcp_display_names": SweptFlag(("features", "mcp_display_names")),
+    "sharepoint_parent_scope_proposal": SweptFlag(("features", "sharepoint_parent_scope_proposal")),
     "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
     "quick_search": SweptFlag(("features", "quick_search")),
     "teams_bot": SweptFlag(
