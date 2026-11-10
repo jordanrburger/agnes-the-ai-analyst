@@ -27961,6 +27961,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/service-problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report Service Problems
+         * @description Tell every admin about this account's current problems, once per problem; closes the ones no longer reported.
+         */
+        put: operations["report_service_problems_api_service_problems_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -76149,6 +76169,44 @@ export interface components {
              * @description The token scopes; empty when the token reaches everything the account's grants allow.
              */
             scopes?: string[];
+        };
+        /** ServiceProblem */
+        ServiceProblem: {
+            /**
+             * Body
+             * @description Details shown to admins.
+             */
+            body?: string | null;
+            /**
+             * Key
+             * @description Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.
+             */
+            key: string;
+            /**
+             * Title
+             * @description One line shown to admins.
+             */
+            title: string;
+        };
+        /** ServiceProblemsReport */
+        ServiceProblemsReport: {
+            /**
+             * Complete
+             * @description True: this is every current problem, so any other open one is closed. False: the run did not check everything, so nothing is closed.
+             * @default true
+             */
+            complete: boolean;
+            /** Problems */
+            problems: components["schemas"]["ServiceProblem"][];
+        };
+        /** ServiceProblemsResult */
+        ServiceProblemsResult: {
+            /** Handled */
+            handled: string[];
+            /** New */
+            new: string[];
+            /** Open */
+            open: string[];
         };
         /** ServingProcess */
         ServingProcess: {
@@ -145225,6 +145283,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SemanticModelOverview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_service_problems_api_service_problems_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceProblemsReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceProblemsResult"];
                 };
             };
             /** @description Not authenticated */

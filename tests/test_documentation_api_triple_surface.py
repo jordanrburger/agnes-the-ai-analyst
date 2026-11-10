@@ -2559,6 +2559,11 @@ _EXEMPT: dict[str, str] = {
         "service account token carrying the Agnes-minted write:sync-groups scope "
         "may call it, which a person, the CLI and MCP never hold"
     ),
+    "/api/service-problems": (
+        "machine endpoint of service app jobs (TEAG-1344 W23): only a service "
+        "account token carrying the Agnes-minted write:service-problems scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
     "/api/admin/sso/config": (
         "external SSO login config (design 2026-08-28) — CLI-reachable via "
         "`agnes admin sso status|set|delete`, deliberately never MCP-exposed: "

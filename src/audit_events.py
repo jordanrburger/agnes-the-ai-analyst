@@ -150,6 +150,11 @@ CATALOG: dict[str, AuditEvent] = {
     "query.internal": AuditEvent("query.internal", "read", "An internal/server-side query ran."),
     "query.local": AuditEvent("query.local", "read", "A local-scope query ran."),
     "query.remote": AuditEvent("query.remote", "read", "A remote-scope (BigQuery/Databricks) query ran."),
+    "service_problem.report": AuditEvent(
+        "service_problem.report",
+        "mutation",
+        "A service account reported its current problems to the admins.",
+    ),
     "session.transcript_view": AuditEvent("session.transcript_view", "read", "An admin viewed a session transcript."),
     "session_bulk_download": AuditEvent("session_bulk_download", "read", "Multiple sessions were bulk-downloaded."),
     "session_download": AuditEvent("session_download", "read", "A single session file was downloaded."),

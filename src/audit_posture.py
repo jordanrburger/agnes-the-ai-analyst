@@ -1126,6 +1126,7 @@ POSTURE: dict[str, str] = {
     "POST /api/sync/groups/remove-members": "user_group.member_removed",
     "POST /api/sync/groups/add-members": "user_group.member_added",
     "POST /api/sync/groups/delete": "user_group.deleted",
+    "PUT /api/service-problems": "service_problem.report",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
