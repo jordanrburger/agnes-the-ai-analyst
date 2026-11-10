@@ -3,17 +3,16 @@
 import json as _json
 import re
 from datetime import UTC, datetime
-from typing import Optional
 
 import typer
 
 from cli.auth_errors import classify_401, emit
-from cli.client import api_post, api_get, api_delete, error_detail, error_detail_object
+from cli.client import api_delete, api_get, api_post, error_detail, error_detail_object
 
 token_app = typer.Typer(help="Personal access tokens (long-lived CLI/CI auth)")
 
 
-def _parse_ttl(ttl: Optional[str]) -> int:
+def _parse_ttl(ttl: str | None) -> int:
     """Parse "30d", "90d", "365d" → days."""
     m = re.fullmatch(r"(\d+)d", (ttl or "").lower().strip())
     if not m:
@@ -33,7 +32,7 @@ def _status(row: dict) -> str:
         return "active"
     if expires.tzinfo is None:
         expires = expires.replace(tzinfo=UTC)
-    return "expired" if expires <= datetime.now(UTC) else "active"
+    return "expired" if datetime.now(UTC) > expires else "active"
 
 
 @token_app.command("create")
