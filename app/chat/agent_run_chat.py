@@ -240,9 +240,8 @@ def open_chat_run(
         except AgentUnavailable:
             return None
         except Exception:
-            logger.warning(
-                "chat run: could not fence agent %s for its run; opening it unfenced", agent_id, exc_info=True
-            )
+            logger.warning("chat run: could not fence agent %s for its run (non-fatal)", agent_id, exc_info=True)
+            return None
         return _open_chat_run(
             agent_id=agent_id,
             session_id=session_id,

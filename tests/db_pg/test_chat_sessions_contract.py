@@ -836,6 +836,15 @@ def test_list_agent_sessions_is_scoped_and_newest_first(repo):
     assert repo.list_agent_sessions("u@x.com", "missing") == []
 
 
+def test_agent_was_used_by_anyones_message_to_it(repo):
+    repo.create_session(user_email="owner@x.com", surface=Surface.WEB, agent_id="a1")
+    assert repo.agent_was_used("a1") is False
+    grantee = repo.create_session(user_email="grantee@x.com", surface=Surface.WEB, agent_id="a1")
+    _seed_message(repo, grantee.id, _BASE)
+    assert repo.agent_was_used("a1") is True
+    assert repo.agent_was_used("a2") is False
+
+
 def test_runner_protocol_proof_matches_current_refs_and_survives_only_reuse(repo):
     session = repo.create_session(user_email="protocol@x.com", surface=Surface.WEB)
     repo.set_sandbox_ref(session.id, sandbox_id="same-name", runner_pid=1, fresh_runner=True)

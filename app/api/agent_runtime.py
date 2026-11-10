@@ -111,6 +111,7 @@ from app.chat.agent_run_cards import run_fix
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
+from app.chat.agent_use import AgentUnavailable
 from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
@@ -1051,6 +1052,9 @@ async def _create_agent_response_impl(
             except MandateRefused as exc:
                 _abandon_run(run_id, "mandate_refused", str(exc))
                 raise _mandate_refusal(exc) from None
+            except AgentUnavailable as exc:
+                _abandon_run(run_id, exc.code, str(exc))
+                raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
             except RunDispatchRefused as exc:
                 _abandon_run(run_id, exc.code, str(exc))
                 if exc.code != RUN_CANCELLED:
