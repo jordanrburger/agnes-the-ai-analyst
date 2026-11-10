@@ -190333,7 +190333,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PageItem"
+                  "$ref": "#/components/schemas/PagePublished"
                 }
               }
             },

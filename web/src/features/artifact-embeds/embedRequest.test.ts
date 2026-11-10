@@ -5,9 +5,15 @@ const base = { type: 'agnes:embed-play', v: 1, title: 'T' }
 
 describe('parseEmbedRequest', () => {
   it('accepts each external provider with its bounded fields', () => {
-    expect(parseEmbedRequest({ ...base, provider: 'youtube', fields: { id: 'dQw4w9WgXcQ' } })).not.toBeNull()
     expect(
-      parseEmbedRequest({ ...base, provider: 'vimeo', fields: { id: '76979871', h: '8272103f6e' } }),
+      parseEmbedRequest({ ...base, provider: 'youtube', fields: { id: 'dQw4w9WgXcQ' } }),
+    ).not.toBeNull()
+    expect(
+      parseEmbedRequest({
+        ...base,
+        provider: 'vimeo',
+        fields: { id: '76979871', h: '8272103f6e' },
+      }),
     ).not.toBeNull()
     expect(
       parseEmbedRequest({

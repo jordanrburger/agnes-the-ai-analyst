@@ -43277,6 +43277,159 @@ export interface components {
              */
             writing_style?: string | null;
         };
+        /** ArtifactCreated */
+        ArtifactCreated: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Agent Name */
+            chat_agent_name?: string | null;
+            /** Chat Available */
+            chat_available?: boolean | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By Agent Id */
+            created_by_agent_id?: string | null;
+            /** Created By Context */
+            created_by_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Generation */
+            data_generation?: number | null;
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /**
+             * Effective Created At
+             * @description original_created_at when the import switch is on and it is set, else created_at.
+             */
+            effective_created_at?: string | null;
+            /** Effective Expiry Reminder Days */
+            effective_expiry_reminder_days?: number | null;
+            /**
+             * Effective Updated At
+             * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
+             */
+            effective_updated_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
+            /** Expiry Reminder Enforced */
+            expiry_reminder_enforced?: boolean | null;
+            /** Expiry Revision */
+            expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
+            /** Has Password */
+            has_password?: boolean | null;
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Imported From
+             * @description Where an imported artifact came from; absent for one made here.
+             */
+            imported_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /**
+             * Last Edited At
+             * @description The last real publish after an import; absent until one happens.
+             */
+            last_edited_at?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Notices */
+            notices?: components["schemas"]["ArtifactNotice"][];
+            /**
+             * Origin
+             * @description Where it came from: person, agent, confluence or notion.
+             */
+            origin?: string | null;
+            /**
+             * Original Created At
+             * @description When an imported artifact was first created at its source; absent for one made here.
+             */
+            original_created_at?: string | null;
+            /**
+             * Original Updated At
+             * @description When an imported artifact last changed at its source; absent for one made here.
+             */
+            original_updated_at?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Password Active */
+            password_active?: boolean | null;
+            /** Password Epoch */
+            password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Share Generation */
+            share_generation?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Source Type
+             * @description Set by some publish paths; absent otherwise.
+             */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Trashed At */
+            trashed_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
+        };
         /** ArtifactDataPanel */
         ArtifactDataPanel: {
             /** Backing Accounts */
@@ -44433,6 +44586,13 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** ArtifactNotice */
+        ArtifactNotice: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
         /**
          * ArtifactOut
          * @description One artifact as the service hands it out (``_decorated``): the stored
@@ -45285,6 +45445,8 @@ export interface components {
             meta_url?: string | null;
             /** Note */
             note?: string | null;
+            /** Notices */
+            notices?: components["schemas"]["ArtifactNotice"][];
             /** Number */
             number: number;
             /** Properties */
@@ -68912,6 +69074,68 @@ export interface components {
             unpublished_changes: boolean;
             /** Working Copy Id */
             working_copy_id: string;
+        };
+        /** PagePublished */
+        PagePublished: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Canonical Id */
+            canonical_id?: string | null;
+            /** Effective Created At */
+            effective_created_at?: string | null;
+            /** Effective Updated At */
+            effective_updated_at?: string | null;
+            /** Head Pinned */
+            head_pinned?: boolean | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Keywords */
+            keywords?: string[];
+            /** Kind */
+            kind?: ("home" | "page") | null;
+            /** Last Edited At */
+            last_edited_at?: string | null;
+            /** Latest Version */
+            latest_version?: number | null;
+            /** Notices */
+            notices?: {
+                [key: string]: string;
+            }[];
+            /** Original Created At */
+            original_created_at?: string | null;
+            /** Original Updated At */
+            original_updated_at?: string | null;
+            /** Parent Page Id */
+            parent_page_id?: string | null;
+            /**
+             * Position
+             * @default 0
+             */
+            position: number;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
+            /** Published Version */
+            published_version?: number | null;
+            /** Reader Url */
+            reader_url?: string | null;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title: string;
+            /** Trashed At */
+            trashed_at?: string | null;
         };
         /** PageVersion */
         PageVersion: {
@@ -115405,7 +115629,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ArtifactOut"];
+                    "application/json": components["schemas"]["ArtifactCreated"];
                 };
             };
             /** @description Not authenticated */
@@ -119343,7 +119567,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageItem"];
+                    "application/json": components["schemas"]["PagePublished"];
                 };
             };
             /** @description Not authenticated */
@@ -119944,7 +120168,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageItem"];
+                    "application/json": components["schemas"]["PagePublished"];
                 };
             };
             /** @description Not authenticated */

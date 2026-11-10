@@ -142,7 +142,7 @@ describe('useEmbedPlayer', () => {
     frame.setAttribute('src', 'https://hub.example.com/p/x#two')
     focusOn(frame)
     later()
-    post(source, request())
+    post(frame.contentWindow ?? source, request())
     expect(hook.result.current.state?.staged).toBe(true)
   })
 

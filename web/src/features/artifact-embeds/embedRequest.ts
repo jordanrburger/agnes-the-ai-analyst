@@ -100,8 +100,7 @@ export function publicLink(request: EmbedRequest): string {
   const f = request.fields
   if (request.provider === 'youtube')
     return `https://www.youtube.com/watch?${new URLSearchParams({ v: f.id ?? '' }).toString()}`
-  if (request.provider === 'vimeo')
-    return `https://vimeo.com/${f.id}${f.h ? `/${f.h}` : ''}`
+  if (request.provider === 'vimeo') return `https://vimeo.com/${f.id}${f.h ? `/${f.h}` : ''}`
   if (request.provider === 'loom') return `https://www.loom.com/share/${f.id}`
   const node = f.n ? `?${new URLSearchParams({ 'node-id': f.n }).toString()}` : ''
   return `https://www.figma.com/${f.k}/${f.id}${node}`

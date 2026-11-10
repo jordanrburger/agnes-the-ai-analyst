@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseEmbedRequest, playerSrc } from './embedRequest'
 
-const ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
-const read = (path: string) => readFileSync(`${ROOT}${path}`, 'utf8')
+const ROOT = join(__dirname, '..', '..', '..', '..')
+const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 const HELPER = read('app/web/static/artifacts/embeds.js')
 const REVIEW_HELPER = read('app/web/static/artifacts/review-embed.js')
 
@@ -118,7 +118,9 @@ describe('cards on a top-level page', () => {
     expect(card.querySelector('img')).toBeNull()
     const open = card.querySelector('button.agnes-embed-open')
     expect(open).not.toBeNull()
-    expect(open?.getAttribute('aria-label')).toBe('Play Totally <img src=x onerror=alert(1)> YouTube (Vimeo), opens in a new window')
+    expect(open?.getAttribute('aria-label')).toBe(
+      'Play Totally <img src=x onerror=alert(1)> YouTube (Vimeo), opens in a new window',
+    )
     expect(card.getAttribute('role')).toBeNull()
     expect(card.querySelector('button a')).toBeNull()
   })
@@ -159,7 +161,10 @@ describe('cards on a top-level page', () => {
 
   it('opens a plain new tab on a phone', () => {
     page(link(`https://youtu.be/${YT}`))
-    const { win } = load({}, fakeWindow({ matchMedia: () => ({ matches: false }), innerWidth: 390 }))
+    const { win } = load(
+      {},
+      fakeWindow({ matchMedia: () => ({ matches: false }), innerWidth: 390 }),
+    )
     click(document.querySelector('.agnes-embed-open') as Element)
     expect(win.open).toHaveBeenCalledWith(`${PLAYER}?p=youtube&id=${YT}`, '_blank', 'noopener')
   })
@@ -338,7 +343,9 @@ describe('markers', () => {
 })
 
 describe('the review overlay reads play requests like the app does', () => {
-  const mod: { exports: { readRequest: (d: unknown) => unknown; playerPath: (r: never) => string } } = {
+  const mod: {
+    exports: { readRequest: (d: unknown) => unknown; playerPath: (r: never) => string }
+  } = {
     exports: {} as never,
   }
   new Function('module', 'document', 'window', REVIEW_HELPER)(mod, document, fakeWindow())

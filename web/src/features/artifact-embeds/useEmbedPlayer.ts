@@ -22,9 +22,7 @@ interface FrameState {
 
 const readerActing = (frame: HTMLIFrameElement): boolean => {
   const activation = navigator.userActivation
-  return (
-    !!activation && activation.isActive === true && document.activeElement === frame
-  )
+  return !!activation && activation.isActive === true && document.activeElement === frame
 }
 
 export function useEmbedPlayer({ enabled, readerOrigin }: EmbedPlayerOptions) {
@@ -39,34 +37,31 @@ export function useEmbedPlayer({ enabled, readerOrigin }: EmbedPlayerOptions) {
     setState(next)
   }, [])
 
-  const frameRef = useCallback(
-    (key: string, mirror?: { current: HTMLIFrameElement | null }) => {
-      let held: HTMLIFrameElement | null = null
-      return (frame: HTMLIFrameElement | null) => {
-        if (mirror) mirror.current = frame
-        if (!frame) {
-          if (held && frames.current.get(key) === held) frames.current.delete(key)
-          held = null
-          return
-        }
-        held = frame
-        const known = frameStates.current.get(frame)
-        if (!known) frameStates.current.set(frame, { dismissed: false, lastAt: undefined })
-        if (!listened.current.has(frame)) {
-          listened.current.add(frame)
-          frame.addEventListener('load', () => {
-            const current = frameStates.current.get(frame)
-            if (current) {
-              current.dismissed = false
-              current.lastAt = undefined
-            }
-          })
-        }
-        frames.current.set(key, frame)
+  const frameRef = useCallback((key: string, mirror?: { current: HTMLIFrameElement | null }) => {
+    let held: HTMLIFrameElement | null = null
+    return (frame: HTMLIFrameElement | null) => {
+      if (mirror) mirror.current = frame
+      if (!frame) {
+        if (held && frames.current.get(key) === held) frames.current.delete(key)
+        held = null
+        return
       }
-    },
-    [],
-  )
+      held = frame
+      const known = frameStates.current.get(frame)
+      if (!known) frameStates.current.set(frame, { dismissed: false, lastAt: undefined })
+      if (!listened.current.has(frame)) {
+        listened.current.add(frame)
+        frame.addEventListener('load', () => {
+          const current = frameStates.current.get(frame)
+          if (current) {
+            current.dismissed = false
+            current.lastAt = undefined
+          }
+        })
+      }
+      frames.current.set(key, frame)
+    }
+  }, [])
 
   useEffect(() => {
     if (!enabled || !readerOrigin) return
