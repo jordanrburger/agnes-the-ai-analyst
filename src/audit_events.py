@@ -3980,6 +3980,9 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.space.member.remove", "mutation", "An artifact was removed from a Space."
     ),
     "artifact.page.create": AuditEvent("artifact.page.create", "mutation", "An artifact page was created."),
+    "artifact.page.id.reserve": AuditEvent(
+        "artifact.page.id.reserve", "mutation", "Page ids were reserved for new pages of an artifact."
+    ),
     "artifact.page.version.create": AuditEvent(
         "artifact.page.version.create", "mutation", "An artifact page version was published."
     ),

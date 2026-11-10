@@ -5735,7 +5735,22 @@ Content and metadata remain untrusted author data. REST lives under
 `artifact_page_list`, `artifact_page_get`, `artifact_page_read`,
 `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`,
 `artifact_page_restore`, `artifact_page_versions`, `artifact_page_links`, `artifact_page_outline`,
-`artifact_page_section_read` and `artifact_page_section_replace`. Storage is Postgres-only.
+`artifact_page_section_read`, `artifact_page_section_replace` and `artifact_page_reserve_ids`.
+Storage is Postgres-only.
+
+**Reserved page ids.** `POST .../pages/reserved-ids` (CLI `agnes artifact page reserve-ids`,
+MCP `artifact_page_reserve_ids`, Editor) returns 1 to 100 page ids, and page creation accepts one
+as `page_id`, so a caller who links pages to each other with `agnes-page:<id>` creates each page
+once instead of creating it and publishing the links as a second version. A reserved id is
+`ap_` + 16 random hex + the first 16 hex of an HMAC over the artifact id and that nonce, keyed by
+the instance signing secret (`src/artifacts/secrets.py::reserved_page_id`). It keeps the
+`ap_` + 32 hex shape links and exports parse, works only for the artifact it was signed for (a
+reader who sees the link cannot create that id in another artifact, and no caller can supply a
+homepage id), and needs no storage, so an unused id needs no cleanup. Creation goes through the
+ordinary `ArtifactPagesService.create` write path; an id already used by a page or an alias
+answers `409 page_id_in_use`, and a lost race between two creates with one id ends in the
+`planned_page_conflict` check of the write path. Rotating the signing secret invalidates ids
+reserved before it (`422 invalid_content`; reserve again).
 
 **Page tree.** Behind the rollout switch `confluence_import`, pages can sit under one
 another. `artifact_pages.parent_page_id` is null at the top level (under the homepage);
