@@ -22933,6 +22933,72 @@
         "title": "AutoNotedMemory",
         "type": "object"
       },
+      "AutoscalingRunResponse": {
+        "properties": {
+          "actions": {
+            "default": 0,
+            "title": "Actions",
+            "type": "integer"
+          },
+          "applied": {
+            "default": 0,
+            "title": "Applied",
+            "type": "integer"
+          },
+          "evaluated": {
+            "default": 0,
+            "title": "Evaluated",
+            "type": "integer"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "notified": {
+            "default": 0,
+            "title": "Notified",
+            "type": "integer"
+          },
+          "ran": {
+            "title": "Ran",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "ran"
+        ],
+        "title": "AutoscalingRunResponse",
+        "type": "object"
+      },
       "AvatarLooksResponse": {
         "properties": {
           "looks": {
@@ -41419,6 +41485,17 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
             "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
@@ -42332,6 +42409,17 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
             "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
@@ -42812,6 +42900,17 @@
               }
             ],
             "title": "Created At"
+          },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
           },
           "data_identity": {
             "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
@@ -89287,6 +89386,17 @@
             "title": "Confirm Broad Share",
             "type": "boolean"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
             "anyOf": [
               {
@@ -102663,6 +102773,102 @@
           "library_url"
         ],
         "title": "SaveArtefactResponse",
+        "type": "object"
+      },
+      "ScalingDecision": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "classification": {
+            "title": "Classification",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "criticality": {
+            "title": "Criticality",
+            "type": "integer"
+          },
+          "from_size": {
+            "title": "From Size",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "signals": {
+            "additionalProperties": true,
+            "title": "Signals",
+            "type": "object"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "to_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Size"
+          }
+        },
+        "required": [
+          "slug",
+          "run_id",
+          "created_at",
+          "mode",
+          "criticality",
+          "classification",
+          "action",
+          "reason",
+          "from_size",
+          "applied"
+        ],
+        "title": "ScalingDecision",
+        "type": "object"
+      },
+      "ScalingDecisionsResponse": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ScalingDecision"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decisions",
+          "total"
+        ],
+        "title": "ScalingDecisionsResponse",
         "type": "object"
       },
       "ScheduleOut": {
@@ -121441,6 +121647,203 @@
         "title": "SupportSecretsStatus",
         "type": "object"
       },
+      "SyncGroupMembers": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shown to admins; used only when the group is created.",
+            "title": "Description"
+          },
+          "members": {
+            "description": "Entra object IDs of the people who should be in the group.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20000,
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "description": "pbi:<model GUID>, pbi:<model GUID>::all or pbi:<model GUID>:<role>.",
+            "maxLength": 300,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SyncGroupMembers",
+        "type": "object"
+      },
+      "SyncGroupOutcome": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "group_id",
+          "created",
+          "deleted",
+          "added",
+          "removed",
+          "unmatched"
+        ],
+        "title": "SyncGroupOutcome",
+        "type": "object"
+      },
+      "SyncGroupSummary": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "model_id",
+          "member_count"
+        ],
+        "title": "SyncGroupSummary",
+        "type": "object"
+      },
+      "SyncGroupsDelete": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2000,
+            "title": "Names",
+            "type": "array"
+          },
+          "read_at": {
+            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "read_at",
+          "names"
+        ],
+        "title": "SyncGroupsDelete",
+        "type": "object"
+      },
+      "SyncGroupsResult": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupOutcome"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "SyncGroupsResult",
+        "type": "object"
+      },
+      "SyncGroupsWrite": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupMembers"
+            },
+            "maxItems": 2000,
+            "title": "Groups",
+            "type": "array"
+          },
+          "identity": {
+            "description": "The linked identity the members are matched by: entra_oidc:<tenant GUID>.",
+            "title": "Identity",
+            "type": "string"
+          },
+          "read_at": {
+            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "read_at",
+          "identity",
+          "groups"
+        ],
+        "title": "SyncGroupsWrite",
+        "type": "object"
+      },
       "SyncSettingsUpdate": {
         "properties": {
           "datasets": {
@@ -139792,7 +140195,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -146211,6 +146614,146 @@
         "summary": "Set Data App Files Secret",
         "tags": [
           "admin-data-app-files-secrets"
+        ]
+      }
+    },
+    "/api/admin/data-apps/autoscaling/decisions": {
+      "get": {
+        "operationId": "list_autoscaling_decisions_api_admin_data_apps_autoscaling_decisions_get",
+        "parameters": [
+          {
+            "description": "Only this app's slug",
+            "in": "query",
+            "name": "app",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this app's slug",
+              "title": "App"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScalingDecisionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Autoscaling Decisions",
+        "tags": [
+          "admin-data-apps"
+        ]
+      }
+    },
+    "/api/admin/data-apps/autoscaling/passes": {
+      "post": {
+        "operationId": "run_autoscaling_api_admin_data_apps_autoscaling_passes_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoscalingRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Autoscaling",
+        "tags": [
+          "admin-data-apps"
         ]
       }
     },
@@ -230891,6 +231434,264 @@
         ]
       }
     },
+    "/api/sync/groups": {
+      "get": {
+        "description": "The groups this service account manages for the Power BI sync, with member counts.",
+        "operationId": "list_sync_groups_api_sync_groups_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SyncGroupSummary"
+                  },
+                  "title": "Response List Sync Groups Api Sync Groups Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Sync Groups",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/add-members": {
+      "post": {
+        "description": "Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes.",
+        "operationId": "add_sync_group_members_api_sync_groups_add_members_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Sync Group Members",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/delete": {
+      "post": {
+        "description": "Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants.",
+        "operationId": "delete_sync_groups_api_sync_groups_delete_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsDelete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Sync Groups",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/remove-members": {
+      "post": {
+        "description": "Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction.",
+        "operationId": "remove_sync_group_members_api_sync_groups_remove_members_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Sync Group Members",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
     "/api/sync/manifest": {
       "get": {
         "description": "Return hash-based manifest of all synced data, filtered per user.\n\nSide-effect: stamps ``users.last_pull_at`` so the /home status frame\ncan show when the analyst last pulled. This GET is the canonical\n\"I am about to sync\" signal \u2014 agnes pull hits it first, then\ndownloads parquets whose hash changed. UI bumps (manifest browsed in\na browser session) also count; cheap and accurate enough for a\nhomepage card.",
@@ -232783,6 +233584,18 @@
             "schema": {
               "default": false,
               "title": "Hard",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+            "in": "query",
+            "name": "delete_sync_groups",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+              "title": "Delete Sync Groups",
               "type": "boolean"
             }
           },

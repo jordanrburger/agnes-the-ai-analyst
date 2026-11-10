@@ -345,6 +345,7 @@ features:
   chat_channels_enabled: true
   agent_conversations_enabled: true
   metric_governance_enabled: true
+  service_accounts_v2: true
 wallet:
   enabled: true
 corporate_memory_v2:

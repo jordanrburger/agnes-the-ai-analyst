@@ -426,3 +426,59 @@ async def collect_idle_data_apps(
         tables_deleted=tables_deleted,
         tables_kept=tables_kept,
     )
+
+
+class AutoscalingRunResponse(BaseModel):
+    ran: bool
+    reason: str | None = None
+    run_id: str | None = None
+    mode: str | None = None
+    evaluated: int = 0
+    actions: int = 0
+    applied: int = 0
+    notified: int = 0
+
+
+@router.post("/autoscaling/passes", response_model=AutoscalingRunResponse)
+async def run_autoscaling(admin: dict = Depends(require_admin)) -> AutoscalingRunResponse:
+    from src.data_apps import autoscaling_run
+
+    _feature_gate()
+    result = await run_in_threadpool(autoscaling_run.run_once)
+    return AutoscalingRunResponse(**result)
+
+
+class ScalingDecision(BaseModel):
+    slug: str
+    run_id: str
+    created_at: datetime
+    mode: str
+    criticality: int
+    classification: str
+    action: str
+    reason: str
+    from_size: str
+    to_size: str | None = None
+    applied: bool
+    signals: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScalingDecisionsResponse(BaseModel):
+    decisions: list[ScalingDecision]
+    total: int
+
+
+@router.get("/autoscaling/decisions", response_model=ScalingDecisionsResponse)
+async def list_autoscaling_decisions(
+    app: str | None = Query(None, description="Only this app's slug"),
+    limit: int = Query(100, ge=1, le=500),
+    admin: dict = Depends(require_admin),
+) -> ScalingDecisionsResponse:
+    from src.repositories import data_app_scaling_decisions_repo
+
+    _feature_gate()
+    if not switch_value("data_app_autoscaling"):
+        raise HTTPException(status_code=404, detail="Autoscaling is not enabled on this instance")
+    rows = await run_in_threadpool(lambda: data_app_scaling_decisions_repo().list(app_slug=app, limit=limit))
+    decisions = [ScalingDecision(**{k: v for k, v in row.items() if k not in ("id", "app_id")}) for row in rows]
+    return ScalingDecisionsResponse(decisions=decisions, total=len(decisions))

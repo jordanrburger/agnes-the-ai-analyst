@@ -15,8 +15,9 @@ from cli.config import (
     save_config,
     save_token,
 )
+from cli.error_render import credential_refusal_text, refusal_sentence, super_admin_refusal_text
 from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
-from cli.server_moved import is_redirect, moved_server_message
+from cli.server_moved import classify_redirect, is_redirect, moved_server_message
 
 auth_app = typer.Typer(help="Authentication commands")
 
@@ -615,6 +616,17 @@ def _whoami_sandbox() -> None:
         typer.echo("Admin: no")
 
 
+def _refusal(detail: object) -> tuple[str, str | None]:
+    readable = credential_refusal_text(detail) or super_admin_refusal_text(detail)
+    if not isinstance(detail, dict):
+        return "request_failed", readable
+    code = next((v for v in (detail.get("error"), detail.get("code")) if isinstance(v, str) and v), "request_failed")
+    message = detail.get("message")
+    if readable is None and isinstance(message, str) and message.strip():
+        readable = message
+    return code, readable or refusal_sentence(code) or (code if code != "request_failed" else None)
+
+
 def _emit_typed_error(code: str, message: str, *, as_json: bool) -> None:
     """Render a non-auth typed error (the one remaining case: `whoami`'s
     "request_failed" fallback for a non-401 `V2ClientError`, e.g. a 5xx).
@@ -905,16 +917,20 @@ def sharepoint_refresh(as_json: bool = typer.Option(False, "--json", help="Machi
     resp = api_post("/api/me/sharepoint-access/membership-refresh")
     if resp.status_code != 202:
         detail = error_detail_object(resp)
-        code = detail.get("error") if isinstance(detail, dict) else None
+        code, server_message = _refusal(detail)
         if resp.status_code == 429 and isinstance(detail, dict):
             message = f"Refreshed a moment ago. Try again in {detail.get('retry_after_seconds')} s."
         elif code == "no_linked_entra_identity":
             message = "Your account has no linked Microsoft Entra ID sign-in, so there is nothing to refresh."
         elif code == "document_read_model_off":
             message = "SharePoint documents on this instance are not filtered per person; nothing to refresh."
+        elif code == "no_sharepoint_connection_for_tenant":
+            message = (
+                "No SharePoint connection on this instance covers your Microsoft Entra ID tenant; nothing to refresh."
+            )
         else:
-            message = f"Failed: {error_detail(resp)}"
-        _emit_typed_error(code or "request_failed", message, as_json=as_json)
+            message = server_message or f"Failed: {error_detail(resp)}"
+        _emit_typed_error(code, message, as_json=as_json)
         raise typer.Exit(1)
     if as_json:
         import json as _json
@@ -1080,8 +1096,7 @@ def refresh_groups(
     """
     token = get_token()
     if not token:
-        typer.echo("Not logged in. Run: agnes auth login", err=True)
-        raise typer.Exit(1)
+        emit(NotSignedIn(), as_json=json_out)
 
     server = get_server_url().rstrip("/")
     try:
@@ -1092,24 +1107,21 @@ def refresh_groups(
         ) as client:
             resp = client.post("/auth/refresh-groups")
     except Exception as e:
-        typer.echo(f"Could not reach server {server}: {e}", err=True)
+        _emit_typed_error("server_unreachable", f"Could not reach server {server}: {e}", as_json=json_out)
         raise typer.Exit(1)
 
     if is_redirect(resp.status_code):
-        typer.echo(moved_server_message(resp.status_code, resp.headers.get("Location", ""), server), err=True)
+        location = resp.headers.get("Location", "")
+        moved_code, _ = classify_redirect(location, server)
+        _emit_typed_error(moved_code, moved_server_message(resp.status_code, location, server), as_json=json_out)
         raise typer.Exit(1)
     if resp.status_code != 200:
-        detail = resp.text
-        try:
-            detail = resp.json().get("detail", detail)
-            if isinstance(detail, dict):
-                detail = detail.get("message") or detail.get("error") or detail
-        except Exception:
-            pass
-        typer.echo(
-            f"Refresh failed (HTTP {resp.status_code}): {detail}",
-            err=True,
-        )
+        code, server_message = _refusal(error_detail_object(resp))
+        message = server_message or error_detail(resp)
+        if json_out:
+            _emit_typed_error(code, message, as_json=True)
+        else:
+            typer.echo(f"Refresh failed (HTTP {resp.status_code}): {message}", err=True)
         raise typer.Exit(1)
 
     data = resp.json()

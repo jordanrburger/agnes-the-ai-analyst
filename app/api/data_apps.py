@@ -985,6 +985,7 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     # (`agnes stack add data_package <id>` already answers `403 no_grant`).
     out["data_package_ids"] = declared_package_ids_of(row)
     out["usage_tracking"] = usage.tracking_enabled(row)
+    out["criticality"] = (row.get("criticality") or 3) if kind == "hosted" else None
     out["query_cost_enabled"] = query_cost.enabled()
     out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
     out["parent_slug"] = None
@@ -1147,7 +1148,7 @@ def _clamp_files_cache_ttl(value: int | None) -> int | None:
     return value
 
 
-_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "files_cache_ttl_s", "size", "env", "unset_env")
+_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "files_cache_ttl_s", "criticality", "size", "env", "unset_env")
 
 
 def _runtime_settings_requested(payload: PatchDataAppRequest) -> bool:
@@ -1194,6 +1195,14 @@ def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) 
         if value != (row.get("files_cache_ttl_s") or 0):
             updates["files_cache_ttl_s"] = value
             changes["files_cache_ttl_s"] = {"from": row.get("files_cache_ttl_s") or 0, "to": value}
+    if payload.criticality is not None:
+        if payload.criticality not in (1, 2, 3):
+            raise HTTPException(status_code=400, detail="criticality must be 1, 2 or 3")
+        if not use_pg():
+            raise RequiresPostgresBackend("data_app.criticality")
+        if payload.criticality != (row.get("criticality") or 3):
+            updates["criticality"] = payload.criticality
+            changes["criticality"] = {"from": row.get("criticality") or 3, "to": payload.criticality}
     redeploy_fields: list[str] = []
     if payload.size is not None:
         _require_admin_for_size(user, payload.size)
@@ -2154,6 +2163,7 @@ class PatchDataAppRequest(BaseModel):
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
     files_cache_ttl_s: int | None = None
+    criticality: int | None = None
     size: str | None = None
     env: dict[str, str] | None = None
     unset_env: list[str] | None = None
@@ -2225,6 +2235,7 @@ class DataAppSerialized(BaseModel):
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
     files_cache_ttl_s: int | None = None
+    criticality: int | None = None
     parent_app_id: str | None = None
     parent_slug: str | None = None
     is_draft: bool | None = None
@@ -2935,6 +2946,9 @@ async def patch_data_app(
             new_size = runtime_updates.pop("size", None)
             if new_size is not None:
                 repo.set_size(slug, new_size)
+            new_criticality = runtime_updates.pop("criticality", None)
+            if new_criticality is not None:
+                repo.set_criticality(slug, new_criticality)
             new_files_cache_ttl_s = runtime_updates.pop("files_cache_ttl_s", None)
             if new_files_cache_ttl_s is not None:
                 repo.set_files_cache_ttl_s(slug, new_files_cache_ttl_s)

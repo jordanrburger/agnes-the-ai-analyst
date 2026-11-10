@@ -1256,6 +1256,49 @@ interactive session and never Admin-group-eligible.
 See [`docs/RBAC.md`](RBAC.md#service-accounts) for the identity model and
 the guards (no interactive session, no Admin group, PAT-only minting).
 
+### `/api/sync/groups` — Power BI sync groups
+
+Machine endpoints of the Power BI row rules sync job. The caller must be a
+service account whose token carries the `write:sync-groups` token scope;
+anything else is `403 token_scope_required`. Agnes mints that scope only for
+a job run: the hand-mint path (`POST /api/admin/service-accounts/{id}/tokens`,
+the CLI, the Mint dialog) refuses it with `422 token_scope_invalid`. Needs the
+`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
+and Postgres app-state.
+
+Group names are `pbi:<model GUID>` (the model group), `pbi:<model GUID>::all`
+(the all-rows group) or `pbi:<model GUID>:<role>` (a role group; the role does
+not start with `:`); any other name is `422 sync_group_name_invalid`, and a
+name listed twice in one call is `422 sync_group_name_repeated`. The first
+service account that writes a model's groups owns every name of that model;
+another account gets `409 sync_group_not_owned`. Nobody else can create or
+rename a group into the `pbi:` prefix, and the admin cannot change these groups
+(`409 powerbi_managed_readonly`).
+
+Every write carries `read_at`, the time the sync read Power BI (with a time
+zone). One that is older than the account's last write is `409 stale_read_time`
+(with `last_read_at`); one more than 60 s in the future is `422
+read_time_in_future`. Members are Entra object IDs matched through the linked
+identity `identity` (`entra_oidc:<tenant GUID>`); an ID with no linked person
+is skipped and counted in `unmatched`. Each call is one transaction.
+
+- `GET /api/sync/groups` — the caller's groups: `id`, `name`, `description`,
+  `model_id`, `member_count`.
+- `POST /api/sync/groups/remove-members` — body `{read_at, identity, groups:
+  [{name, members}]}`; removes every current member not in `members`, never
+  adds; an absent group is skipped. The first phase of a run.
+- `POST /api/sync/groups/add-members` — same body (`description` per group is
+  used when the group is created); creates a missing group and adds the missing
+  members, never removes. The phase after the rules are written.
+- `POST /api/sync/groups/delete` — body `{read_at, names}`; deletes the groups
+  with their members and grants. The last phase.
+
+Each answers `{groups: [{name, group_id, created, deleted, added, removed,
+unmatched}]}`. `DELETE /api/users/{user_id}` of a service account that owns
+such groups is `409 owns_sync_groups` (with `group_count`) unless
+`delete_sync_groups=true`, which deletes the groups, their members and grants
+first.
+
 ### `/api/admin/users` — User management
 
 With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` needs a super admin when the target is a protected account.
@@ -8506,6 +8549,8 @@ Linked rows come from two places, and which one a row came from is the
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
 - /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.
+- /api/admin/data-apps/autoscaling/passes — `POST` (Admin; fired by the scheduler on `features.data_app_autoscaling_interval_minutes`) runs one autoscaling pass over the hosted data apps and returns `{ran, reason, run_id, mode, evaluated, actions, applied, notified}`. Needs the `data_app_autoscaling` switch; with it off `ran` is `false` and nothing is read. `dry_run` and `notify_only` record and report decisions without resizing; `auto` resizes one size class and redeploys. One audit row per pass (`data_app.autoscaling_run`) and one per resize (`data_app.autoscaled`).
+- /api/admin/data-apps/autoscaling/decisions — `GET` (admin; optional `app` slug, `limit` 1-500, default 100) → `{decisions, total}`, newest first: each decision has `slug`, `run_id`, `created_at`, `mode`, `criticality`, `classification`, `action` (`none`, `scale_up`, `scale_down`, `needs_human`), `reason`, `from_size`, `to_size`, `applied` and the `signals` it used. CLI `agnes admin apps autoscaling`, MCP `admin_data_app_scaling_decisions`. The settings `PATCH /api/data-apps/{slug}` also takes `criticality` (1-3; Postgres only; author or Admin), shown on the app as `criticality`.
 - /api/data-apps/compact-tables
 - /api/data-apps/reap-idle
 - /api/data-apps/rotate-credentials

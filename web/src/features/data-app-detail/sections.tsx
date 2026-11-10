@@ -110,6 +110,12 @@ const SIZE_OPTIONS: SelectOption[] = [
   { value: 'large', label: 'Large — 4 GiB memory, 4 CPUs' },
 ]
 
+const CRITICALITY_OPTIONS: SelectOption[] = [
+  { value: '1', label: '1 — Business critical: keep it fast and up' },
+  { value: '2', label: '2 — Important: grow it when it struggles repeatedly' },
+  { value: '3', label: '3 — Everyday: grow it only when it keeps struggling' },
+]
+
 const IDLE_TIMEOUT_DEFAULT = 1800
 const IDLE_TIMEOUT_PRESETS = [60, 300, 900, 1800, 3600, 7200, 21600, 43200, 86400, 172800]
 const IDLE_TIMEOUT_MAX_MINUTES = 2880
@@ -697,6 +703,13 @@ function SettingsSection({
               options: SLEEP_MODE_OPTIONS,
               help: SLEEP_MODE_HELP,
             },
+            {
+              kind: 'select',
+              name: 'criticality',
+              label: 'How critical is this app?',
+              options: CRITICALITY_OPTIONS,
+              help: 'When automatic scaling is on, a more critical app is moved to a faster backend sooner and may grow larger. Applies live.',
+            },
             isAdmin
               ? {
                   kind: 'select',
@@ -716,12 +729,16 @@ function SettingsSection({
             idle_timeout_choice: idleTimeoutChoice(currentIdleSeconds),
             idle_timeout_custom_minutes: Math.max(1, Math.round(currentIdleSeconds / 60)),
             sleep_mode: app.sleep_mode ?? 'recreate',
+            criticality: String(app.criticality ?? 3),
             size: app.size ?? '',
           },
           onSubmit: async (values) => {
             await client.patch(app.slug, {
               idle_timeout_s: idleSecondsToSave(values, currentIdleSeconds),
               sleep_mode: values.sleep_mode === 'pause' ? 'pause' : 'recreate',
+              ...(Number(values.criticality) !== (app.criticality ?? 3)
+                ? { criticality: Number(values.criticality) }
+                : {}),
               ...(isAdmin && values.size ? { size: values.size as string } : {}),
               confirm_broad_share: false,
             })

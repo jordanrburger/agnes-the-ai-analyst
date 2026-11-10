@@ -535,6 +535,16 @@ class DataAppsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def set_criticality(self, slug: str, value: int) -> bool:
+        if value not in (1, 2, 3):
+            raise ValueError(f"criticality must be 1, 2 or 3, got {value!r}")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET criticality = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": value, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
     def set_files_cache_ttl_s(self, slug: str, value: int) -> bool:
         """Set ``files_cache_ttl_s`` on a row — Postgres-only column
         (revision 0336); the DuckDB sibling raises ``RequiresPostgresBackend``.
