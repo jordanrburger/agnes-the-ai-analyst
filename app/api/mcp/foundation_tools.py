@@ -15447,7 +15447,7 @@ def register_foundation_tools(
         )
         return _artifact_page_data(body)
 
-    @tool(read_only=True, title="Reserve Artifact Page Ids")
+    @tool(read_only=True, title="Get Reserved Ids For New Artifact Pages")
     async def artifact_page_reserve_ids(artifact_id: str, count: int = 1) -> dict:
         """Reserve 1 to 100 page ids for new pages of an artifact as an Editor or explicitly granted agent with current independent read access.
 

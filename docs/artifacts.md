@@ -5750,7 +5750,7 @@ homepage id), and needs no storage, so an unused id needs no cleanup. Creation g
 ordinary `ArtifactPagesService.create` write path; an id already used by a page or an alias
 answers `409 page_id_in_use`, and a lost race between two creates with one id ends in the
 `planned_page_conflict` check of the write path. Rotating the signing secret invalidates ids
-reserved before it (`422 invalid_content`; reserve again).
+reserved before it (`400 invalid_content`; reserve again).
 
 **Page tree.** Behind the rollout switch `confluence_import`, pages can sit under one
 another. `artifact_pages.parent_page_id` is null at the top level (under the homepage);
