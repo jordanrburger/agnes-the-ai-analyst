@@ -16,26 +16,31 @@ person who set it up leaves.
 ## Create one
 
 On [People](/admin/users), choose **+ New service account** and give it a
-name and a slug, or use the CLI (below). Its address becomes
-`<slug>@service.local`.
+name, a slug, a purpose and an owner group, or use the CLI (below). Its
+address becomes `<slug>@service.local`.
 
 {{ brand }} also creates a group named `svc:<slug>` with the account as its
-only member (`--no-group` on the CLI skips it). Grant that group what the
+only member (untick **Create its own group** in the dialog, or `--no-group`
+on the CLI, to skip it). Grant that group what the
 automation needs on [Access](/admin/access), so everything the account can
 reach is on one line. You can still add the account to other groups, for
 example when a sync should read what a team reads.
 
 Each service account names an **owner group**, the team answerable for it,
-and a **purpose**, a sentence on what it is for. Set both with the CLI when
-you create the account, and change them later with
+and a **purpose**, a sentence on what it is for. Set both when you create
+the account, and change them later with **Edit** on its page or with
 `agnes admin service-account update`. The owner group is Admin unless you
 choose another; Everyone cannot be chosen as the owner. If the owner
 group is deleted, the account has no owner until you set a new one.
 
-`agnes admin service-account show <slug>` lists, for one account, its owner
-group and purpose, the groups it is in (its own group marked), everything
-those groups are granted, and its tokens with their token scopes, expiry and
-last use.
+## The service account's page
+
+On [People](/admin/users), select a service account's name to open its page.
+It shows its owner group and purpose, the groups it is in (its own group
+marked), everything those groups are granted, and its tokens with what each
+can do, when it expires and when and from which address it was last used.
+From there you mint and revoke its tokens, edit it, and deactivate or
+activate it. `agnes admin service-account show <slug>` lists the same.
 
 ## What a service account may hold
 
@@ -62,8 +67,8 @@ then and review its groups and grants.
 
 ## Tokens
 
-Mint a token on the account's row on [People](/admin/users), or with
-`agnes admin service-account token`. A token is minted only from your
+Mint a token with **Mint token** on the account's page or its row on
+[People](/admin/users), or with `agnes admin service-account token`. A token is minted only from your
 signed-in session, never with another token. It is shown once, so copy it
 into the automation's secret store right away. Deactivating the account
 stops every token it holds at once.
@@ -72,7 +77,7 @@ A token lasts 90 days unless you set an expiry when you mint it (at most a
 year). Change the 90 days for every new token with **Service account token
 lifetime** in [Instance settings](/admin/server-config). Every admin gets an
 item in Needs you 14 days before a token expires, naming the account, the
-token and when and from which address it was last used, so you can replace
+token and when and from which address it was last used, and opens the account's page, so you can replace
 it in time: mint the new token, put it in the automation's secret store,
 then revoke the old one. Change the 14 days with **Warn before a service
 account token expires**.
@@ -88,7 +93,9 @@ groups are granted.
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
 
-A token without token scopes reaches everything its account may. A request
+In the **Mint token** dialog, **Only read data** is ticked, so a new token
+gets `read:data`; untick it only when the automation needs more. A token
+without token scopes reaches everything its account may. A request
 the scopes do not cover is refused with "Token scope does not allow this
 request".
 

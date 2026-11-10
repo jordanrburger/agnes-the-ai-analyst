@@ -1,0 +1,16 @@
+import type { components } from '../../api/schema'
+
+type Schemas = components['schemas']
+
+export type ServiceAccountDetail = Schemas['ServiceAccountDetailResponse']
+export type AccountGroup = Schemas['ServiceAccountGroup']
+export type AccountRight = Schemas['ServiceAccountRight']
+export type AccountToken = Schemas['ServiceAccountToken']
+export type AccountChange = Schemas['UpdateServiceAccountRequest']
+export type NewServiceAccount = Schemas['CreateServiceAccountRequest']
+
+export const READ_DATA_SCOPE = 'read:data'
+
+export type MintRequest =
+  | { kind: 'telemetry'; name: string }
+  | { kind: 'general'; name: string; scopes: string[]; expiresInDays: number | null }

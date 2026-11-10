@@ -119,7 +119,7 @@ def test_the_expiry_sweep_warns_the_admins_once_per_token(tmp_path, monkeypatch,
     text = f"{notice['title']} {notice['body']}"
     for expected in ("sync-erp", "nightly", "read:data", "203.0.113.7", soon["expires_at"][:10]):
         assert expected in text, (expected, text)
-    assert (notice["url"], notice["resolved_at"]) == ("/admin/users", None)
+    assert (notice["url"], notice["resolved_at"]) == (f"/admin/service-accounts/{account['id']}", None)
 
     assert client.delete(f"/auth/admin/tokens/{soon['id']}", headers=admin).status_code == 204
     run_service_account_token_expiry({})

@@ -1,4 +1,12 @@
+import type { StatusTone } from '../../patterns/statusWords'
 import type { TokenStatus } from './types'
+
+export const TOKEN_STATUS: Record<TokenStatus, { tone: StatusTone; label: string }> = {
+  active: { tone: 'ready', label: 'Active' },
+  expiring: { tone: 'needs-you', label: 'Expiring' },
+  expired: { tone: 'stopped', label: 'Expired' },
+  revoked: { tone: 'stopped', label: 'Revoked' },
+}
 
 const SEVEN_DAYS_MS = 7 * 86_400_000
 

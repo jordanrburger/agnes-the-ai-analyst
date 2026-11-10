@@ -18,6 +18,11 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
 - `/admin/users` — accounts: who has signed in, their groups, per-user
   detail pages (where an admin can also edit the person's display name).
 - `/admin/tokens` — API tokens (PATs) across the instance.
+- `/admin/service-accounts/{id}` — one service account (when service
+  accounts for automations is on; its name on `/admin/users` opens it): owner
+  group, purpose, its groups and grants, and its tokens with what each can do
+  and when it expires. Edit, deactivate, mint a token (read-only by default)
+  and revoke one here.
 
 ### Data
 

@@ -1,0 +1,46 @@
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
+import type { CreatedToken, ServiceAccount } from '../admin-users/types'
+import type { AccountChange, MintRequest, NewServiceAccount, ServiceAccountDetail } from './types'
+
+export function serviceAccountHref(service_account_id: string): string {
+  return `/admin/service-accounts/${encodeURIComponent(service_account_id)}`
+}
+
+function mintBody(request: MintRequest) {
+  if (request.kind === 'telemetry')
+    return { name: request.name, surface: 'all', scope: 'telemetry', expires_in_days: null }
+  return {
+    name: request.name,
+    surface: 'all',
+    scope: 'general',
+    ...(request.expiresInDays === null ? {} : { expires_in_days: request.expiresInDays }),
+    ...(request.scopes.length > 0 ? { scopes: request.scopes } : {}),
+  }
+}
+
+export function serviceAccountApi(api: ApiClient) {
+  const path = (service_account_id: string) => ({ params: { path: { service_account_id } } })
+  return {
+    get: (service_account_id: string): Promise<ServiceAccountDetail> =>
+      unwrap(api.GET('/api/admin/service-accounts/{service_account_id}', path(service_account_id))),
+    create: (body: NewServiceAccount): Promise<ServiceAccount> =>
+      unwrap(api.POST('/api/admin/service-accounts', { body })),
+    update: (service_account_id: string, body: AccountChange): Promise<unknown> =>
+      unwrap(
+        api.PATCH('/api/admin/service-accounts/{service_account_id}', {
+          ...path(service_account_id),
+          body,
+        }),
+      ),
+    mintToken: (service_account_id: string, request: MintRequest): Promise<CreatedToken> =>
+      unwrap(
+        api.POST('/api/admin/service-accounts/{service_account_id}/tokens', {
+          ...path(service_account_id),
+          body: mintBody(request),
+        }),
+      ),
+    revokeToken: (token_id: string): Promise<unknown> =>
+      unwrap(api.DELETE('/auth/admin/tokens/{token_id}', { params: { path: { token_id } } })),
+  }
+}
