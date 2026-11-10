@@ -680,9 +680,7 @@ def test_page_limit_errors_name_server_config_and_give_no_delete_advice(page_ser
         other = _mk(repo)
         page = page_service.create(actor=actor, artifact_id=other["id"], title="B", markdown="a")
         with pytest.raises(QuotaExceeded) as quota:
-            page_service.publish(
-                actor=actor, artifact_id=other["id"], page_id=page["id"], markdown="b", base_version=1
-            )
+            page_service.publish(actor=actor, artifact_id=other["id"], page_id=page["id"], markdown="b", base_version=1)
         assert "midnight UTC" in quota.value.hint
         assert "/admin/server-config" in quota.value.hint
         assert "max_versions_per_day" in quota.value.hint
