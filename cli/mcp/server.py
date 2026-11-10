@@ -1885,7 +1885,7 @@ def data_app_alerts_deliveries(slug: str) -> dict:
     """Show the delivery log of a data app's alerts: the last 50 deliveries with event, channel, status and error —
     app owner or Admin only.
 
-    Returns ``{"slug", "deliveries": [...]}``. Mirrors ``GET /api/data-apps/{slug}/alerts/deliveries`` and
+    Returns ``{"slug", "data": [...], "has_more", "next_cursor"}``. Mirrors ``GET /api/data-apps/{slug}/alerts/deliveries`` and
     ``agnes app alerts log``."""
     try:
         return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts/deliveries")

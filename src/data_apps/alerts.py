@@ -327,11 +327,17 @@ def _emit(
         "deployment": deployment,
         "started_by": started_by,
     }
+    jobs = [
+        (repo.add_delivery(**base, channel=channel, target_id=target_id, status="pending"), channel, target_id, extra)
+        for channel, target_id, extra in destinations
+    ]
+    if wait:
+        with ThreadPoolExecutor(max_workers=max(len(jobs), 1), thread_name_prefix="data-app-alerts-test") as pool:
+            futures = [pool.submit(_run_delivery, repo, context, base, *job) for job in jobs]
+            return [future.result() for future in futures]
     results: list[dict[str, Any]] = []
-    for channel, target_id, extra in destinations:
-        delivery_id = repo.add_delivery(**base, channel=channel, target_id=target_id, status="pending")
-        job = (delivery_id, channel, target_id, extra)
-        if channel == "bell" or wait:
+    for job in jobs:
+        if job[1] == "bell":
             results.append(_run_delivery(repo, context, base, *job))
         else:
             _POOL.submit(_run_delivery, repo, context, base, *job)
@@ -366,7 +372,9 @@ def _run_delivery(
 ) -> dict[str, Any]:
     status, error, attempts = "failed", "delivery failed", 1
     try:
-        if not _owner_unchanged(context):
+        if not enabled():
+            status, error, attempts = "skipped", "alerts are switched off", 0
+        elif not _owner_unchanged(context):
             status, error, attempts = "skipped", "the app changed owner before this was sent", 0
         elif channel == "bell":
             status, error = _deliver_bell(context)
@@ -378,10 +386,11 @@ def _run_delivery(
             status, error, attempts = _enqueue_webhook(context, target_id or "", delivery_id)
     except Exception:
         logger.warning("data-app-alerts: %s delivery failed for %s", channel, base["app_id"], exc_info=True)
-    try:
-        repo.update_delivery(delivery_id, status=status, error=error, attempts=attempts)
-    except Exception:
-        logger.warning("data-app-alerts: could not record %s delivery", channel, exc_info=True)
+    if not (channel == "webhook" and status == "pending" and context["event"] != EVENT_TEST):
+        try:
+            repo.update_delivery(delivery_id, status=status, error=error, attempts=attempts)
+        except Exception:
+            logger.warning("data-app-alerts: could not record %s delivery", channel, exc_info=True)
     return {"channel": channel, "target_id": target_id, "status": status, "error": error}
 
 
@@ -546,8 +555,12 @@ def open_webhook_secret(webhook: dict) -> tuple[str, str] | None:
 
 def run_deliver(payload: dict) -> None:
     repo = _repo()
-    webhook = repo.get_webhook(payload["webhook_id"], with_key=True)
     delivery_id = payload.get("delivery_id")
+    if not enabled():
+        if delivery_id:
+            repo.update_delivery(delivery_id, status="skipped", error="alerts are switched off", attempts=0)
+        return
+    webhook = repo.get_webhook(payload["webhook_id"], with_key=True)
     if webhook is None or not webhook["active"]:
         if delivery_id:
             repo.update_delivery(delivery_id, status="skipped", error="the webhook is off or removed", attempts=0)

@@ -12759,7 +12759,7 @@ def register_foundation_tools(
         """Show the delivery log of a data app's alerts: the last 50 deliveries with event, channel, status and error —
         app owner or Admin only.
 
-        Returns ``{"slug", "deliveries": [...]}``. Mirrors ``GET /api/data-apps/{slug}/alerts/deliveries`` and
+        Returns ``{"slug", "data": [...], "has_more", "next_cursor"}``. Mirrors ``GET /api/data-apps/{slug}/alerts/deliveries`` and
         ``agnes app alerts log``."""
         async with _self_call_client() as c:
             r = await c.get(

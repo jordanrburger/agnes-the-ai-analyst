@@ -270,7 +270,7 @@ class TestDataAppAlertsSmoke:
                 hook = c.post("/api/data-apps/alerted/alerts/webhooks", json={"url": bad_url}, headers=h)
                 assert hook.status_code == 422, bad_url
             assert c.delete("/api/data-apps/alerted/alerts/slack-channels/C0123ABCDEF", headers=h).status_code == 204
-            assert c.get("/api/data-apps/alerted/alerts/deliveries", headers=h).json()["deliveries"] == []
+            assert c.get("/api/data-apps/alerted/alerts/deliveries", headers=h).json()["data"] == []
             monkeypatch.setattr("app.instance_config.get_data_app_owner_alerts_enabled", lambda: False)
             off = c.get("/api/data-apps/alerted/alerts", headers=h)
             assert off.status_code == 404 and off.json()["detail"] == "data_app_owner_alerts_disabled"

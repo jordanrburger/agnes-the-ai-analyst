@@ -266,7 +266,7 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
     },
     { id: 'attempts', header: 'Tries', className: 'num', cell: (d) => d.attempts },
   ]
-  const logRows = deliveries.data?.deliveries ?? []
+  const logRows = deliveries.data?.data ?? []
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">

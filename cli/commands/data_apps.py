@@ -2606,10 +2606,14 @@ def _alerts_path(slug: str, tail: str = "") -> str:
 
 
 def _alert_events(raw: str) -> list[str]:
+    if raw.strip().lower() == "none":
+        return []
     names = [part.strip() for part in raw.split(",") if part.strip()]
     unknown = [name for name in names if name not in _ALERT_EVENT_NAMES]
     if unknown or not names:
-        typer.echo(f"Error: --events takes any of {', '.join(_ALERT_EVENT_NAMES)}, separated by commas", err=True)
+        typer.echo(
+            f"Error: --events takes any of {', '.join(_ALERT_EVENT_NAMES)}, separated by commas, or none", err=True
+        )
         raise typer.Exit(2)
     return names
 
@@ -2665,7 +2669,7 @@ def alerts_show(
 @alerts_app.command("set")
 def alerts_set(
     slug: str = typer.Argument(..., help="App slug"),
-    events: str = typer.Option("", "--events", help="Comma-separated: deploy_succeeded, deploy_failed, app_error"),
+    events: str = typer.Option("", "--events", help="Comma-separated: deploy_succeeded, deploy_failed, app_error; none turns every event off"),
     bell: bool | None = typer.Option(None, "--bell/--no-bell", help="Send to the Agnes bell"),
     telegram: bool | None = typer.Option(None, "--telegram/--no-telegram", help="Send to the owner's Telegram chat"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -2804,7 +2808,7 @@ def alerts_test(
 @alerts_app.command("log")
 def alerts_log(
     slug: str = typer.Argument(..., help="App slug"),
-    limit: int = typer.Option(50, "--limit", min=1, help="Max rows"),
+    limit: int = typer.Option(50, "--limit", min=1, max=50, help="Max rows (the server keeps the last 50)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show the delivery log: the last alerts sent for an app and how each went.
@@ -2814,9 +2818,10 @@ def alerts_log(
     resp = api_get(_alerts_path(slug, "/deliveries"))
     if resp.status_code != 200:
         _fail(resp)
-    rows = (resp.json().get("deliveries") or [])[:limit]
+    body = resp.json()
+    rows = (body.get("data") or [])[:limit]
     if json:
-        typer.echo(json_lib.dumps(rows, indent=2, default=str))
+        typer.echo(json_lib.dumps({**body, "data": rows}, indent=2, default=str))
         return
     if not rows:
         typer.echo("No alerts have been sent for this app yet.")

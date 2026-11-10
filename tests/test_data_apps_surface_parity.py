@@ -273,16 +273,25 @@ def test_every_capability_mcp_tool_is_registered_on_both_transports():
 
 
 def test_no_error_state_is_written_outside_the_alert_helper():
-    import re
+    import ast
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
-    direct = re.compile(r"\.set_state\(\s*[^,()]+,\s*\"error\"")
+
+    def writes_error_state(tree: ast.AST) -> bool:
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "set_state"):
+                continue
+            values = [*node.args[1:2], *(kw.value for kw in node.keywords if kw.arg in {"state", "new_state"})]
+            if any(isinstance(v, ast.Constant) and v.value == "error" for v in values):
+                return True
+        return False
+
     offenders = [
         str(path.relative_to(root))
         for folder in ("app", "src", "services")
         for path in (root / folder).rglob("*.py")
-        if path.name != "alerts.py" and direct.search(path.read_text(encoding="utf-8"))
+        if path.name != "alerts.py" and writes_error_state(ast.parse(path.read_text(encoding="utf-8")))
     ]
     assert not offenders, f"write the error state through src.data_apps.alerts.mark_error: {offenders}"
 

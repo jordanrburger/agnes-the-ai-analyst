@@ -159,3 +159,28 @@ def test_only_destinations_that_belong_to_the_current_owner_are_used(setup):
         repo, {"id": "a1", "owner_user_id": "u1"}, alerts.EVENT_DEPLOY_FAILED, repo.get_settings("a1")
     )
     assert [d for d in destinations if d[0] == "slack"] == [("slack", "C0123ABCDEF", None)]
+
+
+def test_a_queued_alert_is_not_sent_after_the_switch_goes_off(setup, monkeypatch):
+    repo, published = setup()
+    context = {"app": {"id": "a1", "owner_user_id": "u1"}, "event": alerts.EVENT_APP_ERROR}
+    delivery_id = repo.add_delivery(channel="bell", status="pending")
+    monkeypatch.setattr(alerts, "enabled", lambda: False)
+    result = alerts._run_delivery(repo, context, {"app_id": "a1"}, delivery_id, "bell", None, None)
+    assert result["status"] == "skipped" and published == []
+
+    repo.get_webhook = lambda webhook_id, with_key=False: pytest.fail("a switched-off alert must not reach a webhook")
+    webhook_id = repo.add_delivery(channel="webhook", status="pending")
+    alerts.run_deliver({"webhook_id": "wh1", "delivery_id": webhook_id, "body": {}})
+    assert repo.deliveries[1]["status"] == "skipped"
+
+
+def test_a_queued_webhook_keeps_the_status_a_worker_already_wrote(setup, monkeypatch):
+    repo, _ = setup()
+    context = {"app": {"id": "a1", "owner_user_id": "u1"}, "event": alerts.EVENT_APP_ERROR}
+    delivery_id = repo.add_delivery(channel="webhook", status="pending")
+    monkeypatch.setattr(alerts, "_owner_unchanged", lambda ctx: True)
+    monkeypatch.setattr(alerts, "_enqueue_webhook", lambda ctx, webhook, delivery: ("pending", None, 0))
+    repo.update_delivery(delivery_id, status="sent", attempts=1)
+    alerts._run_delivery(repo, context, {"app_id": "a1"}, delivery_id, "webhook", "wh1", None)
+    assert repo.deliveries[0]["status"] == "sent" and repo.deliveries[0]["attempts"] == 1

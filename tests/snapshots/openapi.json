@@ -41200,12 +41200,28 @@
       },
       "DataAppDeliveriesOut": {
         "properties": {
-          "deliveries": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/DataAppDeliveryOut"
             },
-            "title": "Deliveries",
+            "title": "Data",
             "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "slug": {
             "title": "Slug",
@@ -41214,7 +41230,7 @@
         },
         "required": [
           "slug",
-          "deliveries"
+          "data"
         ],
         "title": "DataAppDeliveriesOut",
         "type": "object"

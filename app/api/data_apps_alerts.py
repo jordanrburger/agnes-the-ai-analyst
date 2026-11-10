@@ -94,7 +94,9 @@ class DataAppDeliveryOut(BaseModel):
 
 class DataAppDeliveriesOut(BaseModel):
     slug: str
-    deliveries: list[DataAppDeliveryOut]
+    data: list[DataAppDeliveryOut]
+    has_more: bool = False
+    next_cursor: str | None = None
 
 
 class DataAppTestResultOut(BaseModel):
@@ -374,7 +376,9 @@ async def list_alert_deliveries(slug: str, user: dict = Depends(get_current_user
     rows = await run_in_threadpool(repo.list_deliveries, row["id"])
     return {
         "slug": slug,
-        "deliveries": [
+        "has_more": False,
+        "next_cursor": None,
+        "data": [
             {
                 "id": d["id"],
                 "event": d["event"],

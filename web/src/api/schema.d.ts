@@ -52117,8 +52117,15 @@ export interface components {
         };
         /** DataAppDeliveriesOut */
         DataAppDeliveriesOut: {
-            /** Deliveries */
-            deliveries: components["schemas"]["DataAppDeliveryOut"][];
+            /** Data */
+            data: components["schemas"]["DataAppDeliveryOut"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Slug */
             slug: string;
         };
