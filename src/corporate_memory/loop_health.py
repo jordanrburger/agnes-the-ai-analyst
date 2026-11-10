@@ -11,13 +11,17 @@ from typing import Any
 from src.corporate_memory.check_budget import CHECK_WORKLOAD, budget_status
 from src.corporate_memory.check_recovery import recovery_on
 from src.corporate_memory.checks import BUDGET_REASON, check_queue
+from src.corporate_memory.neighbour_checks import HOLD_RECHECK_PENDING, neighbour_hold
+from src.corporate_memory.policy import fair_scoring
 from src.repositories import (
     improvement_proposals_repo,
     jobs_repo,
     llm_calls_repo,
+    memory_checks_repo,
     memory_signals_repo,
     user_group_members_repo,
 )
+from src.repositories.improvement_proposals_pg import STATUS_VERIFIED
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 
 STAGE_KINDS = ("session-facets", "corporate-memory-improve", "corporate-memory-check", "corporate-memory-recheck")
@@ -26,6 +30,7 @@ UNBACKED_LISTED = 100
 PERSON = "waiting_on_person"
 STUCK_BUDGET = "stuck_on_budget"
 STUCK_UNCHECKED = "stuck_unchecked"
+STUCK_NEIGHBOUR = "stuck_on_neighbour_recheck"
 _MACHINE_KINDS = frozenset({"checking"})
 LEXICAL_FALLBACK = "lexical"
 
@@ -106,7 +111,7 @@ def _review_group(row: Mapping) -> str | None:
 
 
 def _since(row: Mapping, group: str) -> datetime | None:
-    if group == STUCK_BUDGET and row.get("finished_at"):
+    if group in (STUCK_BUDGET, STUCK_NEIGHBOUR) and row.get("finished_at"):
         return row["finished_at"]
     if group == PERSON:
         return row.get("created_at")
@@ -125,21 +130,35 @@ def _review_kinds() -> tuple[str, ...]:
     return (*kinds, "skill") if switch_value("session_analysis_skill_proposals") else kinds
 
 
-def review_work() -> dict:
+def _awaiting_neighbour_recheck(row: Mapping) -> bool:
+    if row.get("target_kind") != "memory" or row.get("status") != STATUS_VERIFIED or row.get("needs_person"):
+        return False
+    latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
+    hold = neighbour_hold(latest)
+    return hold is not None and hold.state == HOLD_RECHECK_PENDING
+
+
+def review_work(config: Mapping | None = None) -> dict:
     rows = improvement_proposals_repo().open_review_rows(
         target_kinds=_review_kinds(), reader=MemoryReader.organisation()
     )
+    fair = fair_scoring(dict(config or {}))
     buckets: dict[str, list[Mapping]] = {PERSON: [], STUCK_BUDGET: [], STUCK_UNCHECKED: []}
+    if fair:
+        buckets[STUCK_NEIGHBOUR] = []
     by_kind: dict[str, int] = {}
     for row in rows:
         by_kind[row["target_kind"]] = by_kind.get(row["target_kind"], 0) + 1
         group = _review_group(row)
+        if group == PERSON and fair and _awaiting_neighbour_recheck(row):
+            group = STUCK_NEIGHBOUR
         if group is not None:
             buckets[group].append(row)
     return {
         "open": len(rows),
         "open_by_kind": by_kind,
         **{group: _bucket(members, group) for group, members in buckets.items()},
+        **({} if fair else {STUCK_NEIGHBOUR: None}),
     }
 
 
@@ -169,7 +188,7 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
             since=since, until=now, reader=MemoryReader.organisation()
         )["open"],
         "judgement": improvement_proposals_repo().judgement_since(since, reader=MemoryReader.organisation()),
-        "review_work": review_work() if recovery_on() else None,
+        "review_work": review_work(config) if recovery_on() else None,
         "embeddings": _embeddings(),
         "kai": signals.external_counts(source=KAI_MEMORY_SOURCE, reader=MemoryReader.organisation()),
         "captures": signals.capture_health(since=since, reader=MemoryReader.organisation()),

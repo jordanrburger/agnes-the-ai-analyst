@@ -277,6 +277,12 @@ class ReviewWorkOut(BaseModel):
     stuck_unchecked: ReviewBucketOut = Field(
         description="Memory proposals with no checks and none queued. Age is since the proposal last changed."
     )
+    stuck_on_neighbour_recheck: ReviewBucketOut | None = Field(
+        default=None,
+        description="Memory proposals whose checks passed but which wait for a neighbouring item's re-check before "
+        "they can be applied automatically, at most 3 days. Age is since their checks finished. Null while fair "
+        "check scoring is off.",
+    )
 
 
 class PipelineOut(BaseModel):
