@@ -64,14 +64,25 @@ labels each member with its source:
   [Instance settings](/admin/server-config); then a change in Entra
   reaches {{ brand }} within about 15 minutes whichever way the person
   signs in.
+- **Google groups managed by an admin**: when your instance has this turned
+  on, an admin sets up Google Workspace group sync on
+  [Instance settings](/admin/server-config), with a service-account key
+  instead of relying on the server running on Google Cloud, and tests it before
+  turning it on. Its group-name prefix limits who can sign in the same way:
+  someone in no matching group, or whose groups Google cannot confirm at that
+  moment, is refused. A person deleted from Workspace loses their Google groups
+  at the next refresh. Turning the source off removes every Google group
+  membership from people, and the group-name prefix no longer limits who can
+  sign in. Groups and their grants stay. Until an admin turns it on, Google
+  sync works as your operator configured it.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
 To make someone an admin, add them to the **Admin** group. With super admin
 mode on, only a super admin can do that.
 
-An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
-as the admin group on [Instance settings](/admin/server-config). Everyone in
+An admin can also name one Okta or Microsoft Entra ID group, by its group ID
+(for Google Workspace, by the group's email), as the admin group on [Instance settings](/admin/server-config). Everyone in
 that group is then in **Admin** too, labelled as synced from that directory,
 and leaves it when they leave the group, within about 15 minutes. Access will
 not remove that membership; change the group in the directory instead. Keep at

@@ -241,6 +241,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="google_group_source",
+        purpose="rollout",
+        issue=4561,
+        introduced="2026-11-05",
+        config_keys=("features", "google_group_source"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google Workspace as an admin-managed group source: /api/admin/group-sources/google lets an admin "
+            "save the Workspace admin address, group prefix and admin group, store a service-account key in the "
+            "vault so the sync runs off GCP, test one address and turn the source on or off, and a sync that "
+            "finds the person deleted from Workspace clears their Google memberships. Off: group sync is driven "
+            "by the AGNES_GOOGLE_GROUP_PREFIX, AGNES_GROUP_ADMIN_EMAIL, GOOGLE_ADMIN_SDK_SUBJECT and "
+            "GOOGLE_ADMIN_SDK_SA_EMAIL environment variables exactly as before, group_sources.google in "
+            "instance.yaml is ignored and the admin routes answer 404."
+        ),
+    ),
+    Switch(
         name="session_topic_name_fit_check",
         purpose="rollout",
         issue=4330,

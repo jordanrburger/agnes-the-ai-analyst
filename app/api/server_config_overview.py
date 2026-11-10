@@ -962,6 +962,7 @@ _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "card-sso-section": ("access", "Company sign-on"),
     "card-group-sources-section": ("access", "Okta group sync"),
     "card-entra-group-source-section": ("access", "Entra group sync"),
+    "card-google-group-source-section": ("access", "Google group sync"),
     "card-artifacts-store-credentials-section": ("server", "File storage"),
     "card-otlp-export-section": ("server", "Monitoring"),
 }
@@ -1033,6 +1034,17 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "group_source.state_change|group_source:entra",
         ),
         ("group_sources.entra.",),
+    ),
+    "card-google-group-source-section": (
+        (
+            "group_source.config_update|group_source:google",
+            "group_source.secret_set|group_source:google",
+            "group_source.secret_clear|group_source:google",
+            "group_source.enable|group_source:google",
+            "group_source.disable|group_source:google",
+            "group_source.state_change|group_source:google",
+        ),
+        ("group_sources.google.",),
     ),
     "card-artifacts-store-credentials-section": (
         ("artifact.store_credentials.set", "artifact.store_credentials.clear"),
