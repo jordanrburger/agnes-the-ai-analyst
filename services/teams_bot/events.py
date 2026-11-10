@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import logging
 import re
@@ -211,7 +212,13 @@ async def _reply(activity: TeamsActivity, text: str) -> None:
     await sender.send_text(activity.service_url, activity.conversation_id, text)
 
 
+def direct_chat_needed_message(brand: str) -> str:
+    return f"I couldn't send you a private reply. Open a chat with {brand} and send any message."
+
+
 async def _tell(activity: TeamsActivity, text: str, *, public_text: str | None = None) -> None:
+    from app.instance_config import get_instance_brand
+
     if not activity.shared:
         await _reply(activity, text)
         return
@@ -220,7 +227,7 @@ async def _tell(activity: TeamsActivity, text: str, *, public_text: str | None =
     )
     if personal is not None and await sender.send_text(activity.service_url, personal, text):
         return
-    await _reply(activity, text if public_text is None else public_text)
+    await _reply(activity, direct_chat_needed_message(get_instance_brand()) if public_text is None else public_text)
 
 
 async def _with_display_name(activity: TeamsActivity) -> TeamsActivity | None:
@@ -400,7 +407,7 @@ async def _current_session_id(app: Any, activity: TeamsActivity, email: str) -> 
         existing = await asyncio.to_thread(app.state.chat_repo.get_teams_dm_session, email)
         return existing.id if existing is not None else None
     sessions = await asyncio.to_thread(_thread_sessions, activity.conversation_id)
-    return next((s.chat_id for s in sessions if s.user_email == email), None)
+    return next((s.chat_id for s in reversed(sessions) if s.user_email == email), None)
 
 
 async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> None:
@@ -498,7 +505,7 @@ async def _keep_typing(activity: TeamsActivity, stop: asyncio.Event) -> None:
             continue
 
 
-async def _thread_session_id(mgr: Any, activity: TeamsActivity, email: str) -> str | None:
+async def _thread_session_id(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> str | None:
     from app.chat.types import Surface
     from app.instance_config import get_instance_brand
     from src.repositories import teams_threads_repo
@@ -508,28 +515,34 @@ async def _thread_session_id(mgr: Any, activity: TeamsActivity, email: str) -> s
     held = await _lease_waiting(name, holder)
     try:
         sessions = await asyncio.to_thread(_thread_sessions, activity.conversation_id)
-        mine = next((s.chat_id for s in sessions if s.user_email == email), None)
+        mine = next((s.chat_id for s in reversed(sessions) if s.user_email == email), None)
         if mine is not None:
             return mine
         if activity.conversation_type == CHANNEL and sessions:
-            await _tell(activity, thread_taken_message(get_instance_brand()))
+            taken = thread_taken_message(get_instance_brand())
+            await _tell(activity, taken, public_text=taken)
             return None
         session = await mgr.create_session(user_email=email, surface=Surface.TEAMS_THREAD)
-        await asyncio.to_thread(
-            teams_threads_repo().record,
-            chat_id=session.id,
-            conversation_id=activity.conversation_id,
-            user_email=email,
-        )
+        try:
+            await asyncio.to_thread(
+                teams_threads_repo().record,
+                chat_id=session.id,
+                conversation_id=activity.conversation_id,
+                user_email=email,
+            )
+        except Exception:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(app.state.chat_repo.archive_session, session.id)
+            raise
         return str(session.id)
     finally:
         if held:
             await _release(name, holder)
 
 
-async def _session_id(mgr: Any, activity: TeamsActivity, email: str) -> str | None:
+async def _session_id(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> str | None:
     if activity.shared:
-        return await _thread_session_id(mgr, activity, email)
+        return await _thread_session_id(app, mgr, activity, email)
     session = await _create_dm_session(mgr, email)
     return str(session.id)
 
@@ -538,7 +551,7 @@ async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text
     from app.chat.manager import ConcurrencyCapHit
 
     try:
-        chat_id = await _session_id(mgr, activity, email)
+        chat_id = await _session_id(app, mgr, activity, email)
     except ConcurrencyCapHit:
         await _tell(activity, at_capacity_message())
         return
@@ -589,7 +602,8 @@ async def dispatch_activity(activity: TeamsActivity, app: Any) -> None:
         return
     brand = get_instance_brand()
     if activity.shared and not await asyncio.to_thread(_place_enabled, activity.place_id):
-        await _tell(activity, not_enabled_message(brand, activity.place_id))
+        not_enabled = not_enabled_message(brand, activity.place_id)
+        await _tell(activity, not_enabled, public_text=not_enabled)
         return
     user_id = await asyncio.to_thread(binding.user_id_for, activity.tenant_id, activity.aad_object_id)
     if user_id is None:

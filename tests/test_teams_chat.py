@@ -550,7 +550,13 @@ def shared(monkeypatch, linked):
     from src import repositories
 
     rows: list[SimpleNamespace] = []
-    state = SimpleNamespace(enabled=False, personal_ok=True, rows=rows)
+    state = SimpleNamespace(enabled=False, personal_ok=True, rows=rows, archived=set(), record_fails=False)
+
+    def record(**kw):
+        if state.record_fails:
+            raise RuntimeError("database unavailable")
+        rows.append(SimpleNamespace(**kw))
+
     monkeypatch.setattr(events, "_place_enabled", lambda place_id: state.enabled and place_id.startswith("19:"))
     monkeypatch.setattr(events.binding, "user_id_for", lambda tenant, aad: None if aad == "aad-zed" else aad)
     monkeypatch.setattr(
@@ -562,8 +568,10 @@ def shared(monkeypatch, linked):
         repositories,
         "teams_threads_repo",
         lambda: SimpleNamespace(
-            open_sessions=lambda conversation_id: [r for r in rows if r.conversation_id == conversation_id],
-            record=lambda **kw: rows.append(SimpleNamespace(**kw)),
+            open_sessions=lambda conversation_id: [
+                r for r in rows if r.conversation_id == conversation_id and r.chat_id not in state.archived
+            ],
+            record=record,
         ),
     )
 
@@ -621,8 +629,28 @@ def test_group_chat_mentions_keep_one_conversation_per_person(outbox, shared):
     assert mgr.created == [("dana@x.com", Surface.TEAMS_THREAD), ("eve@x.com", Surface.TEAMS_THREAD)]
     assert [chat_id for chat_id, _, _ in mgr.sent] == ["sess-1", "sess-2", "sess-1"]
 
-    archived: list[str] = []
-    repo = SimpleNamespace(archive_session=archived.append)
+    repo = SimpleNamespace(archive_session=shared.archived.add)
     payload = _shared_payload("eve", "new", kind="groupChat", activity_id="g-4")
     asyncio.run(_dispatch(events.parse_activity(payload), _app(mgr, repo)))
-    assert archived == ["sess-2"] and mgr.killed == ["sess-2"]
+    assert shared.archived == {"sess-2"} and mgr.killed == ["sess-2"]
+    for activity_id in ("g-5", "g-6"):
+        payload = _shared_payload("eve", "more", kind="groupChat", activity_id=activity_id)
+        asyncio.run(_dispatch(events.parse_activity(payload), _app(mgr, repo)))
+        shared.archived.discard("sess-2")
+    assert [chat_id for chat_id, _, _ in mgr.sent][-2:] == ["sess-3", "sess-3"]
+
+    shared.record_fails = True
+    payload = _shared_payload("zoe", "hi", kind="groupChat", activity_id="g-7")
+    with pytest.raises(RuntimeError):
+        asyncio.run(_dispatch(events.parse_activity(payload), _app(mgr, repo)))
+    assert "sess-4" in shared.archived
+
+
+def test_a_personal_notice_never_lands_in_a_shared_chat(outbox, shared, linked, monkeypatch):
+    from app.auth import access
+
+    shared.enabled = True
+    shared.personal_ok = False
+    monkeypatch.setattr(access, "can_access", lambda *a, **k: False)
+    asyncio.run(_dispatch(events.parse_activity(_shared_payload("dana", "hi")), _app(FakeManager())))
+    assert outbox.sent == [events.direct_chat_needed_message("Agnes")]
