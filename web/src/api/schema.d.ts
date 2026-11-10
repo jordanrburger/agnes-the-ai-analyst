@@ -67265,6 +67265,11 @@ export interface components {
             metrics: {
                 [key: string]: number | null;
             };
+            /**
+             * Node Id
+             * @description The node the finding is on: this node, or its parent Category.
+             */
+            node_id: string;
         };
         /** NodeImpactOut */
         NodeImpactOut: {
@@ -67282,7 +67287,7 @@ export interface components {
             comparable: boolean;
             /**
              * Findings
-             * @description On a node flagged worse_with_items: its open or acted-on Topic Findings, while the `session_analysis_topic_findings` switch is on.
+             * @description On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while the `session_analysis_topic_findings` switch is on.
              */
             findings?: components["schemas"]["NodeFindingOut"][];
             /**

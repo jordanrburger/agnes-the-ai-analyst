@@ -319,6 +319,7 @@ class CorpusImpactOut(BaseModel):
 
 class NodeFindingOut(BaseModel):
     id: str
+    node_id: str = Field(description="The node the finding is on: this node, or its parent Category.")
     kind: str
     metrics: dict[str, float | int | None]
 
@@ -352,8 +353,8 @@ class NodeImpactOut(BaseModel):
     )
     findings: list[NodeFindingOut] = Field(
         default_factory=list,
-        description="On a node flagged worse_with_items: its open or acted-on Topic Findings, while the "
-        "`session_analysis_topic_findings` switch is on.",
+        description="On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, "
+        "while the `session_analysis_topic_findings` switch is on.",
     )
     items: list[NodeItemOut] = Field(
         default_factory=list,

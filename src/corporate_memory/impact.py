@@ -142,7 +142,12 @@ def _live_findings(findings_on: bool) -> dict[str, list[dict]]:
     for finding in session_topic_findings_repo().findings(statuses=LIVE_FINDINGS, include_agents=False, limit=1000):
         if finding.get("node_id"):
             by_node.setdefault(finding["node_id"], []).append(
-                {"id": finding["id"], "kind": finding["kind"], "metrics": dict(finding.get("metrics") or {})}
+                {
+                    "id": finding["id"],
+                    "node_id": finding["node_id"],
+                    "kind": finding["kind"],
+                    "metrics": dict(finding.get("metrics") or {}),
+                }
             )
     return by_node
 
@@ -172,7 +177,7 @@ def _honest(body: dict, rows: Sequence[dict], *, findings_on: bool) -> dict:
             if not node["worse_with_items"]:
                 continue
             visible = [i for i in flagged_items[node["node_id"]] if i in titles]
-            node["findings"] = findings.get(node["node_id"], [])
+            node["findings"] = findings.get(node["node_id"], []) + findings.get(node["parent_id"] or "", [])
             node["items_total"] = len(visible)
             node["items"] = [{"id": i, "title": titles[i]} for i in visible[:ITEMS_PER_NODE]]
     body["honest_numbers"] = True

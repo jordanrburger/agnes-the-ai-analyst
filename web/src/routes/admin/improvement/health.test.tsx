@@ -213,7 +213,12 @@ describe('/admin/improvement/health', () => {
       comparable: true,
       worse_with_items: true,
       findings: [
-        { id: 'f1', kind: 'repeated_teaching', metrics: { teaching_signals: 9, multiple: 2.22 } },
+        {
+          id: 'f1',
+          node_id: 'cat1',
+          kind: 'repeated_teaching',
+          metrics: { teaching_signals: 9, multiple: 2.22 },
+        },
       ],
       items: [{ id: 'm1', title: 'Fiscal year starts in April' }],
       items_total: 1,

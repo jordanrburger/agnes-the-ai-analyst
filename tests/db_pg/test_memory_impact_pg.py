@@ -355,8 +355,15 @@ def test_honest_numbers_agree_flag_worse_nodes_and_split_automatic_decisions(w):
     category = {n["node_id"]: n for n in body["categories"]}
     assert (category["reporting"]["comparable"], category["reporting"]["worse_with_items"]) == (True, True)
     assert category["reporting"]["findings"] == [
-        {"id": "f1", "kind": "repeated_teaching", "metrics": {"teaching_signals": 9, "multiple": 2.22}}
+        {
+            "id": "f1",
+            "node_id": "reporting",
+            "kind": "repeated_teaching",
+            "metrics": {"teaching_signals": 9, "multiple": 2.22},
+        }
     ]
+    topic = {n["node_id"]: n for n in body["topics"]}
+    assert [f["id"] for f in topic["bench questions"]["findings"]] == ["f1"]
     assert (category["reporting"]["items"], category["reporting"]["items_total"]) == (
         [{"id": "m_used", "title": "Fiscal year starts in April"}],
         1,

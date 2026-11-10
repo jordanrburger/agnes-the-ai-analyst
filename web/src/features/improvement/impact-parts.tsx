@@ -4,7 +4,7 @@ import { hrefFor } from '../admin-session-analysis/search'
 import { MIN_RATE_COUNT, rateText } from '../admin-session-analysis/format'
 import { FINDING_KIND_LABELS, findingSummary } from './finding-columns'
 import { countedShare, percent } from './loop-columns'
-import { EMBEDDINGS_ACTIONS, FINDINGS_PATH, itemPath } from './paths'
+import { EMBEDDINGS_ACTIONS, itemPath } from './paths'
 import type { Impact, LevelImpact, NodeLevel, TopicFinding } from './types'
 
 const LEVELS: { level: NodeLevel; label: string }[] = [
@@ -183,10 +183,6 @@ const LEVEL_NAME: Record<NodeLevel, string> = {
   topic: 'Conversation Topic',
 }
 
-function findingHref(row: LevelImpact): string {
-  return row.level === 'theme' ? FINDINGS_PATH : hrefFor({ node: row.node_id })
-}
-
 function WorseRow({ row }: { row: LevelImpact }) {
   const items = row.items ?? []
   const more = (row.items_total ?? 0) - items.length
@@ -198,8 +194,8 @@ function WorseRow({ row }: { row: LevelImpact }) {
       {(row.findings ?? []).map((finding) => (
         <span key={finding.id}>
           {' '}
-          <AppLink href={findingHref(row)}>
-            Topic Finding:{' '}
+          <AppLink href={hrefFor({ node: finding.node_id })}>
+            {finding.node_id === row.node_id ? 'Topic Finding' : 'Topic Finding on its Category'}:{' '}
             {FINDING_KIND_LABELS[finding.kind as TopicFinding['kind']] ?? finding.kind}
           </AppLink>
           ,{' '}
