@@ -105,7 +105,7 @@ which you want off, if any.
 | **Duplicates**: mark a report a duplicate of another | **Mark issue reports as duplicates** (`issue_duplicates`) | Duplicates are resolved by hand. | Triage, team queues and participants |
 | **Quiet admin queue**: leave reports the support team holds out of the admins' Needs you | **Leave reports sent to the support tracker out of Needs you** (`admin_queue_skips_linked_reports`) | Admins get a Needs you item for every open report, including the ones the support team holds. | The support team |
 | **Waiting on reporter**: mark a report as waiting on its reporter | **Mark issue reports as waiting on the reporter** (`issue_awaiting_reporter`) | Only the support team sets a report to waiting. | For teams: team queues |
-| **Failure reports**: file a report on its own when the same tool keeps failing | **File recurring tool failures as issue reports** (`session_analysis_failure_issues`), under [Knowledge & memory › Advanced › Session analysis](/admin/server-config/knowledge#setting-session-analysis-failure-issues-enabled) | Only people file reports. | Session analysis on |
+| **Failure reports**: file a report on its own when the same error or tool keeps failing | **File recurring tool failures as issue reports** (`session_analysis_failure_issues`), under [Knowledge & memory › Advanced › Session analysis](/admin/server-config/knowledge#setting-session-analysis-failure-issues-enabled) | Only people file reports. | Session analysis on |
 
 With the support team, your operator also turns on three more switches once
 the support team's side handles them; they are not a decision for you:
@@ -121,13 +121,18 @@ the support team's side handles them; they are not a decision for you:
   closed a report for good.
 
 **Failure reports.** {{ brand }} files a report from
-`system:session-analysis` when the same tool keeps failing, or the assistant
-keeps being unable to do something in the same Conversation Topic, across
-several people's conversations. It links each conversation on
-[Session analysis](/admin/session-analysis) and gets a comment when more fail
-the same way. Without triage it goes to the support team like any other
-report, with triage where triage sends it, and never to the support team while
-super admin mode is on.
+`system:session-analysis` when the same one of {{ brand }}'s own errors (an
+approval nobody could answer, a link to an address a browser can't open, a
+missing upload, a rejected sign-in to a source) or the same failing tool comes
+back across several people's conversations, one report per error or tool. A
+conversation is in one report only. Things a person lacked (data, access, a
+connection) are not filed: you see them on Session analysis. The report holds
+only the error's code, the tools, who started the conversations and counts,
+never what was said; its panel lists the conversations, each opening on
+[Session analysis](/admin/session-analysis), for people with Transcript
+access. It gets a comment when more fail the same way. Without triage it goes
+to the support team like any other report, with triage where triage sends it,
+and never to the support team while super admin mode is on.
 
 ## Duplicates and participants
 
@@ -208,7 +213,8 @@ Two settings next to the switches tune triage:
 Each report costs one call on your instance's AI key.
 
 With triage, a report filed from a page that shows conversation transcripts or
-the audit log, and a report session analysis files, skips triage and goes
+the audit log, and a failure report session analysis filed with conversation
+links in it, skips triage and goes
 straight to the coordinators, and it can't be reassigned to a team where nobody
 holds the right to see it. While [super admin mode](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)
 is on, such a report also never goes to the support team.

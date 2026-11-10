@@ -477,6 +477,25 @@ def test_a_read_only_tool_is_never_marked_destructive():
             assert ann.destructive_hint is False, f"{name} is read-only but flagged destructive"
 
 
+_REMOVAL_VERBS = ("delete", "remove", "revoke", "purge", "trash", "unshare", "unlink", "unsubscribe", "cancel", "stop")
+
+
+def test_a_removal_tool_is_declared_destructive():
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    tools = _tools_by_name(mcp_http.mcp)
+    offenders = [
+        name
+        for name in FOUNDATION_TOOL_NAMES
+        if any(verb in name for verb in _REMOVAL_VERBS)
+        and tools[name].annotations.read_only_hint is False
+        and not tools[name].annotations.destructive_hint
+    ]
+    assert not offenders, "removal tools must declare destructive=True: " + ", ".join(sorted(offenders))
+
+
 """Verbs a tool title may open with — the action the caller is authorizing."""
 _TITLE_VERBS = {
     "move",

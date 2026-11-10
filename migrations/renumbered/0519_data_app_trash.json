@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0519_session_failure_signatures"
+    "0519_session_failure_signatures",
+    "0520_sa_issue_conversations"
   ],
-  "stamp": "0520_data_app_trash"
+  "stamp": "0521_data_app_trash"
 }

@@ -1188,6 +1188,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
+    "artifact_page_reserve_ids": "Get Reserved Ids For New Artifact Pages",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",

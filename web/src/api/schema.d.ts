@@ -10752,13 +10752,12 @@ export interface paths {
          *     before that point is still persisted (already-report paths are not
          *     rolled back by a later path's outage).
          *
-         *     ``drive_id`` is required unless this connection already has at least
-         *     one scope with one set (reused from the first match) — a brand-new
-         *     connection with zero scopes (:func:`clone_connection`'s own starting
-         *     point) must supply it explicitly (``400 drive_id_required``
-         *     otherwise); a malformed one is a typed ``422`` (see
-         *     :func:`_validate_graph_id`), same as ``POST …/scopes``'s own
-         *     ``drive_id``.
+         *     ``drive_id`` is required unless this connection already has a scope
+         *     with one set (reused from the first match): ``400 drive_id_required``
+         *     otherwise, a typed ``422`` when malformed (:func:`_validate_graph_id`).
+         *
+         *     With ``sharepoint_parent_scope_proposal`` on, ``parent_scope_proposals``
+         *     lists parents of these paths where most subfolders are now scopes.
          *
          *     ``collection_id``/``collection`` (mutually exclusive — ``400
          *     both_collection_id_and_collection``) route every scope THIS call
@@ -15823,6 +15822,23 @@ export interface paths {
         put?: never;
         /** Create Page */
         post: operations["create_page_api_artifacts__artifact_id__pages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/pages/reserved-ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reserve Page Ids */
+        post: operations["reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26029,7 +26045,7 @@ export interface paths {
         };
         /**
          * Memory Impact
-         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
+         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.
          */
         get: operations["memory_impact_api_memory_impact_get"];
         put?: never;
@@ -26356,7 +26372,7 @@ export interface paths {
         };
         /**
          * Memory Pipeline
-         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
+         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only.
          */
         get: operations["memory_pipeline_api_memory_pipeline_get"];
         put?: never;
@@ -59949,13 +59965,31 @@ export interface components {
             corpora: components["schemas"]["CorpusImpactOut"][];
             /** Days */
             days: number;
+            /**
+             * Honest Numbers
+             * @description The `memory_impact_honest_numbers` switch is on: the fields marked so are set and the page shows them.
+             * @default false
+             */
+            honest_numbers: boolean;
             /** Items Delivered */
             items_delivered: number;
+            /**
+             * Items Reached
+             * @description Distinct organisation items with a usage row (delivered, returned by a search or cited) in the conversations counted in conversations_attributed, so the two agree. A personal or agent note is private and not counted. Set while `honest_numbers` is on.
+             * @default 0
+             */
+            items_reached: number;
             /**
              * Proposals Applied
              * @description Decided proposals that were approved.
              */
             proposals_applied: number;
+            /**
+             * Proposals Applied Auto
+             * @description Of proposals_applied, those approved with no reviewer, under the approval policy.
+             * @default 0
+             */
+            proposals_applied_auto: number;
             /**
              * Proposals Checked
              * @description Proposals made in the window whose memory checks have finished.
@@ -59970,6 +60004,12 @@ export interface components {
             proposals_decided: number;
             /** Proposals Open */
             proposals_open: number;
+            /**
+             * Proposals Rejected Auto
+             * @description Of the decided proposals that were rejected, those closed with no reviewer: already known, or their evidence withdrawn.
+             * @default 0
+             */
+            proposals_rejected_auto: number;
             /**
              * Proposals Verified
              * @description Checked proposals whose checks showed a clear lift.
@@ -60711,6 +60751,11 @@ export interface components {
             screenshot_expected: boolean;
             /** Screenshot Path */
             screenshot_path?: string | null;
+            /**
+             * Session Analysis Conversations
+             * @description For a report session analysis filed without conversation links, the conversations behind it, newest first, up to `session_analysis.failure_issues.max_sessions_per_update`. Only for a caller with Transcript access; null otherwise.
+             */
+            session_analysis_conversations?: components["schemas"]["SessionAnalysisConversation"][] | null;
             /** Source Surface */
             source_surface: string;
             /** Status */
@@ -61420,12 +61465,24 @@ export interface components {
         JudgementRowOut: {
             /** Approved As Is */
             approved_as_is: number;
+            /**
+             * Approved Auto
+             * @description Of approved_as_is, the proposals approved with no reviewer: applied automatically under the approval policy. A decision is a reviewer's only when its policy decision is `review`.
+             * @default 0
+             */
+            approved_auto: number;
             /** Approved Edited */
             approved_edited: number;
             /** Open */
             open: number;
             /** Rejected */
             rejected: number;
+            /**
+             * Rejected Auto
+             * @description Of rejected, the proposals closed with no reviewer: already known, or their evidence withdrawn.
+             * @default 0
+             */
+            rejected_auto: number;
             /** Signal Kind */
             signal_kind: string;
         };
@@ -65076,6 +65133,16 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** MemoryFailingCheckOut */
+        MemoryFailingCheckOut: {
+            /** Question */
+            question: string;
+            /**
+             * Result
+             * @description The last re-check's result, such as `1/3 passes`.
+             */
+            result?: string | null;
+        };
         /** MemoryItemDetailOut */
         MemoryItemDetailOut: {
             /**
@@ -65095,6 +65162,11 @@ export interface components {
             entities: string[];
             /** Evidence */
             evidence: components["schemas"]["MemoryEvidenceOut"][];
+            /**
+             * Failing Proposal Id
+             * @description The open proposal that asks a person to revise or retire this item because its check stopped passing. Null while the memory_check_recovery switch is off.
+             */
+            failing_proposal_id?: string | null;
             /** Id */
             id: string;
             /** Legacy Required */
@@ -65573,6 +65645,8 @@ export interface components {
              * @default false
              */
             evidence_withheld: boolean;
+            /** @description For recheck_failed: the item's check that stopped passing and its last result. */
+            failing_check?: components["schemas"]["MemoryFailingCheckOut"] | null;
             /**
              * Gap Kind
              * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
@@ -65590,6 +65664,11 @@ export interface components {
              * @description For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.
              */
             merged_into?: string | null;
+            /**
+             * Needs Person
+             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.
+             */
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -65723,6 +65802,8 @@ export interface components {
              * @default 0
              */
             evidence_people: number;
+            /** @description For recheck_failed: the item's check that stopped passing and its last result. */
+            failing_check?: components["schemas"]["MemoryFailingCheckOut"] | null;
             /**
              * Gap Kind
              * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
@@ -65740,6 +65821,11 @@ export interface components {
              * @description For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.
              */
             merged_into?: string | null;
+            /**
+             * Needs Person
+             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.
+             */
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -67385,6 +67471,22 @@ export interface components {
             /** Recorded */
             recorded: boolean;
         };
+        /** NodeFindingOut */
+        NodeFindingOut: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Metrics */
+            metrics: {
+                [key: string]: number | null;
+            };
+            /**
+             * Node Id
+             * @description The node the finding is on: this node, or its parent Category.
+             */
+            node_id: string;
+        };
         /** NodeImpactOut */
         NodeImpactOut: {
             /** Attributed */
@@ -67393,6 +67495,28 @@ export interface components {
             attributed_succeeded: number;
             /** Attributed Success Rate */
             attributed_success_rate: number | null;
+            /**
+             * Comparable
+             * @description Both sides have at least 10 conversations, so the two rates can be set side by side. Set while `honest_numbers` is on.
+             * @default true
+             */
+            comparable: boolean;
+            /**
+             * Findings
+             * @description On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while the `session_analysis_topic_findings` switch is on.
+             */
+            findings?: components["schemas"]["NodeFindingOut"][];
+            /**
+             * Items
+             * @description On a node flagged worse_with_items: up to five organisation items that reached its conversations.
+             */
+            items?: components["schemas"]["NodeItemOut"][];
+            /**
+             * Items Total
+             * @description How many organisation items reached its conversations.
+             * @default 0
+             */
+            items_total: number;
             /** Name */
             name: string | null;
             /** Node Id */
@@ -67408,6 +67532,19 @@ export interface components {
             unattributed_succeeded: number;
             /** Unattributed Success Rate */
             unattributed_success_rate: number | null;
+            /**
+             * Worse With Items
+             * @description Comparable, and conversations an item reached succeeded at least 15 points less often than those no item reached. Not a measure of effect. Set while `honest_numbers` is on.
+             * @default false
+             */
+            worse_with_items: boolean;
+        };
+        /** NodeItemOut */
+        NodeItemOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** NotSharedReason */
         NotSharedReason: {
@@ -68943,6 +69080,8 @@ export interface components {
             markdown?: string | null;
             /** Markdown Source */
             markdown_source?: string | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Parent Page Id */
             parent_page_id?: string | null;
             /** Properties */
@@ -68960,6 +69099,14 @@ export interface components {
             code: string;
             /** Message */
             message: string;
+        };
+        /** PageIdReserve */
+        PageIdReserve: {
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
         };
         /** PageInfo */
         PageInfo: {
@@ -69719,6 +69866,12 @@ export interface components {
             /** Days */
             days: number;
             embeddings: components["schemas"]["EmbeddingsOut"];
+            /**
+             * Honest Numbers
+             * @description The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.
+             * @default false
+             */
+            honest_numbers: boolean;
             /** Judgement */
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];
@@ -69727,6 +69880,8 @@ export interface components {
              * @description Distinct memory proposals created in the window that are still open, each counted once.
              */
             proposals_open: number;
+            /** @description What is open for review and what waits on whom; null while the memory_check_recovery switch is off. */
+            review_work?: components["schemas"]["ReviewWorkOut"] | null;
             signals: components["schemas"]["SignalVolumeOut"];
             /** Stages */
             stages: components["schemas"]["StageOut"][];
@@ -72681,6 +72836,11 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** ReservedPageIds */
+        ReservedPageIds: {
+            /** Page Ids */
+            page_ids: string[];
+        };
         /** ResetPasswordResponse */
         ResetPasswordResponse: {
             /** Email */
@@ -73008,6 +73168,37 @@ export interface components {
             secret?: string | null;
             /** Url */
             url?: string | null;
+        };
+        /** ReviewBucketOut */
+        ReviewBucketOut: {
+            /** Count */
+            count: number;
+            /**
+             * Oldest At
+             * @description Since when the longest-waiting proposal in this group has waited.
+             */
+            oldest_at?: string | null;
+        };
+        /** ReviewWorkOut */
+        ReviewWorkOut: {
+            /**
+             * Open
+             * @description Every proposal still open for review, of any age: the number Review shows as Waiting.
+             */
+            open: number;
+            /**
+             * Open By Kind
+             * @description The same open proposals by target kind: memory, semantic_model and, when skill proposals are on, skill.
+             */
+            open_by_kind: {
+                [key: string]: number;
+            };
+            /** @description Memory proposals whose checks stopped because the daily check budget ran out. Age is since that run stopped. */
+            stuck_on_budget: components["schemas"]["ReviewBucketOut"];
+            /** @description Memory proposals with no checks and none queued. Age is since the proposal last changed. */
+            stuck_unchecked: components["schemas"]["ReviewBucketOut"];
+            /** @description Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is since the proposal was made. */
+            waiting_on_person: components["schemas"]["ReviewBucketOut"];
         };
         /**
          * RevisionDetail
@@ -76350,6 +76541,17 @@ export interface components {
             unplaced: number;
             /** Verdict Only */
             verdict_only: number;
+        };
+        /** SessionAnalysisConversation */
+        SessionAnalysisConversation: {
+            /** Ended At */
+            ended_at: string;
+            /** Href */
+            href: string;
+            /** Source */
+            source: string;
+            /** Thread Id */
+            thread_id: string;
         };
         /** SessionAnalysisStatus */
         SessionAnalysisStatus: {
@@ -119679,6 +119881,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageIdReserve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReservedPageIds"];
                 };
             };
             /** @description Not authenticated */

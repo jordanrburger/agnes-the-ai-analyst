@@ -711,6 +711,10 @@ def scope_bulk_add(
     call creates to ONE shared collection instead; the SAME
     ``--collection-id`` across several bulk-add calls (one per connection
     in the split) grows one collection for the whole site.
+
+    When three or more, and at least half, of one folder's subfolders are
+    scopes after the call, a suggestion line names the parent folder: a
+    scope on it also covers subfolders created later.
     """
     if collection_id and collection_name:
         typer.echo("Error: --collection-id and --collection-name are mutually exclusive", err=True)
@@ -763,6 +767,14 @@ def scope_bulk_add(
         typer.echo(f"  failed: {entry['path']} ({entry['reason']})")
     for entry in result["skipped"]:
         typer.echo(f"  skipped: {entry['path']} (already present as {entry['source_scope_id']})")
+    for proposal in result.get("parent_scope_proposals") or []:
+        parent = proposal["parent_path"] or "the whole library"
+        typer.echo(
+            f"Suggestion: {proposal['scoped_folders']:,} of the {proposal['folders']:,} folders in {parent} are "
+            "scopes. A scope on the parent folder covers all of them and folders created later; "
+            f'add it with --path "{proposal["parent_path"] or "/"}" and remove the subfolder scopes, unless they need '
+            "different groups."
+        )
 
 
 @scope_app.command("list")

@@ -1179,7 +1179,15 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"
-  and an "Is it helping" section under one 7, 14 or 30 day window. Memory domains are shared with groups on
+  and an "Is it helping" section under one 7, 14 or 30 day window. With **Honest numbers on Health & impact**
+  on under Corporate memory in [Instance settings](/admin/server-config), "Is it helping" counts the items
+  behind the conversations an item reached, so the two numbers agree; a Theme, Category or Topic shows its
+  success rates only when both sides have at least 10 conversations, and counts otherwise. Where
+  conversations an item reached succeeded at least 15 points less often than ones it didn't, a warning names
+  the place, links its open Topic Finding and the items that reached it. This is not a measure of effect,
+  since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
+  The reviewer table and the Approved number count what a person decided apart from what was approved or
+  closed automatically. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
@@ -1187,9 +1195,10 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   for and how it went. With **Open the page with what needs attention** on under
   Session analysis in [Instance settings](/admin/server-config), the Overview
   tab opens with **Needs attention**: up to three open Topic Findings, then the
-  worst problems in the window and source you chose (a Category that succeeds
-  far less often than the rest, the most common failure, and frustrated or
-  unhappy people), each linking to the conversations behind it. **Run now** starts a paid run, so it asks first and gives
+  worst problems in the window, source and Started by, Person and Agent filters
+  you chose (a Category that succeeds far less often than the rest, the most
+  common failure, and frustrated or unhappy people), each linking to the
+  conversations behind it. **Run now** starts a paid run, so it asks first and gives
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
@@ -1198,7 +1207,15 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
-  many were not counted, and the Outcome filter lists them. A missing source or an
+  many were not counted, and the Outcome filter lists them. Each analysed chat
+  conversation also records {{ brand }}'s own errors found in it (Failure
+  Signatures), with no AI call. Conversations analysed before that was recorded
+  get theirs when you start the backfill by hand: `POST /api/jobs` with
+  `{"kind": "session-failure-signatures-backfill"}` (add
+  `"payload": {"limit": 5000}` to take more than 1,000 conversations a run).
+  Each run continues where the last one stopped and reports how many
+  conversations it checked, how many had moved on since they were analysed, and
+  how many are left. A missing source or an
   access the person should have had still counts as a failure. Each check is one
   small AI call on the conversation's stored summary; `agnes admin session-analysis
   correct-refusals` shows the labels and the cost without storing them, and
