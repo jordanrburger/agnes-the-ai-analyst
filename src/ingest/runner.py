@@ -60,6 +60,36 @@ def _image_pending_detail(result) -> dict:
 _VIEW_UNAVAILABLE = "table_view_unavailable"
 _REINGEST_REQUESTED = "reingest requested"
 _PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
+EMBED_SLICE_SIZE = 32
+
+
+class IngestTargetGone(Exception):
+    pass
+
+
+def _collection_live(corpus_id: str) -> bool:
+    from src.source_anchors import is_anchor_collection
+
+    return is_anchor_collection(corpus_id) or file_corpora_repo().get(corpus_id) is not None
+
+
+def _ingest_target_live(file_id: str) -> bool:
+    current = corpus_files_repo().get(file_id)
+    return bool(current) and _collection_live(current["corpus_id"])
+
+
+def _embed_while_live(file_id: str, texts: list[str]) -> list | None:
+    from src.ingest.embeddings import embed_texts
+
+    vectors: list = []
+    for start in range(0, len(texts), EMBED_SLICE_SIZE):
+        if not _ingest_target_live(file_id):
+            raise IngestTargetGone(file_id)
+        part = embed_texts(texts[start : start + EMBED_SLICE_SIZE])
+        if part is None:
+            return None
+        vectors.extend(part)
+    return vectors
 
 
 def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> dict:
@@ -161,15 +191,17 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     ]
     embedded = False
     try:
-        from src.ingest.embeddings import embed_texts
-
-        vectors = embed_texts([r["text"] for r in rows]) if rows else None
+        vectors = _embed_while_live(file_id, [str(r["text"]) for r in rows]) if rows else None
         if vectors is not None and len(vectors) == len(rows):
             for r, v in zip(rows, vectors):
                 r["embedding"] = v
             embedded = True
+    except IngestTargetGone:
+        raise
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
+    if not _ingest_target_live(file_id):
+        raise IngestTargetGone(file_id)
     n = chunks_repo.add_many(rows)
     return n, embedded
 
@@ -269,6 +301,8 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         return "rejected"  # already rejected at upload (unsupported type)
 
     corpus_id = row["corpus_id"]
+    if not _collection_live(corpus_id):
+        return "missing"
     filename = row.get("filename") or ""
     storage_path = row.get("storage_path")
     file_type = row.get("file_type")
@@ -389,6 +423,9 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         cf_repo.set_status(file_id, status="indexed", detail=detail)
         return "indexed"
 
+    except IngestTargetGone:
+        logger.info("ingest stopped for file_id=%s: the file or its collection was deleted", file_id)
+        return "missing"
     except (UnsupportedTabular, UnsupportedDocument) as exc:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
     except ScanOcrFailed as exc:
