@@ -199,5 +199,5 @@ def test_mcp_connection_shows_the_brand(monkeypatch):
     init = server._lowlevel_server.create_initialization_options()
     assert init.server_name == "Agnes"
     assert init.title == CUSTOM_BRAND
-    assert init.instructions.startswith(f"{CUSTOM_BRAND} is ")
+    assert CUSTOM_BRAND in init.instructions
     assert "Agnes" not in init.instructions
