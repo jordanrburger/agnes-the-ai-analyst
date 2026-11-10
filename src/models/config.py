@@ -138,6 +138,8 @@ class PersonalAccessToken(Base):
     # v106: credential data-read surface — 'all' (legacy/admin opt-up) or
     # 'stack'. server_default backfills legacy rows to 'all'.
     surface: Mapped[str | None] = mapped_column(String, nullable=True, server_default=text("'all'"))
+    token_scopes: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    expiry_warned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_personal_access_tokens_user_id", "user_id"),

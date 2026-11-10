@@ -389,6 +389,12 @@ def _gate_copilot_background_runs() -> bool:
     return enabled()
 
 
+def _gate_service_accounts_v2() -> bool:
+    from src.service_accounts import service_accounts_v2_enabled
+
+    return service_accounts_v2_enabled()
+
+
 #: ``requires:`` values → the predicate that draws that feature's nav entry
 #: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
 #: page's front matter fails the load test rather than hiding the page.
@@ -487,6 +493,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agent_handoffs": _gate_agent_handoffs,
     "grok_bot_skills": _gate_grok_bot_skills,
     "mcp_edge_identity": _gate_mcp_edge_identity,
+    "service_accounts_v2": _gate_service_accounts_v2,
 }
 
 

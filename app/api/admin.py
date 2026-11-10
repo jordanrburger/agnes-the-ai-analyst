@@ -51,7 +51,7 @@ from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
 from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
-from app.switches import SWITCHES
+from app.switches import SWITCHES, switch_value
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
@@ -2046,6 +2046,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         "rules_max_chars",
     ):
         rules[("personal_agent", key)] = (int, 1, None)
+    from src.service_accounts import SETTINGS_SECTION, TOKEN_SETTING_BOUNDS
+
+    for key, (_default, lo, hi) in TOKEN_SETTING_BOUNDS.items():
+        rules[(SETTINGS_SECTION, key)] = (int, lo, hi)
     return rules
 
 
@@ -4433,6 +4437,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_handoffs",
     "standing_instructions",
     "search",
+    "service_accounts",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -4733,6 +4738,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_handoffs": "live",
     "standing_instructions": "live",
     "search": "live",
+    "service_accounts": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -9098,6 +9104,26 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "service_accounts": {
+        "default_token_ttl_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "Days a service account's token lasts when it is minted without an expiry, 1 to 365 (a token "
+                "never lasts longer than 365 days). People's own tokens are not affected. Needs service accounts "
+                "v2. Read on every mint."
+            ),
+        },
+        "expiry_warning_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": (
+                "Days before a service account's token expires when every admin gets one inbox item naming the "
+                "account, the token, its token scopes, when it expires and where it was last used from, 1 to 90. "
+                "Checked daily; needs service accounts v2."
+            ),
         },
     },
     "features": {
@@ -19087,6 +19113,7 @@ def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappi
                 unreadable_mapping_tables=unreadable,
                 rewritten_mapping_names=rewritten,
                 refuse_qualified=refuse_qualified,
+                allow_time_bounds=bool(switch_value("synced_row_rules")),
             )
     except PolicyValidationError as e:
         raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e

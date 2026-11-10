@@ -89,6 +89,13 @@ class User(Base):
     # value meaning "serves no group", not the same thing as NULL.
     artifact_audience_group_ids: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     managed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_group_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("user_groups.id", ondelete="SET NULL"), nullable=True
+    )
+    purpose: Mapped[str | None] = mapped_column(Text, nullable=True)
+    own_group_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("user_groups.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class UserGroup(Base):

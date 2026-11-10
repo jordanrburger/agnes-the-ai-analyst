@@ -15,6 +15,7 @@ from pathlib import Path
 
 from scripts.ci.test_results_upload import (
     CHANGED_FILE_COLUMNS,
+    FILE_RUN_COLUMNS,
     RESULT_COLUMNS,
     RUN_COLUMNS,
     Storage,
@@ -25,6 +26,7 @@ TABLE_COLUMNS = {
     "test_results": RESULT_COLUMNS,
     "changed_files": CHANGED_FILE_COLUMNS,
     "test_runs": RUN_COLUMNS,
+    "test_files_run": FILE_RUN_COLUMNS,
 }
 GCS_API = "https://storage.googleapis.com/storage/v1/b"
 CONFIG_NAMES = (

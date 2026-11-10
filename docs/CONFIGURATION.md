@@ -1118,6 +1118,21 @@ fixed set of cases through the decision function and reports its answers, so
 a model can be checked before members rely on it. It calls the configured
 model, so it costs model tokens.
 
+### Service account tokens
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Days a service account's token lasts when it is minted without an expiry, 1 to 365 | `service_accounts.default_token_ttl_days` | `90` | `src.service_accounts.default_token_ttl_days()` |
+| Days before a service account's token expires when every admin gets one Needs you item about it, 1 to 90 | `service_accounts.expiry_warning_days` | `14` | `src.service_accounts.expiry_warning_days()` |
+
+Both apply only while the `service_accounts_v2` switch is on (with it off, a
+token minted without an expiry lasts 90 days and nothing is warned of).
+People's own tokens are not affected, and no token lasts longer than 365
+days. Both are read on every call (the lifetime at every mint, the warning
+window by the daily `service-account-token-expiry` job), editable in
+`/admin/server-config` under Sign-in & access, with no environment
+override. See [`RBAC.md`](RBAC.md#token-scopes).
+
 ## Annotated `instance.yaml` examples
 
 The main configuration file lives at `config/instance.yaml`. See
