@@ -514,6 +514,12 @@ def bound_connection(conn: sa.Connection) -> Iterator[None]:
         _bound_connection.reset(token)
 
 
+@contextlib.contextmanager
+def bound_transaction() -> Iterator[None]:
+    with get_engine().begin() as conn, bound_connection(conn):
+        yield
+
+
 class _Borrowed:
     def __init__(self, conn: sa.Connection) -> None:
         self._conn = conn
@@ -532,11 +538,27 @@ class _Borrowed:
 
 
 class _BoundAwareEngine(sa.Engine):
-    def connect(self):
+    def _bound(self) -> sa.Connection | None:
         bound = _bound_connection.get()
         if bound is not None and bound.engine is self and not bound.closed:
+            return bound
+        return None
+
+    def connect(self):
+        bound = self._bound()
+        if bound is not None:
             return _Borrowed(bound)
         return super().connect()
+
+    @contextlib.contextmanager
+    def begin(self) -> Iterator[sa.Connection]:
+        bound = self._bound()
+        if bound is None:
+            with super().begin() as conn:
+                yield conn
+            return
+        with bound.begin_nested():
+            yield bound
 
 
 def _install_bound_awareness(engine: sa.Engine) -> None:
