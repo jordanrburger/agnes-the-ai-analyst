@@ -8061,7 +8061,8 @@ dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided
 period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte",
 value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"},
 limit≤1000, rows_after?, groups_after?}` returns an exact number over what the caller
-can read, computed in SQL over the same gate as `search` (one type) or `edges` (one
+can read and the graph holds (facts extraction missed are absent, and one thing under
+several ids counts more than once; `scope_note` says both), computed in SQL over the same gate as `search` (one type) or `edges` (one
 hop), never a total filtered afterwards. One value per subject per period: the period is
 the caller's exact match on a claim attribute, not the document date. A subject with two
 values is left out and counted as `conflicted`, as is one with several periods when none
