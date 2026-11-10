@@ -270,8 +270,8 @@ def _ask(
         "stack": request.stack,
         "answer_budget_usd": request.answer_budget_usd,
     }
-    if request.arm == "C":
-        identity["graph_exact_answers"] = True
+    if request.arm in GRAPH_ARMS:
+        identity["graph_exact_answers"] = request.arm == "C"
     stack_now = baseline_fingerprint(stack_state(driver, slug, settings.answer_model))
     checkpoint = Checkpoint.open(request.out / CHECKPOINT_FILE, identity, _read_stack_start(driver), stack_now)
     stack_changed = bool(checkpoint.answers) and checkpoint.stack_fingerprint != stack_now
