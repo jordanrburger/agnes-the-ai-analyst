@@ -85,6 +85,11 @@ function attributedHint(impact: Impact): string {
     .join(' ')
 }
 
+function succeededText(impact: Impact, total: number, rate: number | null | undefined): string {
+  if (!impact.honest_numbers || total >= MIN_RATE_COUNT) return percent(rate)
+  return String(Math.round((rate ?? 0) * total))
+}
+
 function basisNote(impact: Impact): string {
   const { comparison } = impact
   const lead =
@@ -92,7 +97,7 @@ function basisNote(impact: Impact): string {
       ? 'Compared with conversations in the same Conversation Topics that no item reached'
       : 'No topic grouping is available, so this compares with all conversations no item reached'
   const outcome = comparison.unattributed_conversations
-    ? `${comparison.unattributed_conversations} conversations, ${percent(comparison.unattributed_success_rate)} succeeded`
+    ? `${comparison.unattributed_conversations} conversations, ${succeededText(impact, comparison.unattributed_conversations, comparison.unattributed_success_rate)} succeeded`
     : 'no conversations'
   const minimum = impact.honest_numbers
     ? ` Rates show only where both groups have at least ${MIN_RATE_COUNT} conversations; with fewer, a row shows counts, too few to compare.`
@@ -124,9 +129,7 @@ export function ImpactBasisNote({
 function reachedValue(impact: Impact): string {
   const reached = impact.conversations_attributed
   if (!reached) return 'None yet'
-  if (reached >= MIN_RATE_COUNT)
-    return `${reached} (${percent(impact.attributed_success_rate)} succeeded)`
-  return `${reached} (${Math.round((impact.attributed_success_rate ?? 0) * reached)} succeeded)`
+  return `${reached} (${succeededText(impact, reached, impact.attributed_success_rate)} succeeded)`
 }
 
 function honestFacts(impact: Impact, days: number): StripFact[] {

@@ -20,7 +20,8 @@ BASIS_SAME_TOPICS = "same_topics"
 BASIS_ALL = "all_conversations"
 LEVELS = ("topic", "category", "theme")
 MIN_COMPARED = 10
-WORSE_BY = 0.15
+WORSE_BY_POINTS = 15
+WORSE_BY_DENOMINATOR = 100
 ITEMS_PER_NODE = 5
 LIVE_FINDINGS = ("open", "acted")
 
@@ -132,7 +133,8 @@ def _key(row: dict) -> tuple[str, str]:
 def _worse(node: dict) -> bool:
     if node["attributed"] < MIN_COMPARED or node["unattributed"] < MIN_COMPARED:
         return False
-    return node["unattributed_success_rate"] - node["attributed_success_rate"] >= WORSE_BY
+    gap = node["unattributed_succeeded"] * node["attributed"] - node["attributed_succeeded"] * node["unattributed"]
+    return gap * WORSE_BY_DENOMINATOR >= WORSE_BY_POINTS * node["attributed"] * node["unattributed"]
 
 
 def _live_findings(findings_on: bool) -> dict[str, list[dict]]:

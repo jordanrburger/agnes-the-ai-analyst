@@ -100,6 +100,7 @@ def signals_list(
 
 _PROPOSAL_TARGETS = ("memory", "semantic_model", "source_gap", "skill")
 _PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
+_MIN_COMPARED = 10
 
 
 def _fail_volatile_count(resp) -> None:
@@ -806,6 +807,12 @@ def memory_pipeline(
     typer.echo(f"kai notes: active={body['kai']['active']}  withdrawn={body['kai']['withdrawn']}")
 
 
+def _succeeded(body: dict, total: int, rate: float | None) -> str:
+    if not body.get("honest_numbers") or total >= _MIN_COMPARED:
+        return _percent(rate)
+    return f"{round((rate or 0) * total)} of {total}"
+
+
 @memory_admin_app.command("impact")
 def memory_impact(
     days: int = typer.Option(14, "--days", min=1, max=90),
@@ -840,15 +847,17 @@ def memory_impact(
             continue
         typer.echo(
             f"{corpus['corpus']} conversations an item reached: {corpus['conversations_attributed']}"
-            f" of {corpus['conversations']}  succeeded: {_percent(corpus['attributed_success_rate'])}"
+            f" of {corpus['conversations']}  succeeded: "
+            f"{_succeeded(body, corpus['conversations_attributed'], corpus['attributed_success_rate'])}"
         )
     typer.echo(
         f"conversations an item reached: {body['conversations_attributed']}  "
-        f"succeeded: {_percent(body['attributed_success_rate'])}"
+        f"succeeded: {_succeeded(body, body['conversations_attributed'], body['attributed_success_rate'])}"
     )
     typer.echo(
         f"compared with ({comparison['basis']}): {comparison['unattributed_conversations']}  "
-        f"succeeded: {_percent(comparison['unattributed_success_rate'])}"
+        "succeeded: "
+        f"{_succeeded(body, comparison['unattributed_conversations'], comparison['unattributed_success_rate'])}"
     )
     typer.echo("not a measure of effect: who an item reaches isn't random, so these groups can differ in other ways")
     for level, rows in (("theme", body["themes"]), ("category", body["categories"]), ("topic", body["topics"])):

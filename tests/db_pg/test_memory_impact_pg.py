@@ -372,6 +372,14 @@ def test_honest_numbers_agree_flag_worse_nodes_and_split_automatic_decisions(w):
     assert "findings" not in category["billing"]
 
 
+def test_an_exact_fifteen_point_gap_is_flagged():
+    from src.corporate_memory.impact import _worse
+
+    node = {"attributed": 20, "attributed_succeeded": 11, "unattributed": 10, "unattributed_succeeded": 7}
+    assert _worse(node)
+    assert not _worse({**node, "unattributed_succeeded": 6})
+
+
 def test_judgement_counts_decisions_made_without_a_reviewer_apart(w):
     from src.repositories import improvement_proposals_repo
 
