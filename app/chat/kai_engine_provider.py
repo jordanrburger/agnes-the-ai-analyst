@@ -1952,8 +1952,7 @@ class KaiEngineHandle:
             logger.warning("kai engine: run budget lookup after a pause failed for %s", self._chat_id, exc_info=True)
             return False
 
-    @staticmethod
-    def _engine_error_message(resp: httpx.Response) -> str:
+    def _engine_error_message(self, resp: httpx.Response) -> str:
         if resp.status_code == _CONFLICT_STATUS:
             # The raw body is a vendor dict down to its exceptionId: all true,
             # none of it the answer. A conflict that survived the stop-and-
@@ -1963,12 +1962,8 @@ class KaiEngineHandle:
                 "The engine is still working on the previous message in this chat. "
                 "Wait for that answer to finish, or start a new chat session."
             )
-        try:
-            detail = resp.json()
-            message = detail.get("message") or detail.get("error") or resp.text
-        except Exception:  # noqa: BLE001 - non-JSON error body
-            message = resp.text
-        return f"engine refused the turn ({resp.status_code}): {str(message)[:500]}"
+        logger.warning("kai engine refused the turn for %s (%s): %s", self._chat_id, resp.status_code, resp.text[:500])
+        return "The engine could not accept this message. Send it again, or start a new chat session."
 
     def _emit_turn_failure(
         self,
