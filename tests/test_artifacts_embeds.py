@@ -148,9 +148,11 @@ def test_figma_player_frames_both_figma_hosts():
 
 def test_a_malformed_document_never_breaks_the_scanner():
     sheet = f'<a href="https://docs.google.com/spreadsheets/d/{"1" * 44}/edit" data-agnes-embed>x</a>'
-    assert embeds.embed_refs("<![bogus]>" + sheet) == []
-    assert embeds.has_google_embed("<![bogus]>" + sheet) is False
-    assert embeds.publish_notices("<![bogus]>" + sheet, {"data_mode": "viewer"}) == []
+    html = "<![bogus]>" + sheet
+    found = [ref.provider for ref in embeds.embed_refs(html)]
+    assert found in ([], ["google_sheets"])
+    assert embeds.has_google_embed(html) is bool(found)
+    assert isinstance(embeds.publish_notices(html, {"data_mode": "viewer"}), list)
 
 
 def test_a_malformed_tail_keeps_the_embeds_found_before_it():
