@@ -191,7 +191,8 @@ def disable(yes: bool = typer.Option(False, "--yes", help="Skip the confirmation
     resp = api_put(f"{BASE}/state", json={"enabled": False})
     if resp.status_code != 200:
         _fail(resp)
-    typer.echo(f"Removed {resp.json()['removed_memberships']} memberships. The source is off.")
+    removed = resp.json()["removed_memberships"]
+    typer.echo(f"Removed {removed} membership{'' if removed == 1 else 's'}. The source is off.")
 
 
 @okta_app.command("bindings")
@@ -378,7 +379,8 @@ def entra_disable(yes: bool = typer.Option(False, "--yes", help="Skip the confir
     resp = api_put(f"{ENTRA_BASE}/state", json={"enabled": False})
     if resp.status_code != 200:
         _fail(resp)
-    typer.echo(f"Removed {resp.json()['removed_memberships']} memberships. The source is off.")
+    removed = resp.json()["removed_memberships"]
+    typer.echo(f"Removed {removed} membership{'' if removed == 1 else 's'}. The source is off.")
 
 
 @entra_app.command("bindings")
@@ -431,7 +433,8 @@ def _print_google_test(body: dict) -> None:
     if not body["ok"]:
         typer.echo(f"FAILED ({body['error_code']}): {body['hint']}", err=True)
         raise typer.Exit(1)
-    typer.echo(f"OK: {body['login']} is in {len(body['groups'])} groups")
+    count = len(body["groups"])
+    typer.echo(f"OK: {body['login']} is in {count} group{'' if count == 1 else 's'}")
     for group in body["groups"]:
         typer.echo(f"  {group['email']}  [{'mirrored' if group['matches_prefix'] else 'skipped'}]")
     if body["would_deny_sign_in"]:
@@ -583,4 +586,5 @@ def google_disable(yes: bool = typer.Option(False, "--yes", help="Skip the confi
     resp = api_put(f"{GOOGLE_BASE}/state", json={"enabled": False})
     if resp.status_code != 200:
         _fail(resp)
-    typer.echo(f"Removed {resp.json()['removed_memberships']} memberships. The source is off.")
+    removed = resp.json()["removed_memberships"]
+    typer.echo(f"Removed {removed} membership{'' if removed == 1 else 's'}. The source is off.")

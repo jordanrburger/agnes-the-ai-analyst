@@ -179,6 +179,8 @@ def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
     if cfg.managed:
         try:
             key = google_config.service_account_key()
+            if key is None and google_config.key_present():
+                raise ValueError("the stored key is not a usable service-account key")
         except Exception as e:
             raise GroupFetchUnavailable(f"service-account key unavailable: {e}") from e
 

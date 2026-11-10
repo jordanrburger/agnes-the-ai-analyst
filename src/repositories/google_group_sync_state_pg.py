@@ -171,12 +171,9 @@ class GoogleGroupSyncStatePgRepository:
                 .mappings()
                 .first()
             )
-        last_success = totals["last_success_at"]
-        if failure and last_success is not None and failure["attempted_at"] <= last_success:
-            failure = None
         return {
             "synced_users": int(totals["synced_users"] or 0),
-            "last_success_at": last_success,
+            "last_success_at": totals["last_success_at"],
             "last_failure_at": failure["attempted_at"] if failure else None,
             "last_failure_outcome": failure["last_outcome"] if failure else None,
         }

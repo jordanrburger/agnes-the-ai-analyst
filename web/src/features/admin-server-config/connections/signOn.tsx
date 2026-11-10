@@ -1359,9 +1359,13 @@ function GoogleConnection({ api }: { api: ApiClient }) {
       return 'Request copied. Send it to your Google Workspace admin.'
     })
 
+  const failedLast =
+    !!s.last_failure_outcome &&
+    (!s.last_success_at ||
+      !s.last_failure_at ||
+      new Date(String(s.last_failure_at)).getTime() > new Date(String(s.last_success_at)).getTime())
   let status: { tone: ConnectionTone; text: string }
-  if (s.enabled && s.last_failure_outcome)
-    status = { tone: 'bad', text: 'Last group refresh failed' }
+  if (s.enabled && failedLast) status = { tone: 'bad', text: 'Last group refresh failed' }
   else if (s.enabled) status = { tone: 'ok', text: s.managed ? 'On' : 'On (environment variables)' }
   else if (shown.subject || s.key_present) status = { tone: 'off', text: 'Ready, switched off' }
   else status = { tone: 'off', text: 'Not set up' }
@@ -1389,6 +1393,8 @@ function GoogleConnection({ api }: { api: ApiClient }) {
     },
     { label: 'Synced people', value: String(s.synced_users) },
   ]
+  if (s.last_success_at)
+    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
   if (s.last_failure_outcome)
     facts.push({
       label: 'Last failure',
@@ -1400,8 +1406,6 @@ function GoogleConnection({ api }: { api: ApiClient }) {
         s.last_failure_outcome
       ),
     })
-  else if (s.last_success_at)
-    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
 
   const offBody = `${pluralize(s.google_memberships, 'group membership')} that came from Google ${pluralWord(s.google_memberships, 'is', 'are')} removed. The groups and the access they grant stay. The group name prefix no longer limits who can sign in with Google.`
 
