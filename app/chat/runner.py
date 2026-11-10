@@ -4793,12 +4793,9 @@ async def _consume_turn(
     cache_read_tokens = 0
     cache_creation_tokens = 0
     model = ""
-    # Per-turn tool-call budget: count tool_call emissions; on
-    # overflow emit a confirmation_required frame and break the loop
-    # so the agent pauses until the next user_msg (which counts as
-    # confirmation). Safety net against runaway tool chains.
     tool_calls_this_turn = 0
     budget_hit = False
+    stream_abandoned = False
     # Text streamed via StreamEvent deltas this turn. Non-empty ⇒ the
     # completed TextBlock repeats text the user has already seen, so its
     # whole-block token frame is suppressed (it still feeds collected_text
@@ -4895,6 +4892,7 @@ async def _consume_turn(
                 merge.answered = True
             if facts is not None:
                 facts.stream_abandoned = True
+            stream_abandoned = True
             _emit(
                 {
                     "type": "error",
@@ -4947,8 +4945,6 @@ async def _consume_turn(
                     pending.cancel()
                     pending = None
             break
-        if budget_hit:
-            break
         if StreamEvent is not None and isinstance(msg, StreamEvent):
             # Token-level delta straight off the model stream. Only
             # top-level assistant text — subagent/tool-side streams
@@ -4966,16 +4962,16 @@ async def _consume_turn(
                         _emit({"type": "token", "text": block.text})
                     collected_text.append(block.text)
                 elif isinstance(block, ToolUseBlock):
-                    if tool_calls_this_turn >= tool_calls_per_turn:
-                        _emit(
-                            {
-                                "type": "confirmation_required",
-                                "reason": "tool_call_budget",
-                                "budget": tool_calls_per_turn,
-                            }
-                        )
+                    if budget_hit:
+                        continue
+                    top_level = getattr(msg, "parent_tool_use_id", None) is None
+                    if top_level and tool_calls_this_turn >= tool_calls_per_turn:
                         budget_hit = True
-                        break
+                        try:
+                            await client.interrupt()
+                        except Exception as exc:  # noqa: BLE001
+                            print(f"tool-call budget interrupt failed: {exc}", file=sys.stderr, flush=True)
+                        continue
                     # ``tool_use_id`` is the per-call pairing key —
                     # echoed back verbatim by ``ToolResultBlock`` so
                     # the frontend can pair a tool_call with its
@@ -4998,7 +4994,8 @@ async def _consume_turn(
                             "emitted_at": time.monotonic(),
                         }
                     )
-                    tool_calls_this_turn += 1
+                    if top_level:
+                        tool_calls_this_turn += 1
                 elif isinstance(block, ToolResultBlock):
                     _emit_tool_result(block)
             model = msg.model
@@ -5076,6 +5073,14 @@ async def _consume_turn(
                 _emit({**answer, **settled})
             elif merge is not None:
                 merge.suppressed = answer
+    if budget_hit and not stream_abandoned:
+        _emit(
+            {
+                "type": "confirmation_required",
+                "reason": "tool_call_budget",
+                "budget": tool_calls_per_turn,
+            }
+        )
 
 
 async def _start_relay() -> int:
