@@ -1479,7 +1479,9 @@ Binding, unbinding and deleting the App revoke the App's runtime and git
 tokens; deactivating the account (on its service account page or as a user)
 revokes the tokens of every App bound to it, and a redeploy then answers
 `409 service_account_unavailable`. Reactivating does not re-mint: a redeploy
-or the daily credential renewal does. A draft of a bound App reads as its
+or the daily credential renewal does. Transferring a bound App to another owner keeps
+it running with its tokens (its runtime identity does not change); its
+drafts, which read as the owner, are stopped as before. A draft of a bound App reads as its
 owner. Adding a Collaborator to a bound App needs
 `confirm_owner_data_access`; the broad-share confirmation stays for
 owner-mode Apps only, because the admin's bind is that consent. The App does

@@ -24,7 +24,7 @@ from app.auth.dependencies import reject_keboola_header_credential
 from app.auth.super_admin import require_super_admin_not_agent_token
 from app.switches import switch_value
 from src.audit_helpers import log_safe
-from src.data_apps.identity import data_identity_of
+from src.data_apps.identity import data_identity_of, service_account_of
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
 from src.data_apps.usage import MAX_DAYS, counts_every_open
 from src.repositories import (
@@ -291,13 +291,14 @@ def transfer_data_app_ownership(
             collaborators.replace_for_app(row["id"], keep, admin["id"])
         except RequiresPostgresBackend:
             pass
-        _revoke_service_token(row)
-        data_apps_repo().update(row["id"], service_token_id="")
-        try:
-            _runner().stop(slug, "recreate")
-        except (RunnerUnavailable, RunnerError):
-            logger.warning("transfer: runner stop failed for %s (continuing)", slug)
-        data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
+        if service_account_of(row) is None:
+            _revoke_service_token(row)
+            data_apps_repo().update(row["id"], service_token_id="")
+            try:
+                _runner().stop(slug, "recreate")
+            except (RunnerUnavailable, RunnerError):
+                logger.warning("transfer: runner stop failed for %s (continuing)", slug)
+            data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
         for draft in data_apps_repo().list_drafts(row["id"]):
             _revoke_service_token(draft)
             data_apps_repo().update(draft["id"], service_token_id="")
@@ -331,7 +332,7 @@ def transfer_data_app_ownership(
         previous_owner_email=str(previous),
         new_owner_email=str(target.get("email") or email),
         drafts_moved=max(0, moved - 1),
-        redeploy_required=True,
+        redeploy_required=service_account_of(row) is None,
         new_owner_can_deploy=can_deploy,
         notice=notice,
     )

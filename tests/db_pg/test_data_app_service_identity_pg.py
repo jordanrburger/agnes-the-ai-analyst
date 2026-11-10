@@ -186,6 +186,13 @@ def test_the_bound_app_token_reaches_only_its_own_app_and_the_owner_token_dies(e
     ):
         assert (refused.status_code, refused.json()["detail"]) == (401, SCOPE_REFUSED)
 
+    moved = client.post(
+        "/api/admin/data-apps/sync/transfer-ownership", json={"to": "analyst@test.com"}, headers=env["admin"]
+    )
+    assert (moved.status_code, moved.json()["redeploy_required"]) == (200, False), moved.text
+    assert data_apps_repo().get_by_slug("sync")["state"] == "running"
+    assert client.get("/api/data-apps/sync/tables", headers=app).status_code == 200
+
 
 def test_deactivating_the_account_revokes_the_app_token_and_a_departing_owner_does_not(env):
     from app.api.data_apps import ServiceAccountUnavailableError, redeploy_current

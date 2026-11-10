@@ -1932,6 +1932,17 @@ def _runtime_identity(row: dict) -> dict:
     return owner
 
 
+def _refuse_if_account_left(row: dict, repo, new_token_id: str, previous_token_id: str, git_token_id: str) -> None:
+    from src.service_accounts import active_service_account
+
+    account_id = service_account_of(row)
+    if account_id is None or active_service_account(account_id) is not None:
+        return
+    _rollback_new_service_token(repo, row["id"], new_token_id, previous_token_id)
+    _revoke_quietly(git_token_id)
+    raise ServiceAccountUnavailableError(account_id)
+
+
 class DraftParentMissingError(Exception):
     """Raised by :func:`redeploy_current` when a draft row's
     ``parent_app_id`` no longer resolves to a live parent row (the parent
@@ -2045,6 +2056,7 @@ def redeploy_current(row: dict) -> None:
     # `repo_slug` — a draft clones its PARENT's repo, and the scope's slug is
     # pinned to the repo being requested. See `_mint_container_git_token`.
     git_token_id, git_token = _mint_container_git_token(repo_slug, slug, identity)
+    _refuse_if_account_left(row, repo, new_token_id, previous_token_id, git_token_id)
 
     try:
         config_json = build_config_json(

@@ -110,7 +110,8 @@ agnes app set-identity <slug> service_account:<account slug>
 {{ brand }} redeploys a running app with a token that belongs to the account
 and revokes the tokens the app held before. The app's code then reads with
 the account's grants and keeps working when you leave or your account is
-deactivated. The app's page shows which account it runs as. Only an admin
+deactivated, and an admin can hand it to a new owner without stopping it.
+The app's page shows which account it runs as. Only an admin
 binds an app to a service account or moves it back to **Owner** or
 **Viewer**; doing that revokes the account's tokens for the app. If an admin
 deactivates the account, the app cannot read data until the account is
