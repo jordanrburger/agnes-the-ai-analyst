@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
 
-from app.api.broker_agent_policy import check_model_value, usage_accumulator
+from app.api.broker_agent_policy import usage_accumulator
 from app.chat.turn_usage import add_turn_usage
 from src.observability import otel as _otel
 from src.observability.llm_record import usage_from_openai
@@ -129,7 +129,7 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
         agent_row,
         session,
         getattr(request.app.state, "chat_config", None),
-        check_model_value(model, agent_row, []),
+        None if model == pinned.strip() else "model_not_allowed",
     )
     try:
         target = await asyncio.to_thread(copilot_providers.resolve, model)

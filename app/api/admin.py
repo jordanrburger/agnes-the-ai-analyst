@@ -878,7 +878,8 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             )
         if not isinstance(block.get("verify_ssl", True), bool):
             raise _ai_routing_refusal("ai_provider_invalid", f"{path}.verify_ssl", "verify_ssl is true or false")
-        if "reasoning_effort" in block and block["reasoning_effort"] not in PROVIDER_EFFORTS:
+        effort = block.get("reasoning_effort")
+        if "reasoning_effort" in block and (not isinstance(effort, str) or effort not in PROVIDER_EFFORTS):
             raise _ai_routing_refusal(
                 "ai_provider_invalid",
                 f"{path}.reasoning_effort",

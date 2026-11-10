@@ -4284,7 +4284,7 @@ def test_pinned_provider_model_runs_on_its_named_provider_with_its_own_key(routi
             "local": {
                 "provider": "openai_compat",
                 "base_url": "http://llm.internal:8000/v1",
-                "models": ["qwen-3"],
+                "models": ["qwen-3", "qwen@3"],
                 "reasoning_effort": "low",
             }
         }
@@ -4328,7 +4328,7 @@ def test_pinned_provider_model_runs_on_its_named_provider_with_its_own_key(routi
                     )
                 ]
                 foreign = await client.post(
-                    "/api/broker/openai/chat/completions", json={**body, "model": "gpt-other"}, headers=headers
+                    "/api/broker/openai/chat/completions", json={**body, "model": "qwen@3"}, headers=headers
                 )
                 assert (foreign.status_code, foreign.json()["detail"]["code"]) == (403, "model_not_allowed")
                 settings["features"]["copilot_model_providers"] = False

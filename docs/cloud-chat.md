@@ -2451,8 +2451,8 @@ ai:
   the broker on every call and sent as a bearer token. The sandbox holds a
   placeholder key only. Only `Content-Type`, `Accept` and the key go upstream.
 - **What the broker checks.** The ticket is the session's `main` ticket of a
-  Copilot session; the request's model is the agent's pinned model, anything
-  else is `403 model_not_allowed`; the agent's monthly token budget and run
+  Copilot session; the request's model is exactly the agent's pinned model,
+  anything else is `403 model_not_allowed`; the agent's monthly token budget and run
   budget, as on the Claude path. The broker turns on `stream_options.include_usage`
   for a streamed call, so the tokens are always reported.
 - **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
