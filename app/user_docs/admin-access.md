@@ -237,7 +237,8 @@ access tokens across the whole instance, open [Tokens](/admin/tokens).
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access or Audit log access, can be reset, deleted, deactivated or
-have their tokens revoked only by a super admin.
+have their tokens revoked only by a super admin. The accounts your automations
+run as are covered in [Admin guide: service accounts](/documentation/service-accounts).
 
 ## Super admins, Content admins and the two rights
 

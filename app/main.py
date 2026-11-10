@@ -22,7 +22,10 @@ from src.repositories import (
 )
 from src.service_accounts import (
     ServiceAccountAdminGroupForbidden,
+    ServiceAccountEveryoneGroupForbidden,
     ServiceAccountInteractiveLoginError,
+    ServiceAccountRightForbidden,
+    describe_right_refusal,
 )
 
 try:
@@ -4703,6 +4706,26 @@ def create_app() -> FastAPI:
             content={
                 "detail": str(exc),
                 "error": "service_account_admin_forbidden",
+            },
+        )
+
+    @app.exception_handler(ServiceAccountEveryoneGroupForbidden)
+    async def _service_account_everyone_group_forbidden_handler(request, exc: ServiceAccountEveryoneGroupForbidden):
+        return JSONResponse(
+            status_code=409,
+            content={"detail": str(exc), "error": "service_account_everyone_forbidden"},
+        )
+
+    @app.exception_handler(ServiceAccountRightForbidden)
+    def _service_account_right_forbidden_handler(request, exc: ServiceAccountRightForbidden):
+        return JSONResponse(
+            status_code=409,
+            content={
+                **describe_right_refusal(exc),
+                "error": "service_account_right_forbidden",
+                "user_id": exc.user_id,
+                "resource_type": exc.resource_type,
+                "group_id": exc.group_id,
             },
         )
 

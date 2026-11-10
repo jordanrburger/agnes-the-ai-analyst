@@ -2834,3 +2834,12 @@ studio:
 #   audience: <application AUD tag>
 #   allowed_email_domains: [example.com]
 #   tool_allowlist: [whoami]
+
+# Service account tokens (needs the service_accounts_v2 switch). A service
+# account's token minted without an expiry lasts default_token_ttl_days
+# (1-365); every admin gets one Needs you item expiry_warning_days (1-90)
+# before such a token expires. People's own tokens are not affected. Editable
+# in /admin/server-config, read on every call. See docs/RBAC.md#token-scopes.
+# service_accounts:
+#   default_token_ttl_days: 90
+#   expiry_warning_days: 14

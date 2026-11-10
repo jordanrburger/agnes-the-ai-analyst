@@ -364,6 +364,18 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "service_accounts_v2": SweptFlag(
+        ("features", "service_accounts_v2"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/service-accounts/{slug_prefix}none",
+                (409,),
+                (404,),
+                off_code="service_accounts_v2_disabled",
+            ),
+        ),
+    ),
     "home_dashboard": SweptFlag(
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),

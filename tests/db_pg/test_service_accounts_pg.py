@@ -438,23 +438,24 @@ def test_pat_authenticated_admin_cannot_mint_a_service_account_token(tmp_path, m
     assert r.status_code == 403, r.text
 
 
-def test_admin_group_add_refused_over_rest(tmp_path, monkeypatch, pg_engine):
-    from src.db import SYSTEM_ADMIN_GROUP
-    from src.repositories import user_groups_repo
+def test_admin_and_everyone_group_add_refused_over_rest(tmp_path, monkeypatch, pg_engine):
+    from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
 
     client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
 
     sa = client.post(
         "/api/admin/service-accounts", json={"name": "Wannabe Admin", "slug": "wannabe-admin"}, headers=admin_headers
     ).json()
-    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
-    assert admin_group is not None
-
-    r = client.post(
-        f"/api/admin/groups/{admin_group['id']}/members", json={"email": sa["email"]}, headers=admin_headers
-    )
-    assert r.status_code == 409, r.text
-    assert r.json().get("error") == "service_account_admin_forbidden"
+    for name, error in (
+        (SYSTEM_ADMIN_GROUP, "service_account_admin_forbidden"),
+        (SYSTEM_EVERYONE_GROUP, "service_account_everyone_forbidden"),
+    ):
+        group = user_groups_repo().get_by_name(name)
+        assert group is not None
+        r = client.post(f"/api/admin/groups/{group['id']}/members", json={"email": sa["email"]}, headers=admin_headers)
+        assert (r.status_code, r.json().get("error")) == (409, error), r.text
+        assert user_group_members_repo().has_membership(sa["id"], group["id"]) is False
 
 
 def test_deactivating_the_service_account_stops_its_pat_over_rest(tmp_path, monkeypatch, pg_engine):

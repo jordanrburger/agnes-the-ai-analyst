@@ -31,6 +31,9 @@ from typing import Any, Dict, List, Optional
 
 import duckdb
 
+from src.repository_errors import RequiresPostgresBackend
+from src.service_accounts import refuse_service_account_right
+
 # Same-user concurrent logins both rewrite the user's google_sync rows. The
 # shared singleton connection (get_system_db) gives each request its own
 # cursor with an independent transaction, but DuckDB uses optimistic
@@ -105,6 +108,11 @@ class UserGroupMembersRepository:
         ).fetchone()
         return row is not None
 
+    def list_service_account_member_ids(self, group_id: str, *, conn: Any = None) -> list[str]:
+        if conn is not None:
+            raise RequiresPostgresBackend("user_group_members transactional read")
+        return []
+
     def move_all_members(self, from_group_id: str, to_group_id: str) -> int:
         """Move every membership from one group to another, ``source`` intact.
 
@@ -162,10 +170,10 @@ class UserGroupMembersRepository:
 
         Raises ``src.service_accounts.ServiceAccountAdminGroupForbidden``
         when ``group_id`` is the system Admin group and ``user_id`` names a
-        ``kind='service'`` row (issue #1534) — see
-        :meth:`_refuse_if_service_account_targets_admin_group`.
+        ``kind='service'`` row.
         """
-        self._refuse_if_service_account_targets_admin_group(user_id, group_id)
+        self._refuse_if_service_account_targets_system_group(user_id, group_id)
+        refuse_service_account_right(group_id, user_id=user_id)
         try:
             self.conn.execute(
                 """INSERT INTO user_group_members
@@ -183,7 +191,8 @@ class UserGroupMembersRepository:
         source: str,
         added_by: Optional[str] = None,
     ) -> None:
-        self._refuse_if_service_account_targets_admin_group(user_id, group_id)
+        self._refuse_if_service_account_targets_system_group(user_id, group_id)
+        refuse_service_account_right(group_id, user_id=user_id)
         self.conn.execute(
             """INSERT INTO user_group_members
                (user_id, group_id, source, added_by)
@@ -193,7 +202,7 @@ class UserGroupMembersRepository:
             [user_id, group_id, source, added_by],
         )
 
-    def _refuse_if_service_account_targets_admin_group(self, user_id: str, group_id: str) -> None:
+    def _refuse_if_service_account_targets_system_group(self, user_id: str, group_id: str) -> None:
         """Guard 2 (issue #1534): a service account may never join the
         system Admin group — its god-mode short-circuit
         (``app/auth/access.py``) would make every scope/grant check on every
@@ -213,11 +222,20 @@ class UserGroupMembersRepository:
         omitted, so the pair does not silently diverge in code even though
         it is guaranteed to agree in behavior.
         """
-        from src.db import SYSTEM_ADMIN_GROUP
-        from src.service_accounts import ServiceAccountAdminGroupForbidden, is_service_account
+        from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
+        from src.service_accounts import (
+            ServiceAccountAdminGroupForbidden,
+            ServiceAccountEveryoneGroupForbidden,
+            is_service_account,
+        )
 
+        refusals: dict[str, type[Exception]] = {
+            SYSTEM_ADMIN_GROUP: ServiceAccountAdminGroupForbidden,
+            SYSTEM_EVERYONE_GROUP: ServiceAccountEveryoneGroupForbidden,
+        }
         group_row = self.conn.execute("SELECT name FROM user_groups WHERE id = ?", [group_id]).fetchone()
-        if not group_row or group_row[0] != SYSTEM_ADMIN_GROUP:
+        refusal = refusals.get(group_row[0]) if group_row else None
+        if refusal is None:
             return
         result = self.conn.execute("SELECT * FROM users WHERE id = ?", [user_id])
         row = result.fetchone()
@@ -225,7 +243,7 @@ class UserGroupMembersRepository:
             return
         columns = [d[0] for d in self.conn.description]
         if is_service_account(dict(zip(columns, row))):
-            raise ServiceAccountAdminGroupForbidden(user_id)
+            raise refusal(user_id)
 
     def remove_member(
         self,
