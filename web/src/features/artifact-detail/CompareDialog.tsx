@@ -192,7 +192,7 @@ export function CompareDialog({
                     </Link>
                   </div>
                   <iframe
-                    ref={player.frameRef(side.key, side.src ?? '', side.ref)}
+                    ref={player.frameRef(side.key, side.ref)}
                     title={`Version ${side.number}`}
                     src={side.src}
                     sandbox="allow-scripts"

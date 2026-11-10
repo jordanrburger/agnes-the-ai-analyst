@@ -372,8 +372,11 @@ def embed_refs(html: str) -> list[EmbedRef]:
     if not html:
         return []
     scanner = _MarkerScanner()
-    scanner.feed(html[:MAX_SCAN_BYTES])
-    scanner.close()
+    try:
+        scanner.feed(html[:MAX_SCAN_BYTES])
+        scanner.close()
+    except (AssertionError, ValueError, RecursionError):
+        return []
     return scanner.refs
 
 

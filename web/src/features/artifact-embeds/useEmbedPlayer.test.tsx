@@ -46,7 +46,7 @@ const setup = (options: { enabled?: boolean; readerOrigin?: string } = {}) => {
   )
   const frame = makeFrame()
   act(() => {
-    hook.result.current.frameRef('a', 'src-1')(frame)
+    hook.result.current.frameRef('a')(frame)
   })
   focusOn(frame)
   return { hook, frame, source: frame.contentWindow as Window }
@@ -134,17 +134,16 @@ describe('useEmbedPlayer', () => {
     expect(hook.result.current.state?.staged).toBe(false)
   })
 
-  it('trusts the frame again when it is loaded from another source', () => {
+  it('keeps the dismissal when only the address of the frame changes, until it loads', () => {
     const { hook, frame, source } = setup()
     post(source, request())
     act(() => hook.result.current.close())
-    act(() => {
-      hook.result.current.frameRef('a', 'src-2')(frame)
-    })
+    frame.setAttribute('src', 'https://hub.example.com/p/x#one')
+    frame.setAttribute('src', 'https://hub.example.com/p/x#two')
     focusOn(frame)
     later()
     post(source, request())
-    expect(hook.result.current.state?.staged).toBe(false)
+    expect(hook.result.current.state?.staged).toBe(true)
   })
 
   it('keeps the dismissal across a re-render that registers the same frame again', () => {
@@ -152,7 +151,7 @@ describe('useEmbedPlayer', () => {
     post(source, request())
     act(() => hook.result.current.close())
     act(() => {
-      const again = hook.result.current.frameRef('a', 'src-1')
+      const again = hook.result.current.frameRef('a')
       again(null)
       again(frame)
     })
@@ -173,7 +172,7 @@ describe('useEmbedPlayer', () => {
 
   it('ignores a frame whose reference was cleared or that left the document', () => {
     const cleared = setup()
-    const ref = cleared.hook.result.current.frameRef('a', 'src-1')
+    const ref = cleared.hook.result.current.frameRef('a')
     act(() => {
       ref(cleared.frame)
       ref(null)

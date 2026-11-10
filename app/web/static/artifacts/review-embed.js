@@ -82,14 +82,14 @@
 
   var CSS = [
     ".rv-embed { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: var(--rv-embed-scrim, rgba(10, 14, 22, .62)); }",
-    ".rv-embed-card { width: min(960px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--rv-embed-paper, var(--panel, #ffffff)); color: var(--rv-embed-fg, var(--ink, #0d1622)); border: 1px solid var(--line, #d5dbe4); border-radius: 12px; overflow: hidden; }",
-    ".rv-embed-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line, #d5dbe4); }",
+    ".rv-embed-card { width: min(960px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--rv-embed-paper, var(--panel, #ffffff)); color: var(--rv-embed-fg, var(--ink, #0d1622)); border: 1px solid var(--rv-embed-line, var(--line, #d5dbe4)); border-radius: 12px; overflow: hidden; }",
+    ".rv-embed-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--rv-embed-line, var(--line, #d5dbe4)); }",
     ".rv-embed-head strong { flex: 1; }",
     ".rv-embed-body { padding: 14px; overflow: auto; }",
     ".rv-embed-body p { margin: 0 0 8px; }",
-    ".rv-embed-muted { color: var(--muted, #5b6372); }",
+    ".rv-embed-muted { color: var(--rv-embed-muted, var(--muted, #5b6372)); }",
     ".rv-embed-frame { width: 100%; height: 60vh; border: 0; background: var(--rv-embed-player-bg, #000000); display: block; }",
-    ".rv-embed-foot { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line, #d5dbe4); }",
+    ".rv-embed-foot { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--rv-embed-line, var(--line, #d5dbe4)); }",
     ".rv-embed-foot .spacer { flex: 1; }",
     ".rv-embed-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }"
   ].join("\n");
@@ -101,6 +101,7 @@
   var dismissed = false;
   var lastAt = 0;
   var overlay = null;
+  var opener = null;
   var styled = false;
 
   function frame() { return document.getElementById("rv-frame"); }
@@ -125,8 +126,9 @@
     overlay = null;
     open = false;
     dismissed = true;
-    var target = frame();
-    if (target) { target.focus(); }
+    var back = opener && opener.isConnected ? opener : frame();
+    opener = null;
+    if (back) { back.focus(); }
   }
 
   function focusables() {
@@ -170,6 +172,7 @@
       styled = true;
     }
     var info = PROVIDERS[request.provider];
+    opener = document.activeElement;
     overlay = el("div", "rv-embed");
     overlay.setAttribute("role", "dialog");
     overlay.setAttribute("aria-modal", "true");

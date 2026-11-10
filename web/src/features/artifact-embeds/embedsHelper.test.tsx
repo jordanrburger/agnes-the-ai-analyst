@@ -245,6 +245,10 @@ describe('cards inside Agnes', () => {
     expect(card.querySelector('.agnes-embed-play')).toBeNull()
     expect(card.getAttribute('aria-disabled')).toBeNull()
     expect(card.textContent).toContain('Open the artifact to play')
+    const css = document.querySelector('style[data-agnes-embed-style]')?.textContent ?? ''
+    expect(css).not.toMatch(/(^|[^n])\.agnes-embed-open:(hover|focus-visible)/)
+    expect(css).toContain('button.agnes-embed-open:hover')
+    expect(css).not.toMatch(/\.agnes-embed-open \{[^}]*cursor/)
     click(card)
     expect(win.open).not.toHaveBeenCalled()
     expect(win.parent.postMessage).not.toHaveBeenCalled()
@@ -273,7 +277,12 @@ describe('Google frames', () => {
     load({ google: 'off' })
     expect(document.querySelector('iframe')).toBeNull()
     expect(document.body.textContent).toContain('Shown as a link on pages with live data')
-    expect(document.querySelector('a[data-agnes-embed]')?.textContent).toBe('Budget')
+    expect(document.querySelector('.agnes-embed-title')?.textContent).toBe('Budget ')
+    const anchor = document.querySelector('a[data-agnes-embed]') as HTMLAnchorElement
+    expect(anchor.textContent).toBe('Open on Google Sheets ↗ (opens in a new tab)')
+    expect(anchor.getAttribute('target')).toBe('_blank')
+    expect(anchor.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(anchor.getAttribute('href')).toBe(sheet)
   })
 
   it('names the real reason when the page is only a preview', () => {

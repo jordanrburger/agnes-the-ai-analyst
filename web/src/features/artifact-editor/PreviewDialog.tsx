@@ -57,7 +57,7 @@ export function PreviewDialog({
       {code.isSuccess && (
         <iframe
           key={code.data.url}
-          ref={player.frameRef('preview', code.data.url)}
+          ref={player.frameRef('preview')}
           src={code.data.url}
           title="Preview of the document"
           sandbox="allow-scripts"

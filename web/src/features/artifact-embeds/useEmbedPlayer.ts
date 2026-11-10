@@ -16,7 +16,6 @@ export interface EmbedPlayerOptions {
 }
 
 interface FrameState {
-  src: string
   dismissed: boolean
   lastAt: number | undefined
 }
@@ -41,7 +40,7 @@ export function useEmbedPlayer({ enabled, readerOrigin }: EmbedPlayerOptions) {
   }, [])
 
   const frameRef = useCallback(
-    (key: string, src: string, mirror?: { current: HTMLIFrameElement | null }) => {
+    (key: string, mirror?: { current: HTMLIFrameElement | null }) => {
       let held: HTMLIFrameElement | null = null
       return (frame: HTMLIFrameElement | null) => {
         if (mirror) mirror.current = frame
@@ -52,9 +51,7 @@ export function useEmbedPlayer({ enabled, readerOrigin }: EmbedPlayerOptions) {
         }
         held = frame
         const known = frameStates.current.get(frame)
-        if (!known || known.src !== src) {
-          frameStates.current.set(frame, { src, dismissed: false, lastAt: undefined })
-        }
+        if (!known) frameStates.current.set(frame, { dismissed: false, lastAt: undefined })
         if (!listened.current.has(frame)) {
           listened.current.add(frame)
           frame.addEventListener('load', () => {

@@ -144,3 +144,10 @@ def test_figma_player_frames_both_figma_hosts():
     provider = embeds.PROVIDERS["figma"]
     assert provider.frame_origins == ("https://embed.figma.com", "https://www.figma.com")
     assert embeds.PROVIDERS["youtube"].frame_origins == ("https://www.youtube-nocookie.com",)
+
+
+def test_a_malformed_document_never_breaks_the_scanner():
+    sheet = f'<a href="https://docs.google.com/spreadsheets/d/{"1" * 44}/edit" data-agnes-embed>x</a>'
+    assert embeds.embed_refs("<![bogus]>" + sheet) == []
+    assert embeds.has_google_embed("<![bogus]>" + sheet) is False
+    assert embeds.publish_notices("<![bogus]>" + sheet, {"data_mode": "viewer"}) == []

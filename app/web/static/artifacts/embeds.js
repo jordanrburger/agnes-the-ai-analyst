@@ -263,8 +263,9 @@
 
   var CSS = [
     ".agnes-embed-card { box-sizing: border-box; display: block; max-width: 340px; margin: 12px 0; border: 1px solid var(--agnes-embed-line, #d9dde4); border-radius: 12px; overflow: hidden; background: var(--agnes-embed-paper, #ffffff); color: var(--agnes-embed-fg, #1b1f27); font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; text-align: left; }",
-    ".agnes-embed-open { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }",
-    ".agnes-embed-open:hover, .agnes-embed-open:focus-visible { outline: 3px solid var(--agnes-embed-accent-soft, #e8eefc); outline-offset: -3px; }",
+    ".agnes-embed-open { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }",
+    "button.agnes-embed-open { cursor: pointer; }",
+    "button.agnes-embed-open:hover, button.agnes-embed-open:focus-visible { outline: 3px solid var(--agnes-embed-accent-soft, #e8eefc); outline-offset: -3px; }",
     ".agnes-embed-poster { aspect-ratio: 16 / 9; display: grid; place-items: center; position: relative; color: var(--agnes-embed-on-poster, #ffffff); }",
     ".agnes-embed-play { width: 52px; height: 52px; border-radius: 50%; background: var(--agnes-embed-play-bg, rgba(0, 0, 0, .55)); display: grid; place-items: center; }",
     ".agnes-embed-play::before { content: ''; border-left: 16px solid var(--agnes-embed-on-poster, #ffffff); border-top: 10px solid transparent; border-bottom: 10px solid transparent; margin-left: 4px; }",
@@ -285,7 +286,7 @@
     ".agnes-embed-note { margin: 4px 0 12px; font-size: 12px; color: var(--agnes-embed-muted, #5b6372); }",
     "@media (prefers-color-scheme: dark) {",
     ".agnes-embed-card { border-color: var(--agnes-embed-line, #2c313a); background: var(--agnes-embed-paper, #181c23); color: var(--agnes-embed-fg, #e8eaee); }",
-    ".agnes-embed-open:hover, .agnes-embed-open:focus-visible { outline-color: var(--agnes-embed-accent-soft, #1f2a44); }",
+    "button.agnes-embed-open:hover, button.agnes-embed-open:focus-visible { outline-color: var(--agnes-embed-accent-soft, #1f2a44); }",
     ".agnes-embed-sub, .agnes-embed-note { color: var(--agnes-embed-muted, #9aa2b1); }",
     ".agnes-embed-links a { color: var(--agnes-embed-accent, #7a9cff); }",
     ".agnes-embed-frame { border-color: var(--agnes-embed-line, #2c313a); background: var(--agnes-embed-paper, #181c23); }",
@@ -417,6 +418,9 @@
     if (info.inline) {
       ensureStyle();
       if (!googleOn) {
+        var plainTitle = titleOf(link, info);
+        parent.insertBefore(el("span", "agnes-embed-title", plainTitle + " "), link);
+        newTabLink(link, "Open on " + info.name + " \u2197");
         link.setAttribute("data-agnes-embed-done", "");
         parent.insertBefore(el("div", "agnes-embed-note", noteText()), link.nextSibling);
         return;

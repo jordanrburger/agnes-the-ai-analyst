@@ -62,7 +62,7 @@ export const ArtifactDock = ({
           {dock.src && (
             <iframe
               key={dock.frameKey}
-              ref={player.frameRef('dock', dock.src, dock.frameRef)}
+              ref={player.frameRef('dock', dock.frameRef)}
               src={dock.src}
               title="Docked artifact"
               sandbox="allow-scripts"
