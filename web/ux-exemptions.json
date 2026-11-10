@@ -1535,7 +1535,7 @@
     },
     "features/admin-extraction/CompletenessPanel.tsx": {
       "kind": "not-a-page",
-      "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
+      "reason": "Filters the read-only uncovered-folders table inside the Completeness side panel; the term ends when the panel closes, and the page behind it keeps its own URL."
     },
     "features/admin-tables/GroupByBucketDialog.tsx": {
       "kind": "not-a-page",
