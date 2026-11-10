@@ -40,8 +40,10 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from connectors.sharepoint.drive_paths import (
+    DRIVE_ROOT_PREFIX_RE,
     ITEM_REL_PATH_SELECT,
     ItemPathUnavailable,
+    drive_relative_path,
     item_rel_path_endpoint,
     item_rel_path_from_body,
 )
@@ -482,6 +484,34 @@ async def get_item_web_url(access_token: str, drive_id: str, item_id: Optional[s
         return None
     web_url = body.get("webUrl")
     return str(web_url) if web_url else None
+
+
+async def get_item_location(access_token: str, drive_id: str, item_id: str) -> Optional[Dict[str, Any]]:
+    try:
+        body = await _graph_get(
+            access_token,
+            f"/drives/{drive_id}/items/{item_id}",
+            params={"$select": "id,name,webUrl,parentReference,root"},
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("sharepoint get_item_location failed for drive %s item %s", drive_id, item_id, exc_info=True)
+        return None
+    parent = body.get("parentReference") or {}
+    name = str(body.get("name") or "")
+    parent_path: Optional[str] = None
+    path: Optional[str] = None
+    if body.get("root") is None and parent.get("path"):
+        parent_path = DRIVE_ROOT_PREFIX_RE.sub("", str(parent["path"])).strip("/")
+        path = drive_relative_path(parent, name)
+    web_url = body.get("webUrl")
+    return {
+        "web_url": str(web_url) if web_url else None,
+        "name": name,
+        "parent_id": parent.get("id"),
+        "parent_path": parent_path,
+        "site_id": parent.get("siteId"),
+        "path": path,
+    }
 
 
 async def get_root_web_url(access_token: str, drive_id: str) -> Optional[str]:
