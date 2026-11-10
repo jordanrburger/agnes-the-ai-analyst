@@ -3714,6 +3714,16 @@ unexplained gap), or `"unknown"` (expected itself could not be resolved).
 Any attribution shortcut taken for this particular connection is named in
 the response's own `caveats` list, never silent.
 
+`uncovered_folders` lists folders the crawl never reaches although they sit
+next to confirmed scopes: for every parent folder that holds at least two
+confirmed folder scopes and is not itself inside a scope, each child folder
+that is not a scope, as `{drive_id, parent_id, parent_path, item_id, name,
+path, scoped_siblings, nested_scopes}` (`nested_scopes` counts scopes deeper
+inside that folder, which are crawled). The parents come from the same Graph
+item lookup that resolves each folder scope's `web_url`, plus one children
+listing per qualifying parent. At most 1,000 entries; a longer list is named
+in `caveats`.
+
 `min_modified` (`YYYY-MM-DD`, `400 invalid_min_modified` otherwise) defaults
 to the connection's own resolved crawl cutoff (`resolve_min_modified` — same
 `{value, source}` shape as `…/extraction/config`) so "expected" matches the

@@ -1522,6 +1522,23 @@ def _print_completeness_table(body: Dict[str, Any]) -> None:
         f"Total — expected: {_fmt_count(total.get('expected'))}, indexed: {_fmt_count(total.get('indexed'))}, "
         f"gap: {_fmt_count(total.get('gap'))}, status: {total.get('status')}"
     )
+    uncovered = body.get("uncovered_folders") or []
+    if uncovered:
+        folders = Table(title=Text(f"Folders no scope covers ({len(uncovered)}) — never crawled"))
+        folders.add_column("FOLDER", style="bold yellow")
+        folders.add_column("SCOPED SIBLINGS", justify="right")
+        folders.add_column("SCOPES INSIDE", justify="right")
+        folders.add_column("ITEM ID", style="dim")
+        for folder in uncovered:
+            folders.add_row(
+                *terminal_row(
+                    folder.get("path"),
+                    _fmt_count(folder.get("scoped_siblings")),
+                    _fmt_count(folder.get("nested_scopes")),
+                    folder.get("item_id"),
+                )
+            )
+        _console.print(folders)
     for caveat in body.get("caveats") or []:
         _console.print(f"[dim]note: {caveat}[/dim]")
 
@@ -1549,6 +1566,10 @@ def completeness_cmd(
     Rows are sorted by ``gap`` descending — the ones most worth a look come
     first. ``provisional`` in the title means a crawl is running right now;
     the numbers are still shown, just labeled as a snapshot mid-crawl.
+
+    A second table lists folders next to confirmed folder scopes that no
+    scope covers: a parent holding two or more folder scopes, and each of
+    its other child folders. Those folders are never crawled.
     """
     params: Dict[str, Any] = {}
     if min_modified:

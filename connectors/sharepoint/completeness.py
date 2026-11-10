@@ -101,6 +101,10 @@ logger = logging.getLogger(__name__)
 #: no batch form, and a connection can have dozens of scopes/folders.
 _COUNT_CONCURRENCY = 8
 
+_MIN_SCOPED_SIBLINGS = 2
+
+_MAX_UNCOVERED_FOLDERS = 1000
+
 
 def _status_for(expected: Optional[int], indexed: int, accounted: int) -> tuple:
     """``(gap, status)`` — see the module docstring's status vocabulary."""
@@ -240,6 +244,90 @@ def _sum_rows(rows: List[Dict[str, Any]], key: str) -> int:
     return sum(int(r[key]) for r in rows if r.get(key) is not None)
 
 
+def _under_any(path: str, roots: List[str]) -> bool:
+    return any(path == root or path.startswith(root + "/") for root in roots)
+
+
+async def _uncovered_folders(
+    token: str,
+    scopes: List[Dict[str, Any]],
+    locations: Dict[str, Dict[str, Any]],
+    caveats: List[str],
+) -> List[Dict[str, Any]]:
+    """Folders that sit next to confirmed folder scopes but are in no scope
+    themselves. A parent qualifies when it holds at least
+    :data:`_MIN_SCOPED_SIBLINGS` folder scopes and nothing above it is a
+    scope; each of its child folders that is not a scope is listed."""
+    from connectors.sharepoint.drive_paths import scope_kind
+    from connectors.sharepoint.graph_client import SharePointGraphError, list_item_children
+
+    drive_scoped = {
+        str(s.get("drive_id") or s.get("source_scope_id"))
+        for s in scopes
+        if scope_kind(str(s.get("source_scope_id") or "")) == "drive"
+    }
+    site_scoped = {
+        str(s.get("source_scope_id")) for s in scopes if scope_kind(str(s.get("source_scope_id") or "")) == "site"
+    }
+    scope_ids = {str(s.get("source_scope_id") or "") for s in scopes}
+    scope_paths: Dict[str, List[str]] = {}
+    parents: Dict[tuple, Dict[str, Any]] = {}
+    for scope in scopes:
+        source_scope_id = str(scope.get("source_scope_id") or "")
+        location = locations.get(source_scope_id)
+        drive_id = scope.get("drive_id")
+        if not location or not drive_id or location.get("path") is None:
+            continue
+        scope_paths.setdefault(drive_id, []).append(location["path"])
+        if not location.get("parent_id") or location.get("parent_path") is None:
+            continue
+        key = (drive_id, location["parent_id"])
+        parent = parents.setdefault(
+            key,
+            {"drive_id": drive_id, "path": location["parent_path"], "site_id": location.get("site_id"), "scoped": 0},
+        )
+        parent["scoped"] += 1
+
+    found: List[Dict[str, Any]] = []
+    for (drive_id, parent_id), parent in sorted(parents.items(), key=lambda kv: (kv[0][0], kv[1]["path"])):
+        if parent["scoped"] < _MIN_SCOPED_SIBLINGS:
+            continue
+        if parent_id in scope_ids or drive_id in drive_scoped or parent.get("site_id") in site_scoped:
+            continue
+        if parent["path"] and _under_any(parent["path"], scope_paths.get(drive_id, [])):
+            continue
+        try:
+            children = await list_item_children(token, drive_id, parent_id)
+        except SharePointGraphError as exc:
+            caveats.append(f"folder listing under {parent['path'] or 'the drive root'!r} failed: {exc}")
+            continue
+        for child in children:
+            if not child.get("is_folder") or child["id"] in scope_ids:
+                continue
+            path = f"{parent['path']}/{child['name']}" if parent["path"] else child["name"]
+            nested = sum(1 for p in scope_paths.get(drive_id, []) if p.startswith(path + "/"))
+            found.append(
+                {
+                    "drive_id": drive_id,
+                    "parent_id": parent_id,
+                    "parent_path": parent["path"],
+                    "item_id": child["id"],
+                    "name": child["name"],
+                    "path": path,
+                    "scoped_siblings": parent["scoped"],
+                    "nested_scopes": nested,
+                }
+            )
+    found.sort(key=lambda f: (f["drive_id"], f["path"].casefold()))
+    if len(found) > _MAX_UNCOVERED_FOLDERS:
+        caveats.append(
+            f"{len(found)} folders sit next to confirmed scopes without one of their own; "
+            f"only the first {_MAX_UNCOVERED_FOLDERS} are listed."
+        )
+        found = found[:_MAX_UNCOVERED_FOLDERS]
+    return found
+
+
 async def compute_completeness(
     connection: Dict[str, Any],
     *,
@@ -259,6 +347,7 @@ async def compute_completeness(
     from connectors.sharepoint.drive_paths import scope_kind
     from connectors.sharepoint.graph_client import (
         SharePointGraphError,
+        get_item_location,
         get_item_web_url,
         list_root_children_with_url,
         search_document_count,
@@ -282,12 +371,19 @@ async def compute_completeness(
     semaphore = asyncio.Semaphore(_COUNT_CONCURRENCY)
     files_repo = corpus_files_repo()
     caveats: List[str] = []
+    locations: Dict[str, Dict[str, Any]] = {}
 
     async def _expected_for(drive_id: Optional[str], item_id: Optional[str]) -> Optional[int]:
         if not drive_id:
             return None
         async with semaphore:
-            web_url = await get_item_web_url(token, drive_id, item_id)
+            if item_id:
+                location = await get_item_location(token, drive_id, item_id)
+                if location:
+                    locations[item_id] = location
+                web_url = location.get("web_url") if location else None
+            else:
+                web_url = await get_item_web_url(token, drive_id, item_id)
             if not web_url:
                 return None
             return await search_document_count(
@@ -398,6 +494,8 @@ async def compute_completeness(
                 )
             )
 
+    uncovered = await _uncovered_folders(token, scopes, locations, caveats) if token and scopes else []
+
     exact_totals = _exact_reason_counts(state)
     total_expected = None if any_unknown or not scopes else _sum_rows(rows, "expected")
     total_row = _row(
@@ -417,5 +515,6 @@ async def compute_completeness(
         "min_modified": min_modified,
         "rows": rows + folder_rows,
         "total": total_row,
+        "uncovered_folders": uncovered,
         "caveats": caveats,
     }

@@ -2,10 +2,19 @@ import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { IndexBody, Note, SidePanel, StateView, Timestamp, type Column } from '../../patterns'
+import {
+  IndexBody,
+  IndexSection,
+  Note,
+  SidePanel,
+  SidePanelSection,
+  StateView,
+  Timestamp,
+  type Column,
+} from '../../patterns'
 import { extractionApi } from './api'
 import { fmtNum } from './format'
-import type { CompletenessRow, FleetRow, ShardInfo } from './types'
+import type { CompletenessRow, FleetRow, ShardInfo, UncoveredFolder } from './types'
 import { humanError } from '../../api/errorMessages'
 
 const COMPLETENESS_COLUMNS: Column<CompletenessRow>[] = [
@@ -19,6 +28,12 @@ const COMPLETENESS_COLUMNS: Column<CompletenessRow>[] = [
   { id: 'oversize', header: 'Oversize', cell: (row) => fmtNum(row.oversize) },
   { id: 'gap', header: 'Gap', cell: (row) => fmtNum(row.gap) },
   { id: 'status', header: 'Status', cell: (row) => row.status },
+]
+
+const UNCOVERED_COLUMNS: Column<UncoveredFolder>[] = [
+  { id: 'path', header: 'Folder', cell: (row) => <strong>{row.path}</strong> },
+  { id: 'siblings', header: 'Scoped siblings', cell: (row) => fmtNum(row.scoped_siblings) },
+  { id: 'nested', header: 'Scopes inside', cell: (row) => fmtNum(row.nested_scopes) },
 ]
 
 const SHARD_COLUMNS: Column<ShardInfo>[] = [
@@ -55,6 +70,7 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
   const queryKey = ['admin-extraction', 'completeness', connectionId]
   const queryClient = useQueryClient()
   const [recounting, setRecounting] = useState(false)
+  const [folderSearch, setFolderSearch] = useState('')
   const query = useQuery({
     queryKey,
     queryFn: () => extractionApi(api).completeness(connectionId as string, false),
@@ -119,6 +135,38 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
             rowKey={(r) => r.label + (r === data.total ? ':total' : '')}
             messages={{ loading: 'Loading…', empty: 'Nothing to show.' }}
           />
+          {data.uncovered_folders?.length ? (
+            <SidePanelSection
+              title={`Folders no scope covers (${data.uncovered_folders.length})`}
+              description="These folders sit next to two or more confirmed folder scopes, but none covers them, so they are never crawled. Add the ones you want with Add folders on the source card."
+            >
+              <IndexSection
+                title="Folders no scope covers"
+                headless
+                query={{
+                  data: data.uncovered_folders,
+                  isPending: false,
+                  isError: false,
+                  error: null,
+                }}
+                search={{
+                  label: 'Search folders',
+                  value: folderSearch,
+                  onChange: setFolderSearch,
+                  searchText: (r) => r.path,
+                }}
+                body={{
+                  columns: UNCOVERED_COLUMNS,
+                  rowKey: (r) => `${r.drive_id}:${r.item_id}`,
+                  messages: {
+                    loading: 'Loading…',
+                    empty: 'Nothing to show.',
+                    nothingFound: `No folders match “${folderSearch}”`,
+                  },
+                }}
+              />
+            </SidePanelSection>
+          ) : null}
         </>
       ) : null}
       {shards.length ? (
