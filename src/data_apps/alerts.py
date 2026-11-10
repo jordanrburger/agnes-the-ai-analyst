@@ -44,6 +44,7 @@ _SLACK_MENTION = re.compile(r"<#([CG][A-Z0-9]{8,})(?:\|[^>]*)?>")
 _SLACK_PATH = re.compile(r"/(?:archives|client/[A-Z0-9]+)/([CG][A-Z0-9]{8,})(?:/|$)")
 _DIGITS_AND_IDS = re.compile(r"\b[0-9a-f]{7,}\b|\d+", re.IGNORECASE)
 
+TEST_CONCURRENCY = 8
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="data-app-alerts")
 
 
@@ -332,7 +333,7 @@ def _emit(
         for channel, target_id, extra in destinations
     ]
     if wait:
-        with ThreadPoolExecutor(max_workers=max(len(jobs), 1), thread_name_prefix="data-app-alerts-test") as pool:
+        with ThreadPoolExecutor(max_workers=min(max(len(jobs), 1), TEST_CONCURRENCY), thread_name_prefix="data-app-alerts-test") as pool:
             futures = [pool.submit(_run_delivery, repo, context, base, *job) for job in jobs]
             return [future.result() for future in futures]
     results: list[dict[str, Any]] = []
