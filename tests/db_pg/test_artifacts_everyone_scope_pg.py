@@ -13,7 +13,9 @@ import uuid
 import pytest
 import sqlalchemy as sa
 
+from src.artifacts.links import run_index_job
 from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_artifact_search_links_pg import array_sections  # noqa: F401
 
 
 def _auth(token: str) -> dict:
@@ -106,6 +108,7 @@ def world(state_backend, seeded_app_both):
         "sys": _auth(_pat("sys1", "sys1@test.com")),
         "loner": _auth(create_access_token("loner1", "loner1@test.com")),
         "svc_group": svc_group,
+        "person": person,
     }
 
 
@@ -163,3 +166,63 @@ def test_person_search_still_includes_everyone_shared(world):
     c, ids = world["client"], world["ids"]
     searched = {r["id"] for r in c.get("/api/artifacts?q=Zebra&limit=100", headers=world["loner"]).json()["data"]}
     assert searched == {ids["audience"], ids["grant"]}
+
+
+def test_an_owner_known_only_through_an_everyone_artifact_is_not_offered(world):
+    from app.auth.jwt import create_access_token
+    from src.repositories import artifacts_repo, users_repo
+
+    users_repo().create(id="boss1", email="boss1@test.com", name="Boss")
+    boss = create_access_token("boss1", "boss1@test.com")
+    c = world["client"]
+    created = _publish(c, boss, "Boss everyone")
+    _sql("UPDATE artifacts SET visibility = 'instance', instance_audience = 'everyone' WHERE id = :a", a=created)
+
+    svc_owners = {o["user_id"] for o in c.get("/api/artifacts/facets", headers=world["svc"]).json()["owners"]}
+    assert "boss1" not in svc_owners and "svc1" in svc_owners
+    person_owners = {o["user_id"] for o in c.get("/api/artifacts/facets", headers=world["loner"]).json()["owners"]}
+    assert "boss1" in person_owners
+
+    repo = artifacts_repo()
+    hidden, _ = repo.list_view_owners("svc1", group_ids=[world["svc_group"]], include_everyone=False)
+    assert "boss1" not in {o["owner_user_id"] for o in hidden}
+    shown, _ = repo.list_view_owners("loner1", group_ids=[], include_everyone=True)
+    assert "boss1" in {o["owner_user_id"] for o in shown}
+
+
+def test_semantic_candidates_never_include_everyone_shared_for_a_service_account(
+    world,
+    array_sections,  # noqa: F811
+):
+    from src.artifacts import section_vectors
+    from src.repositories import artifacts_repo
+
+    sections, config = array_sections
+    c, ids = world["client"], world["ids"]
+    best = c.post(
+        "/api/artifacts",
+        json={"markdown": "# Capybara best\n\nThe capybara note.", "title": "Capybara best"},
+        headers=_auth(world["person"]),
+    )
+    assert best.status_code == 201, best.text
+    best_id = best.json()["id"]
+    _sql("UPDATE artifacts SET visibility = 'instance', instance_audience = 'everyone' WHERE id = :a", a=best_id)
+    for artifact_id in [best_id, *ids.values()]:
+        assert run_index_job({"artifact_id": artifact_id}) == {"status": "indexed"}
+
+    snapshot = section_vectors.load(sections, config.fingerprint, config.dimensions)
+
+    def candidates(user_id: str, groups: list[str], include_everyone: bool) -> set[str]:
+        found = artifacts_repo().semantic_candidates(
+            user_id,
+            query_vector="",
+            fingerprint=config.fingerprint,
+            memory=snapshot.scorer([1.0, 0.0, 0.0, 0.0]).sections_for([]),
+            include_pages=True,
+            group_ids=groups,
+            include_everyone=include_everyone,
+        )
+        return {e["id"] for e in found}
+
+    assert best_id not in candidates("svc1", [world["svc_group"]], False)
+    assert best_id in candidates("loner1", [], True)
