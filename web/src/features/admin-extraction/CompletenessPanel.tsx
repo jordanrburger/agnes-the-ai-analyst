@@ -72,6 +72,11 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
   const queryClient = useQueryClient()
   const [recounting, setRecounting] = useState(false)
   const [folderSearch, setFolderSearch] = useState('')
+  const [searchedFor, setSearchedFor] = useState(connectionId)
+  if (connectionId !== searchedFor) {
+    setSearchedFor(connectionId)
+    setFolderSearch('')
+  }
   const query = useQuery({
     queryKey,
     queryFn: () => extractionApi(api).completeness(connectionId as string, false),
