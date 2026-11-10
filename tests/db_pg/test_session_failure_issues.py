@@ -25,7 +25,9 @@ def pg_app(pg_engine_at_head, monkeypatch):
     return pg_engine_at_head
 
 
-def _failure(thread_id, user_id, *, ended, tool="run_query", failure_type="tool_error", signatures=None):
+def _failure(
+    thread_id, user_id, *, ended, tool="run_query", failure_type="tool_error", signatures=None, also_failed=None
+):
     from src.repositories import session_facets_repo
 
     session_facets_repo().upsert(
@@ -45,7 +47,7 @@ def _failure(thread_id, user_id, *, ended, tool="run_query", failure_type="tool_
             "tools_used": [tool, "search"],
             "tool_count_by_name": {tool: 2, "search": 1},
             "tool_error_count": 1,
-            "tool_error_count_by_name": {tool: 1},
+            "tool_error_count_by_name": {tool: 1, **({also_failed: 1} if also_failed else {})},
             "failure_signatures": signatures or {},
         }
     )
@@ -181,7 +183,7 @@ def test_a_report_filed_before_its_link_was_written_is_adopted_not_filed_again(p
     from src.repositories import issue_reports_repo
 
     for i, user in enumerate(["u1", "u2", "u3"]):
-        _failure(f"t{i}", user, ended=NOW - timedelta(days=1))
+        _failure(f"t{i}", user, ended=NOW - timedelta(days=1), also_failed="search_docs")
     orphan = issue_reports_repo().create(
         title="orphan",
         body=None,

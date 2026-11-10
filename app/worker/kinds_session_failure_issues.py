@@ -58,11 +58,19 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
                 row for row in cluster.conversations if taken.get(evidence_key(row), cluster.key) == cluster.key
             ]
             outcome = _process(cluster, cfg=cfg, since=since, now=now, base_url=base_url, links=links, issues=issues)
-            if outcome in ("filed", "appended"):
-                taken.update({evidence_key(row): cluster.key for row in cluster.conversations})
+            taken.update(_claimed(cluster, since=since, links=links, issues=issues))
             filed += outcome == "filed"
             appended += outcome == "appended"
     return {"status": "ok", "clusters": len(clusters), "filed": filed, "appended": appended}
+
+
+def _claimed(cluster: FailureCluster, *, since: datetime, links: Any, issues: Any) -> dict[str, str]:
+    link = links.get(cluster.key)
+    issue = issues.get(link["issue_id"]) if link else None
+    if issue is None or issue_closed_at(issue) is not None:
+        return {}
+    attached = link.get("attached") or {}
+    return {key: cluster.key for key, seen in attached.items() if datetime.fromisoformat(seen) >= since}
 
 
 def _process(
