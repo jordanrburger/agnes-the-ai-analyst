@@ -220,6 +220,9 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
 def test_an_invalid_artifacts_value_is_refused_and_nothing_is_written(seeded_app, patch):
     r = _post(seeded_app, patch)
     assert r.status_code == 422, r.text
+    field = next(iter(patch.get("limits") or {}), "")
+    if field in ("max_versions_per_day", "max_live_versions"):
+        assert f"artifacts.limits.{field} must be an integer from 1 to 100000" in r.text
     assert "artifacts" not in _overlay(seeded_app)
 
 

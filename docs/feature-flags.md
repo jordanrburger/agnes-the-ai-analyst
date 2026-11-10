@@ -652,9 +652,9 @@ chat ("Ask Agnes")*.
 
 ### `artifacts.limits.*` (Artifacts)
 
-Not switches — numeric caps under the `artifacts` feature, every key
-editable live in `/admin/server-config` (`app.instance_config.
-artifacts_limits`). Listed here rather than in the flags table above
+Not switches — numeric caps under the `artifacts` feature. The keys
+listed in `/admin/server-config` are editable live there and the rest are
+set in `instance.yaml` (`app.instance_config.artifacts_limits`). Listed here rather than in the flags table above
 because they tune an already-on feature rather than turn one on. Full
 context: [`docs/artifacts.md`](artifacts.md) → *Limits and usage*, *Live
 data*.

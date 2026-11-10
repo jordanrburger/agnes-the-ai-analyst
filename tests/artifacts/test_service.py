@@ -529,6 +529,7 @@ def test_a_cap_lowered_below_the_count_keeps_versions_and_refuses_the_next_publi
     svc.limits["max_live_versions"] = 1
     for number in (1, 2, 3):
         assert svc.repo.get_version(pub["id"], number)["state"] == "live"
+        assert svc.read_html_text(pub["id"], number)
     with pytest.raises(ArtifactError) as exc:
         _submit(svc, pub, base_version=3)
     assert exc.value.code == "retention_full" and exc.value.status == 409

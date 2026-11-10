@@ -7383,7 +7383,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 200,
                     "hint": (
-                        "Most versions one person may publish to one artifact or page per UTC day (1 to 100000). "
+                        "Most versions one person may publish to one artifact per UTC day, its pages included (1 to 100000). "
                         "A publish over it is refused until midnight UTC. Read per call."
                     ),
                 },

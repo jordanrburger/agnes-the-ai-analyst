@@ -660,22 +660,29 @@ def page_service(repo, monkeypatch):
 def test_page_limit_errors_name_server_config_and_give_no_delete_advice(page_service, repo):
     from src.artifacts.errors import QuotaExceeded, RetentionFull
 
-    parent = _mk(repo)
     actor = {"id": "u1"}
     limits = page_service.artifacts.limits
     original = dict(limits)
     try:
-        limits["max_live_versions"] = 0
+        limits["max_live_versions"] = 1
+        parent = _mk(repo)
+        page = page_service.create(actor=actor, artifact_id=parent["id"], title="A", markdown="a")
         with pytest.raises(RetentionFull) as full:
-            page_service.create(actor=actor, artifact_id=parent["id"], title="A", markdown="a")
-        assert full.value.message == "this page has reached its version limit (0)"
+            page_service.publish(
+                actor=actor, artifact_id=parent["id"], page_id=page["id"], markdown="b", base_version=1
+            )
+        assert full.value.message == "this page has reached its version limit (1)"
         assert "/admin/server-config" in full.value.hint
         assert "max_live_versions" in full.value.hint
         assert "delete" not in full.value.hint
         limits["max_live_versions"] = original["max_live_versions"]
-        limits["max_versions_per_day"] = 0
+        limits["max_versions_per_day"] = 1
+        other = _mk(repo)
+        page = page_service.create(actor=actor, artifact_id=other["id"], title="B", markdown="a")
         with pytest.raises(QuotaExceeded) as quota:
-            page_service.create(actor=actor, artifact_id=parent["id"], title="B", markdown="b")
+            page_service.publish(
+                actor=actor, artifact_id=other["id"], page_id=page["id"], markdown="b", base_version=1
+            )
         assert "midnight UTC" in quota.value.hint
         assert "/admin/server-config" in quota.value.hint
         assert "max_versions_per_day" in quota.value.hint
