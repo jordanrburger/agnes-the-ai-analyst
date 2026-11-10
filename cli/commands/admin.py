@@ -2675,10 +2675,10 @@ def break_glass_grant_super_admin(
     instance.yaml. The membership is recorded with source='cli_break_glass' and takes effect while super
     admin mode is on (access.super_admin_enabled with at least one address in access.super_admins).
     """
+    require_local_state()
     from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member
     from src.db import SYSTEM_SUPER_ADMIN_GROUP
 
-    require_local_state()
     if not yes and not typer.confirm(f"Make {email!r} a super admin (break-glass)?", default=False):
         typer.echo("Aborted.")
         raise typer.Exit(1)
