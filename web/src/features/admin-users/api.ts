@@ -43,8 +43,15 @@ export function adminUsersApi(api: ApiClient) {
           body: { password },
         }),
       ),
-    remove: (user_id: string): Promise<unknown> =>
-      unwrap(api.DELETE('/api/users/{user_id}', { params: { path: { user_id } } })),
+    remove: (user_id: string, deleteSyncGroups = false): Promise<unknown> =>
+      unwrap(
+        api.DELETE('/api/users/{user_id}', {
+          params: {
+            path: { user_id },
+            query: deleteSyncGroups ? { delete_sync_groups: true } : undefined,
+          },
+        }),
+      ),
     invite: (body: { email: string; name: string; send_invite: boolean }): Promise<AdminUser> =>
       unwrap(api.POST('/api/users', { body })),
     addMembership: (user_id: string, group_id: string): Promise<unknown> =>

@@ -21,3 +21,14 @@ export function refusalText(error: Error): string {
     error instanceof ApiError && typeof error.detail === 'string' ? error.detail : error.message
   return REFUSALS[code] ?? error.message
 }
+
+export function syncGroupsRefusal(error: Error): string | null {
+  if (!(error instanceof ApiError)) return null
+  const detail = error.detail
+  if (!detail || typeof detail !== 'object') return null
+  const { code, message } = detail as { code?: unknown; message?: unknown }
+  if (code !== 'owns_sync_groups') return null
+  return typeof message === 'string'
+    ? message
+    : 'This service account manages Power BI sync groups.'
+}

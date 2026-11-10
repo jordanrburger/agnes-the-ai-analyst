@@ -92,6 +92,9 @@ groups are granted.
 - `read:data` reads data: queries, the catalog, table schemas and samples,
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
+- `write:sync-groups` lets the Power BI sync job keep its own `pbi:` groups.
+  {{ brand }} gives it only to the job's token for one run; you cannot mint
+  it yourself.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
 gets `read:data`; untick it only when the automation needs more. A token
