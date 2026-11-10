@@ -132,9 +132,11 @@ def _reaches_everyone(user_id: str) -> bool:
 
 
 def _read_grant_matches(artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
-    from src.repositories import artifacts_repo
+    from src.repositories import artifacts_repo, resource_grants_repo
 
-    return artifacts_repo().has_read_grant(artifact_id, group_ids, include_everyone=include_everyone)
+    if not include_everyone:
+        return artifacts_repo().has_read_grant(artifact_id, group_ids, include_everyone=False)
+    return resource_grants_repo().has_grant(group_ids, "artifact", artifact_id, include_everyone=True)
 
 
 def _level_for_groups(artifact_id: str, group_ids: list[str]) -> str | None:
