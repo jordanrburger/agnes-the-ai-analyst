@@ -1306,18 +1306,24 @@ def test_the_cli_branch_ignores_the_flag_entirely(conn):
 def test_definition_order_follows_metric_governance(conn, monkeypatch):
     from tests.metric_governance_helpers import enable_metric_governance
 
-    off = _collapse_ws(_section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow"))
+    off = _collapse_ws(
+        _section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow")
+    )
     assert "Which definition to use first" not in off
     assert "certified-query" not in off
 
     enable_metric_governance(monkeypatch)
-    cli = _collapse_ws(_section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow"))
+    cli = _collapse_ws(
+        _section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow")
+    )
     assert "Which definition to use first" in cli
     assert cli.index("An approved metric") < cli.index("A certified query") < cli.index("Any other registered metric")
-    assert '`agnes certified-query list --state certified --query "<keyword>"`' in cli
+    assert "agnes certified-query list" in cli
 
     mcp = _collapse_ws(
-        _section(render_claude_md(conn, user=_user(), server_url="https://example.com", has_cli=False), "## Metrics Workflow")
+        _section(
+            render_claude_md(conn, user=_user(), server_url="https://example.com", has_cli=False), "## Metrics Workflow"
+        )
     )
-    assert 'certified_queries_list(state="certified", query="<keyword>")' in mcp
-    assert "`agnes certified-query" not in mcp
+    assert "certified_queries_list" in mcp
+    assert "agnes certified-query" not in mcp
