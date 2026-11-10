@@ -234,7 +234,7 @@ def test_decline_then_mine_state_declined(env, notified):
     c = env["c"]
     mine_url = f"/api/artifacts/access-requests/mine?share_id={env['sid']}"
     first = c.get(mine_url, headers=env["req"]["req1"])
-    assert first.json() == {"state": "form", "request": None, "reader_url": None}
+    assert first.json() == {"state": "form", "request": None, "reader_url": None, "context": None}
     assert first.headers["cache-control"] == "no-store" and first.headers["referrer-policy"] == "no-referrer"
     rid = _ask(env).json()["id"]
     pending = c.get(mine_url, headers=env["req"]["req1"]).json()
@@ -247,6 +247,75 @@ def test_decline_then_mine_state_declined(env, notified):
     assert after["state"] == "declined" and after["request"]["id"] == rid
     assert [row["id"] for row in notified["declined"]] == [rid]
     assert c.get(f"/api/artifacts/{env['pid']}", headers=env["req"]["req1"]).status_code == 404
+
+
+def _mine(env, who="req1"):
+    return env["c"].get(f"/api/artifacts/access-requests/mine?share_id={env['sid']}", headers=env["req"][who])
+
+
+@pytest.fixture
+def context_on(monkeypatch):
+    monkeypatch.setattr("app.api.artifacts_access_requests.switch_value", lambda name: True)
+
+
+def _owner_id(env):
+    return env["c"].get(f"/api/artifacts/{env['pid']}", headers=env["owner"]).json()["owner_user_id"]
+
+
+@pytest.mark.pg_only
+def test_mine_context_null_while_switch_off(env, monkeypatch):
+    def _no_lookup(artifact):
+        raise AssertionError("owner looked up while the switch is off")
+
+    monkeypatch.setattr("src.artifacts.access_requests.page_context", _no_lookup)
+    assert _mine(env).json()["context"] is None
+
+
+@pytest.mark.pg_only
+def test_mine_context_names_owner_without_email(env, context_on):
+    from src.repositories import users_repo
+
+    oid = _owner_id(env)
+    owner_email = users_repo().get_by_id(oid)["email"]
+    users_repo().update(oid, name="  Olga Owner ")
+    for state_call in (lambda: None, lambda: _ask(env)):
+        state_call()
+        response = _mine(env)
+        context = response.json()["context"]
+        assert context["owner_name"] == "Olga Owner" and context["recipient"] == "owner"
+        assert context["updated_at"]
+        assert owner_email not in response.text
+
+
+@pytest.mark.pg_only
+@pytest.mark.parametrize("name", ["", "   ", "olga@example.com"])
+def test_mine_context_hides_unusable_owner_name(env, context_on, name):
+    from src.repositories import users_repo
+
+    oid = _owner_id(env)
+    users_repo().update(oid, name=name)
+    response = _mine(env)
+    assert response.json()["context"]["owner_name"] is None
+    assert users_repo().get_by_id(oid)["email"] not in response.text
+
+
+@pytest.mark.pg_only
+def test_mine_context_recipient_is_admins_when_owner_cannot_decide(env, context_on):
+    from src.repositories import users_repo
+
+    oid = _owner_id(env)
+    users_repo().update(oid, active=False)
+    assert _mine(env).json()["context"]["recipient"] == "admins"
+    users_repo().update(oid, active=True, email="scheduler@system.local")
+    assert _mine(env).json()["context"]["recipient"] == "admins"
+
+
+@pytest.mark.pg_only
+def test_page_context_for_missing_owner(env):
+    from src.artifacts import access_requests
+
+    context = access_requests.page_context({"owner_user_id": "ghost-user", "updated_at": None})
+    assert context["owner_name"] is None and context["recipient"] == "admins"
 
 
 @pytest.mark.pg_only
