@@ -9266,6 +9266,23 @@ would expose the caller's whole non-admin `/api/*` replay surface to the
 sandbox. The real credential is injected there, model-gated, budgeted and
 metered server-side.
 
+- /api/broker/openai/chat/completions — `POST`, authenticated by the `main`
+  broker ticket of a Copilot chat session, behind the `copilot_model_providers`
+  switch. The body is an OpenAI Chat Completions request from the in-sandbox
+  Copilot runtime, which reaches the route through the relay's `/openai`
+  prefix. The broker forwards it to the `base_url` of the `openai_compat`
+  named provider that lists the model, with that provider's key from the vault,
+  and streams the answer back. The model must be the session agent's pinned
+  model (`403 model_not_allowed`); the agent's monthly token budget and run
+  budget apply (`429` with `x-agnes-budget-refusal`); a session that is not a
+  Copilot session is `403 copilot_model_scope_mismatch`; a body that is not a
+  JSON object naming a model is `400 provider_body_invalid`. With the switch or
+  model routing off, no key, a host that is not allowed or `verify_ssl: false`
+  the answer is `503` with a code naming the cause, and nothing is forwarded;
+  an unreachable provider is `503 llm_upstream_unreachable`. Every call is one
+  `llm_calls` row with the provider's name in `upstream`. No other path under
+  `/api/broker/openai` exists.
+
 ### `/api/knowledge` — Unified knowledge search
 
 - /api/knowledge/memory-items — behind the `knowledge` switch (404 while off): the memory items the caller sees in Knowledge. A member gets the items that reach them (dismissed ones marked `dismissed`); a curator also gets every item, whatever its status, in the areas they curate; an admin gets every item. Each row carries `applies_to` (who it reaches, in words: `Company`, a group's name, `Just you` or `Only <person>`), `domain_names`, `evidence_count`, `disputed`, `verification` with `checked_at`, `conflicts_with` (other items the caller can see, plus a waiting statement for reviewers who can see its proposal), `settled_by` (the company decision retiring the item, only when the caller can see that decision), and for reviewers `review_proposal_id`, `needs_action` and `can_retire`. Newest first, at most 1000 (`truncated`).

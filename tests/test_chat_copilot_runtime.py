@@ -1184,6 +1184,46 @@ async def test_copilot_request_guard_caps_before_upstream_and_checks_exact_model
 
 
 @pytest.mark.anyio
+async def test_copilot_provider_wire_serves_only_the_turns_model_on_the_completions_path(tmp_path, monkeypatch):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler, _policy, _provider, _wire
+
+    forwarded = []
+
+    async def upstream(self, request, context):
+        forwarded.append(str(request.url))
+        return httpx.Response(200, json={"object": "chat.completion"})
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frame = {"model": "qwen-3", "reasoning_effort": None, "copilot_wire": "openai_completions"}
+    assert _provider(_wire(frame)) == {
+        "type": "openai",
+        "wire_api": "completions",
+        "base_url": "http://127.0.0.1:8765/openai",
+        "api_key": "sk-dummy-broker",
+    }
+    for unsupported in ({"copilot_routing": {"max_changes": 8}}, {"copilot_wire": "responses"}, {"model": "a b"}):
+        with pytest.raises(ValueError):
+            _policy({**frame, **unsupported})
+
+    async def status(url, model="qwen-3"):
+        bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+        bridge.begin("t", *_policy(frame), wire=_wire(frame))
+        request = httpx.Request("POST", url, json={"model": model, "messages": []})
+        return (await _model_request_handler(bridge).send_request(request, None)).status_code
+
+    relay = "http://127.0.0.1:8765"
+    assert await status(relay + "/openai/chat/completions") == 200
+    assert await status(relay + "/openai/chat/completions", model="another-model") == 403
+    assert await status(relay + "/anthropic/v1/messages") == 403
+    assert await status(relay + "/openai/models") == 403
+    assert forwarded == [relay + "/openai/chat/completions"]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("previous_trace", [False, True])
 async def test_copilot_request_timing_keeps_the_entry_epoch_across_body_read(tmp_path, monkeypatch, previous_trace):
     import json

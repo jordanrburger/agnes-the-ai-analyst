@@ -5859,6 +5859,16 @@ FIELDS: dict[str, _Field] = {
         "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
     },
+    "features.copilot_model_providers": {
+        "label": "Copilot on named providers",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI-compatible named provider: pin "
+        "the model on the agent and list it under that provider. Needs Route AI calls by task, the provider's key "
+        "and an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
+        "default.",
+    },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",
         "area": "server",
