@@ -15828,6 +15828,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/pages/reserved-ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reserve Page Ids */
+        post: operations["reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/pages/{page_id}": {
         parameters: {
             query?: never;
@@ -68836,6 +68853,8 @@ export interface components {
             markdown?: string | null;
             /** Markdown Source */
             markdown_source?: string | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Parent Page Id */
             parent_page_id?: string | null;
             /** Properties */
@@ -68853,6 +68872,14 @@ export interface components {
             code: string;
             /** Message */
             message: string;
+        };
+        /** PageIdReserve */
+        PageIdReserve: {
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
         };
         /** PageInfo */
         PageInfo: {
@@ -72573,6 +72600,11 @@ export interface components {
             surface: string;
             /** Token */
             token: string;
+        };
+        /** ReservedPageIds */
+        ReservedPageIds: {
+            /** Page Ids */
+            page_ids: string[];
         };
         /** ResetPasswordResponse */
         ResetPasswordResponse: {
@@ -119572,6 +119604,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageIdReserve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReservedPageIds"];
                 };
             };
             /** @description Not authenticated */

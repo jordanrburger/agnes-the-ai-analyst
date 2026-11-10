@@ -88295,6 +88295,18 @@
             ],
             "title": "Markdown Source"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
           "parent_page_id": {
             "anyOf": [
               {
@@ -88360,6 +88372,19 @@
           "message"
         ],
         "title": "PageError",
+        "type": "object"
+      },
+      "PageIdReserve": {
+        "properties": {
+          "count": {
+            "default": 1,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "title": "PageIdReserve",
         "type": "object"
       },
       "PageInfo": {
@@ -98868,6 +98893,22 @@
           "expires_at"
         ],
         "title": "RescopeSurfaceResponse",
+        "type": "object"
+      },
+      "ReservedPageIds": {
+        "properties": {
+          "page_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Page Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "page_ids"
+        ],
+        "title": "ReservedPageIds",
         "type": "object"
       },
       "ResetPasswordResponse": {
@@ -189705,6 +189746,80 @@
           }
         },
         "summary": "Create Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/reserved-ids": {
+      "post": {
+        "operationId": "reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageIdReserve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservedPageIds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reserve Page Ids",
         "tags": [
           "artifacts"
         ]

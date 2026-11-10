@@ -58,6 +58,15 @@ class PageCreate(BaseModel):
     keywords: list[str] | None = Field(default=None, max_length=200)
     properties: dict[str, Any] | None = None
     parent_page_id: str | None = Field(default=None, max_length=100)
+    page_id: str | None = Field(default=None, max_length=100)
+
+
+class PageIdReserve(BaseModel):
+    count: int = Field(default=1, ge=1, le=100)
+
+
+class ReservedPageIds(BaseModel):
+    page_ids: list[str]
 
 
 class PageMove(BaseModel):
@@ -128,6 +137,18 @@ def create_page(
 ) -> dict:
     try:
         return svc.create(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, **body.model_dump())
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.post("/{artifact_id}/pages/reserved-ids", response_model=ReservedPageIds)
+def reserve_page_ids(
+    artifact_id: str, body: PageIdReserve, user: Any = Depends(_require_read), svc: Any = Depends(_pages)
+) -> dict:
+    try:
+        return {
+            "page_ids": svc.reserve_ids(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, count=body.count)
+        }
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
