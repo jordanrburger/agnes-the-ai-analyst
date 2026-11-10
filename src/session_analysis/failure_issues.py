@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -17,6 +17,7 @@ SYSTEM_REPORTER_ID = "system:session-analysis"
 SOURCE_SURFACE = "session_analysis"
 SIGNALS_SURFACE = "session_analysis_signals"
 UNATTRIBUTED_TOOL = "unknown"
+UNREGISTERED_TOOL = "unregistered_tool"
 _SAFE_SUBJECT = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 
 
@@ -77,9 +78,32 @@ def _priority(cluster: FailureCluster) -> tuple[int, str]:
     return len(FILING_SIGNATURES), cluster.subject
 
 
-def group_failures(rows: Iterable[dict[str, Any]]) -> dict[str, FailureCluster]:
+def _named(name: str, known_tool: Callable[[str], bool]) -> str:
+    return name if name == UNATTRIBUTED_TOOL or known_tool(name) else UNREGISTERED_TOOL
+
+
+def with_known_tools(row: dict[str, Any], known_tool: Callable[[str], bool]) -> dict[str, Any]:
+    by_name: Counter[str] | None = None
+    if row.get("tool_error_count_by_name") is not None:
+        by_name = Counter()
+        for name, count in row["tool_error_count_by_name"].items():
+            by_name[_named(name, known_tool)] += count
+    signatures = {
+        code: sorted({_named(name, known_tool) for name in tools})
+        for code, tools in (row.get("failure_signatures") or {}).items()
+    }
+    return {
+        **row,
+        "tools_used": [_named(name, known_tool) for name in row.get("tools_used") or []],
+        "tool_error_count_by_name": dict(by_name) if by_name is not None else None,
+        "failure_signatures": signatures,
+    }
+
+
+def group_failures(rows: Iterable[dict[str, Any]], known_tool: Callable[[str], bool]) -> dict[str, FailureCluster]:
     clusters: dict[str, FailureCluster] = {}
-    for row in rows:
+    for raw in rows:
+        row = with_known_tools(raw, known_tool)
         for failure_type, subject in _row_clusters(row):
             cluster = clusters.setdefault(
                 cluster_key(failure_type, subject), FailureCluster(failure_type=failure_type, subject=subject)

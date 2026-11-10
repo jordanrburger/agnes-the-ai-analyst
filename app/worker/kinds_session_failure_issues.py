@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -49,7 +50,9 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
             return {"status": "skipped", "reason": "already_running"}
         now = now or datetime.now(UTC)
         since = now - timedelta(days=cfg["window_days"])
-        clusters = group_failures(facets.failing_conversations(TRACKED_FAILURE_TYPES, since, FILING_SIGNATURES))
+        clusters = group_failures(
+            facets.failing_conversations(TRACKED_FAILURE_TYPES, since, FILING_SIGNATURES), known_tool_names()
+        )
         base_url = get_public_url()
         taken = links.attached_to_open_issues(SYSTEM_REPORTER_ID, filing_failure_types(), since)
         filed = appended = 0
@@ -63,6 +66,33 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
             filed += outcome == "filed"
             appended += outcome == "appended"
     return {"status": "ok", "clusters": len(clusters), "filed": filed, "appended": appended}
+
+
+_MCP_SERVERS = ("agnes", "agnes-foundation")
+
+
+def known_tool_names() -> Callable[[str], bool]:
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+    from app.chat.copilot_runtime import _NATIVE_TOOLS
+    from app.chat.runner import _BUILTIN_GATES
+    from src.repositories import tool_registry_repo
+
+    native = {*_BUILTIN_GATES, *_NATIVE_TOOLS.values(), "unauthorized_tool"}
+    try:
+        exposed = {str(row["exposed_name"]) for row in tool_registry_repo().list_all() if row.get("exposed_name")}
+    except RequiresPostgresBackend:
+        exposed = set()
+    mcp_tools = {*FOUNDATION_TOOL_NAMES, *exposed}
+
+    def known(name: str) -> bool:
+        if name in native:
+            return True
+        server, _, tool = name.removeprefix("mcp__").partition("__")
+        if not name.startswith("mcp__") or server not in _MCP_SERVERS or not tool:
+            return False
+        return tool in mcp_tools or any(tool.endswith("_" + exposed_name) for exposed_name in exposed)
+
+    return known
 
 
 def _claimed(cluster: FailureCluster, *, since: datetime, links: Any, issues: Any) -> dict[str, str]:

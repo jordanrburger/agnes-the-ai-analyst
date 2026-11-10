@@ -18,7 +18,6 @@ def pg_app(pg_engine_at_head, monkeypatch):
     db_pg.dispose()
     db_pg.get_engine()
     monkeypatch.setattr(job, "get_session_analysis_config", lambda: {"enabled": True, "corpora": ("chat",)})
-    monkeypatch.setattr(job, "get_session_analysis_failure_issues_config", lambda: {"window_days": 14})
     monkeypatch.setattr(job, "get_public_url", lambda: "https://agnes.example.com")
     return pg_engine_at_head
 
