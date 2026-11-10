@@ -58,7 +58,8 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
                 row for row in cluster.conversations if taken.get(evidence_key(row), cluster.key) == cluster.key
             ]
             outcome = _process(cluster, cfg=cfg, since=since, now=now, base_url=base_url, links=links, issues=issues)
-            taken.update(_claimed(cluster, since=since, links=links, issues=issues))
+            for key, owner in _claimed(cluster, since=since, links=links, issues=issues).items():
+                taken.setdefault(key, owner)
             filed += outcome == "filed"
             appended += outcome == "appended"
     return {"status": "ok", "clusters": len(clusters), "filed": filed, "appended": appended}
