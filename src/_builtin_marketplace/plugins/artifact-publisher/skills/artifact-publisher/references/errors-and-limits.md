@@ -27,8 +27,8 @@ way, so existence never leaks. Handle both codes.
 | `insufficient_level` | 403 | You can see it but not do this (publish without Editor, comment while limited to Commenters, moderate someone else's comment) | Comment instead of publishing; ask for the role you need. |
 | `finalized` | 409 | Status is `final` | Tell the user; an Editor may set `status="draft"` on request. |
 | `invalid_state` | 409 | Wrong state for this call (for example trashed) | Restore it first, or stop. |
-| `retention_full` | 409 | Version cap reached | Delete an old version (ask first), then publish. |
-| `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over. |
+| `retention_full` | 409 | Version cap reached | Delete an old version (ask first), or ask an admin to raise the version limit in Server config, then publish. |
+| `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over, or ask an admin to raise the limit in Server config. |
 | `too_large` | 413 | Built HTML over the size cap, or a diff side over its cap | Reference `/_static/` libraries instead of inlining; shrink images. |
 | `invalid_content` | 400 | Neither or both of `html`/`markdown`, empty content, a summary or keyword over its limit, or a password under 8 characters | Fix the payload; ask the user for a longer password. |
 | `build_failed` | 422 | The document could not be built | Check the HTML/Markdown is well-formed. |
@@ -53,8 +53,8 @@ way, so existence never leaks. Handle both codes.
 | What | Default |
 |---|---|
 | Built HTML per version | 30 MB |
-| Versions kept per artifact | 9999 by default, `artifacts.limits.max_live_versions` (a publish at the cap is refused) |
-| Versions published per Editor per artifact per UTC day | 200 |
+| Versions kept per artifact | 9999 by default, `artifacts.limits.max_live_versions` (a publish at the cap is refused; an admin can raise it in Server config) |
+| Versions published per Editor per artifact per UTC day | 200 (`artifacts.limits.max_versions_per_day`, an admin can raise it in Server config) |
 | Comments and replies per person per artifact per UTC hour | 100 |
 | Document comment / passage comment or reply / comment title | 200 KB / 10,000 characters / 200 characters |
 | Diff input per side | 2 MB |

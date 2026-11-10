@@ -657,6 +657,32 @@ def page_service(repo, monkeypatch):
     return ArtifactPagesService(service, pages)
 
 
+def test_page_limit_errors_name_server_config_and_give_no_delete_advice(page_service, repo):
+    from src.artifacts.errors import QuotaExceeded, RetentionFull
+
+    parent = _mk(repo)
+    actor = {"id": "u1"}
+    limits = page_service.artifacts.limits
+    original = dict(limits)
+    try:
+        limits["max_live_versions"] = 0
+        with pytest.raises(RetentionFull) as full:
+            page_service.create(actor=actor, artifact_id=parent["id"], title="A", markdown="a")
+        assert full.value.message == "this page has reached its version limit (0)"
+        assert "/admin/server-config" in full.value.hint
+        assert "max_live_versions" in full.value.hint
+        assert "delete" not in full.value.hint
+        limits["max_live_versions"] = original["max_live_versions"]
+        limits["max_versions_per_day"] = 0
+        with pytest.raises(QuotaExceeded) as quota:
+            page_service.create(actor=actor, artifact_id=parent["id"], title="B", markdown="b")
+        assert "midnight UTC" in quota.value.hint
+        assert "/admin/server-config" in quota.value.hint
+        assert "max_versions_per_day" in quota.value.hint
+    finally:
+        limits.update(original)
+
+
 def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     from src.artifacts.errors import NotFound, RetentionFull
     from tests.artifacts.fakes import FakeObjectStore

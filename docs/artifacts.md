@@ -3444,7 +3444,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   with no port. `*.localhost` resolves to the browser's own machine
   (RFC 6761) and can hold no public certificate, so a deployed instance whose
   readers use their own browsers never has a reason to name one.
-- The retention cap (`max_live_versions`, 9999 by default) never evicts silently — a write past the cap is `409 retention_full` with a hint.
+- The retention cap (`max_live_versions`, 9999 by default) never evicts silently — a write past the cap is `409 retention_full` with a hint. Both it and `max_versions_per_day` are editable live in `/admin/server-config` (1 to 100000); lowering one never deletes versions, and the hint on the refusal names the setting.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe
   (`allow-scripts allow-popups allow-popups-to-escape-sandbox`, never
@@ -7277,9 +7277,9 @@ the table below except the form response cap, are set in
 | inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
 | inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
-| versions per artifact per actor per day | 200 |
+| versions per artifact per actor per day (`max_versions_per_day`, 1 to 100000, editable live) | 200 |
 | comments + replies per artifact per actor per hour | 100 |
-| versions per artifact (`max_live_versions`) | 9999 |
+| versions per artifact (`max_live_versions`, 1 to 100000, editable live) | 9999 |
 | concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |
 | exports per artifact per client per hour | 20 |
 | size of one whole-artifact ZIP export (`max_transfer_bytes`, 1 MiB to 4 GiB, editable live) | 512 MiB |
