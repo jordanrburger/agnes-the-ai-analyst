@@ -587,7 +587,7 @@ _HOST_FACTS_LOGGED = False
 
 
 def _ci_stall_dump_enabled() -> bool:
-    return bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
+    return _running_in_ci() or os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
 
 
 def _cgroup_cpu_quota() -> str:
@@ -625,10 +625,15 @@ def _host_facts_line() -> str:
     )
 
 
-def _stall_timeout_seconds(config: pytest.Config) -> float | None:
-    raw = config.getoption("timeout", None)
-    if raw is None:
-        raw = config.getini("timeout")
+def _stall_timeout_seconds(item: pytest.Item) -> float | None:
+    config = item.config
+    marker = item.get_closest_marker("timeout")
+    if marker is not None:
+        raw = marker.args[0] if marker.args else marker.kwargs.get("timeout")
+    else:
+        raw = config.getoption("timeout", None)
+        if raw is None:
+            raw = config.getini("timeout")
     try:
         value = float(raw)
     except (TypeError, ValueError):
@@ -665,7 +670,7 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):  #
             _HOST_FACTS_LOGGED = True
             sys.__stderr__.write(_host_facts_line() + "\n")
             sys.__stderr__.flush()
-        timeout = _stall_timeout_seconds(item.config)
+        timeout = _stall_timeout_seconds(item)
         if timeout is not None:
             delay = max(timeout - _STALL_LEAD_SECONDS, timeout / 2)
             timer = threading.Timer(delay, _dump_all_threads, args=(item.config, item.nodeid, delay))
