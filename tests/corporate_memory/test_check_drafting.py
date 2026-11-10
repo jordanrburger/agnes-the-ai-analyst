@@ -4,6 +4,7 @@ import pytest
 
 from src.corporate_memory.candidates import candidate_item_id
 from src.corporate_memory.check_drafting import (
+    GIVEAWAY_RULE,
     build_draft_prompt,
     draft_checks,
     gives_answer_away,
@@ -202,5 +203,5 @@ def test_fair_scoring_asks_for_questions_that_do_not_give_the_answer_away_and_ke
         PROPOSAL, Recording(), current={}, known_tables=set(), known_metrics=set(), timeout_s=5, fair=True
     )
     assert len(drafted) == 1 and len(calls) == 1
-    assert "Never word a question" in calls[0]["system"]
-    assert "Never word a question" not in system_prompt()
+    assert GIVEAWAY_RULE in calls[0]["system"]
+    assert GIVEAWAY_RULE not in system_prompt()

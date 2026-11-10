@@ -1186,8 +1186,9 @@ Four keys under `corporate_memory_v2`, read on every call:
     `check_margin`. With complete runs that is a plain drop of at least the margin: at 3 runs and a margin
     of 0.5, 3 of 3 → 2 of 3 no longer fails a proposal, 3 of 3 → 1 of 3 does. The review API's
     `verification.worse_checks` lists the checks by the same rule, `verification.neighbour_margin` carries
-    the bar, and `evaluation.worse_from` (`own` or `neighbour`) tells the queue which kind failed it. A
-    stored `regression` scored before the switch was on keeps its old list.
+    the bar, and `evaluation.worse_from` (`own` or `neighbour`) tells the queue which kind failed it. Every
+    run an evaluation closes under these rules carries `fair_scored` in its `detail`; an evaluation without
+    it, scored before the switch was on, keeps its old list. Turning the switch off also lifts every hold.
   - **A waiting proposal whose only evidence was withdrawn is held.** From the moment its last live support
     evidence is withdrawn, its **Why** reads *Its only evidence was withdrawn*, the API returns
     `evidence_withdrawn_at`, and automatic approval never applies it. Under `approval_policy: auto` the

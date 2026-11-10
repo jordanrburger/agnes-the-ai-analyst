@@ -242,6 +242,8 @@ def _withdrawn_at(conn: Connection, proposal_id: str) -> datetime | None:
 
 
 def _neighbour_held(proposal_id: str) -> bool:
+    if not fair_scoring(get_memory_config()):
+        return False
     latest = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     return neighbour_hold(latest) is not None
 

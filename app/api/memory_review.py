@@ -54,7 +54,7 @@ from src.corporate_memory.decision_effects import decision_effects, decision_eff
 from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
 from src.corporate_memory.check_drafting import gives_answer_away
-from src.corporate_memory.neighbour_checks import neighbour_hold, skipped_neighbours
+from src.corporate_memory.neighbour_checks import fairly_scored, neighbour_hold, skipped_neighbours
 from src.corporate_memory.policy import SCOPE_KEEPING_ACTIONS, fair_scoring
 from src.corporate_memory.proposal_combine import merge_enabled
 from src.corporate_memory.retarget import retarget_to_memory
@@ -994,14 +994,10 @@ def _worse_from(row: Mapping[str, Any]) -> str | None:
 
 def _check_tally(row: Mapping[str, Any]) -> tuple[EvaluationTally, bool]:
     runs = memory_checks_repo().runs_for_evaluation(row["id"], reader=MemoryReader.organisation())
-    if not fair_scoring(get_memory_config()):
+    if not fair_scoring(get_memory_config()) or not fairly_scored(runs):
         return tally_evaluation(runs), False
-    tally = tally_evaluation(
-        runs, fair=FairBar(float(row["margin"]), int(row["runs_per_arm"])), skip=skipped_neighbours(runs)
-    )
-    if row.get("reason") == "regression" and not tally.worse:
-        return tally_evaluation(runs), False
-    return tally, True
+    bar = FairBar(float(row["margin"]), int(row["runs_per_arm"]))
+    return tally_evaluation(runs, fair=bar, skip=skipped_neighbours(runs)), True
 
 
 def _hold_state(row: Mapping[str, Any]) -> str | None:

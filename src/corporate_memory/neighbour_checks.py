@@ -11,6 +11,7 @@ from src.repositories.memory_items_pg import ITEM_ACTIVE
 
 OWN_ITEM_RUNS_READ = 20
 SKIPPED_UNRELIABLE = "skipped_unreliable"
+FAIR_SCORED = "fair_scored"
 HOLD_RECHECK_PENDING = "recheck_pending"
 HOLD_UNRELIABLE = "unreliable"
 HOLD_RECHECK_MISSING = "recheck_missing"
@@ -53,6 +54,10 @@ def unstable_checks(check_ids: Collection[str], *, before: datetime) -> set[str]
         for check_id in check_ids
         if not passed_cleanly(_own_item_runs(check_id, (ROLE_PROPOSAL, ROLE_RECHECK)), before=before)
     }
+
+
+def fairly_scored(runs: Sequence[Mapping]) -> bool:
+    return any((r.get("detail") or {}).get(FAIR_SCORED) for r in runs)
 
 
 def skipped_neighbours(runs: Sequence[Mapping]) -> tuple[str, ...]:

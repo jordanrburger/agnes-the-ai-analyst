@@ -46,7 +46,7 @@ from src.corporate_memory.check_scoring import (
 )
 from src.corporate_memory.check_sessions import check_audience, not_checkable_reason, runner_domain_ids
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
-from src.corporate_memory.neighbour_checks import SKIPPED_UNRELIABLE, unstable_checks
+from src.corporate_memory.neighbour_checks import FAIR_SCORED, SKIPPED_UNRELIABLE, unstable_checks
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
 from src.corporate_memory.policy import fair_scoring, redrafts_unproven, settles_unproven
 from src.corporate_memory.review import (
@@ -616,6 +616,7 @@ def _close_runs(
     partial: bool,
     stopped_early: bool = False,
     skipped: Collection[str] = (),
+    fair: bool = False,
 ) -> tuple[list[ArmResult], float]:
     repo = memory_checks_repo()
     roles = {(check["id"], arm): role for check, role, _, arm in plan}
@@ -637,6 +638,7 @@ def _close_runs(
                 "errors": _run_errors(attempts),
                 **({STOPPED_EARLY: True} if stopped_early else {}),
                 **({SKIPPED_UNRELIABLE: True} if check_id in skipped else {}),
+                **({FAIR_SCORED: True} if fair else {}),
             },
             retrieval_set=sorted({i for a in counted for i in (a.get("detail") or {}).get("delivered_ids") or []}),
             attempts_detail=[
@@ -660,7 +662,9 @@ def _close(
 ) -> str:
     fair = fair_scoring(get_memory_config())
     skipped = _unreliable_neighbours(evaluation, plan) if fair and not futile else set()
-    results, total = _close_runs(evaluation, plan, runs, partial=futile, stopped_early=futile, skipped=skipped)
+    results, total = _close_runs(
+        evaluation, plan, runs, partial=futile, stopped_early=futile, skipped=skipped, fair=fair and not futile
+    )
     revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
     verdict = (
         futile_verdict(results, margin=float(evaluation["margin"]), revised=revised)
