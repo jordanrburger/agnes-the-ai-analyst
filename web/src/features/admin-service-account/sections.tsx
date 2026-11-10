@@ -12,7 +12,7 @@ import {
   TitleCell,
   type Column,
   type DetailSection,
-  type RowActionsProp,
+  type OverflowMenuItem,
   type StripFact,
 } from '../../patterns'
 import { useUrlSearchTerm } from '../../patterns/listState'
@@ -199,7 +199,7 @@ function RelatedTable<T>({
   rowKey,
   searchText,
   empty,
-  rowActions,
+  rowMenu,
 }: {
   noun: string
   rows: T[]
@@ -207,7 +207,7 @@ function RelatedTable<T>({
   rowKey: (row: T) => string
   searchText: (row: T) => string[]
   empty: ReactNode
-  rowActions?: RowActionsProp<T>
+  rowMenu?: { label: (row: T) => string; menu: (row: T) => OverflowMenuItem[] }
 }) {
   const { term, setTerm } = useUrlSearchTerm(noun)
   return (
@@ -227,7 +227,7 @@ function RelatedTable<T>({
         rowKey,
         tableClassName: 'ds-table',
         messages: { loading: `Loading ${noun}`, empty: `No ${noun}` },
-        rowActions,
+        ...(rowMenu ? { rowActions: { label: rowMenu.label, menu: rowMenu.menu } } : {}),
       }}
     />
   )
@@ -329,7 +329,7 @@ export function accountSections({
               message="No tokens yet. Mint one for the automation that runs as this account."
             />
           }
-          rowActions={{
+          rowMenu={{
             label: (token) => `Actions for ${token.name}`,
             menu: (token) =>
               token.revoked_at
