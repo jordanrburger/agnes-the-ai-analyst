@@ -1,8 +1,8 @@
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
-import { SETTINGS_QUERY_KEY } from './features/admin-server-config/api'
+import { serverConfigApi, SETTINGS_QUERY_KEY } from './features/admin-server-config/api'
 import { routeRecords } from '../gates/lib/pageRegistry'
 import { clientGate, createGateMemory, ENTITY_CHECKS, OPEN } from './routeGate'
 
@@ -149,8 +149,14 @@ describe('clientGate', () => {
     expect(
       await clientGate(boot(), api, memory, '/admin/server-config/ai', '', queryClient),
     ).toEqual(OPEN)
-    await queryClient.ensureQueryData({ queryKey: SETTINGS_QUERY_KEY, queryFn: () => ({}) })
-    expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toMatchObject({ areas: [{ id: 'ai' }] })
+    const page = new QueryObserver(queryClient, {
+      queryKey: SETTINGS_QUERY_KEY,
+      queryFn: serverConfigApi(api).settings,
+    })
+    const stop = page.subscribe(() => {})
+    expect(page.getCurrentResult().data).toMatchObject({ areas: [{ id: 'ai' }] })
+    expect(page.getCurrentResult().isFetching).toBe(false)
+    stop()
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 

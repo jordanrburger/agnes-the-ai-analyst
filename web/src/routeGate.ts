@@ -424,7 +424,11 @@ async function lookUp(
   search: URLSearchParams,
   queryClient?: QueryClient,
 ): Promise<{ ok: boolean; status: number; data?: unknown }> {
-  if (!check.queryKey || !queryClient) {
+  if (
+    !check.queryKey ||
+    !queryClient ||
+    queryClient.getQueryState(check.queryKey)?.fetchStatus === 'paused'
+  ) {
     const { response, data } = await check.get(api, params, search)
     return { ok: response.ok, status: response.status, data }
   }
