@@ -68,29 +68,44 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
     return {"status": "ok", "clusters": len(clusters), "filed": filed, "appended": appended}
 
 
-_MCP_SERVERS = ("agnes", "agnes-foundation")
+_MCP_SERVERS = ("agnes", "agnes-foundation", "host")
+
+
+def _registry_tool_names() -> set[str]:
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+
+    try:
+        sources = {str(row["id"]): str(row["name"]) for row in mcp_sources_repo().list_all() if row.get("name")}
+        rows = tool_registry_repo().list_all()
+    except RequiresPostgresBackend:
+        return set()
+    names: set[str] = set()
+    for row in rows:
+        exposed = str(row.get("exposed_name") or "")
+        if not exposed:
+            continue
+        names.add(exposed)
+        source = sources.get(str(row.get("source_id") or ""))
+        if source:
+            names.update({f"{source}.{exposed}", f"{source}_{exposed}"})
+    return names
 
 
 def known_tool_names() -> Callable[[str], bool]:
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
     from app.chat.copilot_runtime import _NATIVE_TOOLS
     from app.chat.runner import _BUILTIN_GATES
-    from src.repositories import tool_registry_repo
 
     native = {*_BUILTIN_GATES, *_NATIVE_TOOLS.values(), "unauthorized_tool"}
-    try:
-        exposed = {str(row["exposed_name"]) for row in tool_registry_repo().list_all() if row.get("exposed_name")}
-    except RequiresPostgresBackend:
-        exposed = set()
-    mcp_tools = {*FOUNDATION_TOOL_NAMES, *exposed}
+    mcp_tools = {*FOUNDATION_TOOL_NAMES, *_registry_tool_names()}
 
     def known(name: str) -> bool:
         if name in native:
             return True
-        server, _, tool = name.removeprefix("mcp__").partition("__")
-        if not name.startswith("mcp__") or server not in _MCP_SERVERS or not tool:
+        if not name.startswith("mcp__"):
             return False
-        return tool in mcp_tools or any(tool.endswith("_" + exposed_name) for exposed_name in exposed)
+        server, _, tool = name.removeprefix("mcp__").partition("__")
+        return server in _MCP_SERVERS and tool in mcp_tools
 
     return known
 
