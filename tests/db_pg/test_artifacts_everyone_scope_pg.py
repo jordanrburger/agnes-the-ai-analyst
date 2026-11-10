@@ -1,10 +1,3 @@
-"""Artifact reach through ``scope='everyone'`` stops at accounts nobody signs in as.
-
-A service account and a seeded system identity never read an artifact because
-it is shared with everyone (``instance_audience='everyone'`` or an everyone
-``resource_grants`` row); ownership, group grants and direct grants still work.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -118,6 +111,29 @@ def test_service_account_cannot_read_everyone_shared_but_keeps_other_reach(world
         assert c.get(f"/api/artifacts/{ids[key]}", headers=world["svc"]).status_code == 404, key
     for key in ("group", "direct", "own"):
         assert c.get(f"/api/artifacts/{ids[key]}", headers=world["svc"]).status_code == 200, key
+
+
+def test_service_account_inside_the_everyone_group_still_cannot_read_everyone_shared(world):
+    from src.grant_scopes import carrier_group_id
+    from src.repositories import artifacts_repo, resource_grants_repo
+
+    _sql(
+        "INSERT INTO user_group_members (user_id, group_id, source, added_by) VALUES ('svc1', :g, 'admin', 'test')",
+        g=carrier_group_id(),
+    )
+    c, ids = world["client"], world["ids"]
+    for key in ("audience", "grant"):
+        assert c.get(f"/api/artifacts/{ids[key]}", headers=world["svc"]).status_code == 404, key
+    listed = {r["id"] for r in c.get("/api/artifacts?q=Zebra&limit=100", headers=world["svc"]).json()["data"]}
+    assert ids["grant"] not in listed
+    groups = [world["svc_group"], carrier_group_id()]
+    assert ids["grant"] not in artifacts_repo().levels_for_artifacts(
+        [ids["grant"]], "svc1", groups, include_everyone=False
+    )
+    assert not artifacts_repo().has_read_grant(ids["grant"], groups, include_everyone=False)
+    assert artifacts_repo().has_read_grant(ids["grant"], [], include_everyone=True)
+    resource_grants_repo().create(group_id=world["svc_group"], resource_type="artifact", resource_id=ids["direct"])
+    assert artifacts_repo().has_read_grant(ids["direct"], groups, include_everyone=False)
 
 
 def test_seeded_system_identity_cannot_read_everyone_shared(world):
