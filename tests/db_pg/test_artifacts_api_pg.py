@@ -1034,7 +1034,11 @@ def test_creating_an_html_page_carries_the_publish_notices(state_backend, seeded
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
     html = "<html><body>page</body></html>"
-    created = c.post(f"/api/artifacts/{pub['id']}/pages", json={"title": "Page", "html": html}, headers=tok)
+    created = c.post(
+        f"/api/artifacts/{pub['id']}/pages",
+        json={"title": "Page", "html": html, "markdown_source": "# Page\n\nThe page body."},
+        headers=tok,
+    )
     assert created.status_code == 201, created.text
     assert created.json()["notices"] == [{"code": "embeds_google_hidden", "message": "hidden"}]
     assert seen == [(html, pub["id"])]
