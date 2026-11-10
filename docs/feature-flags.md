@@ -666,7 +666,7 @@ data*.
 
 | Key | Default |
 |---|---|
-| `max_html_bytes` | 30 MiB (`31457280`) |
+| `max_html_bytes` | 30 MiB (`31457280`), editable in Server config (1 MiB to 100 MiB) |
 | `max_versions_per_day` | 200 |
 | `max_comments_per_hour` | 100 |
 | `max_live_versions` | 9999 |

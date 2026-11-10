@@ -62,6 +62,7 @@ from connectors.snowflake.settings import (
     SF_TOKEN_ENV,
 )
 from services.teams_bot.config import TEAMS_APP_TYPES
+from src.artifacts.transfer import MAX_HTML_BYTES_CEILING
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
@@ -2321,6 +2322,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
+        "max_html_bytes",
         "max_versions_per_day",
         "max_live_versions",
     }
@@ -2348,6 +2350,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_sections_per_revision": (1, 20000),
     "max_media_conversions_per_call": (1, 200),
     "max_concurrent_media_conversions": (1, 16),
+    "max_html_bytes": (1048576, MAX_HTML_BYTES_CEILING),
     "max_versions_per_day": (1, 100000),
     "max_live_versions": (1, 100000),
 }
@@ -4522,6 +4525,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
         "artifacts.limits.max_versions_per_day and max_live_versions (version publish and retention caps) and "
+        "artifacts.limits.max_html_bytes (the largest built page or Markdown source of one version) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -4599,6 +4603,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
+        ("limits", "max_html_bytes"),
         ("limits", "max_versions_per_day"),
         ("limits", "max_live_versions"),
         ("editor_assistant", "model"),
@@ -7418,6 +7423,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest Markdown text whose page links are rewritten in exports and listed for agents, in "
                         "bytes (65536 to 33554432). A larger text is left as written. Read per call."
+                    ),
+                },
+                "max_html_bytes": {
+                    "kind": "int",
+                    "default": 31457280,
+                    "hint": (
+                        "Largest built HTML of one artifact or page version and of a stored Markdown source, in bytes "
+                        "(1048576 to 104857600). A publish or import over it is refused; lowering it never changes "
+                        "stored versions, which stay readable, downloadable and exportable. A reverse proxy in front "
+                        "of Agnes needs a request body limit above about 6 x this value + 1 MiB. Read per call."
                     ),
                 },
                 "max_versions_per_day": {

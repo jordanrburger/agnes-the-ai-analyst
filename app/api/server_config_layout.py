@@ -1454,6 +1454,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How many versions one person may publish to one artifact per UTC day, its pages included, "
         "1 to 100,000. A publish over it is refused until midnight UTC.",
     },
+    "artifacts.limits.max_html_bytes": {
+        "label": "Largest page",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one artifact or page version may hold, built HTML or Markdown source, 1 MiB to "
+        "100 MiB. A publish or import over it is refused; lowering it never changes stored versions. A reverse "
+        "proxy in front of Agnes needs a request body limit above about 6 x this value + 1 MiB.",
+    },
     "artifacts.limits.max_live_versions": {
         "label": "Versions kept per artifact",
         "area": "server",
