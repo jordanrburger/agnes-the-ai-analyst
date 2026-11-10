@@ -9503,11 +9503,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agnes_features", False),
             "hint": (
-                "Agnes features: the product pages that explain what Agnes can "
-                "do and the timeline of what is new, reached from the Help "
-                "menu, plus /api/agnes-features*. OFF by default. OFF: the pages "
-                "and the API answer 404 and Help keeps pointing at the "
-                "documentation and the changelog. Read on every request."
+                "Agnes features: the pages that explain what Agnes can do and what is "
+                "new, reached from the Help menu, plus their API (/api/agnes-features*). "
+                "OFF by default. Off: the pages and the API answer 404."
             ),
         },
         "knowledge_digests_enabled": {
@@ -9542,15 +9540,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Off: the catalog pages and the approval and owner "
                 "APIs answer 404, metric responses carry no approval block, and "
                 "metric entries in an Artifact are not published or verified."
-            ),
-        },
-        "agnes_features": {
-            "kind": "bool",
-            "default": _flag_default("features", "agnes_features", False),
-            "hint": (
-                "Agnes features: the pages that explain what Agnes can do and what is "
-                "new, reached from the Help menu, plus their API (/api/agnes-features*). "
-                "OFF by default. Off: the pages and the API answer 404."
             ),
         },
         "agent_workflows": {

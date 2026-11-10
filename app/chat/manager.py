@@ -1678,6 +1678,7 @@ class ChatManager:
         self._prewarm_started_at: dict[str, float] = {}
         self._prewarm_inflight: set[str] = set()
         self._prewarm_tasks: set[asyncio.Task] = set()
+        self._background_tasks: set[asyncio.Task] = set()
         self._prewarm_fast_ids: set[str] = set()
         self._audit_writes: set[asyncio.Task] = set()
         self._runner_installs: set[asyncio.Task] = set()
@@ -5785,10 +5786,15 @@ class ChatManager:
             live.linger_task.cancel()
         live.linger_task = None
 
+    def _spawn_background(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
     def _on_all_sinks_gone(self, live: LiveSession) -> None:
         if self._config.on_detach == "kill":
             if not self._agent_job_turns.holds_chat(live.chat_id):
-                asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+                self._spawn_background(self.kill(live.chat_id, reason="ws_disconnect"))
                 return
             self._cancel_linger(live)
             live.linger_task = asyncio.create_task(self._kill_after_bound_turns(live))
@@ -6908,7 +6914,7 @@ class ChatManager:
         if live.linger_task is not None and not live.linger_task.done():
             live.linger_task.cancel()
         for entry in list(live.sinks):
-            asyncio.create_task(self._safe_close(entry.sink))
+            self._spawn_background(self._safe_close(entry.sink))
         live.sinks = []
 
     async def add_sink(
@@ -9183,7 +9189,7 @@ class ChatManager:
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
-            asyncio.create_task(self._safe_close(entry.sink))
+            self._spawn_background(self._safe_close(entry.sink))
         # A dead-sink sweep can be the moment the LAST sink disappears (e.g.
         # a co-drive joiner's socket died without a clean detach_sink). Fire
         # the same on-detach policy detach_sink would have, or the session
