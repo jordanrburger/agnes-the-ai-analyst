@@ -5272,6 +5272,26 @@ SWITCHES: tuple[Switch, ...] = (
             "by hand. Read on every request."
         ),
     ),
+    Switch(
+        name="sharepoint_parent_scope_proposal",
+        purpose="rollout",
+        issue=7031,
+        introduced="2026-11-09",
+        config_keys=("features", "sharepoint_parent_scope_proposal"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When three or more, and at least half, of one SharePoint folder's subfolders are scopes, Agnes suggests "
+            "the parent folder as the scope instead, since a scope on the parent also covers subfolders created "
+            "later. The connect flow's Scope step shows the suggestion with a button that swaps the scopes, and a "
+            "bulk scope add returns it as parent_scope_proposals. Nothing is confirmed automatically. Off: no "
+            "suggestion. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

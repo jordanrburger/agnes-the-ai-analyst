@@ -67,6 +67,15 @@ project library, a knowledge base, contract templates. Avoid connecting a
 whole site full of everyone's working files: drafts and old versions make
 answers worse, and the crawl takes longer.
 
+- **Pick the parent folder, not each subfolder.** A scope covers every
+  folder inside it, including folders created later. One scope per
+  subfolder leaves out every folder added after you picked them. With
+  **Suggest the parent folder as a SharePoint scope** on in
+  [Instance settings](/admin/server-config) (off by default), the Scope step
+  suggests the parent once three or more, and at least half, of its
+  subfolders are scopes: its **Use … instead** button picks the parent and
+  removes the subfolder scopes you picked. Keep separate scopes only when
+  the subfolders need different groups.
 - **Plan collections by audience.** Under the *Collection* read model,
   everyone who can read a collection can read every document in it. If two
   groups must not see the same documents, put them in two scopes with two
