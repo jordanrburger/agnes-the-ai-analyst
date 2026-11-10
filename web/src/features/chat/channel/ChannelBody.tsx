@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Note, StateView } from '../../../patterns'
 import { MAIN_SESSION_NOTE, otherSessionNote } from '../collab/collabCopy'
 import { InvitationView } from '../collab/InvitationView'
@@ -25,6 +25,15 @@ import { useThread, useThreadFeed } from './useThreadFeed'
 
 const HIDDEN_SETTINGS = new Set(['channel_not_found', 'not_a_member'])
 const COLLABORATIVE = 'collaborative_session'
+
+export const ChannelSection = ({ children }: { children: ReactNode }) => (
+  <section
+    aria-label="Channel"
+    className="tw:flex tw:h-full tw:min-h-0 tw:w-full tw:flex-col tw:gap-3 tw:p-4"
+  >
+    {children}
+  </section>
+)
 
 export const ChannelBody = ({
   api,
@@ -144,10 +153,7 @@ export const ChannelBody = ({
   }
 
   return (
-    <section
-      aria-label="Channel"
-      className="tw:flex tw:h-full tw:min-h-0 tw:w-full tw:flex-col tw:gap-3 tw:p-4"
-    >
+    <ChannelSection>
       {channel && (
         <ChannelHeader
           channel={channel}
@@ -165,6 +171,6 @@ export const ChannelBody = ({
       )}
       {banner && <ChannelBanner banner={banner} />}
       {main()}
-    </section>
+    </ChannelSection>
   )
 }

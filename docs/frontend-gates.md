@@ -1,8 +1,9 @@
 # Frontend gates
 
 Every web page is React ([`frontend-spa.md`](frontend-spa.md)). These gates
-check every page on every pull request, against a plain `uvicorn` in
-`LOCAL_DEV_MODE=1` — no Docker, no credentials.
+check every page on every ready pull request, against a plain `uvicorn` in
+`LOCAL_DEV_MODE=1` — no Docker, no credentials. A draft pull request runs no
+gate; marking it ready for review runs them.
 
 Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 

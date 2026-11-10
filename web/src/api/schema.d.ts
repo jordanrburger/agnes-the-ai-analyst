@@ -29266,6 +29266,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sync/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sync Groups
+         * @description The groups this service account manages for the Power BI sync, with member counts.
+         */
+        get: operations["list_sync_groups_api_sync_groups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/groups/add-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Sync Group Members
+         * @description Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes.
+         */
+        post: operations["add_sync_group_members_api_sync_groups_add_members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/groups/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Sync Groups
+         * @description Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants.
+         */
+        post: operations["delete_sync_groups_api_sync_groups_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/groups/remove-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Sync Group Members
+         * @description Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction.
+         */
+        post: operations["remove_sync_group_members_api_sync_groups_remove_members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sync/manifest": {
         parameters: {
             query?: never;
@@ -80111,6 +80191,86 @@ export interface components {
             min_length: number;
             /** Secrets */
             secrets: components["schemas"]["SupportSecretStatus"][];
+        };
+        /** SyncGroupMembers */
+        SyncGroupMembers: {
+            /**
+             * Description
+             * @description Shown to admins; used only when the group is created.
+             */
+            description?: string | null;
+            /**
+             * Members
+             * @description Entra object IDs of the people who should be in the group.
+             */
+            members?: string[];
+            /**
+             * Name
+             * @description pbi:<model GUID>, pbi:<model GUID>::all or pbi:<model GUID>:<role>.
+             */
+            name: string;
+        };
+        /** SyncGroupOutcome */
+        SyncGroupOutcome: {
+            /** Added */
+            added: number;
+            /** Created */
+            created: boolean;
+            /** Deleted */
+            deleted: boolean;
+            /** Group Id */
+            group_id: string | null;
+            /** Name */
+            name: string;
+            /** Removed */
+            removed: number;
+            /** Unmatched */
+            unmatched: number;
+        };
+        /** SyncGroupSummary */
+        SyncGroupSummary: {
+            /** Description */
+            description: string | null;
+            /** Id */
+            id: string;
+            /** Member Count */
+            member_count: number;
+            /** Model Id */
+            model_id: string;
+            /** Name */
+            name: string;
+        };
+        /** SyncGroupsDelete */
+        SyncGroupsDelete: {
+            /** Names */
+            names: string[];
+            /**
+             * Read At
+             * Format: date-time
+             * @description When the sync read Power BI, with a time zone. Older than the last write: 409.
+             */
+            read_at: string;
+        };
+        /** SyncGroupsResult */
+        SyncGroupsResult: {
+            /** Groups */
+            groups: components["schemas"]["SyncGroupOutcome"][];
+        };
+        /** SyncGroupsWrite */
+        SyncGroupsWrite: {
+            /** Groups */
+            groups: components["schemas"]["SyncGroupMembers"][];
+            /**
+             * Identity
+             * @description The linked identity the members are matched by: entra_oidc:<tenant GUID>.
+             */
+            identity: string;
+            /**
+             * Read At
+             * Format: date-time
+             * @description When the sync read Power BI, with a time zone. Older than the last write: 409.
+             */
+            read_at: string;
         };
         /** SyncSettingsUpdate */
         SyncSettingsUpdate: {
@@ -147677,6 +147837,198 @@ export interface operations {
             };
         };
     };
+    list_sync_groups_api_sync_groups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGroupSummary"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_sync_group_members_api_sync_groups_add_members_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncGroupsWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGroupsResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_sync_groups_api_sync_groups_delete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncGroupsDelete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGroupsResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_sync_group_members_api_sync_groups_remove_members_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncGroupsWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGroupsResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sync_manifest_api_sync_manifest_get: {
         parameters: {
             query?: never;
@@ -149131,6 +149483,8 @@ export interface operations {
         parameters: {
             query?: {
                 hard?: boolean;
+                /** @description Also delete the Power BI sync groups this service account owns, with their members and grants. */
+                delete_sync_groups?: boolean;
             };
             header?: {
                 authorization?: string | null;

@@ -1,7 +1,8 @@
 {
   "apply": [
     "0515_data_app_criticality",
-    "0516_data_app_scaling_decisions"
+    "0516_data_app_scaling_decisions",
+    "0517_powerbi_sync_groups"
   ],
-  "stamp": "0517_data_app_path_usage_days"
+  "stamp": "0518_data_app_path_usage_days"
 }

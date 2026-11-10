@@ -57,7 +57,7 @@ def _notice(token: dict, expires_at: datetime) -> dict[str, Any]:
             f"Token {token['name']!r} of the service account {account}, {reach}, expires {_moment(expires_at)}. "
             f"{used} Mint a replacement, move the automation to it, then revoke this token."
         ),
-        "url": "/admin/users",
+        "url": f"/admin/service-accounts/{token['user_id']}",
         "event_key": event_key(str(token["id"])),
         "target_type": TARGET,
         "target_id": str(token["id"]),
