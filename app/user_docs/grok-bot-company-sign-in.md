@@ -24,7 +24,8 @@ could leak.
 2. Grok Bot opens your company's sign-in page. Sign in as usual, including any
    multi-factor approval.
 3. Ask the Bot to run the `whoami` tool. It answers with your name and email
-   address. That shows the connection works as you.
+   address. That shows the connection works as you. If the Bot does not have
+   `whoami`, ask your admin to add it to the tools allowed for cloud agents.
 
 Start a new conversation after you connect, so the Bot sees the {{ brand }} tools
 from the start.

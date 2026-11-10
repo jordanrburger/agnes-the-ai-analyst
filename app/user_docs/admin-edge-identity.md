@@ -44,7 +44,8 @@ Cloudflare Access with managed OAuth does this. From the proxy you need:
 1. Open [Instance settings](/admin/server-config) and find the *Edge identity*
    group under *Integrations*.
 2. Fill in **Signing keys address**, **Issuer**, **Audience**, **Allowed email
-   domains** and **Tools the agent may use**. For Cloudflare Access, keep the
+   domains** and **Tools the agent may use**. Include `whoami` in the tools:
+   the checks below and the user guide use it. For Cloudflare Access, keep the
    defaults of **Assertion header** and **Request id header**.
 3. Save. {{ brand }} fetches the signing keys while saving and refuses an address
    that does not answer with a usable key.
@@ -94,7 +95,7 @@ without a token.
 ## Tips
 
 - Keep **Tools the agent may use** short. Every tool on it must be read-only to
-  be served at all.
+  be served at all, and with the list empty the agent gets no tools.
 - Tell your users the connector address and point them to
   [Connect Grok Bot with your company sign-in](/documentation/grok-bot-company-sign-in).
 - People need an active {{ brand }} account with the same email address their
