@@ -102,7 +102,7 @@ describe('ArtifactsAccessPage', () => {
     mount()
     expect(await screen.findByText('Olga Owner (the owner)')).toBeInTheDocument()
     expect(screen.getByText('Last updated')).toBeInTheDocument()
-    expect(screen.getByLabelText('Message (optional)')).toBeInTheDocument()
+    expect(screen.getByLabelText('Message to the owner (optional)')).toBeInTheDocument()
     expect(screen.queryByText(/not notified automatically/)).toBeNull()
   })
 
@@ -118,6 +118,7 @@ describe('ArtifactsAccessPage', () => {
     mount()
     expect(await screen.findByText('Instance administrators')).toBeInTheDocument()
     expect(screen.getByText('Name unavailable')).toBeInTheDocument()
+    expect(screen.getByLabelText('Message to the administrators (optional)')).toBeInTheDocument()
     expect(screen.getByText(/They are not\s+notified automatically\./)).toBeInTheDocument()
   })
 

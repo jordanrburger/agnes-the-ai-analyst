@@ -4,17 +4,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { FactList, formatAbsolute, Timestamp } from '../../patterns'
+import type { components } from '../../api/schema'
+import { FactList, formatAbsolute, Note, Timestamp } from '../../patterns'
 import { PageHeader } from '../../patterns/PageHeader'
 import { SectionCard } from '../../patterns/SectionCard'
 import { StateView } from '../../patterns/StateView'
 import { artifactAccessApi, KEYS } from './api'
 
-type AccessContext = {
-  owner_name?: string | null
-  recipient: 'owner' | 'admins'
-  updated_at?: string | null
-}
+type AccessContext = components['schemas']['AccessRequestContext']
 
 export function RequestContext({ context }: { context: AccessContext }) {
   const owner = context.owner_name ?? null
@@ -35,10 +32,10 @@ export function RequestContext({ context }: { context: AccessContext }) {
         ]}
       />
       {context.recipient === 'admins' && (
-        <p>
-          The owner cannot take requests, so administrators review it in Agnes. They are not
-          notified automatically.
-        </p>
+        <Note tone="neutral">
+          The owner cannot take requests, so administrators review it. They are not notified
+          automatically.
+        </Note>
       )}
     </>
   )
@@ -90,12 +87,12 @@ function RequestForm({
   share,
   api,
   onSent,
-  hasContext,
+  recipient,
 }: {
   share: string
   api: ApiClient
   onSent: () => Promise<unknown>
-  hasContext: boolean
+  recipient: AccessContext['recipient'] | null
 }) {
   const form = useAppForm({
     defaultValues: { message: '' },
@@ -117,7 +114,11 @@ function RequestForm({
         <form.AppField name="message">
           {(field) => (
             <field.TextareaField
-              label={hasContext ? 'Message (optional)' : 'Message to the owner (optional)'}
+              label={
+                recipient === 'admins'
+                  ? 'Message to the administrators (optional)'
+                  : 'Message to the owner (optional)'
+              }
               maxLength={MESSAGE_MAX}
               help={
                 <form.Subscribe selector={(state) => state.values.message.length}>
@@ -193,7 +194,7 @@ export function AccessRequestPage({ client, share, email }: AccessRequestPagePro
   }
 
   const data = query.data
-  const context = (data as { context?: AccessContext | null }).context ?? null
+  const context = data.context ?? null
   return (
     <div className="artifact-access">
       <PageHeader
@@ -214,7 +215,7 @@ export function AccessRequestPage({ client, share, email }: AccessRequestPagePro
           <RequestForm
             share={share}
             api={client}
-            hasContext={context !== null}
+            recipient={context?.recipient ?? null}
             onSent={() => queryClient.invalidateQueries({ queryKey: key })}
           />
         )}

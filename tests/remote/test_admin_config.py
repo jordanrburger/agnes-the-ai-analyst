@@ -319,6 +319,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
     "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
+    "artifact_access_request_context": SweptFlag(("features", "artifact_access_request_context")),
     "artifact_knowledge_spaces": SweptFlag(
         ("features", "artifact_knowledge_spaces"),
         (
