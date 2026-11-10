@@ -615,6 +615,12 @@ def _whoami_sandbox() -> None:
         typer.echo("Admin: no")
 
 
+def _detail_message(detail: object) -> str | None:
+    if isinstance(detail, dict) and isinstance(detail.get("message"), str) and detail["message"].strip():
+        return detail["message"]
+    return None
+
+
 def _emit_typed_error(code: str, message: str, *, as_json: bool) -> None:
     """Render a non-auth typed error (the one remaining case: `whoami`'s
     "request_failed" fallback for a non-401 `V2ClientError`, e.g. a 5xx).
@@ -913,7 +919,7 @@ def sharepoint_refresh(as_json: bool = typer.Option(False, "--json", help="Machi
         elif code == "document_read_model_off":
             message = "SharePoint documents on this instance are not filtered per person; nothing to refresh."
         else:
-            message = f"Failed: {error_detail(resp)}"
+            message = _detail_message(detail) or f"Failed: {error_detail(resp)}"
         _emit_typed_error(code or "request_failed", message, as_json=as_json)
         raise typer.Exit(1)
     if as_json:
@@ -1099,17 +1105,13 @@ def refresh_groups(
         typer.echo(moved_server_message(resp.status_code, resp.headers.get("Location", ""), server), err=True)
         raise typer.Exit(1)
     if resp.status_code != 200:
-        detail = resp.text
-        try:
-            detail = resp.json().get("detail", detail)
-            if isinstance(detail, dict):
-                detail = detail.get("message") or detail.get("error") or detail
-        except Exception:
-            pass
-        typer.echo(
-            f"Refresh failed (HTTP {resp.status_code}): {detail}",
-            err=True,
-        )
+        detail = error_detail_object(resp)
+        code = detail.get("error") if isinstance(detail, dict) else None
+        message = _detail_message(detail) or error_detail(resp)
+        if json_out:
+            _emit_typed_error(code or "request_failed", message, as_json=True)
+        else:
+            typer.echo(f"Refresh failed (HTTP {resp.status_code}): {message}", err=True)
         raise typer.Exit(1)
 
     data = resp.json()
