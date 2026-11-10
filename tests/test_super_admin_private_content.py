@@ -93,7 +93,7 @@ def test_admin_pass_through_to_a_private_artifact_needs_a_super_admin(seeded_app
     from app.artifacts import access
 
     monkeypatch.setattr(access, "_level_for_groups", lambda *args: None)
-    monkeypatch.setattr(access, "_read_grant_matches", lambda *args: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda *args, **kw: False)
     monkeypatch.setattr(access, "_level_for_user", lambda *args: None)
     private = {"id": "art1", "owner_user_id": "analyst1", "visibility": "private", "instance_audience": None}
     everyone = {**private, "visibility": "instance", "instance_audience": "everyone"}

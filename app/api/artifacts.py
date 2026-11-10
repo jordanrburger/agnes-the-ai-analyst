@@ -520,6 +520,7 @@ def _list_filters(
     uid = human_id(user)
     out: dict = {
         "group_ids": pub_access._group_ids(uid),
+        "include_everyone": pub_access._reaches_everyone(uid),
         "view": view,
         "is_admin": sees_every_artifact,
         "tag": _normalized_tag_or_400(tag) if tag else None,

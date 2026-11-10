@@ -155,7 +155,7 @@ def api(monkeypatch):
     # The person behind every principal owns and manages everything, so any
     # pass below can only come from the principal's own authority.
     monkeypatch.setattr(access, "_group_ids", lambda uid: ["g-1"])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: True)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: True)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: "manage")
 
     repo = _Repo([_artifact(), _artifact(id="art-by-agent", share_id="s2", created_by_agent_id="agent-1")])

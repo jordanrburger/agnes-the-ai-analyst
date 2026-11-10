@@ -150,7 +150,7 @@ def test_the_filter_narrows_lexical_candidates_and_honours_access(state_backend,
     _sql("UPDATE artifacts SET owner_user_id = 'admin1', visibility = 'private' WHERE id = :a", a=hidden)
     _sql("DELETE FROM resource_grants WHERE resource_type = 'artifact' AND resource_id = :a", a=hidden)
 
-    found = artifacts_repo().lexical_candidates("analyst1", q="Zebra", origin="confluence")
+    found = artifacts_repo().lexical_candidates("analyst1", q="Zebra", origin="confluence", include_everyone=True)
     ids = {r["id"] for r in found}
     assert mine in ids and other not in ids and hidden not in ids
 

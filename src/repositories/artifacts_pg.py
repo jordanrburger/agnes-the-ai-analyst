@@ -598,17 +598,20 @@ class ArtifactsPgRepository:
         artifact_ids: list[str],
         user_id: str,
         group_ids: list[str],
+        *,
+        include_everyone: bool,
     ) -> dict[str, str]:
         if not artifact_ids:
             return {}
         if len(artifact_ids) > 1000:
             raise ValueError("Read at most 1000 artifact levels at once")
+        everyone = " OR scope = 'everyone'" if include_everyone else ""
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT resource_id AS artifact_id, 'read' AS level FROM resource_grants "
                     "WHERE resource_type = 'artifact' AND resource_id = ANY(:ids) "
-                    "AND (group_id = ANY(:groups) OR scope = 'everyone') "
+                    f"AND (group_id = ANY(:groups){everyone}) "
                     "UNION ALL SELECT artifact_id, level FROM artifact_grants "
                     "WHERE artifact_id = ANY(:ids) AND group_id = ANY(:groups) "
                     "UNION ALL SELECT artifact_id, level FROM artifact_user_grants "
@@ -1081,15 +1084,18 @@ class ArtifactsPgRepository:
         user_id: str,
         *,
         group_ids: list[str],
+        include_everyone: bool,
         status: str | None = None,
         q: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         """Every artifact this user can read — :meth:`list_view` with ``view="all"``."""
-        rows, _total = self.list_view(user_id, group_ids=group_ids, view="all", status=status, q=q, limit=limit)
+        rows, _total = self.list_view(
+            user_id, group_ids=group_ids, include_everyone=include_everyone, view="all", status=status, q=q, limit=limit
+        )
         return rows
 
-    def reachable_ids_for_user(self, user_id: str, group_ids: list[str], include_everyone: bool = True) -> list[str]:
+    def reachable_ids_for_user(self, user_id: str, group_ids: list[str], include_everyone: bool) -> list[str]:
         sql = (
             "SELECT p.id FROM artifacts p WHERE p.status <> 'trashed' AND p.import_state IS NULL AND (p.owner_user_id = :uid OR "
             f"{self._reachable_sql(include_everyone)})"
@@ -1114,6 +1120,7 @@ class ArtifactsPgRepository:
         user_id: str,
         *,
         group_ids: list[str],
+        include_everyone: bool,
         view: str = "all",
         is_admin: bool = False,
         q: str | None = None,
@@ -1183,6 +1190,7 @@ class ArtifactsPgRepository:
         where, params, personal = self._list_view_where(
             user_id,
             group_ids=group_ids,
+            include_everyone=include_everyone,
             view=view,
             is_admin=is_admin,
             q=q,
@@ -1215,6 +1223,12 @@ class ArtifactsPgRepository:
                 f"COALESCE(ts_rank(si.tsv, {_search_tsquery('qraw')}), 0) "
                 f"+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
             )
+        via_everyone_grant = " OR g.scope = 'everyone'" if include_everyone else ""
+        via_everyone_instance = (
+            "SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone'"
+            if include_everyone
+            else "SELECT NULL::text WHERE FALSE"
+        )
         sql = f"""
             SELECT {_PUB_COLS_P},
                    u.name AS owner_name, u.email AS owner_email,
@@ -1223,12 +1237,12 @@ class ArtifactsPgRepository:
                        SELECT CASE WHEN g.scope = 'everyone' THEN 'everyone' ELSE g.group_id END AS x
                          FROM resource_grants g
                         WHERE g.resource_type = 'artifact' AND g.resource_id = p.id
-                          AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')
+                          AND (g.group_id = ANY(:groups){via_everyone_grant})
                        UNION
                        SELECT pg.group_id FROM artifact_grants pg
                         WHERE pg.artifact_id = p.id AND pg.group_id = ANY(:groups)
                        UNION
-                       SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone'
+                       {via_everyone_instance}
                      ) via ORDER BY x
                    ) AS via_group_ids,
                    EXISTS (
@@ -1437,6 +1451,7 @@ class ArtifactsPgRepository:
         user_id: str,
         *,
         group_ids: list[str],
+        include_everyone: bool,
         view: str = "all",
         is_admin: bool = False,
         q: str | None = None,
@@ -1466,6 +1481,7 @@ class ArtifactsPgRepository:
         """
         common: dict[str, Any] = {
             "group_ids": group_ids,
+            "include_everyone": include_everyone,
             "view": view,
             "is_admin": is_admin,
             "q": q,
@@ -1579,6 +1595,7 @@ class ArtifactsPgRepository:
         user_id: str,
         *,
         group_ids: list[str],
+        include_everyone: bool,
         view: str = "all",
         is_admin: bool = False,
         tag: str | None = None,
@@ -1608,6 +1625,7 @@ class ArtifactsPgRepository:
         where, params, _personal = self._list_view_where(
             user_id,
             group_ids=group_ids,
+            include_everyone=include_everyone,
             view=view,
             is_admin=is_admin,
             tag=tag,
@@ -1641,7 +1659,7 @@ class ArtifactsPgRepository:
         return owners, len(rows) > cap
 
     @staticmethod
-    def _reachable_sql(include_everyone: bool = True) -> str:
+    def _reachable_sql(include_everyone: bool) -> str:
         everyone = " OR g.scope = 'everyone'" if include_everyone else ""
         instance = "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') " if include_everyone else ""
         return (
@@ -1659,6 +1677,7 @@ class ArtifactsPgRepository:
         user_id: str,
         *,
         group_ids: list[str],
+        include_everyone: bool,
         view: str,
         is_admin: bool,
         tag: str | None,
@@ -1698,7 +1717,7 @@ class ArtifactsPgRepository:
             "is_admin": bool(is_admin),
         }
         own = "p.owner_user_id = :uid"
-        reachable = ArtifactsPgRepository._reachable_sql()
+        reachable = ArtifactsPgRepository._reachable_sql(include_everyone)
         where = {
             "mine": own,
             "shared": f"(NOT ({own}) AND {reachable})",

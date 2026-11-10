@@ -1,0 +1,165 @@
+"""Artifact reach through ``scope='everyone'`` stops at accounts nobody signs in as.
+
+A service account and a seeded system identity never read an artifact because
+it is shared with everyone (``instance_audience='everyone'`` or an everyone
+``resource_grants`` row); ownership, group grants and direct grants still work.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+
+import pytest
+import sqlalchemy as sa
+
+from tests.artifacts.fakes import FakeObjectStore
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def _artifacts_env(monkeypatch):
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+
+def _pat(user_id: str, email: str) -> str:
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="t",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="all",
+    )
+    return token
+
+
+def _sql(statement: str, **params) -> None:
+    from src.repositories import artifacts_repo
+
+    with artifacts_repo()._engine.begin() as conn:
+        conn.execute(sa.text(statement), params)
+
+
+def _publish(client, token: str, title: str) -> str:
+    r = client.post("/api/artifacts", json={"markdown": f"# {title}\n\nbody"}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+@pytest.fixture
+def world(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
+    from app.auth.jwt import create_access_token
+    from src.grant_scopes import carrier_group_id
+    from src.repositories import (
+        artifacts_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+
+    c = seeded_app_both["client"]
+    person = seeded_app_both["analyst_token"]
+    users_repo().create_service_account(id="svc1", email="svc1@test.com", name="Svc One")
+    users_repo().create(id="sys1", email="sys1@test.com", name="Sys One")
+    _sql("UPDATE users SET kind = 'system' WHERE id = 'sys1'")
+    users_repo().create(id="loner1", email="loner1@test.com", name="Loner")
+    svc_group = user_groups_repo().create(name="svc-readers")["id"]
+    user_group_members_repo().add_member("svc1", svc_group, source="admin")
+
+    ids = {
+        "audience": _publish(c, person, "Zebra audience"),
+        "grant": _publish(c, person, "Zebra grant"),
+        "group": _publish(c, person, "Zebra group"),
+        "direct": _publish(c, person, "Zebra direct"),
+        "own": _publish(c, _pat("svc1", "svc1@test.com"), "Zebra own"),
+    }
+    _sql(
+        "UPDATE artifacts SET visibility = 'instance', instance_audience = 'everyone' WHERE id = :a",
+        a=ids["audience"],
+    )
+    resource_grants_repo().create(
+        group_id=carrier_group_id(), resource_type="artifact", resource_id=ids["grant"], scope="everyone"
+    )
+    repo = artifacts_repo()
+    repo.set_grant(ids["group"], svc_group, "contribute")
+    with repo._engine.begin() as conn:
+        repo.replace_user_grants(conn, ids["direct"], {"svc1": "read"}, actor_id="analyst1")
+    return {
+        "client": c,
+        "ids": ids,
+        "svc": _auth(_pat("svc1", "svc1@test.com")),
+        "sys": _auth(_pat("sys1", "sys1@test.com")),
+        "loner": _auth(create_access_token("loner1", "loner1@test.com")),
+        "svc_group": svc_group,
+    }
+
+
+def test_service_account_cannot_read_everyone_shared_but_keeps_other_reach(world):
+    c, ids = world["client"], world["ids"]
+    for key in ("audience", "grant"):
+        assert c.get(f"/api/artifacts/{ids[key]}", headers=world["svc"]).status_code == 404, key
+    for key in ("group", "direct", "own"):
+        assert c.get(f"/api/artifacts/{ids[key]}", headers=world["svc"]).status_code == 200, key
+
+
+def test_seeded_system_identity_cannot_read_everyone_shared(world):
+    c, ids = world["client"], world["ids"]
+    assert c.get(f"/api/artifacts/{ids['audience']}", headers=world["sys"]).status_code == 404
+    assert c.get(f"/api/artifacts/{ids['grant']}", headers=world["sys"]).status_code == 404
+
+
+def test_person_in_no_group_still_reads_everyone_shared(world):
+    c, ids = world["client"], world["ids"]
+    for key in ("audience", "grant"):
+        assert c.get(f"/api/artifacts/{ids[key]}", headers=world["loner"]).status_code == 200, key
+    for key in ("group", "direct", "own"):
+        assert c.get(f"/api/artifacts/{ids[key]}", headers=world["loner"]).status_code == 404, key
+
+
+@pytest.mark.parametrize("who", ["svc", "sys"])
+def test_list_search_facets_and_owners_leave_everyone_shared_out(world, who):
+    from src.repositories import artifacts_repo
+
+    c, ids = world["client"], world["ids"]
+    expected = {ids["group"], ids["direct"], ids["own"]} if who == "svc" else set()
+    owners_expected = {"analyst1", "svc1"} if who == "svc" else set()
+
+    listed = {r["id"] for r in c.get("/api/artifacts?limit=100", headers=world[who]).json()["data"]}
+    assert listed == expected
+
+    searched = {r["id"] for r in c.get("/api/artifacts?q=Zebra&limit=100", headers=world[who]).json()["data"]}
+    assert searched == expected
+
+    facets = c.get("/api/artifacts/facets?q=Zebra", headers=world[who]).json()
+    assert facets["total"] == len(expected)
+    assert {o["user_id"] for o in facets["owners"]} == owners_expected
+
+    repo = artifacts_repo()
+    uid = "svc1" if who == "svc" else "sys1"
+    groups = [world["svc_group"]] if who == "svc" else []
+    lexical = {r["id"] for r in repo.lexical_candidates(uid, q="Zebra", group_ids=groups, include_everyone=False)}
+    assert lexical == expected
+    owners, _ = repo.list_view_owners(uid, group_ids=groups, include_everyone=False)
+    assert {o["owner_user_id"] for o in owners} == owners_expected
+    assert set(repo.reachable_ids_for_user(uid, groups, include_everyone=False)) == expected
+
+
+def test_person_search_still_includes_everyone_shared(world):
+    c, ids = world["client"], world["ids"]
+    searched = {r["id"] for r in c.get("/api/artifacts?q=Zebra&limit=100", headers=world["loner"]).json()["data"]}
+    assert searched == {ids["audience"], ids["grant"]}

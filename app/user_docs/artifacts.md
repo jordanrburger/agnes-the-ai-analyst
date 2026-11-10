@@ -624,6 +624,9 @@ external-access setting, so sharing reports it as a public link instead. An
 artifact in the bin can be opened only by its owner and admins, whatever its
 settings say.
 
+An artifact shared with everyone does not reach service accounts: share it
+with the service account's own group or with the account directly.
+
 People outside {{ brand }} can read a public link but cannot comment.
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
