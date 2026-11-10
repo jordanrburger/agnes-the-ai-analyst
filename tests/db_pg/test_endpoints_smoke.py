@@ -1599,6 +1599,7 @@ class TestServiceAccountsSmoke:
             assert client.post(f"/api/sync/groups/{phase}", json=body, headers=headers).status_code == 403
         delete = {"read_at": "2026-11-10T10:00:00+00:00", "names": []}
         assert client.post("/api/sync/groups/delete", json=delete, headers=headers).status_code == 403
+        assert client.put("/api/service-problems", json={"problems": []}, headers=headers).status_code == 403
 
 
 # ---------------------------------------------------------------------------

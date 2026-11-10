@@ -109512,6 +109512,96 @@
         "title": "ServiceAccountToken",
         "type": "object"
       },
+      "ServiceProblem": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Details shown to admins.",
+            "title": "Body"
+          },
+          "key": {
+            "description": "Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.",
+            "maxLength": 100,
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "description": "One line shown to admins.",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title"
+        ],
+        "title": "ServiceProblem",
+        "type": "object"
+      },
+      "ServiceProblemsReport": {
+        "properties": {
+          "complete": {
+            "default": true,
+            "description": "True: this is every current problem, so any other open one is closed. False: the run did not check everything, so nothing is closed.",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceProblem"
+            },
+            "maxItems": 100,
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "problems"
+        ],
+        "title": "ServiceProblemsReport",
+        "type": "object"
+      },
+      "ServiceProblemsResult": {
+        "properties": {
+          "handled": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Handled",
+            "type": "array"
+          },
+          "new": {
+            "items": {
+              "type": "string"
+            },
+            "title": "New",
+            "type": "array"
+          },
+          "open": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open",
+            "type": "array"
+          }
+        },
+        "required": [
+          "open",
+          "new",
+          "handled"
+        ],
+        "title": "ServiceProblemsResult",
+        "type": "object"
+      },
       "ServingProcess": {
         "properties": {
           "all_in_one": {
@@ -227562,6 +227652,72 @@
         "summary": "Get Semantic Model Overview",
         "tags": [
           "semantic-models"
+        ]
+      }
+    },
+    "/api/service-problems": {
+      "put": {
+        "description": "Tell every admin about this account's current problems, once per problem; closes the ones no longer reported.",
+        "operationId": "report_service_problems_api_service_problems_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceProblemsReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceProblemsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Service Problems",
+        "tags": [
+          "service-problems"
         ]
       }
     },

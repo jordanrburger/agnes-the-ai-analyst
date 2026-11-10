@@ -1299,6 +1299,29 @@ such groups is `409 owns_sync_groups` (with `group_count`) unless
 `delete_sync_groups=true`, which deletes the groups, their members and grants
 first.
 
+### `/api/service-problems` — Service problems
+
+Machine endpoint of a service app job. The caller must be a service account
+whose token carries the `write:service-problems` token scope; anything else is
+`403 token_scope_required`. Agnes mints that scope only for a job run: the
+hand-mint path refuses it with `422 token_scope_invalid`. Needs the
+`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
+and Postgres app-state.
+
+- `PUT /api/service-problems` — body `{problems: [{key, title, body?}],
+  complete}`. Every admin gets one **Service problem** item in Needs you per
+  `key`, titled `<account name>: <title>` and opening the account's page; a
+  repeat of an open problem adds nothing. With `complete` (default `true`) the
+  list is every current problem, so an open one not in it is marked Handled
+  ("No longer reported"); with `false` nothing is closed, for a run that did
+  not check everything. When the account had no open problem before, one post
+  goes to the instance alert webhook (`notifications.alert_webhook_url`), if
+  set. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
+  listed once; `title` is 1-200 characters, `body` up to 500, neither with
+  control characters; otherwise `422 service_problem_invalid` and nothing
+  changes. Answers `{open, new, handled}`, each a list of keys. Problems are
+  kept per account: one account cannot close another's.
+
 ### `/api/admin/users` — User management
 
 With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` needs a super admin when the target is a protected account.
