@@ -1110,16 +1110,22 @@ def _user_exists(user_id: str, user: dict[str, Any]) -> bool:
 def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    return row is not None and row.get("state") != "linked_hidden"
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("state") == "linked_hidden":
+        return False
+    if row.get("trashed_at") is not None:
+        from app.api.data_apps import _trash_visible_to
+
+        return _trash_visible_to(user, row)
+    return True
 
 
 def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     from app.auth.data_app_viewer import can_view_data_app
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    if row is None or can_view_data_app(user["id"], row):
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("trashed_at") is not None or can_view_data_app(user["id"], row):
         return None
     return f"not_shared:data app:{slug}"
 

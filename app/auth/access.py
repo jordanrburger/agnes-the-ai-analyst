@@ -1279,11 +1279,12 @@ def _collaborating_data_app_ids(user_id: str) -> set[str]:
     )
 
     try:
-        roots = data_app_collaborators_repo().app_ids_for_user(
-            user_id, sorted(_user_group_ids(user_id))
-        )
+        roots = data_app_collaborators_repo().app_ids_for_user(user_id, sorted(_user_group_ids(user_id)))
     except RequiresPostgresBackend:
         return set()
+    roots = [
+        root for root in roots if (row := data_apps_repo().get(root)) is not None and row.get("trashed_at") is None
+    ]
     if not roots:
         return set()
     ids = set(roots)

@@ -307,7 +307,14 @@ async def delete_data_app_table(slug: str, table: str, request: Request, user: A
         # DELETE never accepts a viewer principal, pinned or otherwise.
         raise HTTPException(status_code=403, detail="forbidden")
 
-    app_row = data_apps_repo().get_by_slug(slug)
+    app_row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if app_row is not None and app_row.get("trashed_at") is not None:
+        if user["id"] != app_row["owner_user_id"] and not is_user_admin(user["id"]):
+            raise HTTPException(status_code=404, detail="data_app_not_found")
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "data_app_trashed", "message": "The app is in trash. Restore it first."},
+        )
     if app_row is not None and app_row.get("state") != "linked_hidden":
         _pin_service_scope(request, slug)
         _require_app_editor(user, app_row)

@@ -3955,6 +3955,10 @@ def restore_data_app(
                 status_code=409,
                 detail={"error": "data_app_not_trashed", "message": "The app is not in trash."},
             )
+        if not is_user_admin(user["id"]):
+            live = data_apps_repo().list(owner_user_id=row["owner_user_id"], include_drafts=False)
+            if len(live) >= _effective_config()["max_apps_per_user"]:
+                raise HTTPException(status_code=403, detail="app_quota_exceeded")
         data_apps_repo().restore(row["id"])
         _audit(conn, user["id"], "data_app.restore", f"data_app:{slug}")
     finally:
@@ -4013,7 +4017,7 @@ async def delete_data_app(
     _feature_gate()
     from app.instance_config import get_data_app_trash_enabled
 
-    purge_tables = delete_tables if delete_tables is not None else not get_data_app_trash_enabled()
+    purge_tables = delete_tables if delete_tables is not None else not (get_data_app_trash_enabled() and use_pg())
     await _delete_data_app_row(slug, user, conn, purge_tables, require_trashed=False)
 
 
