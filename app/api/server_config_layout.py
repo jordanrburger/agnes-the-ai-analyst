@@ -3451,6 +3451,15 @@ FIELDS: dict[str, _Field] = {
         "name. Off, the technical name is the source's only name and is typed as one.",
         "control": "toggle",
     },
+    "features.synced_row_rules": {
+        "label": "Rules synced from Power BI",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Table rules may stop granting rows at a fixed time, which rules synced from Power BI use. Off, a rule "
+        "that uses CURRENT_TIMESTAMP cannot be saved.",
+        "control": "toggle",
+    },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
         "area": "privacy",
