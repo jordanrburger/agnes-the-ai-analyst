@@ -782,5 +782,66 @@
   "name": "vimeo duplicate h through an encoded key",
   "input": "https://player.vimeo.com/video/76979871?h=8272103f6e&%68=8272103f6f",
   "expect": null
+ },
+ {
+  "name": "sheets gid in the fragment",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=123",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+    "gid": "123"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview?gid=123"
+  }
+ },
+ {
+  "name": "sheets gid in the fragment with a range",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=123&range=A1:B2",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+    "gid": "123"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview?gid=123"
+  }
+ },
+ {
+  "name": "sheets gid in both query and fragment",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?gid=1#gid=2",
+  "expect": null
+ },
+ {
+  "name": "sheets gid twice in the fragment",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=1&gid=2",
+  "expect": null
+ },
+ {
+  "name": "sheets bad gid in the fragment",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=abc",
+  "expect": null
+ },
+ {
+  "name": "sheets fragment without gid",
+  "input": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#range=A1",
+  "expect": {
+   "provider": "google_sheets",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
+ },
+ {
+  "name": "docs heading fragment",
+  "input": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#heading=h.abc",
+  "expect": {
+   "provider": "google_docs",
+   "fields": {
+    "id": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+   },
+   "url": "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/preview"
+  }
  }
 ]

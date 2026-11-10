@@ -63,6 +63,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `acmeCa` Public ACME CA — Obtains TLS certificates
   - → `cdnjs` cdnjs — Browsers load the CodeMirror editor
   - → `gravatar` Gravatar — Admins' browsers load people's avatar images
+  - → `embedProviders` Embed providers — Readers' browsers frame embedded players and Google files
 - Used by:
   - ← `analyst` Data analyst — Pulls governed data, queries, publishes findings
   - ← `businessUser` Business user — Asks questions in chat, Slack or by phone; reads artifacts; gets Telegram notifications
@@ -3916,6 +3917,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **OTLP backend** — `otlpBackend`: Any OpenTelemetry backend an operator points the host collector at (Dash0, Grafana Cloud, a self-hosted collector); it receives the VM's metrics and masked logs. Linked to: `hostCollector`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
 - **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
+- **Embed providers** — `embedProviders`: YouTube (www.youtube-nocookie.com), Vimeo (player.vimeo.com), Loom (www.loom.com), Figma (embed.figma.com, www.figma.com) and Google Sheets and Docs (docs.google.com): players and documents the reader's browser frames for links an author marks as embeds, only with the artifact_embeds switch on. Linked to: `agnes`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.

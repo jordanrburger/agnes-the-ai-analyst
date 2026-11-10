@@ -8,7 +8,7 @@
 
   var UNSAFE = /[^\x21-\x7e]|\\/;
   var ENCODED_SEPARATORS = /%2f|%5c/i;
-  var URL_SPLIT = /^https:\/\/([^\/?#]*)(\/[^?#]*)?(?:\?([^#]*))?(?:#.*)?$/i;
+  var URL_SPLIT = /^https:\/\/([^\/?#]*)(\/[^?#]*)?(?:\?([^#]*))?(?:#(.*))?$/i;
 
   var ID_YOUTUBE = /^[A-Za-z0-9_-]{11}$/;
   var ID_VIMEO = /^[0-9]{1,12}$/;
@@ -186,6 +186,10 @@
     var segments = path.slice(1).split("/");
     if (segments.length && segments[segments.length - 1] === "") { segments.pop(); }
     try {
+      if (authority === "docs.google.com" && match[4]) {
+        var fragmentGid = param(match[4], "gid");
+        if (fragmentGid !== null) { query = query ? query + "&gid=" + fragmentGid : "gid=" + fragmentGid; }
+      }
       return PARSERS[authority](authority, segments, query);
     } catch (err) {
       if (err === REJECT) { return null; }

@@ -33,7 +33,7 @@ _FIGMA_PLAYER_KINDS = ("design", "proto", "board")
 _PERCENT = re.compile(r"%([0-9a-fA-F]{2})")
 _UNSAFE_CHARS = re.compile(r"[^\x21-\x7e]|\\")
 _ENCODED_SEPARATORS = re.compile(r"%2f|%5c", re.IGNORECASE)
-_URL_SPLIT = re.compile(r"https://([^/?#]*)(/[^?#]*)?(?:\?([^#]*))?(?:#.*)?", re.IGNORECASE)
+_URL_SPLIT = re.compile(r"https://([^/?#]*)(/[^?#]*)?(?:\?([^#]*))?(?:#(.*))?", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -255,6 +255,10 @@ def parse_embed_url(url: object) -> EmbedRef | None:
     if segments and segments[-1] == "":
         segments.pop()
     try:
+        if authority == "docs.google.com" and match.group(4):
+            fragment_gid = _param(match.group(4), "gid")
+            if fragment_gid is not None:
+                query = f"{query}&gid={fragment_gid}" if query else f"gid={fragment_gid}"
         return parser(authority, segments, query)
     except _Reject:
         return None
