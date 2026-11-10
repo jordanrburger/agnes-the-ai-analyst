@@ -427,7 +427,7 @@ async function lookUp(
   if (
     !check.queryKey ||
     !queryClient ||
-    queryClient.getQueryState(check.queryKey)?.fetchStatus === 'paused'
+    (queryClient.getQueryState(check.queryKey)?.fetchStatus ?? 'idle') !== 'idle'
   ) {
     const { response, data } = await check.get(api, params, search)
     return { ok: response.ok, status: response.status, data }
