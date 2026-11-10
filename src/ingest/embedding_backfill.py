@@ -29,11 +29,18 @@ def backfill_missing_embeddings(
         return {"status": "skipped", "reason": "the agnes[embeddings] extra is not installed", "embedded": 0}
     repo = corpus_chunks_repo()
     deadline = clock() + time_budget_seconds
+    started_mid_table = after_id is not None
     embedded = 0
     while clock() < deadline:
         rows = repo.list_missing_embeddings(after_id=after_id, limit=batch_size)
         if not rows:
-            return {"status": "ok", "reason": None, "embedded": embedded, "remaining": False}
+            return {
+                "status": "ok",
+                "reason": None,
+                "embedded": embedded,
+                "remaining": started_mid_table,
+                "after_id": None,
+            }
         vectors = embed_texts([row["text"] for row in rows])
         if vectors is None or len(vectors) != len(rows):
             raise EmbeddingBackfillFailed(
@@ -46,11 +53,14 @@ def backfill_missing_embeddings(
 
 
 def continue_backfill(result: dict[str, Any] | None) -> bool:
-    if not result or result.get("status") != "ok" or not result.get("remaining") or not result.get("embedded"):
+    if not result or result.get("status") != "ok" or not result.get("remaining"):
+        return False
+    after_id = result.get("after_id")
+    if after_id is not None and not result.get("embedded"):
         return False
     row = jobs_repo().enqueue(
         KIND,
-        {"after_id": result.get("after_id")},
+        {} if after_id is None else {"after_id": after_id},
         priority=CONTINUATION_PRIORITY,
         idempotency_key=KIND,
     )

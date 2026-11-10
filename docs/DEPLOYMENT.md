@@ -1156,7 +1156,9 @@ Chunks indexed before an instance had the extra have no vector. The
 `corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
 starts it every 15 minutes, and each run lasts up to a minute. While chunks
 are still missing a vector, a run queues the next one as soon as it ends,
-carrying on from the last chunk it reached. The follow-up run has a lower
+carrying on from the last chunk it reached. When a pass that began partway
+through the table reaches its end, it goes back to the beginning once, so a
+chunk added behind it in the meantime is not missed. The follow-up run has a lower
 priority than other queued jobs, so the backfill runs back to back until
 it is done and other LIGHT-lane jobs still go first. Each run holds one of
 the two LIGHT-lane slots for at most about a minute.
