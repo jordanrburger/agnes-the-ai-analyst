@@ -774,6 +774,35 @@ extracted long ago as long as the run row exists. The kai engine mostly records
 `unknown`, even for runs that finish well, so read `unknown` as "not recorded"
 rather than as a problem; the compaction count and stop reason say more there.
 
+### Failure signatures
+
+`session_facets.failure_signatures` (Postgres-only, migration `0519`) holds the
+codes for Agnes's own fixed error text found in a conversation, each with the
+sorted names of the tools that returned it: `{"unpaired_tool_call":
+["unauthorized_tool"]}`. It is computed with the other deterministic facets,
+makes no LLM call and stores nothing but codes and tool names; tool output
+never reaches the model. `{}` means the conversation was checked and nothing
+matched, `NULL` that it was extracted before the column existed.
+
+| Code | What matched | Files a report |
+|---|---|---|
+| `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes |
+| `unpaired_tool_call` | the Copilot runtime could not pair the call with its registered execution | yes |
+| `not_declared_read_only` | an MCP tool held for approval because it is not declared read-only | yes |
+| `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
+| `source_401` | a source rejecting the sign-in, the person's own or the shared credential, with HTTP 401 or 403 (source health counts both as a rejected sign-in) | yes |
+| `foreign_link_host` | an assistant link to a host a browser cannot open: a dotless host such as `app` or `localhost`, or a private or loopback address, unless it is the public URL's host (chat only) | yes |
+| `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request (chat only) | no |
+| `source_not_connected` | the person has not connected the source; the reply already tells them how | no |
+| `egress_denied` | the sandbox's egress allowlist or egress proxy blocked a host | no |
+
+The table is `FAILURE_SIGNATURES` in `src/session_analysis/deterministic.py`;
+its order is the priority order and its second column says whether the code
+files a report. `claimed_no_tool` is counted only: on the 35 conversations it
+was calibrated on, 2 of its 4 hits were wrong, which is below the 90% precision
+a filing trigger needs. A check on text that only says "the tool call failed" never matches:
+each pattern is the fixed part of a string Agnes itself writes.
+
 ## Content policy: full transcripts reach the LLM
 
 Facet extraction sends each conversation's transcript to the LLM provider
