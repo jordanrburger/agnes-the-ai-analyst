@@ -229,7 +229,7 @@ def test_a_follow_up_sent_mid_answer_keeps_the_running_answers_parts(native):
 
 
 def test_a_crash_with_a_follow_up_queued_saves_the_answer_under_its_own_message(native):
-    mgr, repo = native
+    mgr, _ = native
 
     async def drive():
         handle = FakeHandle()
