@@ -2040,8 +2040,9 @@ switch (`404` while it is off), sends one chat conversation's stored memory
 signals to corporate memory now, through the capture the session-facets job runs, for a
 conversation the job does not capture again because it has not changed. It
 answers `{status, stored_signals}`, the capture status and how many memory
-signals the stored row held (`unchanged` when the capture failed or ran out of
-time and the stored set was kept; call again): `409` while session analysis, its chat
+signals the stored row held (`unchanged` when nothing was written: the capture
+failed or ran out of time and the stored set was kept, or a newer capture came
+first; calling again is safe): `409` while session analysis, its chat
 corpus or corporate memory is off, when the stored row comes from a prompt
 without memory signals, or when the conversation has continued since its row was
 written; `404` when no row is stored or the conversation can no longer be read.

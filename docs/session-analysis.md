@@ -1078,9 +1078,10 @@ again is withdrawn and the rest is re-pointed. Other paths that store at the sam
 end and version, such as an uploaded session whose file gained earlier turns, keep
 their behaviour. Personal notes already written are not written twice. It answers
 with the capture status and how many memory signals the stored row held, never
-content: `stored`; `unchanged` when the capture failed or ran out of time and the
-stored set was kept (a finished capture is never marked pending at the same end, so
-nothing retries it; call again); `pending` or `abandoned` when the capture was
+content: `stored`; `unchanged` when nothing was written, because the capture failed
+or ran out of time and the stored set was kept (a finished capture is never marked
+pending at the same end, so nothing retries it), or because a newer capture of the
+conversation came first (calling again then answers `409`); `pending` or `abandoned` when the capture was
 already pending; `off` while memory is off. Each call spends one capture's AI calls
 (purposes `memory_signal` and `personal_signal_pass`). It needs admin, and
 Transcript access with super admin mode on.
