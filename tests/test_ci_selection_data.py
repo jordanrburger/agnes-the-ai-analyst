@@ -75,6 +75,22 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
             {"run_id": "2", "file_path": "src/other.py"},
         ],
     )
+
+    def ran(run_id: str, test_file: str, job: str = "test-shard") -> dict[str, str]:
+        return {"run_id": run_id, "run_attempt": "1", "job": job, "shard": "1", "test_file": test_file}
+
+    write_table(
+        tmp_path,
+        "test_files_run",
+        [
+            ran("1", "tests/test_a.py"),
+            ran("1", "tests/test_b.py"),
+            ran("2", "tests/test_a.py"),
+            ran("2", "tests/test_b.py"),
+            ran("2", "tests/test_pg.py", "test-pg"),
+            ran("3", "tests/test_x.py"),
+        ],
+    )
     report_path = tmp_path / "report.json"
     flakiness_score.main(
         [
@@ -97,7 +113,8 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
     assert report["retired"] == ["tests/test_a.py::test_deleted"]
     assert "tests/test_a.py::test_deleted" not in report["flaky_test_ids"]
     runs = {item["test_id"]: item["runs"] for item in report["top"]}
-    assert runs["tests/test_pg.py::test_other_job"] == 1 < runs["tests/test_a.py::test_rerun"]
+    assert runs["tests/test_pg.py::test_other_job"] == 1
+    assert runs["tests/test_a.py::test_rerun"] == runs["tests/test_b.py::test_unrelated"] == 2
     flagged = [test_id for test_id in flagged if test_id != "tests/test_pg.py::test_other_job"]
     assert flagged == ["tests/test_a.py::test_rerun", "tests/test_b.py::test_unrelated"]
     assert [entry["test"] for entry in report["suggested_quarantine"]] == [item["test_id"] for item in report["top"]]
@@ -234,6 +251,21 @@ def test_a_run_counts_the_failures_of_its_latest_complete_attempt_and_keeps_a_cu
     }
     collected = {run.run_id: run.failing for run in shadow_recall.collect_runs(by_test, index, frozenset({"schedule"}))}
     assert collected == {"1": {"t/test_y.py::still_failing"}, "2": {"t/test_w.py::missing_shard_run"}}
+
+
+def test_a_run_counts_for_a_test_only_when_the_job_that_saw_it_ran_its_file() -> None:
+    def attempt(number: str) -> flakiness_score.Attempt:
+        return flakiness_score.Attempt("1", number, "merge_group", "a" * 40, "", "01", {("sel", "1"), ("full", "1")})
+
+    files_run = {
+        ("1", "1", "sel", "1"): {"tests/test_b.py"},
+        ("1", "1", "full", "1"): {"tests/test_a.py", "tests/test_b.py"},
+    }
+    index = flakiness_score.RunIndex([attempt("1")], files_run)
+    assert index.runs_with_jobs({"sel"}, "tests/test_a.py") == 0
+    assert index.runs_with_jobs({"sel", "full"}, "tests/test_a.py") == 1
+    assert index.runs_with_jobs({"sel"}, "tests/test_b.py") == 1
+    assert flakiness_score.RunIndex([attempt("1")]).runs_with_jobs({"sel"}, "tests/test_a.py") == 1
 
 
 @pytest.mark.parametrize(
