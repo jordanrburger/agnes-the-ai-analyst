@@ -9,7 +9,12 @@ export const identOf = (cookie: string): string => {
   return value ? decodeURIComponent(value) : ''
 }
 
+const generations = new WeakMap<QueryClient, number>()
+
+export const identityGeneration = (client: QueryClient): number => generations.get(client) ?? 0
+
 export const forgetIdentity = (client: QueryClient): void => {
+  generations.set(client, identityGeneration(client) + 1)
   client.removeQueries({ type: 'inactive' })
   void client.resetQueries()
 }

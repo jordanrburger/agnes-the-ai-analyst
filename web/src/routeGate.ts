@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type { ApiClient } from './api/client'
-import { identOf } from './api/identityChange'
+import { identityGeneration, identOf } from './api/identityChange'
 import {
   type Bootstrap,
   type FeatureOffInfo,
@@ -419,6 +419,17 @@ export function gateForStatus(status: number, check: EntityCheck, href: string):
 
 const currentIdentity = () => (typeof document === 'undefined' ? '' : identOf(document.cookie))
 
+const cacheMoment = (check: EntityCheck, queryClient?: QueryClient) => ({
+  identity: currentIdentity(),
+  generation: queryClient ? identityGeneration(queryClient) : 0,
+  state: check.queryKey ? queryClient?.getQueryState(check.queryKey) : undefined,
+})
+
+type CacheMoment = ReturnType<typeof cacheMoment>
+
+const sameMoment = (a: CacheMoment, b: CacheMoment) =>
+  a.identity === b.identity && a.generation === b.generation && a.state === b.state
+
 async function lookUp(
   check: EntityCheck,
   api: ApiClient,
@@ -426,9 +437,14 @@ async function lookUp(
   search: URLSearchParams,
   queryClient?: QueryClient,
 ): Promise<{ ok: boolean; status: number; data?: unknown }> {
-  const identity = currentIdentity()
+  const before = cacheMoment(check, queryClient)
   const { response, data } = await check.get(api, params, search)
-  if (response.ok && check.queryKey && queryClient && currentIdentity() === identity)
+  if (
+    response.ok &&
+    check.queryKey &&
+    queryClient &&
+    sameMoment(before, cacheMoment(check, queryClient))
+  )
     queryClient.setQueryData(check.queryKey, data)
   return { ok: response.ok, status: response.status, data }
 }

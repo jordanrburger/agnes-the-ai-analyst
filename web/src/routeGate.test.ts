@@ -1,6 +1,7 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from './api/client'
+import { forgetIdentity } from './api/identityChange'
 import type { Bootstrap } from './bootstrap'
 import { serverConfigApi, SETTINGS_QUERY_KEY } from './features/admin-server-config/api'
 import { routeRecords } from '../gates/lib/pageRegistry'
@@ -158,6 +159,27 @@ describe('clientGate', () => {
     expect(page.getCurrentResult().isFetching).toBe(false)
     stop()
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the shared settings alone when they changed or the identity was forgotten mid-check', async () => {
+    const queryClient = new QueryClient()
+    let during = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        during()
+        return new Response(JSON.stringify({ areas: [{ id: 'ai' }], settings: [], cards: [] }))
+      }),
+    )
+    const api = createApiClient('tok', 'http://localhost')
+    const path = '/admin/server-config/ai'
+    during = () => queryClient.setQueryData(SETTINGS_QUERY_KEY, { areas: [], fresher: true })
+    await clientGate(boot(), api, createGateMemory(), path, '', queryClient)
+    expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toMatchObject({ fresher: true })
+    queryClient.clear()
+    during = () => forgetIdentity(queryClient)
+    await clientGate(boot(), api, createGateMemory(), path, '', queryClient)
+    expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toBeUndefined()
   })
 
   it('asks the API on every check even with fresh shared settings, so a revoked admin is refused', async () => {
