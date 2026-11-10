@@ -4136,6 +4136,16 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.memory_team_hint_scope": {
+        "label": "Keep one team's knowledge with that team",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "New knowledge hinted as one team's reaches only the author's group, and only a person can widen it. "
+        "An author in several groups waits for a person to choose. Review also shows the hint and flags knowledge "
+        "reaching everyone on one person's word. Off by default.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.knowledge_groups": {
         "label": "Groups that keep their own knowledge",
         "area": "knowledge",

@@ -51,7 +51,8 @@ from src.corporate_memory.curation import (
 from src.corporate_memory.decision_effects import decision_effects, decision_effects_on
 from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
-from src.corporate_memory.policy import SCOPE_KEEPING_ACTIONS
+from src.corporate_memory.knowledge_scope import TEAM_HINT_CHOICES_KEY, TEAM_HINT_GROUP_KEY, team_hint_scope_on
+from src.corporate_memory.policy import SCOPE_HELD_KEY, SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.proposal_combine import merge_enabled
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.review import (
@@ -64,7 +65,7 @@ from src.corporate_memory.review import (
     retire_item,
 )
 from src.corporate_memory.scope import MemoryReader
-from src.corporate_memory.sharing import DomainSharing
+from src.corporate_memory.sharing import SHARED_WITH_EVERYONE, SHARED_WITH_GROUPS, DomainSharing
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
     SemanticEdit,
@@ -332,6 +333,11 @@ class ConflictItemOut(BaseModel):
     title: str | None
 
 
+class TeamHintGroupOut(BaseModel):
+    id: str
+    name: str
+
+
 class MemoryProposalSummaryOut(BaseModel):
     id: str
     target_kind: str
@@ -350,6 +356,22 @@ class MemoryProposalSummaryOut(BaseModel):
     scope: str
     audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     audience_hint: str | None = None
+    team_hint_group: TeamHintGroupOut | None = Field(
+        None,
+        description="The group a proposal hinted as one team's knowledge was kept to, because its author is in only "
+        "that group. Null while the `memory_team_hint_scope` switch is off.",
+    )
+    team_hint_choices: list[TeamHintGroupOut] = Field(
+        default_factory=list,
+        description="For an open proposal hinted as one team's knowledge whose author is in several groups: those "
+        "groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is "
+        "off.",
+    )
+    single_person_org_wide: bool = Field(
+        False,
+        description="An open memory proposal that would reach everyone on evidence from one person. Always false "
+        "while `memory_team_hint_scope` is off.",
+    )
     domain_ids: list[str]
     conflict_item_ids: list[str]
     conflict_items: list[ConflictItemOut] = Field(
@@ -1004,6 +1026,35 @@ def _gap_route(
     return {"to": "admins", "metric_id": metric_id, "owner_user_id": None, "owner_name": None}
 
 
+def _team_group(raw: Any) -> dict[str, str] | None:
+    if not isinstance(raw, Mapping) or not raw.get("id") or not raw.get("name"):
+        return None
+    return {"id": str(raw["id"]), "name": str(raw["name"])}
+
+
+def _reaches_everyone(shared_with: Mapping[str, Any]) -> bool:
+    from src.db import SYSTEM_EVERYONE_GROUP
+
+    if shared_with["kind"] == SHARED_WITH_EVERYONE:
+        return True
+    return shared_with["kind"] == SHARED_WITH_GROUPS and SYSTEM_EVERYONE_GROUP in shared_with["groups"]
+
+
+def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int, everyone: bool) -> dict[str, Any]:
+    if not team_hint_scope_on():
+        return {"team_hint_group": None, "team_hint_choices": [], "single_person_org_wide": False}
+    payload = row.get("payload") or {}
+    open_memory = row["status"] in OPEN_STATUSES and row["target_kind"] == TARGET_KIND_MEMORY
+    group = _team_group(payload.get(TEAM_HINT_GROUP_KEY))
+    held = open_memory and scope == "all" and payload.get(SCOPE_HELD_KEY) is True
+    choices = [g for g in map(_team_group, payload.get(TEAM_HINT_CHOICES_KEY) or []) if g] if held else []
+    return {
+        "team_hint_group": group if group and scope == f"group:{group['id']}" else None,
+        "team_hint_choices": choices,
+        "single_person_org_wide": open_memory and everyone and people == 1,
+    }
+
+
 def _checks_shown(row: Mapping[str, Any]) -> bool:
     from src.session_analysis.skill_checks import skill_apply_enabled
 
@@ -1029,6 +1080,7 @@ def _summary(
     scope = str(payload.get("scope") or payload.get("audience") or "all")
     domain_ids = list(payload.get("domain_ids") or [])
     gap = row["target_kind"] == TARGET_KIND_SOURCE_GAP
+    shared_with = sharing.describe(scope, domain_ids).as_dict()
     return {
         "gap_kind": gap_kind(payload) if gap else None,
         "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {}) if gap and row["status"] in OPEN_STATUSES else None,
@@ -1043,6 +1095,7 @@ def _summary(
         "scope": scope,
         "audience": scope,
         "audience_hint": payload.get("audience_hint"),
+        **_team_hint_fields(row, scope, int((evidence or {}).get("people") or 0), _reaches_everyone(shared_with)),
         "domain_ids": domain_ids,
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
         "conflict_items": []
@@ -1054,7 +1107,7 @@ def _summary(
         "evidence_people": int((evidence or {}).get("people") or 0),
         "evidence_conversations": int((evidence or {}).get("conversations") or 0),
         "evidence_added_by": _reviewer_names((evidence or {}).get("reviewer_ids") or [], names or {}),
-        "shared_with": sharing.describe(scope, domain_ids).as_dict(),
+        "shared_with": shared_with,
         "directive_findings": list(row.get("directive_findings") or []),
         "policy_decision": row.get("policy_decision"),
         "decided_by": row.get("decided_by"),

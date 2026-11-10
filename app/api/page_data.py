@@ -28,6 +28,7 @@ class MemoryReviewPageData(BaseModel):
     curated_domain_ids: list[str] | None = None
     five_tabs: bool | None = None
     review_status: bool | None = None
+    team_hint: bool | None = None
     data_requests: bool | None = None
     curator_routing: bool | None = None
     questions: bool | None = None
