@@ -1647,6 +1647,10 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if _agent_schedules_enabled():
         jobs.append(("agents:run-due", "every 1m", "/api/v1/agents/run-due", "POST", 600))
 
+    autoscaling_sched = _autoscaling_schedule()
+    if autoscaling_sched is not None:
+        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/passes", "POST", 600))
+
     # Document extraction sweep (TCRD-226): fires `corpus-extraction` for
     # every SharePoint connection whose cadence says it's due (see
     # app/api/admin_sharepoint.py::run_due_extraction). Same shape as
@@ -2675,6 +2679,14 @@ def run():
     logger.info("Scheduler stopping; waiting for in-flight jobs.")
     executor.shutdown(wait=True)
     logger.info("Scheduler stopped.")
+
+
+def _autoscaling_schedule() -> str | None:
+    from src.data_apps import autoscaling_run
+
+    if not autoscaling_run.enabled():
+        return None
+    return _seconds_to_schedule(autoscaling_run.interval_minutes() * 60)
 
 
 def _run_job(

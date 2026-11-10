@@ -692,6 +692,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
     "/api/admin/data-apps/usage": ("admin apps usage", "admin_data_apps_usage"),
+    "/api/admin/data-apps/autoscaling/decisions": ("admin apps autoscaling", "admin_data_app_scaling_decisions"),
     "/api/admin/data-apps/{slug}/transfer-ownership": ("admin apps transfer", "admin_data_app_transfer"),
     "/api/admin/data-apps/gc": ("admin apps gc", "admin_data_apps_gc"),
     # The unified Library (desktop/web IA parity, spec §5.1-§5.2). The three
@@ -1510,6 +1511,10 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/admin/data-apps/autoscaling/passes": (
+        "the scheduler's trigger for the autoscaling pass, fired by the scheduler sidecar on the instance's own "
+        "interval; an agent or person reads its outcome in the decisions and the admin notification, not by running it"
+    ),
     "/api/v1/agent-handoffs/{handoff_id}/allow": (
         "the person's one-time permission for one agent to hand work to another, answered in the chat card. No CLI "
         "or MCP analogue by design: an agent must never be able to grant its own permission"

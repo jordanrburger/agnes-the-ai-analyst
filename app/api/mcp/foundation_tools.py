@@ -1532,6 +1532,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_artifacts_gc",
     "admin_artifacts_audience",
     "admin_data_apps_usage",
+    "admin_data_app_scaling_decisions",
     "admin_data_app_transfer",
     "admin_data_apps_gc",
     # The viewer-data security review: status/re-run, and the admin override.
@@ -2098,12 +2099,19 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
-        | {"data_app_link", "admin_data_apps_usage", "admin_data_app_transfer", "admin_data_apps_gc"},
+        | {
+            "data_app_link",
+            "admin_data_apps_usage",
+            "admin_data_app_scaling_decisions",
+            "admin_data_app_transfer",
+            "admin_data_apps_gc",
+        },
         "data_apps",
         "enabled",
         "AGNES_DATA_APPS_ENABLED",
         False,
     ),
+    (frozenset({"admin_data_app_scaling_decisions"}), "features", "data_app_autoscaling_enabled", "", False),
     (
         ARTIFACT_TOOL_NAMES | PERSONAL_ARTIFACT_AGENT_TOOL_NAMES,
         "artifacts",
@@ -13165,6 +13173,7 @@ def register_foundation_tools(
         idle_timeout_s: int | None = None,
         sleep_mode: Literal["recreate", "pause"] | None = None,
         files_cache_ttl_s: int | None = None,
+        criticality: Literal[1, 2, 3] | None = None,
         size: Literal["xsmall", "small", "medium", "large"] | None = None,
         env: dict[str, str] | None = None,
         unset_env: list[str] | None = None,
@@ -13191,6 +13200,8 @@ def register_foundation_tools(
             files_cache_ttl_s: Seconds browsers may cache files served from this
                                app's Files feature (0-86400; 0 disables caching).
                                Postgres app-state only.
+            criticality:       ``1`` (most critical), ``2`` or ``3`` (default): how readily the autoscaling
+                               agent grows this app's backend. Postgres app-state only.
             size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
             env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
             unset_env:         Names to remove.
@@ -13207,6 +13218,7 @@ def register_foundation_tools(
                 "idle_timeout_s": idle_timeout_s,
                 "sleep_mode": sleep_mode,
                 "files_cache_ttl_s": files_cache_ttl_s,
+                "criticality": criticality,
                 "size": size,
                 "env": env,
                 "unset_env": unset_env,
@@ -16644,6 +16656,33 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/admin/data-apps/usage",
                 params={"days": days} if days else None,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            if _is_data_apps_disabled_response(r):
+                return _data_apps_disabled_payload()
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List App Autoscaling Decisions")
+    async def admin_data_app_scaling_decisions(app: str | None = None, limit: int = 100) -> dict:
+        """List what the autoscaling agent decided for hosted data apps, newest first (admin only).
+
+        ``app`` limits the list to one app's slug; ``limit`` is 1-500. Returns
+        ``{"decisions": [...], "total": N}``; each decision carries ``slug``, ``run_id``,
+        ``created_at``, ``mode`` (``dry_run``, ``notify_only`` or ``auto``), ``criticality``,
+        ``classification``, ``action`` (``none``, ``scale_up``, ``scale_down`` or
+        ``needs_human``), ``reason``, ``from_size``, ``to_size``, ``applied`` and the
+        ``signals`` it was based on. Mirrors ``GET /api/admin/data-apps/autoscaling/decisions``
+        and ``agnes admin apps autoscaling``.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if app:
+            params["app"] = app
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/data-apps/autoscaling/decisions",
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )
