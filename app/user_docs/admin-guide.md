@@ -1184,7 +1184,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   behind the conversations an item reached, so the two numbers agree; a Theme, Category or Topic shows its
   success rates only when both sides have at least 10 conversations, and counts otherwise. Where
   conversations an item reached succeeded at least 15 points less often than ones it didn't, a warning names
-  the place, links its open Topic Finding and the items that reached it. This is not a measure of effect,
+  the place, links its open Topic Finding and the items that reached it. On a Category or Theme the gap
+  must also hold inside its Topics, weighted by the conversations an item reached, so a place isn't flagged
+  only because items reach its harder Topics more often. This is not a measure of effect,
   since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
   The reviewer table and the Approved number count what a person decided apart from what was approved or
   closed automatically. Memory domains are shared with groups on
