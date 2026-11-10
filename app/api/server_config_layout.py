@@ -1361,6 +1361,14 @@ FIELDS: dict[str, _Field] = {
         "help": "The most Markdown text, in bytes, one web-editor working copy may hold, 1 KiB to 100 MiB. "
         "The published page is still held to the HTML size cap.",
     },
+    "artifacts.limits.max_versions_per_day": {
+        "label": "Versions per artifact per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one person may publish to one artifact per day (UTC), 1 to 100,000. Every "
+        "page version counts, so publishing many linked pages at once needs a higher number.",
+    },
     "artifacts.limits.max_pages_per_new_document": {
         "label": "Draft pages per new document",
         "area": "server",

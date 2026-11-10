@@ -884,9 +884,10 @@ def _preview_snippet(ctx: ReaderContext) -> bytes:
 
 
 def _linked(stream: Iterator[bytes], artifact: dict | None, source_type: str | None) -> Iterator[bytes]:
+    from app.switches import switch_value
     from src.artifacts import page_links
 
-    if source_type != "markdown":
+    if source_type != "markdown" and not (source_type == "html" and switch_value("artifact_html_page_links")):
         return stream
 
     return page_links.rewrite_stream(stream, page_links.resolver_for(artifact, _service()))

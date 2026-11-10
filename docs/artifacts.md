@@ -5950,6 +5950,26 @@ those capabilities are bound to a different document/version. Rich inline
 HTML, CSS, JavaScript, SVG and data images remain supported. Page-specific
 live-data capabilities require a separate author/version/review contract.
 
+**Page links in HTML documents** (`artifact_html_page_links`). Every reader
+route that streams a stored document passes it through
+`artifacts_reader._linked`, which runs `page_links.rewrite_stream` for a
+`markdown` version and, with the switch on, for an `html` one too: the
+homepage, its numbered versions, the review and embed documents and HTML
+Pages. The rewrite is opt-in per document: it starts only when
+`<meta name="agnes-page-links" content="<16 hex>">` appears in the first
+16 KiB, and then replaces only exact markers carrying that nonce,
+`<a href="agnes-page:<ref>" data-agnes-page="<ref>" data-agnes-n="<nonce>">`
+(optionally ` title="…"`) up to `</a><!--/agnes-page:<nonce>-->`, with the
+target's current reader URL from `PageLinkResolver`, or a `<span>` when the
+target is not a live page. So a document without the meta, every HTML
+document published before the switch, is served unchanged, and the link
+follows `rotate-link` because the URL is resolved at read time. Backlinks
+come from the Markdown companion as before (`artifact_revision_links`), so
+an HTML page's links count once the companion carries the same
+`agnes-page:` targets. The author chooses the nonce; a forged marker can only
+link the author's own document to a page of the same artifact. The `raw`
+route stays as published. Off: HTML is never rewritten.
+
 ### Spaces
 
 With `artifact_knowledge_spaces` enabled, an ordinary artifact can be an
@@ -7277,7 +7297,7 @@ the table below except the form response cap, are set in
 | inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
 | inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
-| versions per artifact per actor per day | 200 |
+| versions per artifact per actor per UTC day, homepage and page versions together (`max_versions_per_day`, 1 to 100000, editable live) | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact (`max_live_versions`) | 9999 |
 | concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |

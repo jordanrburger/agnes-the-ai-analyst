@@ -751,7 +751,10 @@ class ArtifactPagesService:
                         return {**dict(row), "artifact_id": artifact_id}
                     raise ArtifactError("publish_in_progress", 409, "This page publication is still in progress")
             if used > self.artifacts.limits["max_versions_per_day"]:
-                raise QuotaExceeded("Daily artifact publication limit reached")
+                raise QuotaExceeded(
+                    f"daily version limit ({self.artifacts.limits['max_versions_per_day']}) reached for this artifact",
+                    hint="try again tomorrow, or raise artifacts.limits.max_versions_per_day",
+                )
             newest = conn.execute(
                 sa.text("SELECT coalesce(max(number), 0) FROM artifact_page_versions WHERE page_id = :page"),
                 {"page": page_id},

@@ -2262,6 +2262,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "viewer_query_concurrency_total",
         "form_response_max_bytes",
         "max_refreshes_per_day",
+        "max_versions_per_day",
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
@@ -2302,6 +2303,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_link_rewrite_bytes": (65536, 33554432),
     "max_concurrent_imports": (1, 100),
     "max_pages_per_new_document": (1, 200),
+    "max_versions_per_day": (1, 100000),
     "max_links_per_revision": (1, 5000),
     "max_asset_bytes": (1048576, 2147483648),
     "max_asset_bytes_per_artifact": (1048576, 1099511627776),
@@ -4472,6 +4474,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
         "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
         "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
+        "artifacts.limits.max_versions_per_day (the daily version budget of one artifact per person) and "
         "artifacts.limits.max_links_per_revision (the page link cap of one revision) and "
         "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
@@ -4531,6 +4534,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "viewer_query_concurrency_total"),
         ("limits", "form_response_max_bytes"),
         ("limits", "max_refreshes_per_day"),
+        ("limits", "max_versions_per_day"),
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
@@ -7474,6 +7478,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Refreshes one artifact may run per day, all readers and both data modes combined; "
                         "every filtered run counts as one. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_versions_per_day": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Versions one person may publish to one artifact per UTC day, homepage and page versions "
+                        "together (1 to 100000). Read per call."
                     ),
                 },
                 "max_filtered_runs_per_hour": {
