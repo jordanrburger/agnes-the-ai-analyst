@@ -390,7 +390,8 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
     server's ``search_query_too_broad`` detail in that case.
 
     The response also carries ``truncated_source`` — ``body`` (passages
-    matched more than one request can rank: your query really is broad),
+    matched more than one request can rank, or the word-by-word search ran out
+    of time: your query really is broad),
     ``filename`` (only file NAMES overflowed, which says nothing about
     the query) or ``both``. Branch on that field, not on the prose.
 
@@ -414,7 +415,7 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
 
     A refused search (``search_query_too_broad``) carries a ``reason``:
     ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
-    means the candidate limit filled before anything matched, so the search
+    means the candidate or time limit was reached before anything matched, so the search
     read only PART of the documents in scope — that is not evidence the
     document is absent, and the fix is a narrower scope
     (``path_prefix``/``collection_id``) or a more distinctive term, not a

@@ -34,7 +34,7 @@ from app.library_model import LIBRARY_DISPATCH, library_file_href
 from app.resource_types import ResourceType
 from src.audit_helpers import client_kind_from_user
 from src.corporate_memory.usage import ANALYST_SOURCE, CHAT_SOURCE
-from src.ingest.retrieval import SearchQueryTooBroad, SearchResults, retrieval_mode, search_with_meta
+from src.ingest.retrieval import TIMED_OUT_NOTE, SearchQueryTooBroad, SearchResults, retrieval_mode, search_with_meta
 from src.rbac import get_accessible_tables
 from src.repositories import (
     audit_repo,
@@ -358,6 +358,7 @@ def knowledge_search(
     chunk_degraded = False
     chunk_degraded_reason = "search_unavailable"
     chunk_degraded_note = _CHUNK_LEG_DEGRADED_NOTE
+    chunk_timed_out = False
     if corpus_ids:
         try:
             chunk_meta = search_with_meta(scope, q, k=k)
@@ -366,6 +367,7 @@ def knowledge_search(
             # it off whatever chunk list it is handed and re-emits it on its
             # own return value, which the payload below reads).
             chunk_hits = SearchResults(chunk_meta["results"], capped=bool(chunk_meta["truncated"]))
+            chunk_timed_out = bool(chunk_meta.get("timed_out"))
         except SearchQueryTooBroad as exc:
             # A query the cap ate — no usable term, or nothing matched in the
             # slice that was read — is refused OUTRIGHT by collections_search
@@ -560,6 +562,8 @@ def knowledge_search(
     # built above, so the flag survives unified_search's merge.
     if getattr(results, "capped", False):
         payload["candidates_capped"] = True
+        if chunk_timed_out:
+            payload["truncated_note"] = TIMED_OUT_NOTE
     degraded: dict[str, str] = {}
     degraded_notes: list[str] = []
     if chunk_degraded:

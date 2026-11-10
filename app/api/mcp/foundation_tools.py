@@ -3023,7 +3023,8 @@ def register_foundation_tools(
         query to reach what was excluded.
 
         The response also carries ``truncated_source`` — ``body`` (passages
-        matched more than one request can rank: your query really is broad),
+        matched more than one request can rank, or the word-by-word search ran out
+        of time: your query really is broad),
         ``filename`` (only file NAMES overflowed, which says nothing about
         the query) or ``both``. Branch on that field, not on the prose. A query too generic to narrow the
         corpus by (e.g. only common words) is refused outright rather than

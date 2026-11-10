@@ -480,15 +480,11 @@ def _truncated_note(cap: int | None, source: str | None, *, timed_out: bool = Fa
     matching your query terms", which told the agent to narrow a query that
     had in fact matched no passage whatsoever.
     """
-    from src.ingest.retrieval import BROAD_CORPUS_HINT
+    from src.ingest.retrieval import BROAD_CORPUS_HINT, TIMED_OUT_NOTE
 
     n = f"{cap:,}" if cap is not None else "the configured limit"
     if timed_out:
-        return (
-            "This search ran out of time matching passages word by word, so these results come "
-            "from only part of the documents in scope and may be incomplete. Use fewer, more "
-            "distinctive words, or narrow with collection_id or path_prefix."
-        )
+        return TIMED_OUT_NOTE
     if source == "filename":
         return (
             f"More than {n} FILE NAMES in scope matched your query terms (name matching is "

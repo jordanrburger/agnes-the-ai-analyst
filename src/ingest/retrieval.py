@@ -255,6 +255,12 @@ def _chunk_count_or_none(chunks_repo: Any, scope: ReadScope) -> int | None:
 #: was still capped) responses — both are the same underlying situation from
 #: the caller's point of view: this search spans more than the server will
 #: rank in one request.
+TIMED_OUT_NOTE = (
+    "This search ran out of time matching passages word by word, so these results come "
+    "from only part of the documents in scope and may be incomplete. Use fewer, more "
+    "distinctive words, or narrow with collection_id or path_prefix."
+)
+
 BROAD_CORPUS_HINT = (
     "This search spans more chunks than a single query can safely rank — narrow it "
     "with collection_id or path_prefix, or use a more specific (less common) query term."
