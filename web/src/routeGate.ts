@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query'
+import { isCancelledError, type QueryClient } from '@tanstack/react-query'
 import type { ApiClient } from './api/client'
 import { ApiError, unwrap } from './api/errors'
 import {
@@ -417,6 +417,16 @@ export function gateForStatus(status: number, check: EntityCheck, href: string):
   return OPEN
 }
 
+async function askDirectly(
+  check: EntityCheck,
+  api: ApiClient,
+  params: Params,
+  search: URLSearchParams,
+): Promise<{ ok: boolean; status: number; data?: unknown }> {
+  const { response, data } = await check.get(api, params, search)
+  return { ok: response.ok, status: response.status, data }
+}
+
 async function lookUp(
   check: EntityCheck,
   api: ApiClient,
@@ -429,8 +439,7 @@ async function lookUp(
     !queryClient ||
     (queryClient.getQueryState(check.queryKey)?.fetchStatus ?? 'idle') !== 'idle'
   ) {
-    const { response, data } = await check.get(api, params, search)
-    return { ok: response.ok, status: response.status, data }
+    return askDirectly(check, api, params, search)
   }
   try {
     const data = await queryClient.fetchQuery({
@@ -443,6 +452,7 @@ async function lookUp(
     return { ok: true, status: 200, data }
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, status: error.status }
+    if (isCancelledError(error)) return askDirectly(check, api, params, search)
     throw error
   }
 }

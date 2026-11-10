@@ -160,6 +160,26 @@ describe('clientGate', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('asks the API directly when the shared settings request is cancelled mid-check', async () => {
+    let calls = 0
+    const queryClient = new QueryClient()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls += 1
+        if (calls === 1) {
+          void queryClient.cancelQueries({ queryKey: SETTINGS_QUERY_KEY })
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        }
+        return new Response(JSON.stringify({ detail: 'Admin only' }), { status: 403 })
+      }),
+    )
+    const api = createApiClient('tok', 'http://localhost')
+    expect(
+      await clientGate(boot(), api, createGateMemory(), '/admin/server-config/ai', '', queryClient),
+    ).toEqual({ state: 'forbidden' })
+  })
+
   it('asks the API on every check even with fresh shared settings, so a revoked admin is refused', async () => {
     let status = 200
     vi.stubGlobal(
