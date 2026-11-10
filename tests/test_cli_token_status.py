@@ -266,14 +266,14 @@ def test_root_callback_nudge_for_service_account_token(monkeypatch):
     assert "agnes auth login" not in result.stderr
 
 
-@pytest.mark.parametrize("detail", ["Invalid or expired token", "Token revoked"])
+@pytest.mark.parametrize("detail", ["Invalid or expired token", "Token revoked", "Token expired"])
 def test_classify_401_service_account_gets_admin_hint(monkeypatch, detail):
     from cli.auth_errors import classify_401
 
     token = _make_token(email="bot@service.local")
     monkeypatch.setattr("cli.config.get_token", lambda: token)
     msg = str(classify_401({"detail": detail}))
-    assert "agnes admin service-account token bot" in msg
+    assert "agnes admin service-account token bot --name" in msg
     assert "agnes auth login" not in msg
 
 

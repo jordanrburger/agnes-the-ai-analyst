@@ -174,7 +174,7 @@ def classify_401(body: Any, *, request: Any = None) -> AuthError:
     if isinstance(detail, str) and detail:
         if detail in REAUTH_FIXES_IT_DETAILS:
             mapped = _REAUTH_MESSAGE_BY_DETAIL.get(detail)
-            return CredentialExpired(_reauth_message(mapped, request) if mapped else None, body=body)
+            return CredentialExpired(_reauth_message(mapped or CredentialExpired.default_message, request), body=body)
         if _looks_like_prose(detail):
             return CredentialRejected(detail, body=body)
         return CredentialRejected(body=body)

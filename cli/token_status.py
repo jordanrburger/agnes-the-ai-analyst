@@ -109,17 +109,13 @@ def service_account_slug(token: Optional[str]) -> Optional[str]:
 def service_account_renewal_hint(slug: str) -> str:
     return (
         "ask an admin to mint a new token for this service account "
-        f"(agnes admin service-account token {slug})"
+        f"(agnes admin service-account token {slug} --name <label>)"
     )
 
 
 def format_nudge(days_left: float, *, service_account: Optional[str] = None) -> str:
     """One-line stderr warning. `days_left` may be negative (already expired)."""
-    action = (
-        service_account_renewal_hint(service_account)
-        if service_account
-        else "run `agnes auth login` to renew"
-    )
+    action = service_account_renewal_hint(service_account) if service_account else "run `agnes auth login` to renew"
     if days_left <= 0:
         return f"agnes: token has expired — {action}."
     n = max(1, round(days_left))

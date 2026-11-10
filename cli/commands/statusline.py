@@ -391,12 +391,8 @@ def _auth_failure_line(steps: list[dict]) -> Optional[str]:
                 independent.append(phrase)
     head = "token expired" if expired else "sign-in rejected"
     tail = f", {failing} step{'s' if failing != 1 else ''} failing" if failing else ""
-    slug = _stored_service_account_slug()
-    if slug:
-        remedy = f"{head} — admin: agnes admin service-account token {slug}"
-        if len("Agnes: " + remedy) > _MAX_SUMMARY_LEN:
-            remedy = f"{head} — ask an admin for a new service account token"
-        return _fit([remedy, *independent])
+    if _stored_service_account_slug():
+        return _fit([f"{head} — ask an admin for a new service account token", *independent])
     return _fit([f"{head}{tail} — run agnes auth login", *independent])
 
 
