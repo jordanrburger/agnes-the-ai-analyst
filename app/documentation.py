@@ -410,6 +410,12 @@ def _gate_grok_bot_skills() -> bool:
     return bool(switch_value("grok_bot_skills"))
 
 
+def _gate_mcp_edge_identity() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("mcp_edge_identity"))
+
+
 def _gate_teams_bot() -> bool:
     from services.teams_bot.config import teams_enabled
 
@@ -473,6 +479,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agent_exchanges": _gate_agent_exchanges,
     "agent_handoffs": _gate_agent_handoffs,
     "grok_bot_skills": _gate_grok_bot_skills,
+    "mcp_edge_identity": _gate_mcp_edge_identity,
 }
 
 
