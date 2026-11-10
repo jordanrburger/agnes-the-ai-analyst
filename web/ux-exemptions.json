@@ -1533,6 +1533,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/admin-extraction/CompletenessPanel.tsx": {
+      "kind": "not-a-page",
+      "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
+    },
     "features/admin-tables/GroupByBucketDialog.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
