@@ -119,13 +119,16 @@ def _post_outage(label: str, problems: list[Problem], url: str | None) -> None:
 def report_problems(
     source: str, problems: Sequence[Problem], *, complete: bool, label: str, url: str | None = None
 ) -> ProblemReport:
-    from app.notifications import admin_recipients
+    from app.notifications import INBOX_KEY_MAX, admin_recipients
     from app.services.rolling_notify import announce_to_admins
     from src.repositories import notifications_inbox_repo
 
     if not SOURCE_PATTERN.fullmatch(source):
         raise InvalidProblems(f"source {source!r} must match {SOURCE_PATTERN.pattern}")
     clean = validated(problems)
+    too_long = [p.key for p in clean if len(event_key(source, p.key)) > INBOX_KEY_MAX]
+    if too_long:
+        raise InvalidProblems(f"key {too_long[0]!r} is too long for this source")
     inbox = notifications_inbox_repo()
     prefix = f"{EVENT_PREFIX}{source}:"
     admin_ids = [r["id"] for r in admin_recipients()]
@@ -142,6 +145,8 @@ def report_problems(
         handled = before - reported if complete else set()
         for key in sorted(handled):
             inbox.resolve(key, NO_LONGER_REPORTED)
+        for key in sorted(before - reported - handled):
+            inbox.resolve_except(key, admin_ids, "You are no longer an admin")
         if new and not before:
             _post_outage(label, clean, url)
     return ProblemReport(

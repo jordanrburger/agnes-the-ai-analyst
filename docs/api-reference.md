@@ -1317,10 +1317,11 @@ and Postgres app-state.
   not check everything. When the account had no open problem before, one post
   goes to the instance alert webhook (`notifications.alert_webhook_url`), if
   set. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
-  listed once; `title` is 1-200 characters, `body` up to 500, neither with
-  control characters; otherwise `422 service_problem_invalid` and nothing
-  changes. Answers `{open, new, handled}`, each a list of keys. Problems are
-  kept per account: one account cannot close another's.
+  listed once; `title` is 1-200 characters, `body` up to 500; newlines and tabs
+  fold into single spaces, any other control character is refused;
+  otherwise `422 service_problem_invalid` and nothing changes. Answers
+  `{open, new, handled}`, each a list of keys. Problems are kept per
+  account: one account cannot close another's.
 
 ### `/api/admin/users` — User management
 
