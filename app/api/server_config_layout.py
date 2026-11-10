@@ -3387,6 +3387,16 @@ FIELDS: dict[str, _Field] = {
         "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
         "control": "toggle",
     },
+    "features.synced_row_rules": {
+        "label": "Rules that require SSO sign-in",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
+        "people without that link are refused with a hint to sign in with SSO. Off, no new requirement can be "
+        "set, and one already set stays in force.",
+        "control": "toggle",
+    },
     "features.mcp_display_names": {
         "label": "Display names for MCP sources",
         "area": "integrations",
