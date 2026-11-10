@@ -180,6 +180,14 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
+- **Rules with a time limit.** With `synced_row_rules` on in [Instance
+  settings](/admin/server-config), a rule may compare `CURRENT_TIMESTAMP`
+  with a fixed instant that has a zone offset, for example
+  `CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'`. After that
+  instant the condition is false, so the rule grants nothing through it.
+  Cached previews, data-app answers and artifact results computed before the
+  instant are not served after it. Copies people already downloaded with
+  `agnes pull` keep their rows until they expire or are refreshed.
 - **Mapping tables on a live BigQuery table.** A policy can filter through
   another table, such as a list of which person may see which accounts.
   Mark that table as a mapping table first. On a live (`remote`) BigQuery

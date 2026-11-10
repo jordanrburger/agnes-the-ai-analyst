@@ -5314,6 +5314,25 @@ SWITCHES: tuple[Switch, ...] = (
             "by hand. Read on every request."
         ),
     ),
+    Switch(
+        name="synced_row_rules",
+        purpose="rollout",
+        issue=7051,
+        introduced="2026-11-10",
+        config_keys=("features", "synced_row_rules"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Table access rules kept in sync from Power BI row-level security. A rule may compare CURRENT_TIMESTAMP "
+            "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule the sync stopped renewing "
+            "returns 0 rows after its bound. Off: saving a rule with CURRENT_TIMESTAMP is refused, as before. Read on "
+            "every rule save."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

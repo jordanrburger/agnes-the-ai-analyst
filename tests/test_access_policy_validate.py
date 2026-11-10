@@ -261,3 +261,48 @@ def test_exotic_duckdb_types_survive_the_cast_null_redaction_path():
         "VARCHAR[]",
     ):
         assert _validate(f"SELECT id, CAST(NULL AS {type_sql}) AS masked FROM {TABLE_NAME}") is None
+
+
+class TestTimeBound:
+    BOUND = "CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'"
+
+    def test_refused_while_synced_row_rules_is_off(self):
+        with pytest.raises(PolicyValidationError) as e:
+            _validate(f"SELECT * FROM invoices WHERE {self.BOUND}", for_remote=True)
+        assert e.value.reason == "policy_disallowed_construct"
+
+    @pytest.mark.parametrize(
+        "condition",
+        [BOUND, "TIMESTAMPTZ '2026-11-12 18:00:00+00:00' >= CURRENT_TIMESTAMP"],
+    )
+    def test_accepts_a_zoned_instant_on_every_engine(self, condition):
+        sql = f"SELECT * FROM invoices WHERE {condition} AND list_contains($user_groups, cost_center)"
+        validate_policy_sql(
+            sql,
+            table_id=TABLE_ID,
+            table_name=TABLE_NAME,
+            mapping_table_names=set(),
+            for_remote=True,
+            allow_time_bounds=True,
+        )
+
+    @pytest.mark.parametrize(
+        "condition",
+        [
+            "CURRENT_TIMESTAMP < TIMESTAMP '2026-11-12 18:00:00'",
+            "CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00'",
+            "CURRENT_TIMESTAMP = TIMESTAMPTZ '2026-11-12 18:00:00+00:00'",
+            "CURRENT_TIMESTAMP < valid_to",
+        ],
+    )
+    def test_refuses_any_other_use_of_current_timestamp(self, condition):
+        with pytest.raises(PolicyValidationError) as e:
+            validate_policy_sql(
+                f"SELECT * FROM invoices WHERE {condition}",
+                table_id=TABLE_ID,
+                table_name=TABLE_NAME,
+                mapping_table_names=set(),
+                for_remote=False,
+                allow_time_bounds=True,
+            )
+        assert e.value.reason == "policy_time_comparison"

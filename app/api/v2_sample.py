@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import time
@@ -16,14 +17,15 @@ from app.auth.dependencies import _get_db, get_current_user
 from connectors.bigquery.access import BqAccess, BqAccessError, BqQueryTimeout, get_bq_access
 from connectors.bigquery.labels import job_labels_for
 from src.access_policy import (
+    PoliciedRelation,
     PolicyError,
     PolicyIdentityUnresolvable,
     assert_unique_output_columns,
     policied_from_sql,
     policied_relation,
-    policy_cache_identity,
     row_scope_payload,
 )
+from src.access_policy_time import has_future_bound
 from src.access_policy_udf import register_policy_udfs
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.db import _open_duckdb
@@ -440,6 +442,12 @@ def _sample_is_cacheable(
     return query_mode != "remote"
 
 
+def _policied_sample_key(table_id: str, n: int, relation: PoliciedRelation) -> str:
+    params = sorted((k, tuple(sorted(v)) if isinstance(v, list) else v) for k, v in relation.params.items())
+    digest = hashlib.sha256(repr((relation.policied, relation.relation_sql, params)).encode()).hexdigest()
+    return f"{table_id}|{n}|policy:{digest}"
+
+
 def build_sample(
     conn: duckdb.DuckDBPyConnection,
     user: dict,
@@ -670,18 +678,10 @@ def build_sample(
         if relation.policied:
             assert_no_empty_policy_mapping(table_id=relation.table_id, row=row)
 
-        if has_access_policy:
-            # Task 12 (§9): re-key on the caller's identity now that
-            # identity resolution has actually run — covers BOTH the
-            # genuinely-filtered case AND the admin-bypass one (a policied
-            # table with `relation.policied=False` for an admin must still
-            # not be cached under the same key a non-admin's filtered
-            # slice would read from). Re-check the cache now that the real
-            # key is known — a hit skips the DuckDB read below entirely —
-            # and write under the SAME key at the bottom.
-            cache_key = f"{table_id}|{n}|policy:{policy_cache_identity(user, table_id=table_id)!r}"
-            cacheable = True
-            cached = _sample_cache.get(cache_key)
+        if has_access_policy or relation.policied:
+            cache_key = _policied_sample_key(table_id, n, relation)
+            cacheable = not (relation.policied and has_future_bound(relation.relation_sql))
+            cached = _sample_cache.get(cache_key) if cacheable else None
             if cached is not None:
                 return cached
 

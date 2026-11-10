@@ -61,6 +61,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+from src.access_policy_time import bound_crossed
 from src.artifacts import certified_entries, provenance, reader_params, result_records, verified_metrics
 from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
@@ -75,6 +76,11 @@ log = logging.getLogger(__name__)
 #: Worker job kind Task 4 implements; named here because
 #: :meth:`LiveDataService.enqueue_refresh` is what puts rows on the queue.
 REFRESH_JOB_KIND = "artifacts-refresh"
+
+_TIME_BOUND_TEXT = (
+    "the access rule on this data has a time limit that passed after these rows were computed; "
+    "refresh to see what it allows now"
+)
 
 _LAPSE_TEXT = {
     verified_metrics.APPROVAL_REVOKED: "the approval of this metric was revoked, so no rows are shown",
@@ -382,8 +388,20 @@ class LiveDataService:
                 hint=stored_result_hint(row.get("source_bases"), self._table_rows(tables or [])),
             )
         refreshed = _aware(row.get("refreshed_at"))
-        payload = self._read_object(row.get("object_key"))
         query = manifest.get(name)
+        if row.get("object_key") and self._time_bound_passed(self._tables_of(query) or [], refreshed):
+            return {
+                "columns": [],
+                "rows": [],
+                "row_count": None,
+                "truncated": False,
+                "refreshed_at": _iso(refreshed),
+                "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
+                "generation": row.get("generation") or 0,
+                "last_error": _TIME_BOUND_TEXT,
+                "verification": verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
+            }
+        payload = self._read_object(row.get("object_key"))
         has_object = isinstance((payload or {}).get("rows"), list) and (
             row.get("result_id") is None or (payload or {}).get("result_id") == row.get("result_id")
         )
@@ -1633,7 +1651,14 @@ class LiveDataService:
         for table_id in tables:
             if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
                 return "the access policy on this query's data changed; refresh to see what it allows now"
+        if self._time_bound_passed(tables, result.get("computed_at") or result.get("refreshed_at")):
+            return _TIME_BOUND_TEXT
         return None
+
+    def _time_bound_passed(self, tables: Sequence[str], computed_at: Any) -> bool:
+        rules = {str(r.get("id") or ""): r.get("access_policy_sql") for r in self.catalog.list_all()}
+        since = computed_at if isinstance(computed_at, datetime) else _aware_iso(computed_at)
+        return any(bound_crossed(rules.get(str(t)), since) for t in tables)
 
     def _stored_dependencies(self, artifact: dict, query_name: str, found: dict, viewer: dict, runs: Any) -> tuple:
         result_id = found.get("result_id")

@@ -24,7 +24,7 @@ from __future__ import annotations
 import contextlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -478,3 +478,16 @@ def test_a_policy_revision_that_cannot_be_computed_withholds_the_rows(world):
 
     live._policy_fingerprint = broken
     assert _rows(live) == []
+
+
+def test_rows_computed_before_a_time_bound_of_the_rule_are_withheld_after_it(world, registry):
+    bound = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    rule = f"SELECT * FROM friendly_report WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '{bound}'"
+    registry.rows = [{**r, "access_policy_sql": rule} if r["id"] == "warehouse_report" else r for r in registry.rows]
+    live = world["build"]()
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    assert _rows(live) == [[100000]]
+
+    _age(world["cache"], 3600)
+    snapshot = live.snapshot(ARTIFACT, "payroll", viewer=VIEWER)
+    assert snapshot["rows"] == [] and "time limit" in snapshot["last_error"]
