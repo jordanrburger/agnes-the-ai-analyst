@@ -247,28 +247,58 @@ def candidates(scores: Iterable[TestScore], min_events: int, min_score: float) -
     return [item for item in scores if item.event_count >= min_events and item.score >= min_score]
 
 
-def defined_names(path: Path) -> dict[str, set[str]] | None:
+@dataclass(frozen=True)
+class ModuleNames:
+    top_level: set[str]
+    methods: dict[str, set[str]]
+    bases: dict[str, list[str | None]]
+
+    def class_has(self, class_name: str, method: str, seen: frozenset[str] = frozenset()) -> bool:
+        if class_name in seen or class_name not in self.methods:
+            return True
+        if method in self.methods[class_name]:
+            return True
+        for base in self.bases[class_name]:
+            if base is None or base not in self.methods:
+                return True
+            if self.class_has(base, method, seen | {class_name}):
+                return True
+        return False
+
+
+def base_name(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    return None
+
+
+def defined_names(path: Path) -> ModuleNames | None:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError):
         return None
-    names: dict[str, set[str]] = {"": set()}
+    top_level: set[str] = set()
+    methods: dict[str, set[str]] = {}
+    bases: dict[str, list[str | None]] = {}
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
-            names[""].add(node.name)
-            names[node.name] = {
+            top_level.add(node.name)
+            methods[node.name] = {
                 child.name for child in ast.walk(node) if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef)
             }
+            bases[node.name] = [
+                base_name(base) for base in node.bases if not (isinstance(base, ast.Name) and base.id == "object")
+            ]
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            names[""].add(node.name)
-    return names
+            top_level.add(node.name)
+    return ModuleNames(top_level, methods, bases)
 
 
 def exists_in_checkout(root: Path) -> Callable[[str], bool]:
-    cache: dict[str, dict[str, set[str]] | None] = {}
+    cache: dict[str, ModuleNames | None] = {}
 
     def check(test_id: str) -> bool:
-        file_part, *parts = test_id.split("::")
+        file_part, *parts = test_id.split("[", 1)[0].split("::")
         path = root / file_part
         if not path.is_file():
             return False
@@ -277,10 +307,11 @@ def exists_in_checkout(root: Path) -> Callable[[str], bool]:
         names = cache[file_part]
         if names is None or not parts:
             return True
-        parts[-1] = parts[-1].split("[", 1)[0]
         if len(parts) == 1:
-            return parts[0] in names[""]
-        return parts[0] in names and parts[-1] in names[parts[0]]
+            return parts[0] in names.top_level
+        if parts[0] not in names.top_level:
+            return False
+        return names.class_has(parts[0], parts[-1])
 
     return check
 

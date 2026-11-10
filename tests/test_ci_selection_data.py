@@ -101,6 +101,14 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
     flagged = [test_id for test_id in flagged if test_id != "tests/test_pg.py::test_other_job"]
     assert flagged == ["tests/test_a.py::test_rerun", "tests/test_b.py::test_unrelated"]
     assert [entry["test"] for entry in report["suggested_quarantine"]] == [item["test_id"] for item in report["top"]]
+    (tmp_path / "tests" / "test_inherit.py").write_text(
+        "class TestBase:\n    def test_shared(self): ...\n\nclass TestChild(TestBase):\n    pass\n"
+    )
+    exists = flakiness_score.exists_in_checkout(tmp_path)
+    assert exists("tests/test_inherit.py::TestChild::test_shared")
+    assert not exists("tests/test_inherit.py::TestChild::test_gone")
+    assert exists("tests/test_a.py::test_rerun['42'::jsonb]")
+    assert not exists("tests/test_a.py::test_deleted['42'::jsonb]")
     source, since = DirectorySource(tmp_path), window_start(1)
     by_test, index = flakiness_score.load_results(source, since), flakiness_score.load_runs(source, since)
     changed = flakiness_score.load_changed(source, since)
