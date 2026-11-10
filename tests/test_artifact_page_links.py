@@ -246,12 +246,10 @@ def test_an_html_artifact_with_its_own_meta_and_marker_resolves_its_links(reader
 
 
 def test_an_html_artifact_without_the_meta_is_served_as_published(reader_client, reader_state, linked):
-    authored = (
-        f'<html><body><a href="agnes-page:home" data-agnes-page="home" data-agnes-n="{NONCE}">H</a></body></html>'
-    )
-    reader_state["service"].html = authored.encode()
+    link = f'<a href="agnes-page:home" data-agnes-page="home" data-agnes-n="{NONCE}">H</a><!--/agnes-page:{NONCE}-->'
+    reader_state["service"].html = f"<html><body>{link}</body></html>".encode()
     reader_state["repo"].versions[0]["source_type"] = "html"
-    assert authored in reader_client.get(f"/p/{SHARE}").text
+    assert link in reader_client.get(f"/p/{SHARE}").text
 
 
 def test_a_long_title_is_shortened_not_dropped():
