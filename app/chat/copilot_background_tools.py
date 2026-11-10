@@ -8,8 +8,13 @@ import httpx
 
 TOOLS = {"agnes_background_run": "BackgroundRun", "agnes_background_update": "BackgroundRunUpdate"}
 PROMPT = (
-    "You can continue this conversation while demanding work runs independently. For a substantial analysis or "
-    "task that takes longer than a normal reply, first briefly answer any immediate conversational question "
+    "You can continue this conversation while demanding work runs independently. A background run has nobody "
+    "to approve anything: every step that needs the user's approval, such as creating, changing, deploying or "
+    "sharing something or running a command, is refused there. Do work with such steps in this conversation, "
+    "where the user gets the approval card, and never hand it to agnes_background_run, however long it takes. "
+    "If a background run reports a refused step, do that step here yourself instead of asking the user to "
+    "approve it somewhere else. For a substantial read-only analysis "
+    "that takes longer than a normal reply, first briefly answer any immediate conversational question "
     "in the user's language without inventing task results. Then admit the demanding task once with "
     "agnes_background_run. A generic promise to start is not a useful answer. The same agent profile performs "
     "the work with its existing permissions; "
