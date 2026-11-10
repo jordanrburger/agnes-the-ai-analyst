@@ -7,9 +7,12 @@
   covers. Runs the budget stopped no longer use up its three tries. After running
   out on 7 separate days it goes to a person instead. An open proposal that has
   no checks and none queued is queued once more, then goes to a person. An
-  update that would leave an item's statement as it is is no longer proposed. A
-  memory item whose re-check starts failing still files an update for you, but
-  its next step is now **Edit the statement, or reject** instead of **Queued**.
+  update that would leave an item's statement as it is is no longer proposed.
+  When an applied item's own check stops passing, its proposal now reads
+  **Failed: this applied item's check stopped passing** instead of **Queued**,
+  names the check and its last result, and asks you to revise the statement or
+  retire the item. The item's page links to it, and it lists the other open
+  proposals on the same item so you can decide them together.
 - **Loop health counts open proposals the way Review does.** With the switch on,
   **Proposals to review** counts every open proposal, however old, so it matches
   Waiting on Review. It replaces "Proposals made, still open", which counted only

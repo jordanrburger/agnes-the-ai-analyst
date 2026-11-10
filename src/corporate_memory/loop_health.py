@@ -106,8 +106,11 @@ def _review_group(row: Mapping) -> str | None:
 
 
 def _since(row: Mapping, group: str) -> datetime | None:
-    moment = row.get("finished_at") if group == STUCK_BUDGET else None
-    return moment or row.get("updated_at") or row.get("created_at")
+    if group == STUCK_BUDGET and row.get("finished_at"):
+        return row["finished_at"]
+    if group == PERSON:
+        return row.get("created_at")
+    return row.get("updated_at") or row.get("created_at")
 
 
 def _bucket(rows: list[Mapping], group: str) -> dict:

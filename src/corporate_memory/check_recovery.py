@@ -14,7 +14,9 @@ MAX_BUDGET_DAYS = 7
 NEEDS_BUDGET = "budget_too_small"
 NEEDS_CHECKS = "checks_never_ran"
 NEEDS_REVISION = "revise_statement"
-NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION)
+NEEDS_RECHECK = "recheck_failed"
+NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION, NEEDS_RECHECK)
+FAILING_CHECK_KEY = "failing_check"
 _ARMS = 2
 _OLDEST = datetime.min.replace(tzinfo=UTC)
 
@@ -114,6 +116,7 @@ def _requeue_unchecked(proposals, proposal_id: str, now: datetime, kinds) -> boo
 
 def _recover_unchecked(idle_before: datetime, now: datetime, remaining: float, each: float, stats: dict) -> None:
     from src.repositories import improvement_proposals_repo
+    from src.corporate_memory.recheck_runner import RECHECK_ACTOR
     from src.repositories.improvement_proposals_pg import CHECKS_REQUEUED_KEY
     from src.session_analysis.skill_checks import checked_target_kinds
 
@@ -125,7 +128,8 @@ def _recover_unchecked(idle_before: datetime, now: datetime, remaining: float, e
     ):
         payload = row.get("payload") or {}
         if same_as_item(row.get("action"), row.get("target_id"), payload.get("statement")):
-            stats["unchecked_flagged"] += _flag(row["id"], NEEDS_REVISION)
+            reason = NEEDS_RECHECK if row.get("created_by") == RECHECK_ACTOR else NEEDS_REVISION
+            stats["unchecked_flagged"] += _flag(row["id"], reason)
         elif payload.get(CHECKS_REQUEUED_KEY):
             stats["unchecked_flagged"] += _flag(row["id"], NEEDS_CHECKS)
         elif remaining >= each > 0 and _requeue_unchecked(proposals, row["id"], now, kinds):
@@ -144,3 +148,16 @@ def recover(budget, config: Mapping, *, now: datetime, idle_before: datetime) ->
     remaining = _requeue_budget_waiting(remaining, each, stats)
     _recover_unchecked(idle_before, now, remaining, each, stats)
     return stats
+
+
+def failing_check(payload: Mapping) -> dict[str, str | None] | None:
+    from src.repositories.improvement_proposals_pg import NEEDS_PERSON_KEY
+
+    if payload.get(NEEDS_PERSON_KEY) != NEEDS_RECHECK:
+        return None
+    stored = payload.get(FAILING_CHECK_KEY)
+    if isinstance(stored, Mapping) and stored.get("question"):
+        return {"question": str(stored["question"]), "result": stored.get("result")}
+    reason = str(payload.get("reason") or "")
+    question = reason.split(": ", 1)[1] if ": " in reason else ""
+    return {"question": question, "result": None} if question else None

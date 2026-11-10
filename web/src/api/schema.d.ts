@@ -64910,6 +64910,16 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** MemoryFailingCheckOut */
+        MemoryFailingCheckOut: {
+            /** Question */
+            question: string;
+            /**
+             * Result
+             * @description The last re-check's result, such as `1/3 passes`.
+             */
+            result?: string | null;
+        };
         /** MemoryItemDetailOut */
         MemoryItemDetailOut: {
             /**
@@ -64929,6 +64939,11 @@ export interface components {
             entities: string[];
             /** Evidence */
             evidence: components["schemas"]["MemoryEvidenceOut"][];
+            /**
+             * Failing Proposal Id
+             * @description The open proposal that asks a person to revise or retire this item because its check stopped passing. Null while the memory_check_recovery switch is off.
+             */
+            failing_proposal_id?: string | null;
             /** Id */
             id: string;
             /** Legacy Required */
@@ -65407,6 +65422,8 @@ export interface components {
              * @default false
              */
             evidence_withheld: boolean;
+            /** @description For recheck_failed: the item's check that stopped passing and its last result. */
+            failing_check?: components["schemas"]["MemoryFailingCheckOut"] | null;
             /**
              * Gap Kind
              * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
@@ -65426,9 +65443,9 @@ export interface components {
             merged_into?: string | null;
             /**
              * Needs Person
-             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged (a failing re-check files these). Null while the memory_check_recovery switch is off.
+             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.
              */
-            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement") | null;
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed") | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -65562,6 +65579,8 @@ export interface components {
              * @default 0
              */
             evidence_people: number;
+            /** @description For recheck_failed: the item's check that stopped passing and its last result. */
+            failing_check?: components["schemas"]["MemoryFailingCheckOut"] | null;
             /**
              * Gap Kind
              * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
@@ -65581,9 +65600,9 @@ export interface components {
             merged_into?: string | null;
             /**
              * Needs Person
-             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged (a failing re-check files these). Null while the memory_check_recovery switch is off.
+             * @description Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.
              */
-            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement") | null;
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed") | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -72883,7 +72902,7 @@ export interface components {
             stuck_on_budget: components["schemas"]["ReviewBucketOut"];
             /** @description Memory proposals with no checks and none queued. Age is since the proposal last changed. */
             stuck_unchecked: components["schemas"]["ReviewBucketOut"];
-            /** @description Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise). Age is since the proposal last changed. */
+            /** @description Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is since the proposal was made. */
             waiting_on_person: components["schemas"]["ReviewBucketOut"];
         };
         /**

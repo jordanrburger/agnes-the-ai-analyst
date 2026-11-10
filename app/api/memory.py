@@ -267,7 +267,8 @@ class ReviewWorkOut(BaseModel):
     )
     waiting_on_person: ReviewBucketOut = Field(
         description="Open proposals only a person can move: checks finished or not run for this kind, or sent to a "
-        "person (budget too small, checks never ran, statement to revise). Age is since the proposal last changed."
+        "person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is "
+        "since the proposal was made."
     )
     stuck_on_budget: ReviewBucketOut = Field(
         description="Memory proposals whose checks stopped because the daily check budget ran out. Age is since that "

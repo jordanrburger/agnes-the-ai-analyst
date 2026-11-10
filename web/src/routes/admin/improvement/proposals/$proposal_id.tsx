@@ -43,6 +43,7 @@ import {
 import { PromoteDialog } from '../../../../features/improvement/PromoteDialog'
 import { RetargetDialog } from '../../../../features/improvement/RetargetDialog'
 import { RetiredTargetNote } from '../../../../features/improvement/RetiredTargetNote'
+import { SameItemNote } from '../../../../features/improvement/SameItemNote'
 import {
   approvalAddsNewItem,
   retiredTargetApproveLabel,
@@ -301,6 +302,7 @@ function ProposalRoute() {
       notes={(p) => (
         <>
           <RetiredTargetNote proposal={p} current={current.data ?? null} />
+          <SameItemNote proposal={p} current={current.data ?? null} />
           {proposalNotes(p, domains.data ?? [], handlers)}
         </>
       )}

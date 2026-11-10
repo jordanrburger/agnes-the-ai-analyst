@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_budget import CheckBudget
 from src.corporate_memory.check_judge import ClaimJudge, Judge
-from src.corporate_memory.check_recovery import NEEDS_REVISION, recovery_on
+from src.corporate_memory.check_recovery import FAILING_CHECK_KEY, NEEDS_RECHECK, recovery_on
 from src.corporate_memory.check_runner import (
     _BUDGET,
     _DEADLINE,
@@ -221,7 +221,11 @@ def _propose_update(
             "reason": UPDATE_REASON.format(question=first["question"]),
         }
         if recovery_on():
-            payload[NEEDS_PERSON_KEY] = NEEDS_REVISION
+            payload[NEEDS_PERSON_KEY] = NEEDS_RECHECK
+            payload[FAILING_CHECK_KEY] = {
+                "question": first["question"],
+                "result": _evidence(evaluation, first, failed[0])["evidence_quote"],
+            }
         return proposals.create(
             action="update",
             subject=current["title"],

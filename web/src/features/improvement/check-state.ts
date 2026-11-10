@@ -43,6 +43,7 @@ const NEEDS_PERSON: Record<NonNullable<ProposalSummary['needs_person']>, string>
   budget_too_small: 'it did not fit in the daily check budget for 7 days',
   checks_never_ran: 'its checks never ran',
   revise_statement: 'it proposes the current statement unchanged',
+  recheck_failed: "this applied item's check stopped passing",
 }
 
 const COULD_NOT_CHECK: Record<string, string> = {
@@ -109,6 +110,8 @@ export const checkState = (subject: CheckSubject): CheckState => {
   if (subject.target_kind !== 'memory' && !skillChecked(subject)) return plain('not_checked')
   if (subject.status === 'evaluating' || evaluation?.status === 'running')
     return plain('checking', subject.check_wait ? checkWaitText(subject.check_wait) : undefined)
+  if (subject.needs_person === 'recheck_failed' && !DECIDED_WITHOUT[subject.status])
+    return { ...plain('failed'), reason: NEEDS_PERSON.recheck_failed }
   if (subject.needs_person && !DECIDED_WITHOUT[subject.status])
     return {
       kind: 'could_not_check',

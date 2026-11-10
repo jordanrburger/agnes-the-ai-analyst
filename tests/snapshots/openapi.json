@@ -76603,6 +76603,31 @@
         "title": "MemoryEvidenceSummaryOut",
         "type": "object"
       },
+      "MemoryFailingCheckOut": {
+        "properties": {
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last re-check's result, such as `1/3 passes`.",
+            "title": "Result"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "MemoryFailingCheckOut",
+        "type": "object"
+      },
       "MemoryItemDetailOut": {
         "properties": {
           "audience": {
@@ -76636,6 +76661,18 @@
             },
             "title": "Evidence",
             "type": "array"
+          },
+          "failing_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open proposal that asks a person to revise or retire this item because its check stopped passing. Null while the memory_check_recovery switch is off.",
+            "title": "Failing Proposal Id"
           },
           "id": {
             "title": "Id",
@@ -77921,6 +77958,17 @@
             "title": "Evidence Withheld",
             "type": "boolean"
           },
+          "failing_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryFailingCheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For recheck_failed: the item's check that stopped passing and its last result."
+          },
           "gap_kind": {
             "anyOf": [
               {
@@ -77967,7 +78015,8 @@
                 "enum": [
                   "budget_too_small",
                   "checks_never_ran",
-                  "revise_statement"
+                  "revise_statement",
+                  "recheck_failed"
                 ],
                 "type": "string"
               },
@@ -77975,7 +78024,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged (a failing re-check files these). Null while the memory_check_recovery switch is off.",
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
             "title": "Needs Person"
           },
           "original_statement": {
@@ -78360,6 +78409,17 @@
             "title": "Evidence People",
             "type": "integer"
           },
+          "failing_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryFailingCheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For recheck_failed: the item's check that stopped passing and its last result."
+          },
           "gap_kind": {
             "anyOf": [
               {
@@ -78406,7 +78466,8 @@
                 "enum": [
                   "budget_too_small",
                   "checks_never_ran",
-                  "revise_statement"
+                  "revise_statement",
+                  "recheck_failed"
                 ],
                 "type": "string"
               },
@@ -78414,7 +78475,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged (a failing re-check files these). Null while the memory_check_recovery switch is off.",
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
             "title": "Needs Person"
           },
           "original_statement": {
@@ -99778,7 +99839,7 @@
           },
           "waiting_on_person": {
             "$ref": "#/components/schemas/ReviewBucketOut",
-            "description": "Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise). Age is since the proposal last changed."
+            "description": "Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is since the proposal was made."
           }
         },
         "required": [
