@@ -1260,12 +1260,20 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
-    def set_failure_signatures(self, source: str, thread_id: str, signatures: dict[str, list[str]]) -> bool:
+    def set_failure_signatures(
+        self, source: str, thread_id: str, signatures: dict[str, list[str]], *, conversation_end: datetime | None
+    ) -> bool:
+        same_end = (
+            SessionFacet.conversation_end.is_(None)
+            if conversation_end is None
+            else SessionFacet.conversation_end == conversation_end
+        )
         stmt = (
             sa.update(SessionFacet)
             .where(SessionFacet.source == source)
             .where(SessionFacet.thread_id == thread_id)
             .where(SessionFacet.failure_signatures.is_(None))
+            .where(same_end)
             .values(failure_signatures=signatures)
         )
         with self._engine.begin() as conn:

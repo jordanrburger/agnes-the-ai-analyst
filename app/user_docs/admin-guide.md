@@ -1197,8 +1197,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   many were not counted, and the Outcome filter lists them. Each analysed chat
   conversation also records {{ brand }}'s own errors found in it (Failure
   Signatures), with no AI call. Conversations analysed before that was recorded
-  get theirs when you start the backfill by hand, with **File recurring tool
-  failures as issue reports** on: `POST /api/jobs` with
+  get theirs when you start the backfill by hand: `POST /api/jobs` with
   `{"kind": "session-failure-signatures-backfill"}` (add
   `"payload": {"limit": 5000}` to take more than 1,000 conversations a run).
   Each run continues where the last one stopped and reports how many
