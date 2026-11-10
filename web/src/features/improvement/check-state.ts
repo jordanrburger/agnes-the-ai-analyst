@@ -111,7 +111,7 @@ export const checkState = (subject: CheckSubject): CheckState => {
   if (subject.status === 'evaluating' || evaluation?.status === 'running')
     return plain('checking', subject.check_wait ? checkWaitText(subject.check_wait) : undefined)
   if (subject.needs_person === 'recheck_failed' && !DECIDED_WITHOUT[subject.status])
-    return { ...plain('failed'), reason: NEEDS_PERSON.recheck_failed }
+    return { ...plain('failed'), reason: NEEDS_PERSON.recheck_failed, failed: true }
   if (subject.needs_person && !DECIDED_WITHOUT[subject.status])
     return {
       kind: 'could_not_check',
