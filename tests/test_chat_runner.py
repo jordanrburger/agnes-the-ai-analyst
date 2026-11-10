@@ -834,13 +834,20 @@ def test_real_agent_loop_uses_query_not_connect_for_messages(monkeypatch):
     assert client.calls.count(("connect", None)) == 1
 
 
-@pytest.mark.parametrize("stream_raises", [False, True])
-def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch, stream_raises):
+@pytest.mark.parametrize("tail", ["result", "raises", "dead_client"])
+def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch, tail):
     """At the tool-call budget the turn is interrupted and read to its end,
     whether the interrupted stream closes with a result or raises; the partial
     answer is kept, the budget notice follows it, and a subagent's calls do
-    not spend the budget."""
+    not spend the budget. A stream that fails because the CLI died is still a
+    crash, so the runner restarts instead of reusing a dead client."""
     mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    mod.ProcessError = type("ProcessError", (Exception,), {})
+    ending = {
+        "result": mod.ResultMessage(),
+        "raises": RuntimeError("interrupted by user"),
+        "dead_client": mod.ProcessError("CLI exited"),
+    }[tail]
 
     def _call(n, parent=None):
         return mod.AssistantMessage(
@@ -855,8 +862,12 @@ def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch,
         _call(5),
         mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t4", content="ok")]),
         mod.AssistantMessage(content=[mod.TextBlock(text="partial")]),
-        RuntimeError("interrupted by user") if stream_raises else mod.ResultMessage(),
+        ending,
     ]
+    if tail == "dead_client":
+        with pytest.raises(mod.ProcessError):
+            _run_real_agent_turn(monkeypatch, mod, script, [{"type": "user_msg", "text": "go"}], tool_calls_per_turn=2)
+        return
     emitted, client = _run_real_agent_turn(
         monkeypatch, mod, script, [{"type": "user_msg", "text": "go"}], tool_calls_per_turn=2
     )

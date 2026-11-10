@@ -4797,6 +4797,35 @@ async def _consume_turn(
     budget_hit = False
     stream_abandoned = False
     answered = False
+    import claude_agent_sdk
+
+    dead_client_errors = tuple(
+        cls
+        for cls in (
+            getattr(claude_agent_sdk, "CLIConnectionError", None),
+            getattr(claude_agent_sdk, "ProcessError", None),
+        )
+        if isinstance(cls, type)
+    )
+
+    def _settle_answer() -> None:
+        usage = {
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "cache_read_tokens": cache_read_tokens,
+            "cache_creation_tokens": cache_creation_tokens,
+        }
+        settled = merge.settle_usage(usage) if merge is not None else usage
+        answer = {
+            "type": "assistant_message",
+            "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
+            "model": model,
+        }
+        if settled is not None:
+            _emit({**answer, **settled})
+        elif merge is not None:
+            merge.suppressed = answer
+
     # Text streamed via StreamEvent deltas this turn. Non-empty ⇒ the
     # completed TextBlock repeats text the user has already seen, so its
     # whole-block token frame is suppressed (it still feeds collected_text
@@ -4948,7 +4977,7 @@ async def _consume_turn(
             break
         except Exception as exc:
             pending = None
-            if not budget_hit:
+            if not budget_hit or isinstance(exc, dead_client_errors):
                 raise
             print(f"turn ended with exception after the tool-call budget interrupt: {exc}", file=sys.stderr, flush=True)
             break
@@ -5061,37 +5090,11 @@ async def _consume_turn(
             # boundaries into mid-word runs ("…znovu:Z MCP pull…" in the
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
-            usage = {
-                "tokens_in": tokens_in,
-                "tokens_out": tokens_out,
-                "cache_read_tokens": cache_read_tokens,
-                "cache_creation_tokens": cache_creation_tokens,
-            }
-            settled = merge.settle_usage(usage) if merge is not None else usage
-            answer = {
-                "type": "assistant_message",
-                "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
-                "model": model,
-            }
-            if settled is not None:
-                _emit({**answer, **settled})
-            elif merge is not None:
-                merge.suppressed = answer
+            _settle_answer()
             answered = True
     if budget_hit and not stream_abandoned:
-        partial = "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces)
-        if not answered and partial:
-            _emit(
-                {
-                    "type": "assistant_message",
-                    "content": partial,
-                    "tokens_in": tokens_in,
-                    "tokens_out": tokens_out,
-                    "cache_read_tokens": cache_read_tokens,
-                    "cache_creation_tokens": cache_creation_tokens,
-                    "model": model,
-                }
-            )
+        if not answered:
+            _settle_answer()
         _emit(
             {
                 "type": "confirmation_required",
