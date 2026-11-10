@@ -73333,7 +73333,7 @@ export interface components {
             };
             /** @description Memory proposals whose checks stopped because the daily check budget ran out. Age is since that run stopped. */
             stuck_on_budget: components["schemas"]["ReviewBucketOut"];
-            /** @description Memory proposals whose checks passed but which wait for a neighbouring item's re-check before they can be applied automatically, at most 3 days. Age is since their checks finished. Null while fair check scoring is off. */
+            /** @description Memory proposals that would be applied automatically but wait for a neighbouring item's re-check first, at most 3 days; one that needs a person anyway stays in waiting_on_person. Age is since their checks finished. Null while fair check scoring is off. */
             stuck_on_neighbour_recheck?: components["schemas"]["ReviewBucketOut"] | null;
             /** @description Memory proposals with no checks and none queued. Age is since the proposal last changed. */
             stuck_unchecked: components["schemas"]["ReviewBucketOut"];

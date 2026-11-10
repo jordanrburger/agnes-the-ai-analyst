@@ -8,5 +8,5 @@
   The proposal's own checks still fail on any drop. A failed proposal says whether its own check or a
   neighbouring item's check got worse, with the counts. A waiting proposal whose only evidence was withdrawn
   says so, is never approved automatically, and under automatic approval closes after 7 days without new
-  evidence. With memory check recovery also on, Loop health counts the proposals waiting for a neighbouring
-  item's re-check. Stored verdicts are not re-scored. See `docs/corporate-memory-v2.md`.
+  evidence. With memory check recovery also on, Loop health counts the proposals that would otherwise be approved
+  automatically but wait for a neighbouring item's re-check. Stored verdicts are not re-scored. See `docs/corporate-memory-v2.md`.

@@ -13,6 +13,7 @@ from src.corporate_memory.check_recovery import recovery_on
 from src.corporate_memory.checks import BUDGET_REASON, check_queue
 from src.corporate_memory.neighbour_checks import HOLD_RECHECK_PENDING, neighbour_hold
 from src.corporate_memory.policy import fair_scoring
+from src.corporate_memory.review import auto_apply_verdict, evidence_withdrawn
 from src.repositories import (
     improvement_proposals_repo,
     jobs_repo,
@@ -133,9 +134,12 @@ def _review_kinds() -> tuple[str, ...]:
 def _awaiting_neighbour_recheck(row: Mapping) -> bool:
     if row.get("target_kind") != "memory" or row.get("status") != STATUS_VERIFIED or row.get("needs_person"):
         return False
-    latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
-    hold = neighbour_hold(latest)
-    return hold is not None and hold.state == HOLD_RECHECK_PENDING
+    reader = MemoryReader.organisation()
+    hold = neighbour_hold(memory_checks_repo().latest_evaluation(row["id"], reader=reader))
+    if hold is None or hold.state != HOLD_RECHECK_PENDING or evidence_withdrawn(row["id"]):
+        return False
+    proposal = improvement_proposals_repo().get(row["id"], reader=reader)
+    return proposal is not None and auto_apply_verdict(proposal) == "auto"
 
 
 def review_work(config: Mapping | None = None) -> dict:

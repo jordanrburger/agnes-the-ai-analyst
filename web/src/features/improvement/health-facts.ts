@@ -33,7 +33,7 @@ export function reviewWorkFacts(work: ReviewWork, now: Date = new Date()): Strip
         {
           label: 'Stuck: waiting for a neighbour re-check',
           value: bucketValue(work.stuck_on_neighbour_recheck, now),
-          hint: "Memory proposals whose checks passed but which are not applied automatically yet: a neighbouring item's check was left out of their score because it has not passed reliably with its own item, and that item is re-checked first. After 3 days without a result they wait on a person.",
+          hint: "Memory proposals that would be applied automatically but are not yet: a neighbouring item's check was left out of their score because it has not passed reliably with its own item, and that item is re-checked first. After 3 days without a result they wait on a person.",
         },
       ]
     : []

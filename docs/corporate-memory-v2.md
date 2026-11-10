@@ -1182,7 +1182,8 @@ Four keys under `corporate_memory_v2`, read on every call:
     (the daily budget, a deduplicated request), the hold passes to a person (`recheck_missing`, "the
     neighbouring check's re-check has not run"). A neighbour whose item is no longer active holds nothing.
     With `memory_check_recovery` on, Loop health's `review_work.stuck_on_neighbour_recheck` counts the
-    verified proposals in `recheck_pending`, aged from when their checks finished; it is null while this
+    verified proposals in `recheck_pending` that the approval policy would otherwise apply automatically
+    (one that needs a person anyway stays in `waiting_on_person`), aged from when their checks finished; it is null while this
     switch is off. A reliable check counts only when
     its worst possible rate without the change minus its best possible rate with it, counting the attempts
     that never ran as passes on the candidate arm and failures on the baseline arm, is at least

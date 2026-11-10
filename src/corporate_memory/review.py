@@ -794,20 +794,23 @@ def _decide_semantic(
     return outcome
 
 
+def auto_apply_verdict(proposal: dict[str, Any]) -> str:
+    return decide_policy(
+        proposal,
+        get_memory_config(),
+        manifest_unknown=manifest_blocks_auto(proposal),
+        owner=decision_owner(proposal),
+        target_scope=_target_scope(proposal),
+    )
+
+
 def auto_apply_if_allowed(proposal_id: str) -> dict | None:
     proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if proposal is None:
         logger.info("memory auto-apply declined for %s: proposal_not_found", proposal_id)
         return None
     owner = decision_owner(proposal)
-    verdict = decide_policy(
-        proposal,
-        get_memory_config(),
-        manifest_unknown=manifest_blocks_auto(proposal),
-        owner=owner,
-        target_scope=_target_scope(proposal),
-    )
-    if verdict != "auto":
+    if auto_apply_verdict(proposal) != "auto":
         logger.info("memory auto-apply declined for %s: policy_review", proposal_id)
         return None
     if evidence_withdrawn(proposal_id):
