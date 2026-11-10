@@ -393,7 +393,10 @@ def _auth_failure_line(steps: list[dict]) -> Optional[str]:
     tail = f", {failing} step{'s' if failing != 1 else ''} failing" if failing else ""
     slug = _stored_service_account_slug()
     if slug:
-        return _fit([f"{head} — admin: agnes admin service-account token {slug}", *independent])
+        remedy = f"{head} — admin: agnes admin service-account token {slug}"
+        if len("Agnes: " + remedy) > _MAX_SUMMARY_LEN:
+            remedy = f"{head} — ask an admin for a new service account token"
+        return _fit([remedy, *independent])
     return _fit([f"{head}{tail} — run agnes auth login", *independent])
 
 
@@ -600,9 +603,15 @@ def _session_start_context(workspace: Path) -> Optional[str]:
     elif failing:
         lines.append("To retry and see the full error output: `agnes update` (without --quiet).")
         if expiring is not None:
-            lines.append(f"Separately, renew the expiring token: {sa_hint}." if sa_hint else f"Separately, renew the expiring token with {login}.")
+            lines.append(
+                f"Separately, renew the expiring token: {sa_hint}."
+                if sa_hint
+                else f"Separately, renew the expiring token with {login}."
+            )
     else:
-        lines.append(f"Renew: {sa_hint} before it expires." if sa_hint else f"Renew: the user runs {login} before it expires.")
+        lines.append(
+            f"Renew: {sa_hint} before it expires." if sa_hint else f"Renew: the user runs {login} before it expires."
+        )
     return "\n".join(lines)
 
 
