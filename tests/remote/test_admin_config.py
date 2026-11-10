@@ -42,6 +42,7 @@ AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_t
 EXCLUDED_FROM_SWEEP = {
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
+    "copilot_model_providers": "needs a Copilot chat session and a named provider with a real key; its broker route takes a sandbox ticket, so the personas have nothing to probe",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
@@ -181,6 +182,7 @@ SWEEP: dict[str, SweptFlag] = {
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
+    "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
     "studio": SweptFlag(
         ("studio", "enabled"),
@@ -268,6 +270,7 @@ SWEEP: dict[str, SweptFlag] = {
     "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
     "slack_rich_replies": SweptFlag(("features", "slack_rich_replies")),
     "mcp_display_names": SweptFlag(("features", "mcp_display_names")),
+    "sharepoint_parent_scope_proposal": SweptFlag(("features", "sharepoint_parent_scope_proposal")),
     "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
     "quick_search": SweptFlag(("features", "quick_search")),
     "teams_bot": SweptFlag(
@@ -319,6 +322,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
     "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
+    "artifact_access_request_context": SweptFlag(("features", "artifact_access_request_context")),
     "artifact_knowledge_spaces": SweptFlag(
         ("features", "artifact_knowledge_spaces"),
         (
@@ -366,6 +370,7 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (
@@ -568,6 +573,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "session_analysis_correct_refusal": SweptFlag(("session_analysis", "correct_refusal", "enabled")),
+    "session_analysis_manual_capture": SweptFlag(("session_analysis", "manual_capture", "enabled")),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),

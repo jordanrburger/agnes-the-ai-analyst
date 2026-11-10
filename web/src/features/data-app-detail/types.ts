@@ -46,7 +46,7 @@ export interface DataAppQueryCost {
   period: QueryCostPeriod
   since: string
   until: string
-  data_identity: 'owner' | 'viewer'
+  data_identity: 'owner' | 'viewer' | 'service_account'
   summary: {
     queries: number
     failed: number

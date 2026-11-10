@@ -1,6 +1,6 @@
 ---
 title: Chatting with {{ brand }} in Microsoft Teams
-summary: Find the {{ brand }} bot in Teams, link your Teams account once, then ask questions in a 1:1 chat. Send new to start over.
+summary: Find the {{ brand }} bot in Teams, link your Teams account once, then ask questions in a 1:1 chat or by mentioning it in a channel. Send new to start over.
 section: Using Agnes in your tools
 order: 22
 requires: teams_bot
@@ -8,7 +8,8 @@ requires: teams_bot
 
 When your organization has set up the Teams bot, you can chat with
 {{ brand }} in Microsoft Teams, in a 1:1 chat, the same way you chat with it
-on the web.
+on the web. Where your admin has enabled it, you can also @mention it in a
+channel or a group chat.
 
 ## Find the bot in Teams
 
@@ -16,8 +17,6 @@ In Teams, open **Apps** and look under **Built for your org** for the name
 your admin gave the bot. Add it, and Teams opens a 1:1 chat with it. If you
 cannot find it, ask your admin; they may also have added it for you already.
 
-The bot works only in a 1:1 chat. It does not answer in group chats or
-channels.
 
 ## Link your Teams account
 
@@ -61,6 +60,26 @@ questions, they show as buttons under the answer; click one to ask it. The
 where it is listed with your other chats and marked **Teams DM**, and shows
 the full answer.
 
+## In a channel or a group chat
+
+Mention the bot (type `@` and its name) in a channel post or a group chat
+message to ask it there. It answers only where your admin has enabled it; if
+a place is not enabled, the bot tells you so in your 1:1 chat with it.
+
+- **In a channel**, the bot answers in the post's thread. The thread is your
+  conversation: mention the bot again in the same thread to follow up. Others
+  can read the answers but not continue your conversation; when they mention
+  the bot, it asks them to start their own post.
+- **In a group chat**, each person has their own conversation with the bot.
+  Mention it and write `new` to start yours over.
+- Everyone in the channel or chat reads the answers, so the bot does not use
+  sign-ins that act as you personally there. Ask those questions in your 1:1
+  chat.
+- Notices meant only for you (a link to connect your account, that you have
+  no access) arrive in your 1:1 chat, never in the channel.
+
+In {{ brand }} on the web, these conversations are marked **Teams**.
+
 ## Approvals and questions
 
 Sometimes {{ brand }} needs your approval before it does something, or asks
@@ -71,7 +90,8 @@ nobody answers, the request expires on its own.
 ## Privacy
 
 Your 1:1 chat with the bot is your own conversation, like a chat you start on
-the web. {{ brand }} answers with your access: it sees only the data you can
+the web. A conversation in a channel or a group chat is read by everyone
+there. {{ brand }} answers with your access: it sees only the data you can
 see, and other people in Teams do not see your chat. For what {{ brand }}
 keeps about your conversations, see
 [Privacy and your data](/documentation/privacy-and-your-data).

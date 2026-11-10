@@ -1513,6 +1513,7 @@ def _page_create(ctx: _Ctx) -> None:
     parent = ctx.get("parent_page_id")
     if parent is not None:
         ctx.fact("Parent page", "Top level" if parent == "home" else _str(parent))
+    ctx.fact("Reserved page id", _str(ctx.get("page_id")))
 
 
 def _page_publish(ctx: _Ctx) -> None:

@@ -117,6 +117,32 @@ def test_going_public_with_a_password_never_leaves_the_link_open(state_backend, 
 
 
 @pytest.mark.pg_only
+def test_a_saved_daily_version_limit_is_used_by_the_next_publish(state_backend, seeded_app_both, monkeypatch):
+    monkeypatch.delenv("STATE_DIR", raising=False)
+    monkeypatch.setattr(
+        "src.artifacts.code_review.probe_model",
+        lambda model: {"ok": True, "provider": "anthropic", "model": model, "latency_ms": 1, "detail": "ok"},
+    )
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    admin = _auth(seeded_app_both["admin_token"])
+
+    def save(cap):
+        patch = {"sections": {"artifacts": {"limits": {"max_versions_per_day": cap}}}}
+        r = c.post("/api/admin/server-config", json=patch, headers=admin)
+        assert r.status_code == 200, r.text
+
+    save(1)
+    pub = c.post("/api/artifacts", json={"markdown": "# v1\n\nhello"}, headers=tok).json()
+    body = {"markdown": "# v1\n\nhello world", "base_version": 1}
+    refused = c.post(f"/api/artifacts/{pub['id']}/versions", json=body, headers=tok)
+    assert refused.status_code == 429, refused.text
+    assert refused.json()["detail"]["error"] == "quota_exceeded"
+    save(5)
+    accepted = c.post(f"/api/artifacts/{pub['id']}/versions", json=body, headers=tok)
+    assert accepted.status_code == 201, accepted.text
+
+
+@pytest.mark.pg_only
 def test_version_submit_promote_and_diff(state_backend, seeded_app_both):
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# v1\n\nhello"}, headers=tok).json()

@@ -1157,6 +1157,49 @@
         "title": "AccessRequestBody",
         "type": "object"
       },
+      "AccessRequestContext": {
+        "properties": {
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's display name; null when it is missing or looks like an email.",
+            "title": "Owner Name"
+          },
+          "recipient": {
+            "description": "Who can answer the request: the owner, or the instance administrators when the owner cannot.",
+            "enum": [
+              "owner",
+              "admins"
+            ],
+            "title": "Recipient",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the artifact was last updated.",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "recipient"
+        ],
+        "title": "AccessRequestContext",
+        "type": "object"
+      },
       "AccessRequestCreate": {
         "properties": {
           "message": {
@@ -1372,6 +1415,17 @@
       },
       "AccessRequestMine": {
         "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRequestContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner, recipient and last update of the artifact; null while the rollout switch `artifact_access_request_context` is off and when state is `has_access`."
+          },
           "reader_url": {
             "anyOf": [
               {
@@ -26315,6 +26369,31 @@
         "title": "CaptureProgress",
         "type": "object"
       },
+      "CaptureResult": {
+        "properties": {
+          "status": {
+            "enum": [
+              "off",
+              "stored",
+              "unchanged",
+              "pending",
+              "abandoned"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stored_signals": {
+            "title": "Stored Signals",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "stored_signals"
+        ],
+        "title": "CaptureResult",
+        "type": "object"
+      },
       "CardFilter": {
         "properties": {
           "origin": {
@@ -42243,9 +42322,11 @@
             "title": "Criticality"
           },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -42587,6 +42668,17 @@
             "default": false,
             "title": "Sent To Me",
             "type": "boolean"
+          },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
           },
           "size": {
             "anyOf": [
@@ -43154,9 +43246,11 @@
             "title": "Criticality"
           },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -43475,6 +43569,17 @@
             "title": "Sent To Me",
             "type": "boolean"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
+          },
           "size": {
             "anyOf": [
               {
@@ -43633,9 +43738,11 @@
             "title": "Criticality"
           },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -43925,6 +44032,17 @@
             ],
             "title": "Runtime Tag"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
+          },
           "size": {
             "anyOf": [
               {
@@ -44068,7 +44186,8 @@
           "data_identity": {
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -44314,6 +44433,36 @@
           "secrets"
         ],
         "title": "DataAppSecretsListOut",
+        "type": "object"
+      },
+      "DataAppServiceAccountRef": {
+        "properties": {
+          "active": {
+            "description": "Whether the account is active; while it is not, the app cannot read data.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "active"
+        ],
+        "title": "DataAppServiceAccountRef",
         "type": "object"
       },
       "DataAppStopOut": {
@@ -88892,6 +89041,18 @@
             ],
             "title": "Markdown Source"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
           "parent_page_id": {
             "anyOf": [
               {
@@ -88957,6 +89118,19 @@
           "message"
         ],
         "title": "PageError",
+        "type": "object"
+      },
+      "PageIdReserve": {
+        "properties": {
+          "count": {
+            "default": 1,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "title": "PageIdReserve",
         "type": "object"
       },
       "PageInfo": {
@@ -90321,16 +90495,14 @@
           "data_identity": {
             "anyOf": [
               {
-                "enum": [
-                  "owner",
-                  "viewer"
-                ],
+                "maxLength": 100,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "`owner`, `viewer`, or `service_account:<id or slug>` to run the app as that service account (an admin only).",
             "title": "Data Identity"
           },
           "data_package_ids": {
@@ -99712,6 +99884,22 @@
           "expires_at"
         ],
         "title": "RescopeSurfaceResponse",
+        "type": "object"
+      },
+      "ReservedPageIds": {
+        "properties": {
+          "page_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Page Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "page_ids"
+        ],
+        "title": "ReservedPageIds",
         "type": "object"
       },
       "ResetPasswordResponse": {
@@ -109857,11 +110045,48 @@
         "title": "ServerConfigUpdateResponse",
         "type": "object"
       },
+      "ServiceAccountBoundApp": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "state_label": {
+            "description": "The app's state in words, as its page shows it, such as `not deployed`.",
+            "title": "State Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "state",
+          "state_label"
+        ],
+        "title": "ServiceAccountBoundApp",
+        "type": "object"
+      },
       "ServiceAccountDetailResponse": {
         "properties": {
           "active": {
             "title": "Active",
             "type": "boolean"
+          },
+          "bound_apps": {
+            "description": "The hosted apps an admin bound to this account, which run as it.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountBoundApp"
+            },
+            "title": "Bound Apps",
+            "type": "array"
           },
           "created_at": {
             "title": "Created At",
@@ -110342,6 +110567,96 @@
           "name"
         ],
         "title": "ServiceAccountToken",
+        "type": "object"
+      },
+      "ServiceProblem": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Details shown to admins.",
+            "title": "Body"
+          },
+          "key": {
+            "description": "Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.",
+            "maxLength": 100,
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "description": "One line shown to admins.",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title"
+        ],
+        "title": "ServiceProblem",
+        "type": "object"
+      },
+      "ServiceProblemsReport": {
+        "properties": {
+          "complete": {
+            "default": true,
+            "description": "True: this is every current problem, so any other open one is closed. False: the run did not check everything, so nothing is closed.",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceProblem"
+            },
+            "maxItems": 100,
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "problems"
+        ],
+        "title": "ServiceProblemsReport",
+        "type": "object"
+      },
+      "ServiceProblemsResult": {
+        "properties": {
+          "handled": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Handled",
+            "type": "array"
+          },
+          "new": {
+            "items": {
+              "type": "string"
+            },
+            "title": "New",
+            "type": "array"
+          },
+          "open": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open",
+            "type": "array"
+          }
+        },
+        "required": [
+          "open",
+          "new",
+          "handled"
+        ],
+        "title": "ServiceProblemsResult",
         "type": "object"
       },
       "ServingProcess": {
@@ -141081,7 +141396,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -168388,6 +168703,71 @@
         ]
       }
     },
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": {
+      "post": {
+        "description": "Send one chat conversation's stored signals to corporate memory now, synchronously.\n\nRuns the capture the session-facets job runs, on the signals of the stored facet row, for a\nconversation the job does not capture again because it has not changed since its last capture,\nsuch as after a re-extraction. Returns the capture status and how many memory signals the stored row\nheld, never content. `unchanged` means nothing was written: the capture failed or ran out of time\nand the stored set was kept, or a newer capture of the conversation came first. It is not queued\nfor the job; calling again is safe, and a conversation that has continued is refused. Needs the `session_analysis_manual_capture` switch (`404` while it is off).\n`409` while session analysis, its chat corpus or corporate memory is off, when the stored row\ncomes from a prompt without memory signals, or when the conversation has continued since the\nrow was written; `404` when there is no stored row or the conversation can no longer be read.",
+        "operationId": "capture_api_admin_session_analysis_facets_chat__thread_id__capture_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capture",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": {
       "get": {
         "description": "The per-conversation \"what actually produced this\" reconstruction\n(design TEAG-37).\n\nThe raw LLM response is never stored \u2014 only the parsed/coerced fields in\n``session_facets`` \u2014 so this is a RECONSTRUCTION, in one of three\nstates, never a replay of what the model actually saw:\n\n* ``faithful`` \u2014 the transcript can still be located AND the stored row's\n  ``prompt_version`` matches the prompt running today: the clipped\n  transcript this driver would build today is shown alongside the\n  stored facets.\n* ``stale`` \u2014 the transcript is still there but the prompt has moved on;\n  showing today's prompt against yesterday's facets would misrepresent\n  what produced them, so only the stored facets come back.\n* ``gone`` \u2014 the transcript cannot be located at all (file rotated away,\n  chat window unreachable); only the stored facets come back.\n\nSame three states and the same field names for both corpora \u2014 nothing\nhere distinguishes \"analyst file missing\" from \"chat window\nunreachable\" by wording.",
@@ -174247,7 +174627,7 @@
         ]
       },
       "post": {
-        "description": "Confirm many site/library/folder paths as scopes in one call \u2014 the\nfast path for splitting one large SharePoint site across several\nconnections (each with its own crawl and facts jobs, so they run in\nparallel): resolve each admin-typed ``paths`` entry to a Graph drive\nitem (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and\nwrite a scope row for it, same shape :func:`confirm_scope` writes\n(``access_mode=body.access_mode`` \u2014 ``\"manual\"`` unless the caller\npasses ``\"mirrored\"``, which is retired and answers ``409\nmirrored_mode_retired`` before anything is created \u2014 and\n``include_excluded_subtrees=False``, the same default a single manual\nconfirm gets; #2032 made these round-trip through list/confirm and this\nendpoint honours the same contract) \u2014 minus the wizard's own\ngroup-grant step (``group_ids``), which stays a separate, deliberate\naction on each created scope. ``drive_id`` is always resolved before\nany scope is created (see below), so ``access_mode=\"mirrored\"`` never\nhits the ``400 missing_drive_id`` a single :func:`confirm_scope` call\ncan.\n\n``min_modified`` (TCRD-296 gap #80), when given, is stored as every\nscope THIS call creates' OWN \"modified since\" filter \u2014 a bulk default,\nnot a per-path choice (same one-shape-for-the-whole-batch rule\n``access_mode`` already applies). ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.\n\nNever all-or-nothing: every path is resolved and reported independently\nin the response, ``{\"created\": [...], \"skipped\": [...], \"failed\":\n[{\"path\", \"reason\"}]}`` \u2014\n\n* **created** \u2014 a fresh scope, collection minted (or re-adopted from a\n  matching untick tombstone, same as :func:`confirm_scope`) \u2014 UNLESS\n  ``body.collection_id``/``body.collection`` names a shared target, in\n  which case every scope this call creates routes there instead (no\n  per-path mint, no tombstone re-adoption); each entry is `{\"path\",\n  **scope}` (the same projection ``GET \u2026/scopes`` returns).\n* **skipped** \u2014 the path resolved to a ``source_scope_id`` ALREADY\n  present among this connection's scopes (the idempotency key\n  :func:`confirm_scope` itself uses) \u2014 ``{\"path\", \"source_scope_id\",\n  \"reason\": \"already_present\"}``.\n* **failed** \u2014 Graph could not resolve the path: ``{\"path\", \"reason\"}``\n  with ``reason`` one of ``\"not_found\"`` (404) or ``\"forbidden\"``\n  (403) \u2014 the same routine-permissions-fact classification\n  :func:`connectors.sharepoint.graph_client.search_folders` already\n  uses, never surfaced as a whole-request failure.\n\nAny OTHER Graph failure (401/429/5xx, a network fault) is not a\nper-path fact \u2014 it means the whole call is broken, same rule\n:func:`connectors.sharepoint.graph_client.search_folders` documents \u2014\nand aborts the remaining, unprocessed paths with a typed ``502\nsharepoint_graph_error``; whatever was already resolved and created\nbefore that point is still persisted (already-report paths are not\nrolled back by a later path's outage).\n\n``drive_id`` is required unless this connection already has at least\none scope with one set (reused from the first match) \u2014 a brand-new\nconnection with zero scopes (:func:`clone_connection`'s own starting\npoint) must supply it explicitly (``400 drive_id_required``\notherwise); a malformed one is a typed ``422`` (see\n:func:`_validate_graph_id`), same as ``POST \u2026/scopes``'s own\n``drive_id``.\n\n``collection_id``/``collection`` (mutually exclusive \u2014 ``400\nboth_collection_id_and_collection``) route every scope THIS call\ncreates to ONE shared collection instead of minting one per path \u2014 the\nfix for a large site otherwise forking across as many collections as\nthere are confirmed scopes across the split's several connections.\n``collection_id`` must name an existing, live collection\n(``404 collection_not_found`` otherwise); ``collection`` mints a new\none, by name. A path already ``skipped`` (already present) keeps\nwhatever collection it already owns \u2014 the shared target never moves an\nexisting scope.",
+        "description": "Confirm many site/library/folder paths as scopes in one call \u2014 the\nfast path for splitting one large SharePoint site across several\nconnections (each with its own crawl and facts jobs, so they run in\nparallel): resolve each admin-typed ``paths`` entry to a Graph drive\nitem (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and\nwrite a scope row for it, same shape :func:`confirm_scope` writes\n(``access_mode=body.access_mode`` \u2014 ``\"manual\"`` unless the caller\npasses ``\"mirrored\"``, which is retired and answers ``409\nmirrored_mode_retired`` before anything is created \u2014 and\n``include_excluded_subtrees=False``, the same default a single manual\nconfirm gets; #2032 made these round-trip through list/confirm and this\nendpoint honours the same contract) \u2014 minus the wizard's own\ngroup-grant step (``group_ids``), which stays a separate, deliberate\naction on each created scope. ``drive_id`` is always resolved before\nany scope is created (see below), so ``access_mode=\"mirrored\"`` never\nhits the ``400 missing_drive_id`` a single :func:`confirm_scope` call\ncan.\n\n``min_modified`` (TCRD-296 gap #80), when given, is stored as every\nscope THIS call creates' OWN \"modified since\" filter \u2014 a bulk default,\nnot a per-path choice (same one-shape-for-the-whole-batch rule\n``access_mode`` already applies). ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.\n\nNever all-or-nothing: every path is resolved and reported independently\nin the response, ``{\"created\": [...], \"skipped\": [...], \"failed\":\n[{\"path\", \"reason\"}]}`` \u2014\n\n* **created** \u2014 a fresh scope, collection minted (or re-adopted from a\n  matching untick tombstone, same as :func:`confirm_scope`) \u2014 UNLESS\n  ``body.collection_id``/``body.collection`` names a shared target, in\n  which case every scope this call creates routes there instead (no\n  per-path mint, no tombstone re-adoption); each entry is `{\"path\",\n  **scope}` (the same projection ``GET \u2026/scopes`` returns).\n* **skipped** \u2014 the path resolved to a ``source_scope_id`` ALREADY\n  present among this connection's scopes (the idempotency key\n  :func:`confirm_scope` itself uses) \u2014 ``{\"path\", \"source_scope_id\",\n  \"reason\": \"already_present\"}``.\n* **failed** \u2014 Graph could not resolve the path: ``{\"path\", \"reason\"}``\n  with ``reason`` one of ``\"not_found\"`` (404) or ``\"forbidden\"``\n  (403) \u2014 the same routine-permissions-fact classification\n  :func:`connectors.sharepoint.graph_client.search_folders` already\n  uses, never surfaced as a whole-request failure.\n\nAny OTHER Graph failure (401/429/5xx, a network fault) is not a\nper-path fact \u2014 it means the whole call is broken, same rule\n:func:`connectors.sharepoint.graph_client.search_folders` documents \u2014\nand aborts the remaining, unprocessed paths with a typed ``502\nsharepoint_graph_error``; whatever was already resolved and created\nbefore that point is still persisted (already-report paths are not\nrolled back by a later path's outage).\n\n``drive_id`` is required unless this connection already has a scope\nwith one set (reused from the first match): ``400 drive_id_required``\notherwise, a typed ``422`` when malformed (:func:`_validate_graph_id`).\n\nWith ``sharepoint_parent_scope_proposal`` on, ``parent_scope_proposals``\nlists parents of these paths where most subfolders are now scopes.\n\n``collection_id``/``collection`` (mutually exclusive \u2014 ``400\nboth_collection_id_and_collection``) route every scope THIS call\ncreates to ONE shared collection instead of minting one per path \u2014 the\nfix for a large site otherwise forking across as many collections as\nthere are confirmed scopes across the split's several connections.\n``collection_id`` must name an existing, live collection\n(``404 collection_not_found`` otherwise); ``collection`` mints a new\none, by name. A path already ``skipped`` (already present) keeps\nwhatever collection it already owns \u2014 the shared target never moves an\nexisting scope.",
         "operationId": "bulk_add_scopes_api_admin_sharepoint_connections__connection_id__scopes_bulk_post",
         "parameters": [
           {
@@ -190362,6 +190742,80 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/pages/reserved-ids": {
+      "post": {
+        "operationId": "reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageIdReserve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservedPageIds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reserve Page Ids",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/pages/{page_id}": {
       "delete": {
         "operationId": "trash_page_api_artifacts__artifact_id__pages__page_id__delete",
@@ -194858,6 +195312,30 @@
           }
         },
         "summary": "Repository Git",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
+    "/api/broker/openai/chat/completions": {
+      "post": {
+        "description": "Forward one Chat Completions call of a Copilot chat session to the named provider that lists its model.",
+        "operationId": "broker_openai_chat_completions",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "The provider's completion, passed through as it arrives"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Chat Completions",
         "tags": [
           "broker"
         ]
@@ -228394,6 +228872,72 @@
         "summary": "Get Semantic Model Overview",
         "tags": [
           "semantic-models"
+        ]
+      }
+    },
+    "/api/service-problems": {
+      "put": {
+        "description": "Tell every admin about this account's current problems, once per problem; closes the ones no longer reported.",
+        "operationId": "report_service_problems_api_service_problems_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceProblemsReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceProblemsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Service Problems",
+        "tags": [
+          "service-problems"
         ]
       }
     },

@@ -774,6 +774,70 @@ extracted long ago as long as the run row exists. The kai engine mostly records
 `unknown`, even for runs that finish well, so read `unknown` as "not recorded"
 rather than as a problem; the compaction count and stop reason say more there.
 
+### Failure signatures
+
+`session_facets.failure_signatures` (Postgres-only, migration `0519`) holds the
+codes for Agnes's own fixed error text found in a conversation, each with the
+sorted names of the tools that returned it: `{"unpaired_tool_call":
+["unauthorized_tool"]}`. It is computed with the other deterministic facets,
+makes no LLM call and stores nothing but codes and tool names; tool output
+never reaches the model. `{}` means the conversation was checked and nothing
+matched, `NULL` that it was extracted before the column existed.
+
+Rows extracted before the column existed are filled by a backfill that makes
+no LLM call and runs only when an admin starts it: `POST /api/jobs` with
+`{"kind": "session-failure-signatures-backfill", "payload": {"limit": 1000}}`
+(`limit` 1-20000, default 1000). It has no scheduler row and nothing enqueues
+it on deploy. It runs while session analysis is on and the chat corpus is
+analysed, whether or not failure reports are filed: the signatures are worth
+having first, and the page counts them. Otherwise it skips (`disabled`,
+`chat_corpus_excluded`). Each run reads the next `limit` chat rows whose
+`failure_signatures` is `NULL`, rebuilds each conversation from the
+conversation export and writes only that column. The ledger is the
+`session_failure_signatures_backfill:chat` watermark, so a second run continues
+where the first stopped; the watermark only moves forward, so a run that
+overlaps another never sets it back. The result counts, per run:
+
+- `checked`: rows written, `with_codes` of them with at least one code;
+- `without_tool_output`, of `checked`: rows whose tool calls kept no output at
+  all (the legacy positionless `tool_calls` column), so no tool-output code
+  could be found and only the link and no-tool checks ran; their `{}` does not
+  mean "no platform error";
+- `changed_since_extraction`: rows whose conversation has moved on since the
+  row was extracted (the export's end differs from the row's). They stay
+  `NULL`, since signatures from newer messages would describe another version
+  of the conversation; the next extraction of the changed conversation writes
+  the column itself. The write is also guarded on the row's
+  `conversation_end`, so an extraction that replaces the row while the run is
+  reading it is never given the older result;
+- `conversation_gone`: rows whose conversation the export no longer returns
+  (retracted or purged); they stay `NULL` and are not retried;
+
+and `coverage`, rows, checked and pending per source. Analyst rows are not
+backfilled (`"analyst": "not_backfilled"`): the analyst pipeline keeps no map
+from a thread to its uploaded file, and sessions that reached Agnes only as
+telemetry have no tool output at all. They gain the column when they are next
+extracted.
+
+| Code | What matched | Files a report |
+|---|---|---|
+| `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes |
+| `unpaired_tool_call` | the Copilot runtime could not pair the call with its registered execution | yes |
+| `not_declared_read_only` | an MCP tool held for approval because it is not declared read-only | yes |
+| `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
+| `source_401` | a source rejecting the sign-in with HTTP 401, the person's own or the shared credential (a 403 is not matched) | yes |
+| `foreign_link_host` | an assistant link to a host a browser cannot open: a dotless host such as `app` or `localhost`, or a private or loopback address, unless it is the public URL's host (chat only) | yes |
+| `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request (chat only) | no |
+| `source_not_connected` | the person has not connected the source; the reply already tells them how | no |
+| `egress_denied` | the sandbox's egress allowlist or egress proxy blocked a host | no |
+
+The table is `FAILURE_SIGNATURES` in `src/session_analysis/deterministic.py`;
+its order is the priority order and its second column says whether the code
+files a report. `claimed_no_tool` is counted only: on the 35 conversations it
+was calibrated on, 2 of its 4 hits were wrong, which is below the 90% precision
+a filing trigger needs. A check on text that only says "the tool call failed" never matches:
+each pattern is the fixed part of a string Agnes itself writes.
+
 ## Content policy: full transcripts reach the LLM
 
 Facet extraction sends each conversation's transcript to the LLM provider
@@ -1059,6 +1123,33 @@ volume never reads as "no transcript holds this session". An
 instance that has only telemetry needs no transcript folder. Nothing
 here is delivered to agents yet; this is the capture stage only.
 
+The sweep never captures a conversation again while its `conversation_end` stays
+where its completed capture left it, so a chat conversation re-extracted without
+changing, whose stored signals changed, keeps its old memory signals. With the
+`session_analysis_manual_capture` switch on (off by default),
+`POST /api/admin/session-analysis/facets/chat/{thread_id}/capture` runs the sweep's
+own capture for one such conversation, synchronously: it reads the stored facet
+row's `knowledge_signals`, reads the conversation the way the sweep does, and calls
+`retry_capture` with the memory model. It answers `409` when the conversation has
+continued since the row was written, because the walk re-extracts and captures it
+then, and it never moves `conversation_end`. It marks its write as an explicit
+recapture (`same_end_recapture` on `replace_for_conversation`), so the signals it
+replaces at the same version and `conversation_end` are treated like an older
+version's: a signal already consumed stays consumed, with its proposal and
+`created_at`, so the improvement loop reads only the new ones, and the conversation
+is offered again only when there is one; proposal evidence of a signal not found
+again is withdrawn and the rest is re-pointed. Other paths that store at the same
+end and version, such as an uploaded session whose file gained earlier turns, keep
+their behaviour. Personal notes already written are not written twice. It answers
+with the capture status and how many memory signals the stored row held, never
+content: `stored`; `unchanged` when nothing was written, because the capture failed
+or ran out of time and the stored set was kept (a finished capture is never marked
+pending at the same end, so nothing retries it), or because a newer capture of the
+conversation came first (calling again then answers `409`); `pending` or `abandoned` when the capture was
+already pending; `off` while memory is off. Each call spends one capture's AI calls
+(purposes `memory_signal` and `personal_signal_pass`). It needs admin, and
+Transcript access with super admin mode on.
+
 ## Memory usage attribution
 
 `memory_item_usage` records which corporate-memory item revisions a
@@ -1130,6 +1221,9 @@ first experience.
   the store pass's own counts. Returns `400`
   if the processor isn't registered (e.g. the feature is off, or no LLM
   extractor is configured) and `409` if it's already running.
+- **Failure signatures of older rows**: `POST /api/jobs` with
+  `{"kind": "session-failure-signatures-backfill"}`; see
+  [Failure signatures](#failure-signatures). No LLM call.
 - **Chat corpus**: enqueue the worker job directly —
   `POST /api/jobs` with `{"kind": "session-facets"}`. The handler no-ops
   cleanly (a `"skipped"` result, not an error) if the feature is off, the

@@ -509,6 +509,16 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 21,
     },
+    "features.sharepoint_parent_scope_proposal": {
+        "label": "Suggest the parent folder as a SharePoint scope",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "advanced",
+        "help": "When most of a folder's subfolders are scopes, the connect flow and a bulk scope add suggest the "
+        "parent folder instead, so subfolders created later are crawled too. Nothing changes until an admin "
+        "accepts. Off, no suggestion.",
+        "control": "toggle",
+    },
     "sharepoint.access.rate_limit_ru_per_minute": {
         "label": "SharePoint permission reads per minute",
         "area": "privacy",
@@ -1436,6 +1446,31 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
     },
+    "artifacts.limits.max_versions_per_day": {
+        "label": "Versions per artifact per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one person may publish to one artifact per UTC day, its pages included, "
+        "1 to 100,000. A publish over it is refused until midnight UTC.",
+    },
+    "artifacts.limits.max_html_bytes": {
+        "label": "Largest page",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one artifact or page version may hold, built HTML or Markdown source, 1 MiB to "
+        "100 MiB. A publish or import over it is refused; lowering it never changes stored versions. A reverse "
+        "proxy in front of Agnes needs a request body limit above about 6 x this value + 1 MiB.",
+    },
+    "artifacts.limits.max_live_versions": {
+        "label": "Versions kept per artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one artifact keeps, 1 to 100,000; for a page, every revision of that page "
+        "counts. A publish at the cap is refused; lowering it never deletes versions.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
@@ -1758,6 +1793,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Use the cheapest model this instance can call.",
+    },
+    "session_analysis.manual_capture.enabled": {
+        "label": "Let admins send one conversation to memory",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turns on an admin route that sends one chat conversation's stored signals to "
+        "corporate memory now, for a conversation re-extracted after it was captured. Each call "
+        "spends one capture's AI calls. Off by default.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -3029,6 +3073,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
         "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
+    "features.learned_check_results": {
+        "label": "Show check results on Brain › Learned",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Each waiting proposal on Brain › Learned shows its check result, and Approve appears only on "
+        "verified ones. Review no longer leads with Approve on failed or unchecked proposals. Off by default.",
         "control": "toggle",
     },
     "features.unsaved_changes_guard": {
@@ -5190,6 +5243,15 @@ FIELDS: dict[str, _Field] = {
         "form responses. Off, every such link stays an ordinary link.",
         "control": "toggle",
     },
+    "features.artifact_access_request_context": {
+        "label": "Context on the Request access page",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The page a person lands on after opening an artifact link they cannot read shows who owns the "
+        "artifact, who the request goes to and when it was last updated, before they send the request.",
+        "control": "toggle",
+    },
     "features.artifact_watch_manager_events": {
         "label": "Read and Expiry on watch channels",
         "area": "integrations",
@@ -5366,6 +5428,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent reads one artifact's outline, decisions, comments, links, versions and live data "
         "queries in one call, limited to what the person it works for may see.",
+        "control": "toggle",
+    },
+    "features.data_app_service_identity": {
+        "label": "Service apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "An admin can bind a hosted app to a service account; the app then reads with that account's grants "
+        "instead of its owner's.",
         "control": "toggle",
     },
     "features.service_accounts_v2": {
@@ -5834,6 +5905,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
         "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
+    },
+    "features.copilot_model_providers": {
+        "label": "Copilot on named providers",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI-compatible named provider: pin "
+        "the model on the agent and list it under that provider. Needs Route AI calls by task, the provider's key "
+        "and an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
+        "default.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",

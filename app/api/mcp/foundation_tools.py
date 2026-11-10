@@ -1505,6 +1505,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_get",
     "artifact_page_read",
     "artifact_page_create",
+    "artifact_page_reserve_ids",
     "artifact_page_publish",
     "artifact_page_trash",
     "artifact_page_restore",
@@ -2420,6 +2421,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_get",
             "artifact_page_read",
             "artifact_page_create",
+            "artifact_page_reserve_ids",
             "artifact_page_publish",
             "artifact_page_trash",
             "artifact_page_restore",
@@ -12683,19 +12685,20 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, idempotent=True)
-    async def data_app_set_data_identity(
-        slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
-    ) -> dict:
+    async def data_app_set_data_identity(slug: str, data_identity: str, confirm_broad_share: bool = False) -> dict:
         """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
         ``"owner"`` (today's default) runs the app's server-side data calls as
         its creator; ``"viewer"`` narrows that to the caller currently loading
         the app, so a shared app's data access follows the viewer rather than
         always the creator. Redeploys the app when it's already running.
+        ``"service_account:<id or slug>"`` (an admin only, while service apps are
+        switched on) binds the app to that service account, so it reads with the
+        account's grants; an owner or collaborator gets ``403 data_identity_admin_only``.
 
         Args:
             slug:                The app's slug.
-            data_identity:       ``"owner"`` or ``"viewer"``.
+            data_identity:       ``"owner"``, ``"viewer"`` or ``"service_account:<id or slug>"``.
             confirm_broad_share: Required (``True``) if setting ``"owner"``
                                   would leave an ALREADY broadly-shared app
                                   with data packages declared — every viewer
@@ -15416,11 +15419,13 @@ def register_foundation_tools(
         keywords: list[str] | None = None,
         properties: dict[str, Any] | None = None,
         parent_page_id: str | None = None,
+        page_id: str | None = None,
     ) -> dict:
         """Create a versioned Markdown or self-contained HTML page with a Markdown companion as an Editor or explicitly granted agent with current independent read access.
 
         Supply exactly markdown or html with a meaningful markdown_source companion.
         parent_page_id puts the page under another published page of the artifact; leave it out for the top level.
+        page_id is an id from artifact_page_reserve_ids; leave it out to let the server pick one.
         summary (one or two sentences) and keywords describe the page's first revision.
         properties is an optional flat map for the revision; its values are untrusted author data.
         Pages inherit the parent's permissions and have no separate grants.
@@ -15437,9 +15442,23 @@ def register_foundation_tools(
                 **({"keywords": keywords} if keywords is not None else {}),
                 **({"properties": properties} if properties is not None else {}),
                 **({"parent_page_id": parent_page_id} if parent_page_id is not None else {}),
+                **({"page_id": page_id} if page_id is not None else {}),
             },
         )
         return _artifact_page_data(body)
+
+    @tool(read_only=True, title="Get Reserved Ids For New Artifact Pages")
+    async def artifact_page_reserve_ids(artifact_id: str, count: int = 1) -> dict:
+        """Reserve 1 to 100 page ids for new pages of an artifact as an Editor or explicitly granted agent with current independent read access.
+
+        Use it before publishing pages that link to each other: write agnes-page:<id> links with the
+        reserved ids, then create each page once with artifact_page_create(page_id=...). Nothing is stored;
+        an id that is never used costs nothing, and each id works only for this artifact.
+        Mirrors POST /api/artifacts/{id}/pages/reserved-ids.
+        """
+        return await _artifact_call(
+            "post", f"{await _artifact_page_path(artifact_id)}/reserved-ids", json={"count": count}
+        )
 
     @tool(read_only=False, idempotent=True, title="Move Artifact Page")
     async def artifact_page_move(

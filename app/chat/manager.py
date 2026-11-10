@@ -916,6 +916,8 @@ def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | N
         return "slack_routed" if agent_id else "slack_thread"
     if surface == Surface.SLACK_DM:
         return "slack_dm"
+    if surface == Surface.TEAMS_THREAD:
+        return "teams_thread"
     return "teams_dm" if surface == Surface.TEAMS_DM else None
 
 
@@ -12578,6 +12580,10 @@ class ChatManager:
         channel_seat = await self._guard_channel_delivery(chat_id, turn_id, sender_email)
         if turn_id is None and not channel_seat and is_clear_command(text):
             return await self.clear_context(chat_id, sender_email=sender_email, client_msg_id=client_msg_id)
+        if content_refusal(text) is not None:
+            resident = self._live.get(chat_id)
+            sender = sender_email or (resident.user_email if resident is not None else "")
+            await self._enforce_sender_limits(sender, chat_id, resident, text=text)
         await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
         if live is not None:
@@ -14744,6 +14750,22 @@ def is_blank_message(text: str) -> bool:
     return not text.replace("\ufeff", "").strip()
 
 
+def content_refusal(text: str) -> dict[str, Any] | None:
+    from app.instance_config import chat_message_max_chars
+
+    if is_blank_message(text):
+        return {"type": "error", "kind": "message_empty", "message": "Type a message to send."}
+    max_chars = chat_message_max_chars()
+    if len(text) > max_chars:
+        return {
+            "type": "error",
+            "kind": "message_too_long",
+            "message": f"Message exceeds {max_chars:,} characters. Upload longer documents as files.",
+            "max_chars": max_chars,
+        }
+    return None
+
+
 class CompanionTurnRefused(RuntimeError):
     """``enforce_profile_access`` refused a companion turn. A ``RuntimeError``
     whose text is ``companion_access_revoked`` (a ``SENDER_LIMIT_REASONS``
@@ -14932,24 +14954,11 @@ async def enforce_sender_limits(
     api-role thin producer passes nothing (no local socket to put it on).
     The raised ``RuntimeError`` reasons are unchanged either way.
     """
-    from app.instance_config import chat_message_max_chars
-
-    if text is not None and is_blank_message(text):
+    refusal = content_refusal(text) if text is not None else None
+    if refusal is not None:
         if on_limit is not None:
-            await on_limit({"type": "error", "kind": "message_empty", "message": "Type a message to send."})
-        raise RuntimeError("message_empty")
-    max_chars = chat_message_max_chars()
-    if text is not None and len(text) > max_chars:
-        if on_limit is not None:
-            await on_limit(
-                {
-                    "type": "error",
-                    "kind": "message_too_long",
-                    "message": f"Message exceeds {max_chars:,} characters. Upload longer documents as files.",
-                    "max_chars": max_chars,
-                }
-            )
-        raise RuntimeError("message_too_long")
+            await on_limit(refusal)
+        raise RuntimeError(refusal["kind"])
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).

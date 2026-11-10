@@ -46,6 +46,7 @@ _VALIDATION_STUB_CONTEXT = {
     },
     "graph": {"enabled": True},
     "cant_answer_reports": {"enabled": True},
+    "metric_governance": {"enabled": True},
     "short_answers": {"enabled": True},
     "answer_card": {"enabled": True},
     "quick_choices": {"enabled": True},

@@ -149,7 +149,9 @@ export function isAlreadyPublished(target: {
 const REASONS: Record<string, string> = {
   invalid_content: 'Its text cannot be published as a page yet.',
   too_large: 'It is too large to publish.',
-  quota_exceeded: 'The daily publishing limit was reached.',
+  quota_exceeded:
+    'The daily publishing limit was reached. Try again after midnight UTC, or ask an admin to raise it.',
+  retention_full: 'This page has reached its version limit. Ask an admin to raise it.',
   storage_failed: 'It could not be stored. Try again.',
   storage_unavailable: 'Storage is not available right now. Try again.',
   build_failed: 'It could not be built. Try again.',

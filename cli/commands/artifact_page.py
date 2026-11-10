@@ -150,6 +150,9 @@ def create(
     parent: str | None = typer.Option(
         None, "--parent", help="Page to create this page under; leaving it out or `home` puts it at the top level."
     ),
+    page_id: str | None = typer.Option(
+        None, "--page-id", help="An id from `agnes artifact page reserve-ids`; leave it out to let the server pick one."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a Markdown or HTML subpage using its parent artifact's permissions."""
@@ -163,11 +166,33 @@ def create(
                 **_metadata(summary, keywords),
                 **({"properties": properties} if properties is not None else {}),
                 **({"parent_page_id": parent} if parent is not None else {}),
+                **({"page_id": page_id} if page_id is not None else {}),
             },
         ),
         artifact_id,
         as_json,
     )
+
+
+@page_app.command("reserve-ids", rich_help_panel="Write")
+def reserve_ids(
+    artifact_id: str = _ARTIFACT,
+    count: int = typer.Option(1, "--count", min=1, max=100, help="How many page ids to reserve, 1 to 100."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Reserve page ids so pages that link to each other are each published once.
+
+    Write agnes-page:<id> links with the reserved ids, then create each page with --page-id.
+    Nothing is stored; an unused id costs nothing and works only for this artifact.
+    """
+    response = api_post(f"/api/artifacts/{artifact_id}/pages/reserved-ids", json={"count": count})
+    _check(response, artifact_id)
+    body = response.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2))
+        return
+    for page_id in body["page_ids"]:
+        typer.echo(page_id)
 
 
 @page_app.command("move", rich_help_panel="Write")

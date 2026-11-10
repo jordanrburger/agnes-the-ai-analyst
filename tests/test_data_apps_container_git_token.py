@@ -88,8 +88,8 @@ def test_the_container_token_is_scoped_to_the_repo_not_the_app():
     # `slug` (the app's own) rides along for the token NAME — the sweep that
     # revokes superseded credentials keys on it, so a draft's deploy cannot
     # revoke its parent's. The scope half is still `repo_slug`.
-    assert "_mint_container_git_token(repo_slug, slug, owner)" in src
-    mint_at = src.index("_mint_container_git_token(repo_slug, slug, owner)")
+    assert "_mint_container_git_token(repo_slug, slug, identity)" in src
+    mint_at = src.index("_mint_container_git_token(repo_slug, slug, identity)")
     resolve_at = src.index('repo_slug = parent["slug"]')
     assert resolve_at < mint_at, "repo_slug must be resolved to the parent before the mint"
 
@@ -152,7 +152,7 @@ def test_superseded_container_tokens_are_revoked_after_a_successful_deploy():
     reasoning the service token's own revoke is placed after `_runner().up`.
     """
     src = SOURCE.read_text(encoding="utf-8")
-    call = '_revoke_container_git_tokens(owner["id"], repo_slug, slug, keep=git_token_id)'
+    call = "_revoke_container_git_tokens(holder, repo_slug, slug, keep=git_token_id)"
     assert call in src, "superseded container git tokens are never revoked"
     assert src.index("_runner().up(slug, spec, config_json)") < src.index(call), (
         "revoking before the runner accepts the deploy strands a sleeping container"

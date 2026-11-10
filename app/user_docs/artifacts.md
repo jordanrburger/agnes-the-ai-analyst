@@ -734,6 +734,12 @@ decided. Access is granted as **Reader**. A declined request cannot be sent
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
 
+When your administrator has turned on the Request access context, the page also
+shows who owns the artifact, who your request goes to and when the artifact was
+last updated. If the owner cannot take requests, the request goes to the
+instance administrators, who see it in {{ brand }} but are not notified
+automatically. The owner's email is never shown.
+
 ### Answering access requests
 
 As the owner you see pending requests in the **Access requests** section of the

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import logging
 import re
@@ -17,6 +18,10 @@ from services.teams_bot.sink import AWAITING_TURN_TYPING_SECONDS, TYPING_INTERVA
 logger = logging.getLogger(__name__)
 
 TEAMS_CHANNEL_ID = "msteams"
+PERSONAL = "personal"
+CHANNEL = "channel"
+GROUP_CHAT = "groupChat"
+CONVERSATION_TYPES = frozenset({PERSONAL, CHANNEL, GROUP_CHAT})
 _NAME_LIMIT = 256
 _TAGS = re.compile(r"<[^>]*>")
 _BREAKS = re.compile(r"(?i)<br\s*/?>|</(?:p|div|li|h[1-6]|tr|blockquote|pre)\s*>")
@@ -41,6 +46,14 @@ class TeamsActivity:
     bot_added: bool
     text: str = ""
     activity_id: str = ""
+    conversation_type: str = PERSONAL
+    place_id: str = ""
+    bot_id: str = ""
+    mentioned: bool = False
+
+    @property
+    def shared(self) -> bool:
+        return self.conversation_type != PERSONAL
 
 
 def _text(value: Any) -> str:
@@ -58,20 +71,52 @@ def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _bot_mentions(payload: dict[str, Any], bot_id: str) -> list[str]:
+    entities = payload.get("entities")
+    if not (bot_id and isinstance(entities, list)):
+        return []
+    return [
+        _text(_dict(entity).get("text"))
+        for entity in entities
+        if _text(_dict(entity).get("type")) == "mention"
+        and _text(_dict(_dict(entity).get("mentioned")).get("id")) == bot_id
+    ]
+
+
+def _without_mentions(value: Any, mentions: list[str]) -> Any:
+    if not isinstance(value, str):
+        return value
+    for mention in mentions:
+        if mention:
+            value = value.replace(mention, " ")
+    return value
+
+
+def _place_id(conversation_type: str, conversation_id: str, channel_data: dict[str, Any]) -> str:
+    if conversation_type == PERSONAL:
+        return ""
+    channel = _text(_dict(channel_data.get("channel")).get("id"))
+    return channel or conversation_id.split(";", 1)[0]
+
+
 def parse_activity(payload: dict[str, Any]) -> TeamsActivity | None:
     if _text(payload.get("channelId")) != TEAMS_CHANNEL_ID:
         return None
     conversation = _dict(payload.get("conversation"))
-    if _text(conversation.get("conversationType")) != "personal":
+    conversation_type = _text(conversation.get("conversationType"))
+    if conversation_type not in CONVERSATION_TYPES:
         return None
     account = _dict(payload.get("from"))
-    tenant = _dict(_dict(payload.get("channelData")).get("tenant"))
+    channel_data = _dict(payload.get("channelData"))
+    tenant = _dict(channel_data.get("tenant"))
     bot_id = _text(_dict(payload.get("recipient")).get("id"))
     members = payload.get("membersAdded")
+    mentions = _bot_mentions(payload, bot_id)
+    conversation_id = _text(conversation.get("id"))
     activity = TeamsActivity(
         type=_text(payload.get("type")),
         service_url=_text(payload.get("serviceUrl")),
-        conversation_id=_text(conversation.get("id")),
+        conversation_id=conversation_id,
         tenant_id=_text(tenant.get("id")) or _text(conversation.get("tenantId")),
         aad_object_id=_text(account.get("aadObjectId")),
         member_id=_text(account.get("id")),
@@ -79,8 +124,12 @@ def parse_activity(payload: dict[str, Any]) -> TeamsActivity | None:
         bot_added=bool(bot_id)
         and isinstance(members, list)
         and any(_text(_dict(member).get("id")) == bot_id for member in members),
-        text=message_text(payload.get("text")),
+        text=message_text(_without_mentions(payload.get("text"), mentions)),
         activity_id=_text(payload.get("id")),
+        conversation_type=conversation_type,
+        place_id=_place_id(conversation_type, conversation_id, channel_data),
+        bot_id=bot_id,
+        mentioned=bool(mentions),
     )
     if not (activity.service_url and activity.conversation_id and activity.tenant_id and activity.aad_object_id):
         return None
@@ -143,14 +192,49 @@ def unnamed_message(brand: str) -> str:
     return f"Your Teams account has no display name, so it can't be linked to {brand}. Ask your Teams admin."
 
 
+def not_enabled_message(brand: str, place_id: str) -> str:
+    return f"{brand} isn't enabled here yet. Ask an admin to enable this channel or chat for {brand}: `{place_id}`"
+
+
+def link_in_chat_message(brand: str) -> str:
+    return (
+        f"To use {brand}, open a chat with {brand} and send any message. I'll send you a link to connect your account."
+    )
+
+
+def thread_taken_message(brand: str) -> str:
+    return (
+        f"This thread is someone else's conversation with {brand}. Mention me in a new post to ask your own question."
+    )
+
+
 async def _reply(activity: TeamsActivity, text: str) -> None:
     await sender.send_text(activity.service_url, activity.conversation_id, text)
+
+
+def direct_chat_needed_message(brand: str) -> str:
+    return f"I couldn't send you a private reply. Open a chat with {brand} and send any message."
+
+
+async def _tell(activity: TeamsActivity, text: str, *, public_text: str | None = None) -> None:
+    from app.instance_config import get_instance_brand
+
+    if not activity.shared:
+        await _reply(activity, text)
+        return
+    personal = await sender.open_personal_chat(
+        activity.service_url, activity.tenant_id, activity.bot_id, activity.member_id
+    )
+    if personal is not None and await sender.send_text(activity.service_url, personal, text):
+        return
+    await _reply(activity, direct_chat_needed_message(get_instance_brand()) if public_text is None else public_text)
 
 
 async def _with_display_name(activity: TeamsActivity) -> TeamsActivity | None:
     if activity.display_name:
         return activity
-    name = await sender.member_name(activity.service_url, activity.conversation_id, activity.member_id)
+    roster = activity.conversation_id.split(";", 1)[0]
+    name = await sender.member_name(activity.service_url, roster, activity.member_id)
     if name is None:
         return None
     return replace(activity, display_name=name[:_NAME_LIMIT])
@@ -159,7 +243,7 @@ async def _with_display_name(activity: TeamsActivity) -> TeamsActivity | None:
 async def _send_bind_prompt(activity: TeamsActivity, public_url: str, brand: str) -> None:
     named = await _with_display_name(activity)
     if named is None:
-        await _reply(activity, lookup_failed_message())
+        await _tell(activity, lookup_failed_message())
         return
     activity = named
     account = binding.TeamsAccount(
@@ -170,19 +254,19 @@ async def _send_bind_prompt(activity: TeamsActivity, public_url: str, brand: str
     try:
         code = await asyncio.to_thread(binding.issue_code, account)
     except binding.TeamsBindingThrottled:
-        await _reply(activity, throttled_message())
+        await _tell(activity, throttled_message())
         return
     except ValueError:
-        await _reply(activity, unnamed_message(brand))
+        await _tell(activity, unnamed_message(brand))
         return
-    await _reply(activity, binding.bind_prompt(public_url, code, brand))
+    await _tell(activity, binding.bind_prompt(public_url, code, brand), public_text=link_in_chat_message(brand))
 
 
 def handles(activity: TeamsActivity) -> bool:
     if activity.type == "conversationUpdate":
-        wanted = activity.bot_added
+        wanted = activity.bot_added and not activity.shared
     else:
-        wanted = activity.type == "message"
+        wanted = activity.type == "message" and (activity.mentioned or not activity.shared)
     if not wanted:
         return False
     if not _tenant_allowed(activity.tenant_id):
@@ -244,16 +328,21 @@ async def _release(name: str, holder: str) -> None:
         logger.warning("Teams lease could not be released; it expires on its own", exc_info=True)
 
 
-async def _create_dm_session(mgr: Any, email: str) -> Any:
-    from app.chat.types import Surface
-
-    name = f"teams:dm-create:{email.lower()}"
-    holder = uuid.uuid4().hex
+async def _lease_waiting(name: str, holder: str) -> bool:
     deadline = time.monotonic() + CREATE_LOCK_WAIT_SECONDS
     held = await _lease(name, holder, CREATE_LOCK_TTL_SECONDS)
     while not held and time.monotonic() < deadline:
         await asyncio.sleep(0.1)
         held = await _lease(name, holder, CREATE_LOCK_TTL_SECONDS)
+    return held
+
+
+async def _create_dm_session(mgr: Any, email: str) -> Any:
+    from app.chat.types import Surface
+
+    name = f"teams:dm-create:{email.lower()}"
+    holder = uuid.uuid4().hex
+    held = await _lease_waiting(name, holder)
     try:
         return await mgr.create_session(user_email=email, surface=Surface.TEAMS_DM)
     finally:
@@ -269,6 +358,9 @@ async def _owned_by_other_gateway(chat_id: str) -> bool:
     return owner is not None and owner != this_gw
 
 
+_AUDIT_SURFACES = {PERSONAL: "dm", CHANNEL: "channel", GROUP_CHAT: "group_chat"}
+
+
 def _audit_message(user_id: str, activity: TeamsActivity) -> None:
     import hashlib
 
@@ -278,7 +370,7 @@ def _audit_message(user_id: str, activity: TeamsActivity) -> None:
         user_id=user_id,
         action="teams.message",
         resource="teams:conversation:" + hashlib.sha256(activity.conversation_id.encode()).hexdigest()[:16],
-        params={"surface": "dm"},
+        params={"surface": _AUDIT_SURFACES.get(activity.conversation_type, "dm")},
         client_kind="teams",
     )
 
@@ -291,17 +383,31 @@ async def _send_or_explain(app: Any, activity: TeamsActivity, make_send: Callabl
         await send_retrying_claim_busy(app, make_send)
         return True
     except ConcurrencyCapHit:
-        await _reply(activity, at_capacity_message())
+        await _tell(activity, at_capacity_message())
         return False
     except SessionRuntimeUnavailable as exc:
-        await _reply(activity, str(exc))
+        await _tell(activity, str(exc))
         return False
     except RuntimeError as exc:
         message = SENDER_LIMIT_MESSAGES.get(str(exc))
         if message is None:
             raise
-        await _reply(activity, message)
+        await _tell(activity, message)
         return False
+
+
+def _thread_sessions(conversation_id: str) -> list[Any]:
+    from src.repositories import teams_threads_repo
+
+    return list(teams_threads_repo().open_sessions(conversation_id))
+
+
+async def _current_session_id(app: Any, activity: TeamsActivity, email: str) -> str | None:
+    if not activity.shared:
+        existing = await asyncio.to_thread(app.state.chat_repo.get_teams_dm_session, email)
+        return existing.id if existing is not None else None
+    sessions = await asyncio.to_thread(_thread_sessions, activity.conversation_id)
+    return next((s.chat_id for s in reversed(sessions) if s.user_email == email), None)
 
 
 async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> None:
@@ -309,42 +415,41 @@ async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, e
     holder = uuid.uuid4().hex
     if activity.activity_id and not await _lease(receipt, holder, NEW_COMMAND_TTL_SECONDS):
         return
-    repo = app.state.chat_repo
-    existing = await asyncio.to_thread(repo.get_teams_dm_session, email)
-    if existing is not None:
+    existing_id = await _current_session_id(app, activity, email)
+    if existing_id is not None:
         try:
-            await mgr.kill(existing.id, reason="teams_new")
+            await mgr.kill(existing_id, reason="teams_new")
         except Exception:
-            logger.exception("kill failed for %s during a Teams new conversation", existing.id)
+            logger.exception("kill failed for %s during a Teams new conversation", existing_id)
             if activity.activity_id:
                 await _release(receipt, holder)
-            await _reply(activity, reset_failed_message())
+            await _tell(activity, reset_failed_message())
             return
         try:
-            await asyncio.to_thread(repo.archive_session, existing.id)
+            await asyncio.to_thread(app.state.chat_repo.archive_session, existing_id)
         except Exception:
-            logger.exception("archive failed for %s during a Teams new conversation", existing.id)
+            logger.exception("archive failed for %s during a Teams new conversation", existing_id)
             if activity.activity_id:
                 await _release(receipt, holder)
-            await _reply(activity, reset_failed_message())
+            await _tell(activity, reset_failed_message())
             return
     await _reply(activity, new_conversation_message())
 
 
-async def _attach_sink(mgr: Any, activity: TeamsActivity, session: Any, email: str) -> bool:
+async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: str) -> bool:
     from app.instance_config import get_instance_brand, get_public_url
 
     sink = TeamsSinkBridge(
         service_url=activity.service_url,
         conversation_id=activity.conversation_id,
-        chat_id=session.id,
+        chat_id=chat_id,
         owner=email,
         web_base=get_public_url() or "",
         brand=get_instance_brand(),
     )
-    schedule(mgr.attach(session.id, sink))
-    if not await mgr.wait_until_live(session.id):
-        await _reply(activity, starting_message(get_instance_brand()))
+    schedule(mgr.attach(chat_id, sink))
+    if not await mgr.wait_until_live(chat_id):
+        await _tell(activity, starting_message(get_instance_brand()))
         return False
     return True
 
@@ -359,26 +464,26 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
     user = await asyncio.to_thread(users_repo().get_by_id, user_id)
     email = (user or {}).get("email")
     if not email:
-        await _reply(activity, no_access_message(get_instance_brand()))
+        await _tell(activity, no_access_message(get_instance_brand()))
         return
     allowed = await asyncio.to_thread(can_access, user_id, ResourceType.CHAT.value, "chat")
     if not allowed:
-        await _reply(activity, no_access_message(get_instance_brand()))
+        await _tell(activity, no_access_message(get_instance_brand()))
         return
     await asyncio.to_thread(_audit_message, user_id, activity)
     text = activity.text
     if is_blank_message(text):
-        await _reply(activity, SENDER_LIMIT_MESSAGES["message_empty"])
+        await _tell(activity, SENDER_LIMIT_MESSAGES["message_empty"])
         return
     if len(text) > chat_message_max_chars():
-        await _reply(activity, SENDER_LIMIT_MESSAGES["message_too_long"])
+        await _tell(activity, SENDER_LIMIT_MESSAGES["message_too_long"])
         return
     mgr = getattr(app.state, "chat_manager", None)
     if mgr is None:
         logger.warning("Teams message could not be answered: this process runs no chat manager")
-        await _reply(activity, chat_unavailable_message())
+        await _tell(activity, chat_unavailable_message())
         return
-    if text.strip().lower() in NEW_COMMANDS:
+    if text.strip().lower() in NEW_COMMANDS and activity.conversation_type != CHANNEL:
         await _start_new_conversation(app, mgr, activity, email)
         return
     stop = asyncio.Event()
@@ -400,39 +505,94 @@ async def _keep_typing(activity: TeamsActivity, stop: asyncio.Event) -> None:
             continue
 
 
+async def _thread_session_id(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> str | None:
+    from app.chat.types import Surface
+    from app.instance_config import get_instance_brand
+    from src.repositories import teams_threads_repo
+
+    name = f"teams:thread-create:{activity.conversation_id}"
+    holder = uuid.uuid4().hex
+    held = await _lease_waiting(name, holder)
+    try:
+        sessions = await asyncio.to_thread(_thread_sessions, activity.conversation_id)
+        mine = next((s.chat_id for s in reversed(sessions) if s.user_email == email), None)
+        if mine is not None:
+            return mine
+        if activity.conversation_type == CHANNEL and sessions:
+            taken = thread_taken_message(get_instance_brand())
+            await _tell(activity, taken, public_text=taken)
+            return None
+        session = await mgr.create_session(user_email=email, surface=Surface.TEAMS_THREAD)
+        try:
+            await asyncio.to_thread(
+                teams_threads_repo().record,
+                chat_id=session.id,
+                conversation_id=activity.conversation_id,
+                user_email=email,
+            )
+        except Exception:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(app.state.chat_repo.archive_session, session.id)
+            raise
+        return str(session.id)
+    finally:
+        if held:
+            await _release(name, holder)
+
+
+async def _session_id(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> str | None:
+    if activity.shared:
+        return await _thread_session_id(app, mgr, activity, email)
+    session = await _create_dm_session(mgr, email)
+    return str(session.id)
+
+
 async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text: str) -> None:
     from app.chat.manager import ConcurrencyCapHit
 
     try:
-        session = await _create_dm_session(mgr, email)
+        chat_id = await _session_id(app, mgr, activity, email)
     except ConcurrencyCapHit:
-        await _reply(activity, at_capacity_message())
+        await _tell(activity, at_capacity_message())
+        return
+    if chat_id is None:
         return
     client_msg_id = _client_msg_id(activity)
-    if await _owned_by_other_gateway(session.id):
+    if await _owned_by_other_gateway(chat_id):
         await _send_or_explain(
             app,
             activity,
             lambda: mgr.send_user_message(
-                session.id, text, reply_origin=_origin_of(activity), client_msg_id=client_msg_id
+                chat_id, text, reply_origin=_origin_of(activity), client_msg_id=client_msg_id
             ),
         )
         return
-    attached = any(s.conversation_id == activity.conversation_id for s in _teams_sinks(mgr, session.id))
-    if not attached and not await _attach_sink(mgr, activity, session, email):
+    attached = any(s.conversation_id == activity.conversation_id for s in _teams_sinks(mgr, chat_id))
+    if not attached and not await _attach_sink(mgr, activity, chat_id, email):
         return
-    await _drop_other_conversations(mgr, session.id, activity.conversation_id)
-    sink = _conversation_sink(mgr, session.id, activity.conversation_id)
+    await _drop_other_conversations(mgr, chat_id, activity.conversation_id)
+    sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
     if sink is not None:
         sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
     sent = False
     try:
         sent = await _send_or_explain(
-            app, activity, lambda: mgr.send_user_message(session.id, text, client_msg_id=client_msg_id)
+            app, activity, lambda: mgr.send_user_message(chat_id, text, client_msg_id=client_msg_id)
         )
     finally:
         if not sent and sink is not None:
             await sink.stop_typing()
+
+
+def _place_enabled(place_id: str) -> bool:
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    if not place_id:
+        return False
+    everyone = user_groups_repo().get_by_name("Everyone")
+    if not everyone:
+        return False
+    return bool(resource_grants_repo().has_grant([everyone["id"]], "teams_channel", place_id))
 
 
 async def dispatch_activity(activity: TeamsActivity, app: Any) -> None:
@@ -441,6 +601,10 @@ async def dispatch_activity(activity: TeamsActivity, app: Any) -> None:
     if not handles(activity):
         return
     brand = get_instance_brand()
+    if activity.shared and not await asyncio.to_thread(_place_enabled, activity.place_id):
+        not_enabled = not_enabled_message(brand, activity.place_id)
+        await _tell(activity, not_enabled, public_text=not_enabled)
+        return
     user_id = await asyncio.to_thread(binding.user_id_for, activity.tenant_id, activity.aad_object_id)
     if user_id is None:
         await _send_bind_prompt(activity, get_public_url(), brand)

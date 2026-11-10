@@ -57,6 +57,7 @@ class ResourceType(StrEnum):
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
+    TEAMS_CHANNEL = "teams_channel"
     WALLET = "wallet"
     COLLECTION = "collection"
     KNOWLEDGE_DIGEST = "knowledge_digest"
@@ -759,6 +760,33 @@ def _slack_channel_blocks() -> list[Block]:
                     "description": "Channel where @agnes mentions are answered.",
                 }
                 for cid in channel_ids
+            ],
+        }
+    ]
+
+
+def _teams_channel_blocks() -> list[Block]:
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name("Everyone")
+    if not everyone:
+        return []
+    grants = resource_grants_repo().list_all(resource_type="teams_channel", group_id=everyone["id"])
+    place_ids = sorted({g["resource_id"] for g in grants})
+    if not place_ids:
+        return []
+    return [
+        {
+            "id": "teams_channels",
+            "name": "Teams channels",
+            "items": [
+                {
+                    "resource_id": pid,
+                    "name": pid,
+                    "category": "teams_channel",
+                    "description": "Teams channel or group chat where @mentions are answered.",
+                }
+                for pid in place_ids
             ],
         }
     ]
@@ -1476,6 +1504,18 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<channel_id>",
         list_blocks=_slack_channel_blocks,
+    ),
+    ResourceType.TEAMS_CHANNEL: ResourceTypeSpec(
+        key=ResourceType.TEAMS_CHANNEL,
+        family=ResourceFamily.SURFACE,
+        display_name="Teams channels",
+        description=(
+            "A Microsoft Teams channel or group chat where @mentions are answered. Grant "
+            "(Everyone, teams_channel, <channel_id>) to enable it; with no grant it is silent "
+            "(default-deny). The bot tells whoever mentions it there the id to grant."
+        ),
+        id_format="<channel_id>",
+        list_blocks=_teams_channel_blocks,
     ),
     ResourceType.COLLECTION: ResourceTypeSpec(
         key=ResourceType.COLLECTION,
