@@ -49310,6 +49310,19 @@
         "title": "DocumentationPage",
         "type": "object"
       },
+      "DomainConfirmOut": {
+        "properties": {
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "title": "DomainConfirmOut",
+        "type": "object"
+      },
       "DraftPage": {
         "properties": {
           "id": {
@@ -63215,13 +63228,31 @@
             "title": "Days",
             "type": "integer"
           },
+          "honest_numbers": {
+            "default": false,
+            "description": "The `memory_impact_honest_numbers` switch is on: the fields marked so are set and the page shows them.",
+            "title": "Honest Numbers",
+            "type": "boolean"
+          },
           "items_delivered": {
             "title": "Items Delivered",
+            "type": "integer"
+          },
+          "items_reached": {
+            "default": 0,
+            "description": "Distinct organisation items with a usage row (delivered, returned by a search or cited) in the conversations counted in conversations_attributed, so the two agree. A personal or agent note is private and not counted. Set while `honest_numbers` is on.",
+            "title": "Items Reached",
             "type": "integer"
           },
           "proposals_applied": {
             "description": "Decided proposals that were approved.",
             "title": "Proposals Applied",
+            "type": "integer"
+          },
+          "proposals_applied_auto": {
+            "default": 0,
+            "description": "Of proposals_applied, those approved with no reviewer, under the approval policy.",
+            "title": "Proposals Applied Auto",
             "type": "integer"
           },
           "proposals_checked": {
@@ -63240,6 +63271,12 @@
           },
           "proposals_open": {
             "title": "Proposals Open",
+            "type": "integer"
+          },
+          "proposals_rejected_auto": {
+            "default": 0,
+            "description": "Of the decided proposals that were rejected, those closed with no reviewer: already known, or their evidence withdrawn.",
+            "title": "Proposals Rejected Auto",
             "type": "integer"
           },
           "proposals_verified": {
@@ -65172,6 +65209,21 @@
             ],
             "title": "Screenshot Path"
           },
+          "session_analysis_conversations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SessionAnalysisConversation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a report session analysis filed without conversation links, the conversations behind it, newest first, up to `session_analysis.failure_issues.max_sessions_per_update`. Only for a caller with Transcript access; null otherwise.",
+            "title": "Session Analysis Conversations"
+          },
           "source_surface": {
             "title": "Source Surface",
             "type": "string"
@@ -67024,6 +67076,12 @@
             "title": "Approved As Is",
             "type": "integer"
           },
+          "approved_auto": {
+            "default": 0,
+            "description": "Of approved_as_is, the proposals approved with no reviewer: applied automatically under the approval policy. A decision is a reviewer's only when its policy decision is `review`.",
+            "title": "Approved Auto",
+            "type": "integer"
+          },
           "approved_edited": {
             "title": "Approved Edited",
             "type": "integer"
@@ -67034,6 +67092,12 @@
           },
           "rejected": {
             "title": "Rejected",
+            "type": "integer"
+          },
+          "rejected_auto": {
+            "default": 0,
+            "description": "Of rejected, the proposals closed with no reviewer: already known, or their evidence withdrawn.",
+            "title": "Rejected Auto",
             "type": "integer"
           },
           "signal_kind": {
@@ -78167,6 +78231,12 @@
             "title": "Signal Kinds",
             "type": "object"
           },
+          "single_person_org_wide": {
+            "default": false,
+            "description": "An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.",
+            "title": "Single Person Org Wide",
+            "type": "boolean"
+          },
           "skill": {
             "anyOf": [
               {
@@ -78220,6 +78290,25 @@
             ],
             "description": "The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.",
             "title": "Target Scope"
+          },
+          "team_hint_choices": {
+            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.",
+            "items": {
+              "$ref": "#/components/schemas/TeamHintGroupOut"
+            },
+            "title": "Team Hint Choices",
+            "type": "array"
+          },
+          "team_hint_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TeamHintGroupOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -78631,6 +78720,12 @@
             "title": "Signal Kinds",
             "type": "object"
           },
+          "single_person_org_wide": {
+            "default": false,
+            "description": "An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.",
+            "title": "Single Person Org Wide",
+            "type": "boolean"
+          },
           "skill": {
             "anyOf": [
               {
@@ -78684,6 +78779,25 @@
             ],
             "description": "The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.",
             "title": "Target Scope"
+          },
+          "team_hint_choices": {
+            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.",
+            "items": {
+              "$ref": "#/components/schemas/TeamHintGroupOut"
+            },
+            "title": "Team Hint Choices",
+            "type": "array"
+          },
+          "team_hint_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TeamHintGroupOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -79002,6 +79116,17 @@
             "title": "Curator",
             "type": "boolean"
           },
+          "curator_routing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curator Routing"
+          },
           "curator_tools": {
             "anyOf": [
               {
@@ -79071,6 +79196,17 @@
               }
             ],
             "title": "Skill Proposals"
+          },
+          "team_hint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Hint"
           },
           "topic_findings": {
             "anyOf": [
@@ -83658,6 +83794,48 @@
         "title": "NextActionRecorded",
         "type": "object"
       },
+      "NodeFindingOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "node_id": {
+            "description": "The node the finding is on: this node, or its parent Category.",
+            "title": "Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "node_id",
+          "kind",
+          "metrics"
+        ],
+        "title": "NodeFindingOut",
+        "type": "object"
+      },
       "NodeImpactOut": {
         "properties": {
           "attributed": {
@@ -83678,6 +83856,34 @@
               }
             ],
             "title": "Attributed Success Rate"
+          },
+          "comparable": {
+            "default": true,
+            "description": "Both sides have at least 10 conversations, so the two rates can be set side by side. Set while `honest_numbers` is on.",
+            "title": "Comparable",
+            "type": "boolean"
+          },
+          "findings": {
+            "description": "On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while the `session_analysis_topic_findings` switch is on.",
+            "items": {
+              "$ref": "#/components/schemas/NodeFindingOut"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "items": {
+            "description": "On a node flagged worse_with_items: up to five organisation items that reached its conversations.",
+            "items": {
+              "$ref": "#/components/schemas/NodeItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "items_total": {
+            "default": 0,
+            "description": "How many organisation items reached its conversations.",
+            "title": "Items Total",
+            "type": "integer"
           },
           "name": {
             "anyOf": [
@@ -83724,6 +83930,12 @@
               }
             ],
             "title": "Unattributed Success Rate"
+          },
+          "worse_with_items": {
+            "default": false,
+            "description": "Comparable, and conversations an item reached succeeded at least 15 points less often than those no item reached. Not a measure of effect. Set while `honest_numbers` is on.",
+            "title": "Worse With Items",
+            "type": "boolean"
           }
         },
         "required": [
@@ -83738,6 +83950,24 @@
           "unattributed_success_rate"
         ],
         "title": "NodeImpactOut",
+        "type": "object"
+      },
+      "NodeItemOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "NodeItemOut",
         "type": "object"
       },
       "NotSharedReason": {
@@ -85746,6 +85976,25 @@
         "title": "OpenQuestionDismissIn",
         "type": "object"
       },
+      "OpenQuestionDomainConfirmIn": {
+        "additionalProperties": false,
+        "properties": {
+          "question_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Question Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "question_ids"
+        ],
+        "title": "OpenQuestionDomainConfirmIn",
+        "type": "object"
+      },
       "OpenQuestionDomainIn": {
         "additionalProperties": false,
         "properties": {
@@ -85799,6 +86048,24 @@
           "owners"
         ],
         "title": "OpenQuestionDomainOut",
+        "type": "object"
+      },
+      "OpenQuestionGapOut": {
+        "properties": {
+          "gap_id": {
+            "title": "Gap Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gap_id",
+          "title"
+        ],
+        "title": "OpenQuestionGapOut",
         "type": "object"
       },
       "OpenQuestionGroupOut": {
@@ -85942,6 +86209,12 @@
               }
             ]
           },
+          "domain_suggested": {
+            "default": false,
+            "description": "True when no admin set `domain` and it was suggested from the source gaps found in the same conversations or from the wording of the domain and its knowledge. Only while curator routing is on.",
+            "title": "Domain Suggested",
+            "type": "boolean"
+          },
           "first_seen_at": {
             "anyOf": [
               {
@@ -85964,6 +86237,12 @@
             ],
             "title": "Group Id"
           },
+          "is_question": {
+            "default": true,
+            "description": "False when every wording states that something is missing rather than asks. Such entries are left out of the curated list and the open count while curator routing is on.",
+            "title": "Is Question",
+            "type": "boolean"
+          },
           "last_seen_at": {
             "anyOf": [
               {
@@ -85974,6 +86253,14 @@
               }
             ],
             "title": "Last Seen At"
+          },
+          "linked_gaps": {
+            "description": "Open source gaps found in the same conversations or worded alike, which would answer it. Only while curator routing is on.",
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionGapOut"
+            },
+            "title": "Linked Gaps",
+            "type": "array"
           },
           "note": {
             "anyOf": [
@@ -90744,6 +91031,12 @@
           },
           "embeddings": {
             "$ref": "#/components/schemas/EmbeddingsOut"
+          },
+          "honest_numbers": {
+            "default": false,
+            "description": "The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.",
+            "title": "Honest Numbers",
+            "type": "boolean"
           },
           "judgement": {
             "items": {
@@ -110041,6 +110334,34 @@
         "title": "SessionAnalysisAudit",
         "type": "object"
       },
+      "SessionAnalysisConversation": {
+        "properties": {
+          "ended_at": {
+            "title": "Ended At",
+            "type": "string"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "ended_at",
+          "href"
+        ],
+        "title": "SessionAnalysisConversation",
+        "type": "object"
+      },
       "SessionAnalysisStatus": {
         "properties": {
           "analyzed_count": {
@@ -117199,6 +117520,265 @@
         "title": "SourceFileCell",
         "type": "object"
       },
+      "SourceGapDomainConfirmIn": {
+        "additionalProperties": false,
+        "properties": {
+          "gap_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Gap Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "gap_ids"
+        ],
+        "title": "SourceGapDomainConfirmIn",
+        "type": "object"
+      },
+      "SourceGapDomainConfirmOut": {
+        "properties": {
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "title": "SourceGapDomainConfirmOut",
+        "type": "object"
+      },
+      "SourceGapDomainIn": {
+        "additionalProperties": false,
+        "properties": {
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          }
+        },
+        "required": [
+          "domain_id"
+        ],
+        "title": "SourceGapDomainIn",
+        "type": "object"
+      },
+      "SourceGapDomainOut": {
+        "properties": {
+          "domain_id": {
+            "title": "Domain Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain_id",
+          "name"
+        ],
+        "title": "SourceGapDomainOut",
+        "type": "object"
+      },
+      "SourceGapLinkOut": {
+        "properties": {
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "subject"
+        ],
+        "title": "SourceGapLinkOut",
+        "type": "object"
+      },
+      "SourceGapListResponse": {
+        "properties": {
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/SourceGapOut"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many gaps are open, resolved and dismissed, keyed by status.",
+            "title": "Status Counts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "gaps"
+        ],
+        "title": "SourceGapListResponse",
+        "type": "object"
+      },
+      "SourceGapMergeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "gap_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 2,
+            "title": "Gap Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "gap_ids"
+        ],
+        "title": "SourceGapMergeIn",
+        "type": "object"
+      },
+      "SourceGapOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceGapDomainOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "domain_suggested": {
+            "title": "Domain Suggested",
+            "type": "boolean"
+          },
+          "gap_id": {
+            "title": "Gap Id",
+            "type": "string"
+          },
+          "gap_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fix",
+                  "knowledge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Kind"
+          },
+          "linked_questions": {
+            "items": {
+              "$ref": "#/components/schemas/SourceGapLinkOut"
+            },
+            "title": "Linked Questions",
+            "type": "array"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "resolved",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "suggested_merges": {
+            "items": {
+              "$ref": "#/components/schemas/SourceGapSuggestionOut"
+            },
+            "title": "Suggested Merges",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gap_id",
+          "title",
+          "statement",
+          "gap_kind",
+          "status",
+          "people",
+          "conversations",
+          "created_at",
+          "decided_at",
+          "decided_by",
+          "domain",
+          "domain_suggested",
+          "linked_questions",
+          "suggested_merges"
+        ],
+        "title": "SourceGapOut",
+        "type": "object"
+      },
       "SourceGapRouteOut": {
         "properties": {
           "metric_id": {
@@ -117248,6 +117828,24 @@
           "to"
         ],
         "title": "SourceGapRouteOut",
+        "type": "object"
+      },
+      "SourceGapSuggestionOut": {
+        "properties": {
+          "gap_id": {
+            "title": "Gap Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gap_id",
+          "title"
+        ],
+        "title": "SourceGapSuggestionOut",
         "type": "object"
       },
       "SourceLastRun": {
@@ -124698,6 +125296,24 @@
           "success_rate"
         ],
         "title": "TaxonomyTrendPoint",
+        "type": "object"
+      },
+      "TeamHintGroupOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TeamHintGroupOut",
         "type": "object"
       },
       "TeamsActivityAck": {
@@ -221721,7 +222337,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count), and while curator routing is\non an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -221940,7 +222556,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {
@@ -222390,7 +223006,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. While curator routing is on\n(`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -222461,6 +223077,72 @@
           }
         },
         "summary": "List Memory Open Questions",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/domain-confirmations": {
+      "post": {
+        "description": "Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.\n\nA group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a\ndomain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin\nonly. `404 question_not_found` when none of the ids is known; `404 not_found` while curator routing\n(`memory_curator_routing`) is off.",
+        "operationId": "confirm_memory_open_question_domains_api_memory_open_questions_domain_confirmations_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionDomainConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Memory Open Question Domains",
         "tags": [
           "memory"
         ]
@@ -223057,7 +223739,7 @@
     },
     "/api/memory/pipeline": {
       "get": {
-        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only.",
         "operationId": "memory_pipeline_api_memory_pipeline_get",
         "parameters": [
           {
@@ -223406,7 +224088,7 @@
         ]
       },
       "patch": {
-        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.",
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator\nrouting (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
         "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
         "parameters": [
           {
@@ -224347,6 +225029,284 @@
           }
         },
         "summary": "List Memory Signals",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/source-gaps": {
+      "get": {
+        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only; `404 not_found` while curator routing (`memory_curator_routing`)\nis off.",
+        "operationId": "list_memory_source_gaps_api_memory_source_gaps_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "resolved",
+                "dismissed"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceGapListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Source Gaps",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/source-gaps/domain-confirmations": {
+      "post": {
+        "description": "Confirm the suggested domain of each listed open source gap, so it is stored as the gap's domain.\n\nA gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.\n`confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is\nan open gap; `404 not_found` while curator routing is off.",
+        "operationId": "confirm_memory_source_gap_domains_api_memory_source_gaps_domain_confirmations_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceGapDomainConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceGapDomainConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Memory Source Gap Domains",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/source-gaps/merge": {
+      "post": {
+        "description": "Merge open source gaps that describe the same gap into one, keeping every count.\n\nThe gap backed by the most people keeps its id and wording and takes the conversations of the others, so its\npeople and conversation counts cover them all; the others close as merged into it. A kept gap with no domain\ntakes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two\ngaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open; `404\nnot_found` while curator routing is off.",
+        "operationId": "merge_memory_source_gaps_api_memory_source_gaps_merge_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceGapMergeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceGapOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge Memory Source Gaps",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/source-gaps/{gap_id}/domain": {
+      "put": {
+        "description": "Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.\n\nAdmin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,\n`409 gap_not_open` for a gap that was resolved, dismissed or merged; `404 not_found` while curator routing is\noff.",
+        "operationId": "set_memory_source_gap_domain_api_memory_source_gaps__gap_id__domain_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gap_id",
+            "required": true,
+            "schema": {
+              "title": "Gap Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceGapDomainIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceGapOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Memory Source Gap Domain",
         "tags": [
           "memory"
         ]

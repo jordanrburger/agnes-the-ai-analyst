@@ -96,6 +96,10 @@ export function topicFindingsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.topic_findings === true
 }
 
+export function curatorRoutingOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.curator_routing === true
+}
+
 export function dataRequestsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.data_requests === true
 }
@@ -115,6 +119,10 @@ export function isConflictFilter(filter: Record<string, string[]> | undefined): 
 
 export function reviewStatusOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.review_status === true
+}
+
+export function teamHintOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.team_hint === true
 }
 
 export function questionLink(origin: string, questionId: string): string {

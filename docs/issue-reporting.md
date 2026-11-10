@@ -526,8 +526,12 @@ the transaction that files it, together with an `issue-triage` job. The job
 assigns the report a responder once: a responder whose group is gone, and a
 decision that fails, both fall back to the default responder. A report the
 instance withholds from outside services (filed from a transcript or audit
-log page, or by session analysis, while super admin mode is on) skips the
-job and goes straight to the default responder.
+log page, or by session analysis with conversation links, while super admin
+mode is on) skips the job and goes straight to the default responder. A report
+session analysis files without conversation links (`source_surface =
+'session_analysis_signals'`) is classified like a person's report, on its
+identifiers alone: a platform code goes to whichever responder takes Agnes's
+own problems, the support tracker when the rubric says so.
 
 **How the job decides.** One structured LLM call per report, on the
 instance's own `ai:` key, labelled with the `issue_triage` workload in the
@@ -927,7 +931,8 @@ section.
 
 **Analyst tables.** With the switch on, `agnes_issues` and
 `agnes_issue_comments` also give a participant the rows of the reports they
-take part in, except reports from session analysis or a restricted page. The
+take part in, except reports from session analysis with conversation links or
+a restricted page. The
 participant tables themselves are not exposed.
 
 ## Duplicates: the same problem reported twice

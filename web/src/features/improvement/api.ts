@@ -15,6 +15,9 @@ import type {
   ItemPage,
   Impact,
   OpenQuestion,
+  SourceGap,
+  SourceGapPage,
+  SourceGapStatus,
   Pipeline,
   TopicFinding,
   TopicFindings,
@@ -143,6 +146,17 @@ export function improvementApi(api: ApiClient) {
           }),
         )
       ).questions,
+    sourceGaps: (status: SourceGapStatus): Promise<SourceGapPage> =>
+      unwrap(api.GET('/api/memory/source-gaps', { params: { query: { status } } })),
+    setGapDomain: (id: string, domainId: string | null): Promise<SourceGap> =>
+      unwrap(
+        api.PUT('/api/memory/source-gaps/{gap_id}/domain', {
+          params: { path: { gap_id: id } },
+          body: { domain_id: domainId },
+        }),
+      ),
+    mergeGaps: (ids: string[]): Promise<SourceGap> =>
+      unwrap(api.POST('/api/memory/source-gaps/merge', { body: { gap_ids: ids } })),
     curatedQuestions: async (): Promise<OpenQuestion[]> =>
       (
         await unwrap(
@@ -208,6 +222,20 @@ export function improvementApi(api: ApiClient) {
           params: { path: { finding_id: id } },
         }),
       ),
+    confirmQuestionDomains: async (ids: string[]): Promise<number> =>
+      (
+        await unwrap(
+          api.POST('/api/memory/open-questions/domain-confirmations', {
+            body: { question_ids: ids },
+          }),
+        )
+      ).confirmed,
+    confirmGapDomains: async (ids: string[]): Promise<number> =>
+      (
+        await unwrap(
+          api.POST('/api/memory/source-gaps/domain-confirmations', { body: { gap_ids: ids } }),
+        )
+      ).confirmed,
     setQuestionDomain: (id: string, domainId: string | null): Promise<OpenQuestion> =>
       unwrap(
         api.PUT('/api/memory/open-questions/{question_id}/domain', {

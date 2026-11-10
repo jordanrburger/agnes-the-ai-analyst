@@ -465,6 +465,15 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_group_scoped_knowledge": SweptFlag(
         ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_team_hint_scope": SweptFlag(
+        ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_impact_honest_numbers": SweptFlag(
+        ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_curator_routing": SweptFlag(
+        ("corporate_memory_v2", "curator_routing"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
     ),

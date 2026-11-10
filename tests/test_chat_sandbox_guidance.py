@@ -95,7 +95,7 @@ class TestSandboxRender:
         assert "### Connected file sources ARE collections" in md
         assert "no mount, no connector CLI, no Microsoft 365 MCP server" in md
 
-    def test_admin_section_still_names_the_read_only_boundary(self):
+    def test_admin_section_still_names_the_read_only_boundary(self, monkeypatch):
         """Replaces ``test_admin_variant_names_the_read_only_boundary``, which
         `main` added while this branch was open.
 
@@ -111,6 +111,7 @@ class TestSandboxRender:
         asserted here instead — without the branch, and therefore identically
         for every account.
         """
+        monkeypatch.setenv("PUBLIC_URL", "https://example.com")
         md = " ".join(_render(is_sandbox=True, is_admin=True).split())
         assert "admin_mutations_require_interactive_auth" in md
         assert "https://example.com/admin" in md
@@ -131,7 +132,7 @@ class TestSandboxRender:
         """
         assert _render(is_sandbox=True, is_admin=True) == _render(is_sandbox=True, is_admin=False)
 
-    def test_admin_section_points_at_a_tool_every_sandbox_actually_has(self):
+    def test_admin_section_points_at_a_tool_every_sandbox_actually_has(self, monkeypatch):
         """P4/P5 — point at authority the agent can look up, not at a claim.
 
         The tool has to answer the question AND exist on the surface doing the
@@ -143,6 +144,7 @@ class TestSandboxRender:
         it here would have advertised a tool the default chat does not have —
         the same defect as naming one that cannot answer.
         """
+        monkeypatch.setenv("PUBLIC_URL", "https://example.com")
         md = _render(is_sandbox=True, is_admin=False)
         assert "server_info" in md
         assert "effective_access" not in md, "not on the stdio surface the native chat uses"

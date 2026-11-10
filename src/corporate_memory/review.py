@@ -18,6 +18,7 @@ from src.corporate_memory.check_budget import CheckBudget, budget_usd
 from src.corporate_memory.check_summary import stopped_early
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import decision_owner, is_conflict
+from src.corporate_memory.curator_routing import routing_on
 from src.corporate_memory.neighbour_checks import neighbour_hold
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
@@ -32,6 +33,7 @@ from src.corporate_memory.policy import (
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
+from src.corporate_memory.source_gaps import GAP_FIX
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
@@ -714,13 +716,15 @@ def _dismiss_source_gap(
 ) -> None:
     if curated is not None:
         raise ReviewError("not_a_curator", 403)
-    if decision != "reject":
+    payload = proposal.get("payload") or {}
+    resolves = decision == "approve" and payload.get("gap_kind") == GAP_FIX and routing_on()
+    if decision != "reject" and not resolves:
         raise ReviewError("source_gap_needs_promotion", 409)
     improvement_proposals_repo().mark_decided(
         proposal["id"],
-        status=STATUS_REJECTED,
+        status=STATUS_APPLIED if resolves else STATUS_REJECTED,
         decided_by=actor_id,
-        note=note,
+        note=note or ("Resolved at source." if resolves else None),
         policy_decision="review",
         payload=proposal.get("payload") or {},
         directive_findings=list(proposal.get("directive_findings") or []),

@@ -2125,6 +2125,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_team_hint_scope",
+        purpose="rollout",
+        issue=7101,
+        introduced="2026-11-10",
+        config_keys=("features", "memory_team_hint_scope"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A new proposal hinted as one team's knowledge reaches only the author's group when the author is in "
+            "exactly one group that not everyone belongs to; in several, it waits for a person, and Review offers "
+            "each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
+            "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
+            "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
+            "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
+            "lists groups, only those count, and while `memory_group_scoped_knowledge` is on that switch decides. "
+            "Off: proposals reach everyone their domains allow, as before. Needs `corporate_memory_v2` on. Read "
+            "when a batch of signals starts and on each Review request."
+        ),
+    ),
+    Switch(
         name="memory_defined_term_guard",
         purpose="rollout",
         issue=3839,
@@ -2228,6 +2252,53 @@ SWITCHES: tuple[Switch, ...] = (
             "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
             "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
             "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
+        ),
+    ),
+    Switch(
+        name="memory_curator_routing",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-10",
+        config_keys=("corporate_memory_v2", "curator_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Routes Open Knowledge Questions and source gaps to the curators of their domain. A question or gap "
+            "with no domain set gets a suggested one, from the source gaps found in the same conversations or "
+            "from the wording of the domain and its knowledge; only admins see a suggestion, and the domain's "
+            "curators see it once an admin confirms it, one by one or in bulk. Questions sort by how many "
+            "people asked, then how many conversations, then how long they have waited; entries that state "
+            "something is missing rather than ask move to a Not questions view. Similar questions and similar "
+            "gaps are offered for merging as one cluster, and a merge keeps every count. Source gaps get "
+            "Open, Resolved and Dismissed views, Resolve for a gap that needs a fix at the source, a domain an "
+            "admin can set, and the questions each gap would answer. Needs `corporate_memory_v2` on. "
+            "Postgres-only. Makes no LLM calls. Off: both pages behave as before."
+        ),
+    ),
+    Switch(
+        name="memory_impact_honest_numbers",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-10",
+        config_keys=("corporate_memory_v2", "impact_honest_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Honest numbers on Improvement → Health & impact. Items that reached a conversation counts the items "
+            "behind the conversations an item reached, so the two agree. Success rates show only from 10 "
+            "conversations on each side; below that the rows show counts. A Theme, Category or Topic whose "
+            "conversations an item reached succeed at least 15 points less often than the ones it didn't is "
+            "flagged, with its open Topic Findings and the items that reached it. Approvals and rejections are "
+            "split into those a reviewer made and those made automatically. Needs `corporate_memory_v2` on. "
+            "Off: the page shows the numbers as before. Read on every page load."
         ),
     ),
     Switch(

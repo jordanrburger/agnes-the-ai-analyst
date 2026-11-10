@@ -13,8 +13,10 @@ import {
   levelRowKey,
   levelRows,
   levelSearchText,
+  WorseWithItemsNote,
 } from '../../../features/improvement/impact-parts'
 import {
+  COMPARED_NODE_COLUMNS,
   NODE_COLUMNS,
   slice,
   windowSearch,
@@ -116,7 +118,14 @@ function ImpactRoute() {
         />
       }
       intro={data ? <FactStrip label="Impact" facts={impactFacts(data, days)} /> : null}
-      notice={data ? <ImpactBasisNote impact={data} /> : null}
+      notice={
+        data ? (
+          <>
+            <WorseWithItemsNote impact={data} />
+            <ImpactBasisNote impact={data} />
+          </>
+        ) : null
+      }
       query={slice(impact, levelRows)}
       search={{
         label: 'Search themes, categories and topics',
@@ -132,7 +141,7 @@ function ImpactRoute() {
       }}
       display={display}
       body={{
-        columns: NODE_COLUMNS,
+        columns: data?.honest_numbers ? COMPARED_NODE_COLUMNS : NODE_COLUMNS,
         rowKey: levelRowKey,
         messages: {
           loading: 'Loading topics',

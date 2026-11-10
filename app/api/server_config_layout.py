@@ -1835,11 +1835,11 @@ FIELDS: dict[str, _Field] = {
         "help": "How many days back each daily run looks for failing conversations. 1 to 365.",
     },
     "session_analysis.failure_issues.max_sessions_per_update": {
-        "label": "Conversation links per report",
+        "label": "Conversations listed per report",
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Most conversation links one report or comment lists; the rest are counted. 1 to 200.",
+        "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
     },
     "session_analysis.findings.enabled": {
         "label": "Flag Topics that need attention",
@@ -4134,6 +4134,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
         "Off by default.",
+        "control": "toggle",
+    },
+    "features.memory_team_hint_scope": {
+        "label": "Keep one team's knowledge with that team",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "New knowledge hinted as one team's reaches only the author's group, and only a person can widen it. "
+        "An author in several groups waits for a person to choose. Review also shows the hint and flags knowledge "
+        "reaching everyone on one person's word. Off by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.knowledge_groups": {
@@ -6755,6 +6765,25 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.curator_routing": {
+        "label": "Route open questions and source gaps to curators",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
+        "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.impact_honest_numbers": {
+        "label": "Honest numbers on Health & impact",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Make the item and conversation counts agree, show success rates only from 10 conversations on "
+        "each side, flag where conversations an item reached do worse, and split automatic approvals from a "
+        "reviewer's.",
         "control": "toggle",
     },
     "features.memory_decision_effects": {

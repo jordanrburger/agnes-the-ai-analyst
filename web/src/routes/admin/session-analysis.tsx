@@ -22,8 +22,10 @@ import { reviewRoles, topicFindingsOn } from '../../features/improvement/paths'
 import { PromptDialog } from '../../features/admin-session-analysis/prompt'
 import { RunConfirm } from '../../features/admin-session-analysis/run'
 import {
+  hasAudience,
   listKey,
   resolve,
+  scopeAudience,
   validateSearch,
   type SaSearch,
 } from '../../features/admin-session-analysis/search'
@@ -54,19 +56,28 @@ export const Route = createFileRoute('/admin/session-analysis')({
 })
 
 function SessionAnalysisRoute() {
-  const search = Route.useSearch()
-  const resolved = resolve(search)
+  const urlSearch = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => sessionAnalysisApi(api), [api])
   const queryClient = useQueryClient()
-  const currentList = listKey(search)
   const [opened, setOpened] = useState<{ list: string; row: FacetRow } | null>(null)
-  const openRow = opened && opened.list === currentList ? opened.row : null
   const [openTopic, setOpenTopic] = useState<Topic | null>(null)
   const [prompt, setPrompt] = useState(false)
   const [confirmingRun, setConfirmingRun] = useState(false)
   const [changesTerm, setChangesTerm] = useState('')
+
+  const status = useQuery({
+    queryKey: ['admin-session-analysis', 'status'],
+    queryFn: () => client.status(),
+  })
+  const startedBy = status.data?.started_by ?? false
+  const audienceOn = status.data ? startedBy : true
+  const search = useMemo(() => scopeAudience(urlSearch, audienceOn), [urlSearch, audienceOn])
+  const audienceKnown = status.isFetched || !hasAudience(urlSearch)
+  const resolved = resolve(search)
+  const currentList = listKey(search)
+  const openRow = opened && opened.list === currentList ? opened.row : null
 
   const summary = useQuery({
     queryKey: [
@@ -86,10 +97,7 @@ function SessionAnalysisRoute() {
       }),
     placeholderData: keepPreviousData,
     retry: (failures, error) => !needsPostgres(error) && failures < 1,
-  })
-  const status = useQuery({
-    queryKey: ['admin-session-analysis', 'status'],
-    queryFn: () => client.status(),
+    enabled: audienceKnown,
   })
   const topics = useTopics(client)
   const needsAttention = Boolean(status.data?.needs_attention) && resolved.view === 'overview'
@@ -128,7 +136,7 @@ function SessionAnalysisRoute() {
     hierarchy ? taxonomy.data : undefined,
   )
   const audience = useAudienceFilters(search, summary.data, setSearch)
-  const conversations = useConversations(client, search, hierarchy)
+  const conversations = useConversations(client, search, hierarchy, audienceKnown)
 
   const run = useMutation({
     mutationFn: () => client.run(),
@@ -159,7 +167,7 @@ function SessionAnalysisRoute() {
     onPrompt: () => setPrompt(true),
     filters,
     audience,
-    startedBy: status.data?.started_by ?? false,
+    startedBy,
     conversations,
     audit,
     topics,
