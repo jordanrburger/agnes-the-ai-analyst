@@ -3442,6 +3442,17 @@ FIELDS: dict[str, _Field] = {
         "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
         "control": "toggle",
     },
+    "features.synced_row_rules": {
+        "label": "Rules synced from Power BI",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
+        "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
+        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
+        "in force.",
+        "control": "toggle",
+    },
     "features.mcp_display_names": {
         "label": "Display names for MCP sources",
         "area": "integrations",
@@ -3449,15 +3460,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An MCP source gets a display name people see, and adding one derives its technical name from that "
         "name. Off, the technical name is the source's only name and is typed as one.",
-        "control": "toggle",
-    },
-    "features.synced_row_rules": {
-        "label": "Rules synced from Power BI",
-        "area": "access",
-        "group": "Access policies",
-        "tier": "advanced",
-        "help": "Table rules may stop granting rows at a fixed time, which rules synced from Power BI use. Off, a rule "
-        "that uses CURRENT_TIMESTAMP cannot be saved.",
         "control": "toggle",
     },
     "features.activity_skills": {

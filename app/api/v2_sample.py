@@ -387,8 +387,8 @@ def _fetch_policied_remote_view_sample(table_id: str, row: dict, n: int, user) -
                 f"SELECT * FROM {quote_ident(view_name)} LIMIT {int(n)}", user
             )
             assert_policied_reads_unique(conn, policied_ids, user)
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
         try:
@@ -581,8 +581,8 @@ def build_sample(
             # has none of those today), not just a mechanical swap.
             try:
                 bq_relation = policied_relation(table_id, user)
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if bq_relation.policied:
@@ -617,8 +617,8 @@ def build_sample(
             # rows. Admin bypass preserved — `policied_relation` decides.
             try:
                 remote_relation = policied_relation(table_id, user)
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if remote_relation.policied:
@@ -666,8 +666,8 @@ def build_sample(
         # code.
         try:
             relation = policied_relation(table_id, user)
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
 

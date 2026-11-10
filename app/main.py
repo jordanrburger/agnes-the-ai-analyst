@@ -4546,6 +4546,12 @@ def create_app() -> FastAPI:
             },
         )
 
+    from src.access_policy import PolicyIdentityUnresolvable
+
+    @app.exception_handler(PolicyIdentityUnresolvable)
+    async def _policy_identity_unresolvable_handler(request, exc: PolicyIdentityUnresolvable):
+        return JSONResponse(status_code=403, content={"detail": exc.detail()})
+
     from src.agents_managed import ManagedAgentError
 
     @app.exception_handler(ManagedAgentError)

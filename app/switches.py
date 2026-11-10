@@ -5327,10 +5327,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Table access rules kept in sync from Power BI row-level security. A rule may compare CURRENT_TIMESTAMP "
+            "A table's access rule can require a linked identity (entra_oidc:<tenant GUID>): an admin sets it "
+            "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
+            "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
+            "already stored is always enforced, also with the switch off. A rule may also compare CURRENT_TIMESTAMP "
             "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule the sync stopped renewing "
-            "returns 0 rows after its bound. Off: saving a rule with CURRENT_TIMESTAMP is refused, as before. Read on "
-            "every rule save."
+            "returns 0 rows after its bound; off, saving such a rule is refused. Read on every request."
         ),
     ),
 )
