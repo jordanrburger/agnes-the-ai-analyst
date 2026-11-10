@@ -231,8 +231,9 @@ expired token" and the report stops updating. Readers keep seeing the last versi
   by default 14 days before, naming the account and the token.
 - `agnes auth whoami`, run with the token, prints "valid until <date> (<n>
   days)". In the last 7 days the CLI also writes "token expires in <n> days —
-  ask an admin to mint a new token for this service account" to the job's log,
-  with the script above on every run.
+  ask an admin to mint a new token for this service account (agnes admin
+  service-account token <slug> --name <label>)" to the job's log, with the
+  script above on every run.
 - To renew: an admin mints a new token for the same service account, the job
   owner replaces the secret, and once a run has published with the new token
   the admin revokes the old one. The artifact, its link and its history stay
