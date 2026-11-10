@@ -375,7 +375,7 @@ A link to a Page of an Artifact from another Page, or the Home Page, of the same
 _Avoid_: Incoming reference, referrer
 
 **Reserved Page ID**:
-A Page id handed out for one Artifact before the Page exists, so an author can write links between new Pages first and then create each Page once with its id. Reserving creates no Page and stores nothing: an id that is never used simply lapses, it works only in the Artifact it was reserved for, and once a Page has it no second Page can take it.
+A Page id handed out for one Artifact before the Page exists, so an author can write links between new Pages first and then create each Page once with its id. Reserving creates no Page and an id that is never used needs no cleanup; it works only in the Artifact it was reserved for, and once a Page has it no second Page can take it.
 _Avoid_: Planned page (the web editor's draft page id), placeholder page, stub page
 
 **Section**:
