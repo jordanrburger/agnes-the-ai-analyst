@@ -6,7 +6,7 @@ at config/claude_md_template.txt.  When an override is saved, it replaces the
 default for every call to render_claude_md().
 
 Override content is a Jinja2 template (autoescape=False, StrictUndefined).
-Available placeholders: instance.{name,subtitle}, server.{url,hostname,public_url},
+Available placeholders: instance.{name,subtitle}, server.{url,hostname},
 sync_interval, data_source.{type,source_types}, tables (list of
 {name,description,query_mode,source_type}), metrics.{count,categories},
 semantic_layer.has_models (True iff the calling user can read >=1 valid
