@@ -61,7 +61,7 @@ artifact, and the service account becomes its owner.
 
 ```bash
 export AGNES_SERVER={{ server_url }}
-export AGNES_CONFIG_DIR="$(mktemp -d)"
+AGNES_CONFIG_DIR=$(mktemp -d) && export AGNES_CONFIG_DIR
 read -rs AGNES_TOKEN && export AGNES_TOKEN
 agnes auth whoami
 agnes artifact create --html report.html --title "Daily sales report"
@@ -121,7 +121,8 @@ builds your `report.html`. They stop at the first failing step.
 #!/usr/bin/env bash
 set -euo pipefail
 : "${AGNES_SERVER:?}" "${AGNES_TOKEN:?}"
-export AGNES_CONFIG_DIR="$(mktemp -d)" AGNES_NO_UPDATE_CHECK=1
+AGNES_CONFIG_DIR=$(mktemp -d) || exit 1
+export AGNES_CONFIG_DIR AGNES_NO_UPDATE_CHECK=1
 ARTIFACT_ID=your-artifact-id
 base=$(agnes artifact versions "$ARTIFACT_ID" --json \
   | jq -e '[.data[] | select(.state == "live") | .number] | max')
@@ -227,7 +228,8 @@ report stops updating. Readers keep seeing the last version.
   by default 14 days before, naming the account and the token.
 - `agnes auth whoami`, run with the token, prints "valid until <date> (<n>
   days)". In the last 7 days the CLI also writes "token expires in <n> days —
-  run `agnes auth login` to renew" to the job's log once a day. A service
+  run `agnes auth login` to renew" to the job's log, with the script above on
+  every run. A service
   account cannot sign in: renew it as below instead.
 - To renew: an admin mints a new token for the same service account, the job
   owner replaces the secret, and once a run has published with the new token
@@ -293,5 +295,5 @@ The CLI and the curl script print the server's message:
 | `409` | "this artifact already has … versions" | The version limit is reached. Delete old versions |
 | `409` | "this artifact is in the bin" | Restore the artifact |
 | `409` | "this artifact is final…" | On some instances a final artifact takes no new versions. Set its status back to draft |
-| `413` | Too large | The page is over the size limit |
+| `413` | "… over the … byte limit" | The page or its Markdown companion is over the size limit. Make it smaller, or ask an admin to raise `max_html_bytes` |
 | `429` | "daily version limit (200) reached for this artifact" | Publish less often, or ask an admin to raise the limit |
