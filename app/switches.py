@@ -5314,6 +5314,25 @@ SWITCHES: tuple[Switch, ...] = (
             "by hand. Read on every request."
         ),
     ),
+    Switch(
+        name="synced_row_rules",
+        purpose="rollout",
+        issue=7051,
+        introduced="2026-11-10",
+        config_keys=("features", "synced_row_rules"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A table's access rule can require a linked identity (entra_oidc:<tenant GUID>): an admin sets it "
+            "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
+            "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
+            "already stored is always enforced, also with the switch off. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

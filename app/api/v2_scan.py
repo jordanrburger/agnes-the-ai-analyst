@@ -191,8 +191,8 @@ def _assert_scan_policy_supported(row: dict, table_id: str, user) -> None:
         return
     try:
         relation = policied_relation(table_id, user)
-    except PolicyIdentityUnresolvable:
-        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyIdentityUnresolvable as identity_exc:
+        raise HTTPException(status_code=403, detail=identity_exc.detail())
     except PolicyError as exc:
         raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
     if not relation.policied:
@@ -227,8 +227,8 @@ def _policied_remote_relation(row: dict, table_id: str, user, *, use_bq: bool):
         return None
     try:
         relation = policied_relation(table_id, user)
-    except PolicyIdentityUnresolvable:
-        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyIdentityUnresolvable as identity_exc:
+        raise HTTPException(status_code=403, detail=identity_exc.detail())
     except PolicyError as exc:
         raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
     return relation if relation.policied else None
@@ -1090,8 +1090,8 @@ def run_scan(
             # pre-existing code.
             try:
                 relation = policied_relation(req.table_id, user)
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             # #2147: an empty/never-synced `policy_mapping` dependency
@@ -1198,8 +1198,8 @@ def run_scan(
                 # label semantics are worked out for that execution path.
                 try:
                     bq_relation = policied_relation(req.table_id, user)
-                except PolicyIdentityUnresolvable:
-                    raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+                except PolicyIdentityUnresolvable as identity_exc:
+                    raise HTTPException(status_code=403, detail=identity_exc.detail())
                 except PolicyError as exc:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
                 if bq_relation.policied:
@@ -1371,7 +1371,7 @@ def scan_endpoint(
         # render (§16), and three surfaces disagreeing is how a refusal gets
         # mistaken for an outage.
         if isinstance(exc, PolicyIdentityUnresolvable):
-            status_code, detail = 403, {"reason": "policy_identity_unresolvable"}
+            status_code, detail = 403, exc.detail()
         else:
             status_code, detail = 500, {"reason": "policy_error", "table": exc.table_id}
         try:
