@@ -524,7 +524,7 @@ Two ways run it:
   correct-refusals`) reads up to `limit` rows (default 50, at most 500). It is
   a dry run by default: it returns each label and the calls, tokens and cost
   the run spent from the ledger and stores nothing. `dry_run=false`
-  (`--store`) saves the marks and needs the switch on. There is no MCP tool,
+  (`--store`) saves the marks. There is no MCP tool,
   because the run spends money.
 
 ## Facet definitions
