@@ -1212,7 +1212,8 @@ interactive session and never Admin-group-eligible.
   service_accounts_v2_disabled`.
 - `GET /api/admin/service-accounts/{service_account_id}` — the account with
   its owner group, purpose, groups (`is_own_group`), every grant those groups
-  hold (`rights`) and its tokens with their token scopes. `409
+  hold (`rights`), its tokens with their token scopes and the hosted apps
+  bound to it (`bound_apps`: `slug`, `name`, `state`, `state_label`). `409
   service_accounts_v2_disabled` while the switch is off.
 - `GET /api/admin/service-accounts` — list, with a per-account PAT summary
   (count, `last_used_at`, soonest `expires_at`).
@@ -1238,6 +1239,9 @@ interactive session and never Admin-group-eligible.
   back to Admin. `active` is the same `users.active` flip
   `POST /api/users/{user_id}/deactivate` uses (deactivating stops every PAT
   the account holds; re-activation clears `deactivated_at`/`deactivated_by`).
+  Deactivating, here or through `/api/users`, also revokes the runtime and
+  git tokens of every hosted app bound to the account; the audit row's
+  `bound_apps` names them.
 - Revoking one of its tokens reuses the existing
   `DELETE /auth/admin/tokens/{token_id}` (admin-on-behalf already works
   there — no new endpoint).
@@ -8415,7 +8419,17 @@ that includes `data_identity` — a `description`-only PATCH is unaffected.
 CLI: `agnes app set-identity <slug> owner|viewer` prints
 `Data identity: <value>` plus a `Redeploy: …` line; the friendly PG-only
 message is `Requires the Postgres app-state backend…`. MCP:
-`data_app_set_data_identity(slug, data_identity)`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Set it on the parent: a direct PATCH on a draft answers `400 draft_has_no_data_identity`, and the per-draft redeploy outcomes of a parent's change are under `redeploy.drafts`.
+`data_app_set_data_identity(slug, data_identity)`. With the switch
+`data_app_service_identity` on, an admin may send
+`"service_account:<id or slug>"` to bind the app to that service account (its
+runtime and git tokens are then minted for the account and the previous ones
+revoked); `GET /{slug}` then answers `data_identity: "service_account"` and
+`service_account: {id, name, active}`. Binding, or moving a bound app back
+to `owner`/`viewer`, is admin-only (`403 data_identity_admin_only`); an
+unknown or inactive account is `422 service_account_unknown`; with the switch
+off binding is `409 data_app_service_identity_disabled` (unbinding still
+works); a redeploy of an app whose account is deactivated is `409
+service_account_unavailable`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Set it on the parent: a direct PATCH on a draft answers `400 draft_has_no_data_identity`, and the per-draft redeploy outcomes of a parent's change are under `redeploy.drafts`.
 
 **Linked (externally-hosted) apps (v108):** a `repo_mode='linked'` row points at
 an app running elsewhere via an `external_url`, with no git repo/runtime —

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
 from app.api._display_name import normalize_display_name
+from app.api.data_apps_identity import revoke_account_credentials
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import (
@@ -561,6 +562,7 @@ async def update_user(
                 attrs={"by_admin": True},
             )
             _reconcile_requester_notices(user_id)
+            revoke_account_credentials(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))

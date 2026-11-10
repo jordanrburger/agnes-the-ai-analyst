@@ -677,6 +677,8 @@ def show_app(
     # answers `403 no_grant` if you don't have one).
     if a.get("data_package_ids"):
         typer.echo(f"Packages:    {', '.join(a['data_package_ids'])}")
+    if a.get("service_account"):
+        typer.echo(f"Runs as:     {_identity_label(a)}")
 
 
 # ---------------------------------------------------------------------------
@@ -1773,7 +1775,7 @@ def _print_redeploy(redeploy: dict | None) -> None:
 @data_apps_app.command("set-identity", rich_help_panel=_SECTION_ACCESS)
 def set_identity(
     slug: str = typer.Argument(..., help="App slug"),
-    data_identity: str = typer.Argument(..., help="'owner' or 'viewer'"),
+    data_identity: str = typer.Argument(..., help="'owner', 'viewer' or 'service_account:<id or slug>' (admin only)"),
     confirm_broad_share: bool = typer.Option(
         False,
         "--confirm-broad-share",
@@ -1789,14 +1791,17 @@ def set_identity(
     creator — the app sees everything its owner can. ``viewer`` narrows that
     to the caller currently loading the app, so a shared app's data access
     follows whoever is looking at it rather than always its creator.
+    ``service_account:<id or slug>`` (an admin only, while service apps are
+    switched on) binds the app to that service account: the app reads with
+    the account's grants, and its owner's tokens for it are revoked.
     Redeploys the app when it's already running (see the ``Redeploy:`` line).
 
     Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
     instance answers a friendly "requires the Postgres app-state backend"
     error instead.
     """
-    if data_identity not in ("owner", "viewer"):
-        typer.echo("data_identity must be 'owner' or 'viewer'.", err=True)
+    if data_identity not in ("owner", "viewer") and not data_identity.startswith("service_account:"):
+        typer.echo("data_identity must be 'owner', 'viewer' or 'service_account:<id or slug>'.", err=True)
         raise typer.Exit(1)
 
     resp = api_patch(
@@ -1812,8 +1817,16 @@ def set_identity(
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    typer.echo(f"Data identity: {body.get('data_identity', data_identity)}")
+    typer.echo(f"Data identity: {_identity_label(body) or data_identity}")
     _print_redeploy(body.get("redeploy"))
+
+
+def _identity_label(app: dict) -> str | None:
+    account = app.get("service_account")
+    if not account:
+        return app.get("data_identity")
+    state = "" if account.get("active") else ", deactivated"
+    return f"service account {account.get('name') or account['id']} ({account['id']}{state})"
 
 
 # ---------------------------------------------------------------------------

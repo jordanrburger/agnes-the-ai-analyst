@@ -419,6 +419,11 @@ class DataAppsRepository:
 
         raise RequiresPostgresBackend("data_app.data_identity")
 
+    def list_for_service_account(self, account_id: str) -> builtins.list[dict[str, Any]]:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.data_identity")
+
     def set_files_cache_ttl_s(self, slug: str, value: int) -> bool:
         """``files_cache_ttl_s`` is a Postgres-only column (A3 ratchet —
         Alembic revision 0336, no DuckDB ladder step). Present on this side

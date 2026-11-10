@@ -3286,6 +3286,19 @@ CATALOG: dict[str, AuditEvent] = {
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
     ),
+    "data_app.identity_bound": AuditEvent(
+        "data_app.identity_bound",
+        "mutation",
+        "An admin bound a hosted App to a service account, so the App's runtime token and container git credential "
+        "belong to that account and the tokens it held before were revoked; params carry the account id, from/to "
+        "and whether the container was redeployed.",
+    ),
+    "data_app.identity_unbound": AuditEvent(
+        "data_app.identity_unbound",
+        "mutation",
+        "An admin moved a hosted App off a service account and the account's tokens for the App were revoked; "
+        "params carry the account id, from/to and whether the container was redeployed.",
+    ),
     "data_app.broad_share_risk_on_policy": AuditEvent(
         "data_app.broad_share_risk_on_policy",
         "mutation",

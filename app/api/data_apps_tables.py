@@ -53,6 +53,7 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.utils import get_data_dir
 from src.audit_helpers import log_safe
 from src.data_apps import files_service, tables, tables_service, tables_store
+from src.data_apps.identity import service_account_of
 from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,10 @@ def _via_for(request: Request) -> str:
     return "service_token" if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX) else "pat"
 
 
+def _is_bound_app_token(request: Request, user: Any, row: dict) -> bool:
+    return _via_for(request) == "service_token" and service_account_of(row) == user.get("id")
+
+
 def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewer: bool) -> tuple[str, str | None, str]:
     """Resolve the caller against ``row`` and return ``(via, submitted_by, actor_id)``.
 
@@ -151,7 +156,8 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
         return "viewer_token", submitted_by, viewer_user_id
 
     _pin_service_scope(request, slug)
-    _require_app_editor(user, row)
+    if not _is_bound_app_token(request, user, row):
+        _require_app_editor(user, row)
     _reject_linked(row)
     return _via_for(request), None, user["id"]
 

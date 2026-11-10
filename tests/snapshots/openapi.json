@@ -41420,9 +41420,11 @@
             "title": "Created At"
           },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -41764,6 +41766,17 @@
             "default": false,
             "title": "Sent To Me",
             "type": "boolean"
+          },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
           },
           "size": {
             "anyOf": [
@@ -42320,9 +42333,11 @@
             "title": "Created At"
           },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -42641,6 +42656,17 @@
             "title": "Sent To Me",
             "type": "boolean"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
+          },
           "size": {
             "anyOf": [
               {
@@ -42788,9 +42814,11 @@
             "title": "Created At"
           },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -43080,6 +43108,17 @@
             ],
             "title": "Runtime Tag"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
+          },
           "size": {
             "anyOf": [
               {
@@ -43223,7 +43262,8 @@
           "data_identity": {
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -43469,6 +43509,36 @@
           "secrets"
         ],
         "title": "DataAppSecretsListOut",
+        "type": "object"
+      },
+      "DataAppServiceAccountRef": {
+        "properties": {
+          "active": {
+            "description": "Whether the account is active; while it is not, the app cannot read data.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "active"
+        ],
+        "title": "DataAppServiceAccountRef",
         "type": "object"
       },
       "DataAppStopOut": {
@@ -89220,16 +89290,14 @@
           "data_identity": {
             "anyOf": [
               {
-                "enum": [
-                  "owner",
-                  "viewer"
-                ],
+                "maxLength": 100,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "`owner`, `viewer`, or `service_account:<id or slug>` to run the app as that service account (an admin only).",
             "title": "Data Identity"
           },
           "data_package_ids": {
@@ -108660,11 +108728,48 @@
         "title": "ServerConfigUpdateResponse",
         "type": "object"
       },
+      "ServiceAccountBoundApp": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "state_label": {
+            "description": "The app's state in words, as its page shows it, such as `not deployed`.",
+            "title": "State Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "state",
+          "state_label"
+        ],
+        "title": "ServiceAccountBoundApp",
+        "type": "object"
+      },
       "ServiceAccountDetailResponse": {
         "properties": {
           "active": {
             "title": "Active",
             "type": "boolean"
+          },
+          "bound_apps": {
+            "description": "The hosted apps an admin bound to this account, which run as it.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountBoundApp"
+            },
+            "title": "Bound Apps",
+            "type": "array"
           },
           "created_at": {
             "title": "Created At",

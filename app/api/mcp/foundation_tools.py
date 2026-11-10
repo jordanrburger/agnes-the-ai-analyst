@@ -12675,19 +12675,20 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, idempotent=True)
-    async def data_app_set_data_identity(
-        slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
-    ) -> dict:
+    async def data_app_set_data_identity(slug: str, data_identity: str, confirm_broad_share: bool = False) -> dict:
         """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
         ``"owner"`` (today's default) runs the app's server-side data calls as
         its creator; ``"viewer"`` narrows that to the caller currently loading
         the app, so a shared app's data access follows the viewer rather than
         always the creator. Redeploys the app when it's already running.
+        ``"service_account:<id or slug>"`` (an admin only, while service apps are
+        switched on) binds the app to that service account, so it reads with the
+        account's grants; an owner or collaborator gets ``403 data_identity_admin_only``.
 
         Args:
             slug:                The app's slug.
-            data_identity:       ``"owner"`` or ``"viewer"``.
+            data_identity:       ``"owner"``, ``"viewer"`` or ``"service_account:<id or slug>"``.
             confirm_broad_share: Required (``True``) if setting ``"owner"``
                                   would leave an ALREADY broadly-shared app
                                   with data packages declared — every viewer
