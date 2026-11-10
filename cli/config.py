@@ -214,6 +214,15 @@ def _read_token_file() -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
+def _saved_server() -> str | None:
+    import yaml
+
+    try:
+        return (load_config() or {}).get("server")
+    except yaml.YAMLError:
+        return None
+
+
 def save_token(token: str, email: str, role: Optional[str] = None, server: Optional[str] = None):
     """Persist token + email + the server it was issued for to ~/.config/agnes/token.json.
 
@@ -239,19 +248,14 @@ def save_token(token: str, email: str, role: Optional[str] = None, server: Optio
     """
     server = (server or resolve_server_url() or "").rstrip("/") or None
     record = {"access_token": token, "email": email}
-    moves_config = False
     if server:
-        import yaml
-
         record["server"] = server
-        try:
-            saved = (load_config() or {}).get("server")
-        except yaml.YAMLError:
-            saved = None
-        moves_config = not saved or not _same_server(str(saved), server)
+        _saved_server()
     _write_token_file(record)
-    if moves_config:
-        save_config({"server": server})
+    if server:
+        saved = _saved_server()
+        if not saved or not _same_server(str(saved), server):
+            save_config({"server": server})
 
 
 def _write_token_file(record: dict) -> None:

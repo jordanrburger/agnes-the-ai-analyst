@@ -525,7 +525,9 @@ class TestAuthImportToken:
         token_file.write_text(
             json.dumps({"access_token": "keep", "email": "old@example.com", "server": "http://good.example.test"})
         )
-        before = (config_file.read_text(), token_file.read_text())
+
+        def snapshot():
+            return (config_file.is_dir() or config_file.read_text(), token_file.read_text())
 
         if verify == "rejected":
             patcher = self._mock_verify(401, {"detail": "Token revoked"})
@@ -533,7 +535,9 @@ class TestAuthImportToken:
             patcher = self._mock_verify_raises(httpx.ConnectError("refused"))
         else:
             patcher = self._mock_verify(200)
-            monkeypatch.setattr("cli.config.load_config", MagicMock(side_effect=PermissionError("unreadable")))
+            config_file.unlink()
+            config_file.mkdir()
+        before = snapshot()
         with patcher:
             result = runner.invoke(
                 app,
@@ -541,7 +545,7 @@ class TestAuthImportToken:
             )
 
         assert result.exit_code == 1
-        assert (config_file.read_text(), token_file.read_text()) == before
+        assert snapshot() == before
 
     def test_import_token_asks_for_the_token_without_echo_when_omitted(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_SERVER", "http://example.test")
