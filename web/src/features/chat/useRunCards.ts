@@ -93,6 +93,7 @@ export const useRunCards = ({
   onOpenConversation: (sessionId: string) => void
 }): RunCards => {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const [collapsedDetail, setCollapsedDetail] = useState<string | null>(null)
   const [working, setWorking] = useState<ReadonlyMap<string, { since: number; after: number }>>(
     new Map(),
   )
@@ -160,6 +161,7 @@ export const useRunCards = ({
 
   useEffect(() => {
     setExpanded(new Set())
+    setCollapsedDetail(null)
     setWorking(new Map())
     setStopping(new Set())
   }, [agentRef, sessionId])
@@ -185,6 +187,10 @@ export const useRunCards = ({
       return next.size === current.size ? current : next
     })
   }, [items, detailRun])
+
+  const toggleDetail = useCallback((runId: string) => {
+    setCollapsedDetail((current) => (current === runId ? null : runId))
+  }, [])
 
   const toggle = useCallback((key: string) => {
     setExpanded((current) => {
@@ -391,14 +397,14 @@ export const useRunCards = ({
         card: {
           type: entryType(detailRun),
           items: [detailRun],
-          expanded: true,
+          expanded: collapsedDetail !== detailRun.run_id,
           working: !!(detailRun.schedule_id && working.has(detailRun.schedule_id)),
           stopping: stopping.has(detailRun.run_id),
           live,
           admin,
           now,
         },
-        handlers,
+        handlers: { ...handlers, onToggle: () => toggleDetail(detailRun.run_id) },
       }
     : null
 

@@ -73,6 +73,18 @@ afterEach(() => {
 })
 
 describe('useRunCards', () => {
+  it('lets the run detail collapse and expand its run list', async () => {
+    const item = { ...run('run_1'), status: 'waiting', live: false }
+    const { hook, props } = setup(vi.fn(async () => ({ items: [item], live: true })))
+    hook.rerender({ ...props, detailRun: item })
+    await flush()
+    expect(hook.result.current.detail!.card.expanded).toBe(true)
+    act(() => hook.result.current.detail!.handlers.onToggle())
+    expect(hook.result.current.detail!.card.expanded).toBe(false)
+    act(() => hook.result.current.detail!.handlers.onToggle())
+    expect(hook.result.current.detail!.card.expanded).toBe(true)
+  })
+
   it('shares Stop and its pending state between a run detail and the conversation card', async () => {
     const item = { ...run('run_1'), status: 'running', live: true, can_cancel: true }
     const { hook, props, queryClient } = setup(vi.fn(async () => ({ items: [item], live: true })))
