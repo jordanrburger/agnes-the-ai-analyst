@@ -1019,7 +1019,11 @@ def test_knowledge_pages_carry_the_canonical_id_and_kind(state_backend, seeded_a
 @pytest.mark.pg_only
 def test_creating_an_html_page_carries_the_publish_notices(state_backend, seeded_app_both, monkeypatch):
     _skip_unless_pg(state_backend)
-    _knowledge_on(monkeypatch)
+    from app import switches
+
+    real = switches.switch_value
+    on = {"artifact_knowledge_spaces", "artifact_space_reader"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
     seen: list[tuple[str | None, str]] = []
 
     def notices(html, artifact):
