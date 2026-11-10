@@ -137,6 +137,28 @@ def test_a_retried_create_makes_a_second_thread_on_the_same_page_and_never_on_ho
     assert {r["page_id"] for r in rows} == {page} and len(rows) == 2
 
 
+def test_a_status_change_on_a_home_thread_answers_in_the_shape_of_the_comment_list(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _page = _setup(c, tok)
+    made = _comment(c, tok, aid, version=1)
+    assert made.status_code == 201, made.text
+
+    patched = c.patch(
+        f"/api/artifacts/{aid}/comments/{made.json()['id']}",
+        json={"status": "addressed", "addressed_in_version": 1},
+        headers=tok,
+    )
+    assert patched.status_code == 200, patched.text
+    listed = c.get(f"/api/artifacts/{aid}/comments", headers=tok).json()["data"][0]
+    body = patched.json()
+    assert (body["page_id"], body["page_canonical_id"]) == ("home", _home_id(aid))
+    assert body["author_name"] == listed["author_name"] != "a reader"
+
+
 def test_an_empty_page_is_refused_and_an_omitted_one_means_home(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)

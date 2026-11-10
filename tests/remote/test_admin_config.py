@@ -55,6 +55,7 @@ EXCLUDED_FROM_SWEEP = {
     "mcp_edge_identity": "an auth surface, not toggled on a shared instance",
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
+    "google_group_source": "an auth surface, not toggled on a shared instance",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
@@ -267,6 +268,8 @@ SWEEP: dict[str, SweptFlag] = {
     "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
     "slack_rich_replies": SweptFlag(("features", "slack_rich_replies")),
     "mcp_display_names": SweptFlag(("features", "mcp_display_names")),
+    "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
+    "quick_search": SweptFlag(("features", "quick_search")),
     "teams_bot": SweptFlag(
         ("teams", "enabled"),
         (StatusProbe("admin", "/api/admin/teams-secrets", (404,), (200,), off_code="teams_bot_disabled"),),

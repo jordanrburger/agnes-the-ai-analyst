@@ -58779,6 +58779,374 @@
         "title": "GoneExtraction",
         "type": "object"
       },
+      "GoogleAdminGroupReport": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "in_groups": {
+            "title": "In Groups",
+            "type": "boolean"
+          },
+          "matches_prefix": {
+            "title": "Matches Prefix",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "in_groups",
+          "matches_prefix",
+          "error_code",
+          "hint"
+        ],
+        "title": "GoogleAdminGroupReport",
+        "type": "object"
+      },
+      "GoogleConfigBody": {
+        "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Group"
+          },
+          "group_prefix": {
+            "default": "",
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "sa_email": {
+            "default": "",
+            "title": "Sa Email",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "title": "GoogleConfigBody",
+        "type": "object"
+      },
+      "GoogleEnvironment": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "admin_group": {
+            "title": "Admin Group",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "group_prefix": {
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "sa_email": {
+            "title": "Sa Email",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "enabled",
+          "subject",
+          "sa_email",
+          "group_prefix",
+          "admin_group"
+        ],
+        "title": "GoogleEnvironment",
+        "type": "object"
+      },
+      "GoogleKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "GoogleKeyBody",
+        "type": "object"
+      },
+      "GoogleSourceStatus": {
+        "properties": {
+          "admin_group": {
+            "title": "Admin Group",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/GoogleEnvironment"
+          },
+          "google_memberships": {
+            "title": "Google Memberships",
+            "type": "integer"
+          },
+          "group_prefix": {
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "it_request": {
+            "title": "It Request",
+            "type": "string"
+          },
+          "key_client_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Client Email"
+          },
+          "key_present": {
+            "title": "Key Present",
+            "type": "boolean"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_failure_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure Outcome"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "sa_email": {
+            "title": "Sa Email",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "synced_users": {
+            "title": "Synced Users",
+            "type": "integer"
+          },
+          "vault_ready": {
+            "title": "Vault Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "managed",
+          "enabled",
+          "subject",
+          "sa_email",
+          "group_prefix",
+          "admin_group",
+          "environment",
+          "key_present",
+          "key_client_email",
+          "vault_ready",
+          "synced_users",
+          "google_memberships",
+          "last_success_at",
+          "last_failure_at",
+          "last_failure_outcome",
+          "it_request"
+        ],
+        "title": "GoogleSourceStatus",
+        "type": "object"
+      },
+      "GoogleStateBody": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "GoogleStateBody",
+        "type": "object"
+      },
+      "GoogleStateResult": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "removed_memberships": {
+            "title": "Removed Memberships",
+            "type": "integer"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoogleTestResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "removed_memberships",
+          "test"
+        ],
+        "title": "GoogleStateResult",
+        "type": "object"
+      },
+      "GoogleTestBody": {
+        "properties": {
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          }
+        },
+        "title": "GoogleTestBody",
+        "type": "object"
+      },
+      "GoogleTestGroup": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "matches_prefix": {
+            "title": "Matches Prefix",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "matches_prefix"
+        ],
+        "title": "GoogleTestGroup",
+        "type": "object"
+      },
+      "GoogleTestResult": {
+        "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAdminGroupReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GoogleTestGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "would_deny_sign_in": {
+            "default": false,
+            "title": "Would Deny Sign In",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "enabled",
+          "error_code",
+          "hint",
+          "login",
+          "groups"
+        ],
+        "title": "GoogleTestResult",
+        "type": "object"
+      },
       "GrantBatchItem": {
         "properties": {
           "grant_id": {
@@ -121017,6 +121385,17 @@
             ],
             "title": "Access Policy Note"
           },
+          "access_policy_required_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Policy Required Identity"
+          },
           "access_policy_sql": {
             "anyOf": [
               {
@@ -129669,6 +130048,18 @@
               }
             ],
             "title": "Access Policy Note"
+          },
+          "access_policy_required_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Linked identity the table's access rule requires of every non-admin reader, as 'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules switch to set; null clears it. Postgres app-state only.",
+            "title": "Access Policy Required Identity"
           },
           "access_policy_sql": {
             "anyOf": [
@@ -149539,6 +149930,366 @@
           }
         },
         "summary": "Test Entra Source",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google": {
+      "get": {
+        "description": "Settings, key presence and health of the Google Workspace group source: `managed` says whether the settings come from instance.yaml or from the environment variables, `environment` shows the environment values, `key_client_email` is the stored service account's address. Never returns key material.",
+        "operationId": "get_google_source_api_admin_group_sources_google_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Google Source",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/config": {
+      "put": {
+        "description": "Save the Workspace admin address, optional service account (keyless path), group prefix and optional admin group (a Workspace group email: its members get the Admin role). Writes only instance.yaml and never `enabled`, so an instance on the environment variables stays on them until the source is turned on. Changing the admin address while the source is managed and on turns it off, without removing memberships. An omitted `admin_group` stays as it is; an empty one clears it.",
+        "operationId": "put_google_config_api_admin_group_sources_google_config_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleConfigBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Google Config",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/service-account-key": {
+      "delete": {
+        "description": "Remove the stored service-account key. The source falls back to the keyless path on GCP and is not turned off.",
+        "operationId": "clear_google_service_account_key_api_admin_group_sources_google_service_account_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Google Service Account Key",
+        "tags": [
+          "admin-group-sources"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the service account's JSON key in the vault. Write-only; the value is never returned. The key must be a service-account key file.",
+        "operationId": "set_google_service_account_key_api_admin_group_sources_google_service_account_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Service Account Key",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/state": {
+      "put": {
+        "description": "Turn the source on or off. On runs the test for the caller's own address with the saved settings (blank ones copied from the environment while the instance has not taken over) and enables only if it passes; from then on the instance.yaml settings replace the environment variables. Off removes every `google_sync` membership while groups and their grants stay, and the group-prefix sign-in gate no longer applies; the source stays off until turned on again.",
+        "operationId": "set_google_source_state_api_admin_group_sources_google_state_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleStateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleStateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Source State",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/test": {
+      "post": {
+        "description": "List the groups of one address with the saved settings and the stored key, each marked with whether it matches the group prefix, plus a report on the admin group. Settings not saved yet fall back to the environment values while the instance has not taken over. Writes nothing.",
+        "operationId": "test_google_source_api_admin_group_sources_google_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleTestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Google Source",
         "tags": [
           "admin-group-sources"
         ]
@@ -233951,7 +234702,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "post": {
-        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
         "parameters": [
           {

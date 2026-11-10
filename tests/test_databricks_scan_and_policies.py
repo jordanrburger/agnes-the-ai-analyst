@@ -908,25 +908,6 @@ class TestPolicyEnforcement:
         assert r.status_code == 200, r.text
         assert "country = 'CZ'" not in wh.statements[-1]
 
-    def test_policy_body_naming_an_unregistered_table_denies(self, seeded_app, warehouse, monkeypatch):
-        """The re-gate. The first gate pass only sees the caller's SQL; a policy
-        body can name tables the caller never wrote. Without a second pass such
-        a name ships unchecked and resolves against whatever the default
-        catalog holds."""
-        self._setup(
-            monkeypatch,
-            "SELECT * FROM orders_raw WHERE country IN (SELECT c FROM secret_mapping)",
-        )
-        c = seeded_app["client"]
-        r = c.post(
-            "/api/query",
-            json={"sql": "SELECT country, n FROM orders_raw"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 500, r.text
-        assert r.json()["detail"]["reason"] == "policy_error"
-        assert r.json()["detail"]["table"] == "dbx.sales.orders_raw"
-
     def test_snapshot_from_query_carries_the_policy(self, seeded_app, warehouse, monkeypatch):
         """A materialize must not be a way around the filter."""
         from app.api.query import run_remote_select_to_arrow
@@ -986,7 +967,7 @@ class TestReviewFindings:
         as_stored = {p["name"]: p for p in entries}
         assert list(as_stored.values()) == entries
         assert "value" not in list(as_stored.values())[0]
-        assert callable(_databricks_policy_resolver(name_lookups=[], default_catalog="main"))
+        assert callable(_databricks_policy_resolver(default_catalog="main"))
 
     def test_policy_gating_parses_databricks_statements_as_databricks(self):
         """Finding 3. The gating `rewrite_sql` used the DuckDB dialect, and
@@ -1045,18 +1026,11 @@ class TestReviewFindings:
         _assert_databricks_policy_columns_unique({}, ["id", "id"])
         _assert_databricks_policy_columns_unique({"policied_table_ids": []}, ["id", "id"])
 
-    def test_policy_body_mapping_table_is_rewritten_to_a_native_path(self, seeded_app, warehouse, monkeypatch):
-        """Finding 5. `name_lookups` was built by scanning the CALLER's SQL, so
-        a table named only inside the policy body — §15's `policy_mapping` join
-        — was never rewritten and shipped as a bare name, resolving against
-        whatever the warehouse's default context holds.
-
-        The caller deliberately holds NO grant on the mapping table: that is
-        the point of the idiom, and requiring one would make it deny."""
+    def _setup_with_region_map(self, monkeypatch, policy_sql: str, *, mapping: bool) -> None:
         from src.db import get_system_db
+        from src.repositories import table_registry_repo
         from tests.conftest import grant_table_via_package
 
-        wh, _settings = warehouse
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
         _register(
             id="dbx.sales.orders_raw",
@@ -1072,59 +1046,111 @@ class TestReviewFindings:
             bucket="sec",
             source_table="region_map",
         )
-        _set_policy(
-            "dbx.sales.orders_raw",
-            "SELECT * FROM orders_raw WHERE country IN (SELECT c FROM region_map)",
-        )
+        _set_policy("dbx.sales.orders_raw", policy_sql)
         conn = get_system_db()
         try:
+            if mapping:
+                table_registry_repo().set_policy_mapping("dbx.sec.region_map", True)
             grant_table_via_package(conn, "dbx.sales.orders_raw", "analyst1")
         finally:
             conn.close()
 
-        c = seeded_app["client"]
-        r = c.post(
+    @pytest.mark.parametrize(
+        ("policy_sql", "mapping"),
+        [
+            ("SELECT * FROM orders_raw WHERE country IN (SELECT c FROM region_map)", True),
+            ("SELECT * FROM orders_raw WHERE country = 'CZ'", False),
+        ],
+        ids=["policy-mapping-table", "any-registered-table"],
+    )
+    def test_a_caller_cte_named_after_an_ungranted_table_stays_a_cte(
+        self, seeded_app, warehouse, monkeypatch, policy_sql, mapping
+    ):
+        wh, _settings = warehouse
+        self._setup_with_region_map(monkeypatch, policy_sql, mapping=mapping)
+
+        r = seeded_app["client"].post(
             "/api/query",
-            json={"sql": "SELECT country, n FROM orders_raw"},
+            json={
+                "sql": (
+                    "WITH region_map AS (SELECT 'x' AS c) "
+                    "SELECT o.country, r.c FROM orders_raw AS o CROSS JOIN region_map AS r"
+                )
+            },
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert r.status_code == 200, r.text
         submitted = wh.statements[-1]
-        assert "`main`.`sec`.`region_map`" in submitted, f"mapping table left bare: {submitted}"
+        assert submitted.count("`main`.`sec`.`region_map`") == (1 if mapping else 0), submitted
+        assert "CROSS JOIN region_map AS r" in submitted, submitted
         assert "`main`.`sales`.`orders_raw`" in submitted
 
-    def test_an_unregistered_table_in_a_policy_body_still_denies(self, seeded_app, warehouse, monkeypatch):
-        """The mapping-table fix must not weaken the registration check that
-        stops an unknown name reaching the warehouse."""
+    def test_a_policy_body_cte_stays_a_cte_when_the_caller_reads_a_table_of_that_name(
+        self, seeded_app, warehouse, monkeypatch
+    ):
         from src.db import get_system_db
         from tests.conftest import grant_table_via_package
 
-        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-        _register(
-            id="dbx.sales.orders_raw",
-            name="orders_raw",
-            source_type="databricks",
-            bucket="sales",
-            source_table="orders_raw",
+        wh, _settings = warehouse
+        self._setup_with_region_map(
+            monkeypatch,
+            (
+                "WITH allowed AS (SELECT c FROM region_map) "
+                "SELECT * FROM orders_raw WHERE country IN (SELECT c FROM allowed)"
+            ),
+            mapping=True,
         )
-        _set_policy(
-            "dbx.sales.orders_raw",
-            "SELECT * FROM orders_raw WHERE country IN (SELECT c FROM never_registered)",
+        _register(
+            id="dbx.other.allowed", name="allowed", source_type="databricks", bucket="other", source_table="allowed"
         )
         conn = get_system_db()
         try:
-            grant_table_via_package(conn, "dbx.sales.orders_raw", "analyst1")
+            grant_table_via_package(conn, "dbx.other.allowed", "analyst1")
         finally:
             conn.close()
 
-        c = seeded_app["client"]
-        r = c.post(
+        r = seeded_app["client"].post(
+            "/api/query",
+            json={"sql": "SELECT o.country, a.c FROM orders_raw AS o CROSS JOIN allowed VERSION AS OF 3 AS a"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert r.status_code == 200, r.text
+        submitted = wh.statements[-1]
+        assert submitted.count("`main`.`other`.`allowed`") == 1, submitted
+        assert "`main`.`other`.`allowed` VERSION AS OF 3 AS a" in submitted, submitted
+
+    @pytest.mark.parametrize(
+        ("policy_sql", "mapping"),
+        [
+            ("SELECT * FROM orders_raw WHERE country IN (SELECT c FROM never_registered)", False),
+            ("SELECT * FROM orders_raw WHERE country IN (SELECT c FROM region_map)", False),
+            (
+                (
+                    "WITH region_map AS (SELECT c FROM region_map WHERE c = 'CZ') SELECT * FROM orders_raw "
+                    "WHERE country IN (SELECT c FROM region_map)"
+                ),
+                True,
+            ),
+        ],
+        ids=["unregistered", "unmarked", "cte-shadows-mapping"],
+    )
+    def test_a_policy_body_reading_anything_but_a_mapping_table_denies(
+        self, seeded_app, warehouse, monkeypatch, policy_sql, mapping
+    ):
+        wh, _settings = warehouse
+        self._setup_with_region_map(monkeypatch, policy_sql, mapping=mapping)
+        submitted_before = len(wh.statements)
+
+        r = seeded_app["client"].post(
             "/api/query",
             json={"sql": "SELECT country, n FROM orders_raw"},
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert r.status_code == 500, r.text
         assert r.json()["detail"]["reason"] == "policy_error"
+        assert r.json()["detail"]["table"] == "dbx.sales.orders_raw"
+        assert "region_map" not in r.text and "never_registered" not in r.text
+        assert len(wh.statements) == submitted_before
 
 
 class TestSecondReviewRound:
@@ -1195,7 +1221,7 @@ class TestSecondReviewRound:
         )
         _set_policy("dbx.sales.orders_raw", "SELECT * FROM orders_raw WHERE country = 'CZ'")
 
-        resolve = _databricks_policy_resolver(name_lookups=[], default_catalog="main")
+        resolve = _databricks_policy_resolver(default_catalog="main")
         relation = resolve("orders_raw", {"id": "analyst1", "email": "analyst1@test.com"})
 
         assert relation.policied
@@ -1631,9 +1657,9 @@ class TestPolicyBodyRewriteStaysInTablePosition:
     ]
 
     def _rewrite(self, sql: str) -> str:
-        from connectors.databricks.remote import rewrite_policy_body_to_native
+        from connectors.databricks.remote import rewrite_table_references_to_native
 
-        return rewrite_policy_body_to_native(sql, self.LOOKUPS, "main")
+        return rewrite_table_references_to_native(sql, self.LOOKUPS, "main")
 
     def test_a_qualifier_style_body_does_not_become_a_four_part_column(self):
         """The finding, verbatim. `main.sales.orders_raw.country` is a
@@ -1700,10 +1726,10 @@ class TestPolicyBodyRewriteStaysInTablePosition:
         """Moving off the textual path must not drop `quote_dbx_path`'s
         safe-alphabet check — that is what stops a backtick in a registry row
         from breaking out of the quoting."""
-        from connectors.databricks.remote import rewrite_policy_body_to_native
+        from connectors.databricks.remote import rewrite_table_references_to_native
 
         with pytest.raises(DatabricksRemoteError) as exc:
-            rewrite_policy_body_to_native(
+            rewrite_table_references_to_native(
                 "SELECT * FROM orders_raw", [("orders_raw", "main", "sa`les", "orders_raw")], "main"
             )
         assert exc.value.reason == "databricks_unsafe_identifier"
@@ -1727,7 +1753,7 @@ class TestPolicyBodyRewriteStaysInTablePosition:
             "SELECT orders_raw.country, orders_raw.n FROM orders_raw WHERE orders_raw.country = 'CZ'",
         )
 
-        resolve = _databricks_policy_resolver(name_lookups=[], default_catalog="main")
+        resolve = _databricks_policy_resolver(default_catalog="main")
         relation = resolve("orders_raw", {"id": "analyst1", "email": "analyst1@test.com"})
 
         assert relation.policied

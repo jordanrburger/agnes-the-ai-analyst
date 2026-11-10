@@ -1038,6 +1038,10 @@ _Avoid_: OTEL key, ingest key
 Where a session in the overviews came from: a web chat, an uploaded transcript, or telemetry received over OpenTelemetry.
 _Avoid_: surface, channel
 
+**Session Transcript**:
+The record of one session that the Sessions overview shows and analyses: an uploaded transcript, a telemetry session, or the copy of a web chat made for the overview. Transcript retention deletes it; the web chat it was copied from stays in its owner's chat history.
+_Avoid_: conversation (for this record), chat log
+
 **Unassigned Session**:
 A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
 _Avoid_: anonymous session, orphan session
@@ -1243,7 +1247,7 @@ A configured connection to a directory that Agnes reads group memberships from, 
 _Avoid_: Group sync provider, directory connector, source
 
 **Admin Group**:
-The one directory group per Group Source, chosen by its own ID and never by its name, whose members that source also gives the Content admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers it, and admins added by hand are never affected. A directory group never confers Super admin.
+The one directory group per Group Source, chosen by its own ID (for Google Workspace, its group email) and never by its display name, whose members that source also gives the Content admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers it, and admins added by hand are never affected. A directory group never confers Super admin.
 _Avoid_: Admin mapping, admin sync group, super-admin group
 
 **Content admin**:
@@ -1293,6 +1297,14 @@ _Avoid_: Group-only policy, table-level policy
 **Row verdict**:
 What a policy preview concludes for one person or group under an Identity-only policy: sees every row, or sees none, read from that persona's exact row count over the whole table. Never derived from a sample.
 _Avoid_: Verdict (alone), access result
+
+**Linked identity**:
+The record that an Agnes account signed in through the External SSO Sign-in as one person of the identity provider (for Microsoft Entra ID: the tenant and the person's object ID). It belongs to the account, so the person's tokens and other sign-in methods carry it too.
+_Avoid_: SSO binding, external identity, Binding (unqualified)
+
+**Required identity**:
+The Linked identity a table access policy demands of every reader it filters, named by provider and tenant (`entra_oidc:<tenant ID>`). A reader without a matching Linked identity is refused with the fix to sign in with SSO instead of being filtered; an admin bypass is not affected.
+_Avoid_: Identity requirement, SSO-only table
 
 ## Administration
 

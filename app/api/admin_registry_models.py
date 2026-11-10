@@ -75,6 +75,7 @@ class TableRegistryRow(BaseModel):
     access_policy_note: str | None = None
     access_policy_updated_at: RegistryStamp | None = None
     access_policy_updated_by: str | None = None
+    access_policy_required_identity: str | None = None
     policy_mapping: bool | None = None
     enforcement_mode: Literal["service", "passthrough"] | None = None
     inherited_enforcement_mode: Literal["service", "passthrough"] | None = None

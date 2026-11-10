@@ -47,26 +47,23 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import List
+
+from app.auth.group_sources.google_config import MOCK_ENV, SA_EMAIL_ENV, SUBJECT_ENV
 
 logger = logging.getLogger(__name__)
-
-# Bypass real API entirely. Comma-separated group emails. Empty → []. Unset →
-# real keyless-DWD path.
-MOCK_ENV = "GOOGLE_ADMIN_SDK_MOCK_GROUPS"
-
-# Required: the Workspace admin email impersonated through DWD.
-SUBJECT_ENV = "GOOGLE_ADMIN_SDK_SUBJECT"
-
-# Optional: SA email override. When unset, auto-detect from GCE metadata.
-SA_EMAIL_ENV = "GOOGLE_ADMIN_SDK_SA_EMAIL"
 
 SCOPE = "https://www.googleapis.com/auth/admin.directory.group.readonly"
 
 _METADATA_SA_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
 
 
-def fetch_user_groups(email: str) -> List[str]:
+@dataclass
+class FetchOutcome:
+    groups: list[str] = field(default_factory=list)
+    user_gone: bool = False
+
+
+def fetch_user_groups(email: str) -> list[str]:
     """Return the list of group emails ``email`` is a member of."""
     mock = os.environ.get(MOCK_ENV)
     if mock is not None:
@@ -74,16 +71,27 @@ def fetch_user_groups(email: str) -> List[str]:
     return _fetch_real(email)
 
 
-def _detect_sa_email() -> str | None:
+def fetch_user_groups_outcome(email: str) -> FetchOutcome:
+    mock = os.environ.get(MOCK_ENV)
+    if mock is not None:
+        return FetchOutcome([g.strip() for g in mock.split(",") if g.strip()])
+    return _fetch_real_outcome(email, detect_gone=True)
+
+
+def _detect_sa_email(explicit: str | None = None) -> str | None:
     """Return the SA email this process should impersonate as.
 
     Order of resolution:
-      1. ``GOOGLE_ADMIN_SDK_SA_EMAIL`` env var — explicit override.
+      1. The configured service account (``group_sources.google.sa_email``
+         when managed, ``GOOGLE_ADMIN_SDK_SA_EMAIL`` otherwise).
       2. GCE metadata server — the SA the VM is attached to.
 
     Returns ``None`` when neither is available (off-VM with no override).
     """
-    explicit = os.environ.get(SA_EMAIL_ENV, "").strip()
+    if explicit is None:
+        from app.auth.group_sources import google_config
+
+        explicit = google_config.load().sa_email
     if explicit:
         return explicit
     try:
@@ -97,26 +105,15 @@ def _detect_sa_email() -> str | None:
         return None
 
 
-def _fetch_real(email: str) -> List[str]:
-    try:
-        from google.auth import default, iam
-        from google.auth.transport.requests import Request
-        from google.oauth2 import service_account
-        from googleapiclient.discovery import build
-    except ImportError as e:
-        raise GroupFetchUnavailable("google-api-python-client / google-auth not installed") from e
+def build_directory_service(subject: str, sa_email: str | None, key: dict | None):
+    from google.auth import default, iam
+    from google.auth.transport.requests import Request
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
 
-    subject = os.environ.get(SUBJECT_ENV, "").strip()
-    if not subject:
-        raise GroupFetchUnavailable(f"{SUBJECT_ENV} not set (keyless DWD requires an admin email to impersonate)")
-
-    sa_email = _detect_sa_email()
-    if not sa_email:
-        raise GroupFetchUnavailable(
-            f"could not determine the VM service account email (metadata server unreachable and {SA_EMAIL_ENV} not set)"
-        )
-
-    try:
+    if key is not None:
+        creds = service_account.Credentials.from_service_account_info(key, scopes=[SCOPE], subject=subject)
+    else:
         source, _ = default()
         signer = iam.Signer(Request(), source, sa_email)
         creds = service_account.Credentials(
@@ -126,39 +123,90 @@ def _fetch_real(email: str) -> List[str]:
             scopes=[SCOPE],
             subject=subject,
         )
-        service = build(
-            "admin",
-            "directory_v1",
-            credentials=creds,
-            cache_discovery=False,
+    return build(
+        "admin",
+        "directory_v1",
+        credentials=creds,
+        cache_discovery=False,
+    )
+
+
+def list_directory_groups(service, email: str) -> list[str]:
+    groups: list[str] = []
+    page_token: str | None = None
+    while True:
+        resp = (
+            service.groups()
+            .list(
+                userKey=email,
+                maxResults=200,
+                pageToken=page_token,
+            )
+            .execute()
         )
+        for g in resp.get("groups", []):
+            gid = g.get("email")
+            if gid:
+                groups.append(gid)
+        page_token = resp.get("nextPageToken")
+        if not page_token:
+            break
+    return groups
+
+
+def _fetch_real(email: str) -> list[str]:
+    return _fetch_real_outcome(email, detect_gone=False).groups
+
+
+def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
+    try:
+        import google.auth  # noqa: F401
+        import googleapiclient.discovery  # noqa: F401
+        from googleapiclient.errors import HttpError
+    except ImportError as e:
+        raise GroupFetchUnavailable("google-api-python-client / google-auth not installed") from e
+
+    from app.auth.group_sources import google_config
+
+    cfg = google_config.load()
+    subject = cfg.subject
+    if not subject:
+        raise GroupFetchUnavailable(
+            f"no Workspace admin address to impersonate ({SUBJECT_ENV} or group_sources.google.subject)"
+        )
+
+    key = None
+    if cfg.managed:
+        try:
+            key = google_config.service_account_key()
+            if key is None and google_config.key_present():
+                raise ValueError("the stored key is not a usable service-account key")
+        except Exception as e:
+            raise GroupFetchUnavailable(f"service-account key unavailable: {e}") from e
+
+    sa_email = None
+    if key is None:
+        sa_email = _detect_sa_email(cfg.sa_email)
+        if not sa_email:
+            raise GroupFetchUnavailable(
+                "could not determine the VM service account email "
+                f"(metadata server unreachable and {SA_EMAIL_ENV} not set)"
+            )
+
+    try:
+        service = build_directory_service(subject, sa_email, key)
     except Exception as e:
         raise GroupFetchUnavailable(f"Admin SDK init failed: {e}") from e
 
-    groups: List[str] = []
-    page_token: str | None = None
     try:
-        while True:
-            resp = (
-                service.groups()
-                .list(
-                    userKey=email,
-                    maxResults=200,
-                    pageToken=page_token,
-                )
-                .execute()
-            )
-            for g in resp.get("groups", []):
-                gid = g.get("email")
-                if gid:
-                    groups.append(gid)
-            page_token = resp.get("nextPageToken")
-            if not page_token:
-                break
+        return FetchOutcome(list_directory_groups(service, email))
+    except HttpError as e:
+        if detect_gone and getattr(e.resp, "status", None) == 404:
+            logger.info("Group fetch for %s: Workspace has no such user", email)
+            return FetchOutcome(user_gone=True)
+        raise GroupFetchUnavailable(f"Admin SDK group list failed: {e}") from e
     except Exception as e:
         raise GroupFetchUnavailable(f"Admin SDK group list failed: {e}") from e
-
-    return groups
 
 
 class GroupFetchUnavailable(Exception):
@@ -169,6 +217,7 @@ class GroupFetchUnavailable(Exception):
 class GroupAnswer:
     started_at: datetime | None
     groups: list[str] | None
+    user_gone: bool = False
 
 
 SNAPSHOT_GRACE = timedelta(days=7)
@@ -176,6 +225,7 @@ SNAPSHOT_GRACE = timedelta(days=7)
 
 def fetch_group_answer(email: str) -> GroupAnswer:
     from app.auth.group_resync import fetch_clock
+    from app.auth.group_sources import google_config
 
     try:
         started_at = fetch_clock()
@@ -183,6 +233,12 @@ def fetch_group_answer(email: str) -> GroupAnswer:
         logger.warning("Group sync for %s skipped: database clock unavailable: %s", email, e)
         return GroupAnswer(None, None)
     try:
+        cfg = google_config.load()
+        if cfg.managed and not cfg.enabled:
+            return GroupAnswer(started_at, None)
+        if google_config.switch_on():
+            outcome = fetch_user_groups_outcome(email)
+            return GroupAnswer(started_at, outcome.groups, user_gone=outcome.user_gone)
         groups = fetch_user_groups(email)
     except Exception as e:  # noqa: BLE001
         logger.warning("Group fetch failed for %s: %s", email, e)
@@ -190,26 +246,33 @@ def fetch_group_answer(email: str) -> GroupAnswer:
     return GroupAnswer(started_at, groups)
 
 
+def _gate() -> tuple[str, str]:
+    from app.auth.group_sources import google_config
+
+    cfg = google_config.active()
+    return cfg.group_prefix, cfg.admin_group
+
+
 def group_gate_configured() -> bool:
-    return bool(os.environ.get(PREFIX_ENV, "").strip())
+    return bool(_gate()[0])
 
 
 def sign_in_refusal(answer: GroupAnswer, user_id: str | None) -> str | None:
-    prefix = os.environ.get(PREFIX_ENV, "").strip().lower()
+    prefix, admin_group = _gate()
     if not prefix:
         return None
     if answer.groups is None:
-        return None if user_id and _snapshot_admits(user_id, prefix) else "group_check_unavailable"
+        return None if user_id and _snapshot_admits(user_id, prefix, admin_group) else "group_check_unavailable"
     if any(g.lower().startswith(prefix) for g in answer.groups):
         return None
     return "not_in_allowed_group"
 
 
-def _snapshot_admits(user_id: str, prefix: str) -> bool:
+def _snapshot_admits(user_id: str, prefix: str, admin_group: str) -> bool:
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo, user_group_members_repo
 
-    admin_under_prefix = os.environ.get(ADMIN_EMAIL_ENV, "").strip().lower().startswith(prefix)
+    admin_under_prefix = admin_group.startswith(prefix)
     rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
     if not any(
         row.get("source") == "google_sync"
@@ -228,20 +291,6 @@ def _snapshot_admits(user_id: str, prefix: str) -> bool:
     return synced_at is not None and repo.db_now() - synced_at <= SNAPSHOT_GRACE
 
 
-# Env vars driving prefix filter + system-group mapping. Read per-call so
-# operators can flip them via env without restarting the process; matches
-# the OAuth callback's historical behavior.
-#
-# `AGNES_GROUP_EVERYONE_EMAIL` was the third one, mapping a Workspace group
-# into the seeded `Everyone` row. Migration 0098 converted every instance
-# that had it set into an ordinary synced group named after the email, so
-# nothing reads the variable at runtime any more — it is inert if still set.
-# `AGNES_GROUP_ADMIN_EMAIL` is unaffected: `Admin` is a capability, not an
-# audience, and mapping it to a Workspace group narrows nothing.
-PREFIX_ENV = "AGNES_GOOGLE_GROUP_PREFIX"
-ADMIN_EMAIL_ENV = "AGNES_GROUP_ADMIN_EMAIL"
-
-
 @dataclass
 class SyncResult:
     """Outcome of an ``apply_user_groups`` call.
@@ -256,14 +305,15 @@ class SyncResult:
         when ``soft_failed`` or ``denied``.
     """
 
-    fetched: List[str] = field(default_factory=list)
-    relevant: List[str] = field(default_factory=list)
+    fetched: list[str] = field(default_factory=list)
+    relevant: list[str] = field(default_factory=list)
     denied: bool = False
     soft_failed: bool = False
     applied: bool = False
     # True iff the write was refused because a snapshot whose fetch started
     # later was already applied (a concurrent sync won). Nothing was written.
     superseded: bool = False
+    user_gone: bool = False
 
 
 def apply_user_groups(
@@ -295,7 +345,9 @@ def apply_user_groups(
     from app.auth.group_resync import record_attempt
 
     outcome = (
-        "applied"
+        "user_gone"
+        if result.user_gone
+        else "applied"
         if result.applied
         else "superseded"
         if result.superseded
@@ -366,8 +418,14 @@ def _apply_user_groups(
 
     result = SyncResult()
 
-    prefix = os.environ.get(PREFIX_ENV, "").strip().lower()
-    admin_email = os.environ.get(ADMIN_EMAIL_ENV, "").strip().lower()
+    from app.auth.group_sources import google_config
+
+    cfg = google_config.load()
+    if cfg.managed and not cfg.enabled:
+        result.soft_failed = True
+        return result
+    prefix = cfg.group_prefix
+    admin_email = cfg.admin_group
 
     if answer is None:
         answer = fetch_group_answer(email)
@@ -376,6 +434,20 @@ def _apply_user_groups(
         return result
     fetch_started_at = answer.started_at
     group_emails = answer.groups
+
+    if answer.user_gone:
+        from app.auth.group_resync import write_snapshot
+
+        try:
+            if write_snapshot(user_id, [], fetch_started_at):
+                result.user_gone = True
+                result.applied = True
+            else:
+                result.superseded = True
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Group clear failed for %s: %s", email, e)
+            result.soft_failed = True
+        return result
 
     if not group_emails:
         logger.info(

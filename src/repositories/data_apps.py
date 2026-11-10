@@ -273,7 +273,7 @@ class DataAppsRepository:
         slug: str,
         name: str,
         external_url: str,
-        source_ref: Optional[str],
+        source_ref: str | None,
         description: str = "",
         owner_user_id: str = "system",
         managed: bool = True,
