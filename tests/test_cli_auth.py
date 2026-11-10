@@ -516,7 +516,7 @@ class TestAuthImportToken:
         assert result.exit_code == 1
         assert not (tmp_path / "config" / "config.yaml").exists()
 
-    @pytest.mark.parametrize("verify", ["rejected", "unreachable"])
+    @pytest.mark.parametrize("verify", ["rejected", "unreachable", "unreadable_config"])
     def test_import_token_failed_verification_leaves_the_profile_untouched(self, tmp_path, monkeypatch, verify):
         monkeypatch.delenv("AGNES_SERVER", raising=False)
         config_file = tmp_path / "config" / "config.yaml"
@@ -529,8 +529,11 @@ class TestAuthImportToken:
 
         if verify == "rejected":
             patcher = self._mock_verify(401, {"detail": "Token revoked"})
-        else:
+        elif verify == "unreachable":
             patcher = self._mock_verify_raises(httpx.ConnectError("refused"))
+        else:
+            patcher = self._mock_verify(200)
+            monkeypatch.setattr("cli.config.load_config", MagicMock(side_effect=PermissionError("unreadable")))
         with patcher:
             result = runner.invoke(
                 app,

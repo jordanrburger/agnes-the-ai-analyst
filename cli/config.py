@@ -239,18 +239,19 @@ def save_token(token: str, email: str, role: Optional[str] = None, server: Optio
     """
     server = (server or resolve_server_url() or "").rstrip("/") or None
     record = {"access_token": token, "email": email}
-    if server:
-        record["server"] = server
-    _write_token_file(record)
+    moves_config = False
     if server:
         import yaml
 
+        record["server"] = server
         try:
             saved = (load_config() or {}).get("server")
         except yaml.YAMLError:
             saved = None
-        if not saved or not _same_server(str(saved), server):
-            save_config({"server": server})
+        moves_config = not saved or not _same_server(str(saved), server)
+    _write_token_file(record)
+    if moves_config:
+        save_config({"server": server})
 
 
 def _write_token_file(record: dict) -> None:
