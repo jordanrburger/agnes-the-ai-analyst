@@ -5093,7 +5093,8 @@ async def _consume_turn(
             _settle_answer()
             answered = True
     if budget_hit and not stream_abandoned:
-        if not answered:
+        has_text = any(t.strip() for t in collected_text) or bool("".join(streamed_pieces))
+        if not answered and (has_text or (merge is not None and merge.waiting)):
             _settle_answer()
         _emit(
             {

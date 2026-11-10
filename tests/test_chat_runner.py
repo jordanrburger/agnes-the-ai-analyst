@@ -834,7 +834,7 @@ def test_real_agent_loop_uses_query_not_connect_for_messages(monkeypatch):
     assert client.calls.count(("connect", None)) == 1
 
 
-@pytest.mark.parametrize("tail", ["result", "raises", "dead_client"])
+@pytest.mark.parametrize("tail", ["result", "raises", "raises_without_text", "dead_client"])
 def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch, tail):
     """At the tool-call budget the turn is interrupted and read to its end,
     whether the interrupted stream closes with a result or raises; the partial
@@ -846,6 +846,7 @@ def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch,
     ending = {
         "result": mod.ResultMessage(),
         "raises": RuntimeError("interrupted by user"),
+        "raises_without_text": RuntimeError("interrupted by user"),
         "dead_client": mod.ProcessError("CLI exited"),
     }[tail]
 
@@ -861,7 +862,7 @@ def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch,
         _call(4),
         _call(5),
         mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t4", content="ok")]),
-        mod.AssistantMessage(content=[mod.TextBlock(text="partial")]),
+        *([] if tail == "raises_without_text" else [mod.AssistantMessage(content=[mod.TextBlock(text="partial")])]),
         ending,
     ]
     if tail == "dead_client":
@@ -876,8 +877,12 @@ def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch,
     assert [f["tool_use_id"] for f in emitted if f["type"] == "tool_call"] == ["t1", "t2", "t3", "t4"]
     assert any(f["type"] == "tool_result" and f.get("tool_use_id") == "t4" for f in emitted)
     types = [f["type"] for f in emitted]
-    assert types.index("assistant_message") < types.index("confirmation_required") < types.index("done")
-    assert next(f for f in emitted if f["type"] == "assistant_message")["content"] == "partial"
+    if tail == "raises_without_text":
+        assert "assistant_message" not in types
+    else:
+        assert types.index("assistant_message") < types.index("confirmation_required")
+        assert next(f for f in emitted if f["type"] == "assistant_message")["content"] == "partial"
+    assert types.index("confirmation_required") < types.index("done")
     assert next(f for f in emitted if f["type"] == "confirmation_required")["budget"] == 2
 
 
