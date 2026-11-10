@@ -5,7 +5,11 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.instance_config import get_public_url, get_session_analysis_config
+from app.instance_config import (
+    get_public_url,
+    get_session_analysis_config,
+    get_session_analysis_failure_issues_config,
+)
 from src.repositories import RequiresPostgresBackend, export_watermarks_repo, session_facets_repo
 from src.session_analysis.deterministic import failure_signatures
 
@@ -24,8 +28,11 @@ def _limit(payload: dict) -> int:
 
 
 def run(payload: dict) -> dict[str, Any]:
-    if get_session_analysis_config() is None:
+    cfg = get_session_analysis_config()
+    if cfg is None or get_session_analysis_failure_issues_config() is None:
         return {"status": "skipped", "reason": "disabled"}
+    if "chat" not in cfg["corpora"]:
+        return {"status": "skipped", "reason": "chat_corpus_excluded"}
     try:
         facets = session_facets_repo()
         watermarks = export_watermarks_repo()
@@ -36,7 +43,13 @@ def run(payload: dict) -> dict[str, Any]:
 
     host = urlsplit(get_public_url()).hostname
     limit = _limit(payload)
-    counts = {"checked": 0, "with_codes": 0, "no_tool_output": 0, "conversation_gone": 0}
+    counts = {
+        "checked": 0,
+        "with_codes": 0,
+        "without_tool_output": 0,
+        "changed_since_extraction": 0,
+        "conversation_gone": 0,
+    }
     after: tuple[datetime, str] | None = watermarks.get(WATERMARK_NAME)
     seen = 0
     while seen < limit:
@@ -52,6 +65,9 @@ def run(payload: dict) -> dict[str, Any]:
             if record is None:
                 counts["conversation_gone"] += 1
                 continue
+            if record.conversation_end != row["conversation_end"]:
+                counts["changed_since_extraction"] += 1
+                continue
             if host:
                 record = replace(record, public_host=host)
             found = failure_signatures(record)
@@ -60,7 +76,9 @@ def run(payload: dict) -> dict[str, Any]:
             )
             counts["checked"] += 1
             counts["with_codes"] += bool(found)
-            counts["no_tool_output"] += bool(record.tool_results) and not any(r.output for r in record.tool_results)
+            counts["without_tool_output"] += bool(record.tool_results) and not any(
+                r.output for r in record.tool_results
+            )
         seen += len(rows)
         after = (rows[-1]["extracted_at"], rows[-1]["thread_id"])
         watermarks.set(WATERMARK_NAME, after[0], after[1])

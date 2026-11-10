@@ -1268,7 +1268,7 @@ class SessionFacetsPgRepository:
         self, source: str, after: tuple[datetime, str] | None, limit: int
     ) -> list[dict[str, Any]]:
         stmt = (
-            sa.select(SessionFacet.thread_id, SessionFacet.extracted_at)
+            sa.select(SessionFacet.thread_id, SessionFacet.extracted_at, SessionFacet.conversation_end)
             .where(SessionFacet.source == source)
             .where(SessionFacet.failure_signatures.is_(None))
             .where(_not_private())
