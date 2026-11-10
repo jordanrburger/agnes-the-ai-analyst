@@ -74,8 +74,9 @@ PUT validation time, so the admin is notified immediately.
 |---|---|---|
 | `instance.name` | string | `instance.name` from `instance.yaml` |
 | `instance.subtitle` | string | `instance.subtitle` from `instance.yaml` |
-| `server.url` | string | Full server URL at render time |
-| `server.hostname` | string | Host part only |
+| `server.url` | string | The address the `agnes` CLI uses to reach the server. In a Docker chat sandbox it is the internal address (`AGNES_INTERNAL_URL`, e.g. `http://app:8000`), which no browser can open, so never link a person to it |
+| `server.hostname` | string | Host part of `server.url` only |
+| `server.public_url` | string | The instance's public URL (`PUBLIC_URL`, then `server.public_url` in `instance.yaml`, then `AGNES_BASE_URL` / `SERVER_URL`). Use it for every link shown to a person. Empty in a chat sandbox when none is set; a laptop render (`agnes init`) falls back to `server.url` |
 | `sync_interval` | string | e.g. `"1h"` from `instance.yaml` |
 | `data_source.type` | string | `keboola`, `bigquery`, or `local` |
 | `data_source.source_types` | list[str] | Sorted distinct `source_type` values of the tables visible to the calling user. Use this (together with `data_source.type`) to gate engine-specific guidance — a multi-source instance can register e.g. BigQuery or Databricks rows while `type` stays `local` |
