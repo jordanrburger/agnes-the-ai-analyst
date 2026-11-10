@@ -120,6 +120,19 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
   ) as SaSearch
 }
 
+const AUDIENCE_KEYS = ['started', 'person', 'agent'] as const
+
+export function hasAudience(search: SaSearch): boolean {
+  return AUDIENCE_KEYS.some((key) => search[key])
+}
+
+export function scopeAudience(search: SaSearch, on: boolean): SaSearch {
+  if (on || !hasAudience(search)) return search
+  const next = { ...search }
+  for (const key of AUDIENCE_KEYS) delete next[key]
+  return next
+}
+
 export interface Resolved {
   view: View
   days: number

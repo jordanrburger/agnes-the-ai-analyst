@@ -1195,9 +1195,10 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   for and how it went. With **Open the page with what needs attention** on under
   Session analysis in [Instance settings](/admin/server-config), the Overview
   tab opens with **Needs attention**: up to three open Topic Findings, then the
-  worst problems in the window and source you chose (a Category that succeeds
-  far less often than the rest, the most common failure, and frustrated or
-  unhappy people), each linking to the conversations behind it. **Run now** starts a paid run, so it asks first and gives
+  worst problems in the window, source and Started by, Person and Agent filters
+  you chose (a Category that succeeds far less often than the rest, the most
+  common failure, and frustrated or unhappy people), each linking to the
+  conversations behind it. **Run now** starts a paid run, so it asks first and gives
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
