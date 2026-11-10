@@ -23,9 +23,11 @@ def _parser() -> argparse.ArgumentParser:
     prove.add_argument("--base-url", default="http://127.0.0.1:8775")
     prove.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/stub/instance"))
     answer = sub.add_parser(
-        "answer", help="Ask the graph-off agent (arm A) the cases of some tiers and keep each answer."
+        "answer",
+        help="Ask arm A (graph off) or arm B (graph, today's tools) the cases of some tiers and keep each answer.",
     )
     answer.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    answer.add_argument("--arm", choices=("A", "B"), default="A", help="A: graph off; B: graph, today's tools")
     answer.add_argument("--tiers", required=True, help="Comma-separated: narrow, medium, wide")
     answer.add_argument("--runs", type=int, default=1, help="Answers per case")
     answer.add_argument("--max-usd", type=float, required=True, help="Stop before an answer would pass this spend")
@@ -95,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
                         runs=args.runs,
                         answer_budget_usd=args.answer_budget_usd,
                         plan_only=args.plan_only,
+                        arm=args.arm,
                         command=" ".join(["python -m scripts.eval.wide_company", *sys.argv[1:]]),
                     )
                 )

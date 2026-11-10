@@ -16,6 +16,7 @@ from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.checks import (
     ARM_BASELINE,
+    ARM_CANDIDATE,
     CHECKPOINT_FILE,
     GRAPH_KIND,
     ROLE_PROPOSAL,
@@ -45,6 +46,8 @@ TIERS = ("narrow", "medium", "wide")
 STACK_SCRIPTED = "scripted"
 STACK_PAID = "paid"
 PROFILE_KEYS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd", "max_run_minutes")
+ARM_NAMES = {"A": ARM_BASELINE, "B": ARM_CANDIDATE}
+ARM_LABELS = {"A": "graph off", "B": "graph, today's tools"}
 NO_EXPECTATION = CheckExpect(must_contain=(), must_not_contain=(), tables=(), metrics=(), expected_source=None)
 
 
@@ -61,6 +64,7 @@ class AnswerRequest:
     answer_budget_usd: float | None = None
     plan_only: bool = False
     command: str = ""
+    arm: str = "A"
 
 
 def _stored_profile(driver: Driver, path: str, token: str) -> dict[str, Any]:
@@ -132,6 +136,8 @@ def run_answers(
     log: Callable[[str], None] = lambda line: print(line, file=sys.stderr),
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
+    if request.arm not in ARM_NAMES:
+        raise CheckRefused(f"arm {request.arm!r} is not one of {', '.join(ARM_NAMES)}")
     if request.stack not in (STACK_SCRIPTED, STACK_PAID):
         raise CheckRefused(f"stack {request.stack!r} is not {STACK_SCRIPTED} or {STACK_PAID}")
     if request.runs < 1:
@@ -151,7 +157,7 @@ def run_answers(
     per_answer = 0.0 if scripted else answer_estimate(settings)
     worst = None if scripted or request.answer_budget_usd is None else round(request.answer_budget_usd * len(slots), 2)
     log(
-        f"answer: command=`{request.command}` arm=A (graph off) tiers={','.join(request.tiers)} cases={len(cases)} "
+        f"answer: command=`{request.command}` arm={request.arm} ({ARM_LABELS[request.arm]}) tiers={','.join(request.tiers)} cases={len(cases)} "
         f"runs={request.runs} answers={len(slots)} model={settings.answer_model} stack={request.stack} "
         f"est=${per_answer * len(slots):.2f} per_answer_limit=${request.answer_budget_usd or 0:.2f} "
         f"all_at_limit=${worst or 0:.2f} cap=${request.max_usd:.2f}"
@@ -191,10 +197,10 @@ def _answer(
     kind = KINDS[GRAPH_KIND]
     ensure_askers_group(driver, (c.asker for c in cases))
     kind.prepare(driver, eval_agent=settings.eval_agent, answer_model=settings.answer_model)
-    slug = kind.baseline_slug(settings.eval_agent)
+    slug = kind.baseline_slug(settings.eval_agent) if request.arm == "A" else kind.candidate_slug(settings.eval_agent)
     agent = agent_by_slug(driver, slug)
     if agent is None:
-        raise CheckRefused(f"the graph-off agent {slug!r} is not on the stack")
+        raise CheckRefused(f"the {ARM_LABELS[request.arm]} agent {slug!r} is not on the stack")
     if not scripted and not agnes.is_model(str(agent.get("model") or ""), settings.answer_model):
         raise CheckRefused(
             f"agent {slug!r} pins {agent.get('model')!r}, the lock's answer model is {settings.answer_model}"
@@ -224,11 +230,12 @@ def _ask(
     clock: Callable[[], float],
 ) -> dict[str, Any]:
     scripted = request.stack == STACK_SCRIPTED
+    arm = ARM_NAMES[request.arm]
     planned = [[case_sha256(case), run] for case, run in slots]
     identity = {
         "base_url": request.base_url,
         "kind": "wide_answers",
-        "arm": ARM_BASELINE,
+        "arm": arm,
         "lock": lock.sha256,
         "slots": hashlib.sha256(_canonical(planned).encode()).hexdigest(),
         "stack": request.stack,
@@ -241,7 +248,7 @@ def _ask(
         log(
             "answer: the stack's agents, memory or access changed since the first answer; read this run with that in mind"
         )
-    to_ask = [(case, run) for case, run in slots if (ARM_BASELINE, case.id, run) not in checkpoint.answers]
+    to_ask = [(case, run) for case, run in slots if (arm, case.id, run) not in checkpoint.answers]
     if per_answer * len(to_ask) > request.max_usd and not scripted:
         log(
             f"answer: the estimate for the rest passes ${request.max_usd:.2f}, so this run may stop early and keep its answers"
@@ -269,8 +276,8 @@ def _ask(
         checkpoint=checkpoint,
         meter=meter,
     )
-    arm_run.run(slots, arm=ARM_BASELINE, slug=slug)
-    kept = [a for a in checkpoint.answers.values() if a.arm == ARM_BASELINE]
+    arm_run.run(slots, arm=arm, slug=slug)
+    kept = [a for a in checkpoint.answers.values() if a.arm == arm]
     return {
         "checkpoint": str(checkpoint.path),
         "answers": len(kept),
