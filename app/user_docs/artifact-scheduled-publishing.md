@@ -7,20 +7,21 @@ requires: artifacts
 ---
 
 A report that a script rebuilds every night should not be published with a
-person's token. When that person leaves, their token stops and so does the
-report. Publish it as a **service account** instead: an account a program uses,
-created by an admin, whose tokens keep working whoever comes and goes.
+person's token. It stops updating when that person's account is deactivated or
+removed, or their token expires. Publish it as a **service account** instead: an
+account a program uses, created by an admin, that does not depend on any one
+person's account.
 
 The job publishes a new **version** of one artifact on every run. The artifact
-keeps its reader link, so everyone who has the link or a bookmark sees the
-newest report as soon as it is published.
+keeps its reader link, so everyone it is shared with sees the newest report the
+next time they open the link.
 
 ## Who does what
 
 - **An admin** creates the service account and mints its token, once, and
   mints a new token before the old one expires.
 - **The owner of the job** (a data engineer, a CI pipeline) keeps the token as
-  a secret and runs the publish command on a schedule.
+  a secret and runs the publish script on a schedule.
 - **Readers** do nothing: they keep opening the same link.
 
 ## 1. The admin creates the service account and its token
@@ -34,13 +35,16 @@ agnes admin service-account create "Daily sales report" --slug sales-report \
 agnes admin service-account token sales-report --name nightly-publish --ttl 365d --raw
 ```
 
+`--purpose` needs **Service accounts for automations** on in Instance settings;
+without it, leave `--purpose` out.
+
 - A service account needs **no grant to publish a static report**. Any active
   account may create an artifact, becomes its owner, and may publish new
   versions of what it owns or is an Editor of. Grant its group only what the
   job reads besides, such as a data package.
 - Mint the token **without token scopes**. In the **Mint token** dialog untick
   **Only read data**; on the CLI leave out `--scope`. A `read:data` token reads
-  data but cannot publish: every publish is refused with "Token scope does not
+  data but cannot publish: the script is refused with "Token scope does not
   allow this request".
 - Set the lifetime with `--ttl` or the dialog's expiry: 90 days unless your
   instance changed it, at most 365 days. A longer one is refused with
@@ -57,22 +61,34 @@ artifact, and the service account becomes its owner.
 
 ```bash
 export AGNES_SERVER={{ server_url }}
+export AGNES_CONFIG_DIR="$(mktemp -d)"
 read -rs AGNES_TOKEN && export AGNES_TOKEN
+agnes auth whoami
 agnes artifact create --html report.html --title "Daily sales report"
 ```
 
-`read -rs` asks for the token without showing it or keeping it in your shell
-history; paste it and press Enter. The command prints the reader link. The last
-part of the link is the artifact's id: keep it, every scheduled run publishes
-to it. Then share the artifact, still as the service account:
+- `AGNES_CONFIG_DIR` points the CLI at an empty settings folder. Without it, a
+  login saved on the machine wins over `AGNES_TOKEN`, and the artifact would
+  belong to you instead of the service account.
+- `read -rs` asks for the token without showing it or keeping it in your shell
+  history; paste it and press Enter.
+- `agnes auth whoami` must name the service account
+  (`sales-report@service.local`) before you go on.
+
+`agnes artifact create` prints `id=<artifact id>` and the reader link. Keep the
+**id**: the scheduled job publishes to it. The reader link ends in a different
+value, the share id; the CLI accepts either, but the API calls below need the
+id.
+
+Then share the artifact, still as the service account:
 
 ```bash
 agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact share <id> --group <group-id> --level editor
 ```
 
-A service account shares only with groups it is a member of, so an admin first
-adds it to the team's group (`agnes admin group add-member <group-id>
+To share with a group, the service account must be a member of it, so an admin
+first adds it (`agnes admin group add-member <group-id>
 sales-report@service.local`); otherwise the share is refused with
 `group_not_shareable`. Sharing with named people needs no group. Giving the
 team **Editor** lets people fix or roll back the report themselves (see
@@ -84,13 +100,20 @@ Every run publishes a new version of the **same** artifact. Never run
 `agnes artifact create` from the schedule: each create makes a new artifact
 with a new link, and readers keep seeing the old one.
 
-A new version names the newest version as its base, so the job reads that
-number first. If another version was published in between, the publish is
-refused with "base_version v6 is no longer the latest: v7 was published
-meanwhile" instead of silently replacing it.
+Each run does three things in this order:
 
-The examples need `jq`. Both stop with an error, and publish nothing, when a
-step fails.
+1. Read the number of the newest version, the **base**.
+2. Build the report.
+3. Publish it against that base.
+
+If any version was published after step 1, step 3 is refused with
+"base_version v6 is no longer the latest: v7 was published meanwhile". That
+keeps a slow or delayed run from replacing a newer report. When it happens,
+start the whole run again, build included; never publish the same old file
+against a newer base.
+
+The scripts below need `jq`, and replace `./build-report.sh` with whatever
+builds your `report.html`. They stop at the first failing step.
 
 ### With the agnes CLI
 
@@ -98,22 +121,26 @@ step fails.
 #!/usr/bin/env bash
 set -euo pipefail
 : "${AGNES_SERVER:?}" "${AGNES_TOKEN:?}"
-export AGNES_NO_UPDATE_CHECK=1
+export AGNES_CONFIG_DIR="$(mktemp -d)" AGNES_NO_UPDATE_CHECK=1
 ARTIFACT_ID=your-artifact-id
-latest=$(agnes artifact versions "$ARTIFACT_ID" --json \
+base=$(agnes artifact versions "$ARTIFACT_ID" --json \
   | jq -e '[.data[] | select(.state == "live") | .number] | max')
+./build-report.sh
 agnes artifact update "$ARTIFACT_ID" --html report.html \
-  --base-version "$latest" --note "Scheduled run $(date -u +%Y-%m-%d)"
+  --base-version "$base" --note "Scheduled run $(date -u +%Y-%m-%dT%H:%MZ)"
 ```
 
-The CLI reads the token from `AGNES_TOKEN` and the server from `AGNES_SERVER`.
-`AGNES_NO_UPDATE_CHECK=1` keeps a scheduled job from trying to update the CLI
-itself; install the version your instance serves when you set up the runner.
+The CLI takes the server from `AGNES_SERVER` and the token from `AGNES_TOKEN`;
+the empty `AGNES_CONFIG_DIR` makes sure no saved login is used instead.
+`AGNES_NO_UPDATE_CHECK=1` keeps the job from trying to update the CLI itself.
+Install the CLI on the machine or runner that runs the job, in the version your
+instance serves.
 
 ### With curl only
 
-For a runner without the CLI, two API calls do the same. The token goes to
-`curl` through a file descriptor, so it never appears in the process list:
+For a runner without the CLI, two API calls do the same. It needs curl 7.76 or
+newer. The token reaches `curl` through a file descriptor, never as a command
+line argument:
 
 ```bash
 #!/usr/bin/env bash
@@ -121,31 +148,38 @@ set -euo pipefail
 : "${AGNES_SERVER:?}" "${AGNES_TOKEN:?}"
 ARTIFACT_ID=your-artifact-id
 auth() { printf 'Authorization: Bearer %s\n' "$AGNES_TOKEN"; }
-latest=$(curl -fsS -H @<(auth) "$AGNES_SERVER/api/artifacts/$ARTIFACT_ID/versions" \
-  | jq -e '[.data[] | select(.state == "live") | .number] | max')
-jq -n --rawfile html report.html --argjson base "$latest" \
-  --arg note "Scheduled run $(date -u +%Y-%m-%d)" \
-  '{html: $html, base_version: $base, note: $note}' \
-| curl -fsS -X POST -H @<(auth) -H "Content-Type: application/json" \
-  --data-binary @- "$AGNES_SERVER/api/artifacts/$ARTIFACT_ID/versions"
+curl -sS --fail-with-body -H @<(auth) -o versions.json \
+  "$AGNES_SERVER/api/artifacts/$ARTIFACT_ID/versions" || { cat versions.json >&2; exit 1; }
+base=$(jq -e '[.data[] | select(.state == "live") | .number] | max' versions.json)
+./build-report.sh
+jq -n --rawfile html report.html --argjson base "$base" \
+  --arg note "Scheduled run $(date -u +%Y-%m-%dT%H:%MZ)" \
+  '{html: $html, base_version: $base, note: $note}' > publish.json
+curl -sS --fail-with-body -X POST -H @<(auth) -H "Content-Type: application/json" \
+  --data-binary @publish.json "$AGNES_SERVER/api/artifacts/$ARTIFACT_ID/versions"
 ```
 
 For a Markdown report send `markdown` instead of `html` (CLI: `--markdown
 report.md`). An HTML report may also carry a Markdown companion for agents to
 read (`markdown_source`, CLI `--markdown-source`); if you send one, rebuild it
-with the report every time. The response carries the new version's `number`,
-the unchanged reader `url` and `head_version`, the version readers now see.
+with the report every time. On success the response carries the new version's
+`number`, the unchanged reader `url` and `head_version`, the version readers now
+see; on an error it prints the server's message.
 
 ### Run it from cron or a CI scheduler
 
-Cron, with the token in a file only the job's user can read:
+Run only one copy of the job at a time. With cron on Linux, `flock` skips a run
+while the previous one is still going; the token comes from a file only the
+job's user can read:
 
 ```bash
-15 6 * * * AGNES_SERVER={{ server_url }} AGNES_TOKEN="$(cat /etc/agnes/sales-report.token)" /opt/reports/publish.sh >> /var/log/sales-report.log 2>&1
+15 6 * * * cd /opt/reports && AGNES_SERVER={{ server_url }} AGNES_TOKEN="$(cat /etc/agnes/sales-report.token)" flock -n /tmp/sales-report.lock ./publish.sh >> /var/log/sales-report.log 2>&1
 ```
 
 A scheduled CI pipeline (GitHub Actions shown), with the token in the
-repository's or organization's secrets:
+repository's or organization's secrets. `concurrency` keeps two runs from
+overlapping; this example uses the curl script, so add a step that installs the
+CLI if your `publish.sh` uses it:
 
 ```yaml
 on:
@@ -157,18 +191,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: ./build-report.sh && ./publish.sh
+      - run: ./publish.sh
         env:
           AGNES_SERVER: {{ server_url }}
           AGNES_TOKEN: ${{ secrets.AGNES_REPORT_TOKEN }}
 ```
 
-Let only one job publish to an artifact, and never two runs at once
-(`concurrency` above does that in GitHub Actions). If a run is refused with "no
-longer the latest", look at what was published in between before running it
-again: a delayed run must not replace a newer report. If a run timed out after
-sending the publish, check `agnes artifact versions <id>` before running it
-again; the version may already be there.
+Let only this job publish to the artifact. If a run failed or timed out while
+publishing, do not simply run it again: the version may have been published
+before the connection broke. Check `agnes artifact versions <id>` first, and
+look again a minute later if the newest version is not there yet.
 
 ## Keep the token safe
 
@@ -177,24 +209,26 @@ again; the version may already be there.
   Never write it into the script, the repository or the job's log, and do not
   turn on shell tracing (`set -x`) or verbose `curl` output in the job.
 - Do not put the token on a command line, where other users of the machine
-  can see it; the examples above avoid that.
-- One service account and one token per job. A leaked token then reaches only
-  that job's artifacts, and the audit trail names the job.
+  can see it; the scripts above avoid that.
+- One service account and one token per job, so each job can be traced and
+  stopped on its own. A token without token scopes can do everything its
+  account can, including what its groups are granted, not only this report:
+  keep the account's grants small.
 - If a token may have leaked, an admin revokes it (`agnes admin
   service-account revoke-token <token id>`) and mints a new one.
 
 ## Renew the token before it expires
 
-When the token expires, the next run is refused as not authenticated (`401`)
-and the report stops updating. Readers keep seeing the last version.
+When the token expires, the next run is refused with "Token expired" and the
+report stops updating. Readers keep seeing the last version.
 
-- Where service accounts for automations are on, every admin gets a **Service
-  account token** item in Needs you 14 days before a service account's token
-  expires, naming the account and the token.
+- Where service accounts for automations are on, admins get a **Service
+  account token** item in Needs you before a service account's token expires,
+  by default 14 days before, naming the account and the token.
 - `agnes auth whoami`, run with the token, prints "valid until <date> (<n>
-  days)". In the last days the CLI also writes "token expires in <n> days —
-  run `agnes auth login` to renew" to the job's log. A service account cannot
-  sign in: renew it as below instead.
+  days)". In the last 7 days the CLI also writes "token expires in <n> days —
+  run `agnes auth login` to renew" to the job's log once a day. A service
+  account cannot sign in: renew it as below instead.
 - To renew: an admin mints a new token for the same service account, the job
   owner replaces the secret, and once a run has published with the new token
   the admin revokes the old one. The artifact, its link and its history stay
@@ -212,24 +246,30 @@ and the report stops updating. Readers keep seeing the last version.
   latest`, and change the sharing, without the service account's token.
 - **Hand it over** by moving it to another owner with `agnes admin artifacts
   transfer <id> --to <user id>` (where super admin mode is on, a super admin
-  does this). Shares stay; the old service account loses access unless it is
-  shared on the artifact. To keep the job running under a new service account,
-  move the artifact to that account and give the job its token.
+  does this). Shares stay. The old service account stops being the owner and
+  keeps only the access it is otherwise shared. To keep the job running under a
+  new service account, move the artifact to that account and give the job its
+  token.
 - **Stop the job** by revoking its token or deactivating the service account
   (`agnes admin service-account deactivate <slug>`). A deactivated account's
-  tokens stop at once, until an admin activates it again. The artifact and its
+  tokens are refused until an admin activates it again. The artifact and its
   link stay.
 
 ## Limits
 
-- **200 versions a day** per artifact for each publisher, counted per UTC day.
-  The service account is one publisher, so an hourly job stays far inside it.
-  The next publish that day is refused with "daily version limit (200) reached
-  for this artifact"; an admin can raise `artifacts.limits.max_versions_per_day`
-  in Instance settings.
-- **Size.** A version's page may be up to 30 MB.
-- **History.** An artifact keeps up to 9,999 versions. Then a publish is refused
-  until someone deletes old versions; nothing is deleted for you.
+An admin can change each of these under `artifacts.limits` in Instance
+settings; the defaults are:
+
+- **200 versions a day** per artifact for each publisher, counted per UTC day
+  (`max_versions_per_day`). The service account is one publisher, so even an
+  hourly job stays far inside it.
+- **30 MiB** for a version's page, and separately for its Markdown companion
+  (`max_html_bytes`).
+- **9,999 live versions** per artifact (`max_live_versions`). Then a publish is
+  refused until an Editor deletes old versions; nothing is deleted for you.
+
+Two more things to know:
+
 - **A pinned head stays pinned.** If an editor pinned readers to an earlier
   version, a scheduled publish still succeeds, but readers keep seeing the
   pinned version until someone runs `agnes artifact head <id> latest`. The
@@ -240,14 +280,18 @@ and the report stops updating. Readers keep seeing the last version.
 
 ## When a run fails
 
-| Status | What the job prints | What to do |
+The CLI and the curl script print the server's message:
+
+| Status | Message | What to do |
 |---|---|---|
-| `401` | Not authenticated | The token expired or was revoked, or the service account was deactivated. An admin mints a new token; replace the secret |
-| `403` | "Token scope does not allow this request" | The token was minted with **Only read data**. Mint one without token scopes |
-| `403` | "Editing content requires Editor access…" | The account is neither the owner nor an Editor, often after a hand-over. Use the owning account's token, or share Editor with it |
-| `404` | `artifact_not_found` | Wrong id, the artifact moved to another owner, or it is in trash |
-| `409` | "base_version v… is no longer the latest…" | A version was published in between. Check it, then run again |
-| `409` | "this artifact already has … versions" | The history is full. Delete old versions |
-| `409` | "this artifact is final…" | Someone marked it final. Set its status back to draft |
+| `401` | "Token expired" or "Token revoked" | An admin mints a new token; replace the secret |
+| `401` | "Account deactivated" | An admin activates the service account again; a new token alone does not help |
+| `401` | "Token scope does not allow this request" | The token was minted with **Only read data**. Mint one without token scopes |
+| `403` | "Editing content requires Editor access…" | The account can open the artifact but not edit it, often after a hand-over. Share Editor with it, or use the owner's token |
+| `404` | `artifact_not_found` | The id is wrong (the share id from the link does not work with curl), or the account no longer has access |
+| `409` | "base_version v… is no longer the latest…" | A version was published after the run read its base. Look at it, then start the run again |
+| `409` | "this artifact already has … versions" | The version limit is reached. Delete old versions |
+| `409` | "this artifact is in the bin" | Restore the artifact |
+| `409` | "this artifact is final…" | On some instances a final artifact takes no new versions. Set its status back to draft |
 | `413` | Too large | The page is over the size limit |
 | `429` | "daily version limit (200) reached for this artifact" | Publish less often, or ask an admin to raise the limit |
