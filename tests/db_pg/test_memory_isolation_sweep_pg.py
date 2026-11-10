@@ -400,6 +400,7 @@ def _argument(name, world, conn):
         "source": "chat",
         "thread_id": "t-secret",
         "thread_ids": ["t-secret"],
+        "keys": [("chat", "t-secret")],
         "owner_user_id": "analyst1",
         "agent_id": world.agent["id"],
         "content_hash": "h-secret",

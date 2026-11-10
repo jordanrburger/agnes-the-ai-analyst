@@ -170,7 +170,7 @@ function honestFacts(impact: Impact, days: number): StripFact[] {
     {
       label: 'Items that reached a conversation',
       value: impact.items_reached,
-      hint: 'Distinct memory items delivered to, returned by a search in, or cited in the conversations an item reached.',
+      hint: 'Distinct memory items delivered to, returned by a search in, or cited in the conversations an item reached. Personal notes are private and not counted.',
     },
     {
       label: 'Conversations an item reached',

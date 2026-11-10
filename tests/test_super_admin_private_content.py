@@ -272,7 +272,7 @@ def test_memory_impact_withholds_topic_names_without_transcript_access(seeded_ap
         "categories": [node],
         "themes": [node],
     }
-    monkeypatch.setattr(impact, "compute_impact", lambda days, now: dict(body))
+    monkeypatch.setattr(impact, "compute_impact", lambda days, now, **_: dict(body))
     client = seeded_app["client"]
     mode()
     shown = client.get("/api/memory/impact", headers=ADMIN).json()

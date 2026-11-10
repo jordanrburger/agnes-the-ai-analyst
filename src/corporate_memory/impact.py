@@ -156,7 +156,9 @@ def _live_findings(findings_on: bool) -> dict[str, list[dict]]:
 
 def _honest(body: dict, rows: Sequence[dict], *, findings_on: bool) -> dict:
     attributed = [r for r in rows if r["attributed"]]
-    reached = memory_item_usage_repo().items_by_conversation([_key(r) for r in attributed])
+    reached = memory_item_usage_repo().items_by_conversation(
+        [_key(r) for r in attributed], reader=MemoryReader.organisation()
+    )
     column_rows: dict[str, list[dict]] = {}
     for level in LEVELS:
         for row in attributed:

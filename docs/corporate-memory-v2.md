@@ -1599,8 +1599,9 @@ they answer the typed `501`.
 With the `memory_impact_honest_numbers` switch on (`corporate_memory_v2.impact_honest_numbers`,
 off by default), both responses carry `honest_numbers: true` and the page reads them:
 
-- `items_reached` counts the distinct items with any usage row (delivered, returned by a
-  search, cited) in exactly the conversations `conversations_attributed` counts. The page
+- `items_reached` counts the distinct organisation items with any usage row (delivered,
+  returned by a search, cited) in exactly the conversations `conversations_attributed` counts;
+  a personal or agent note is private and not counted. The page
   shows it instead of `items_delivered`, which counts only `delivered` rows first seen in
   the window and can read 0 beside conversations an item reached.
 - Each node carries `comparable` (at least 10 conversations on each side, session

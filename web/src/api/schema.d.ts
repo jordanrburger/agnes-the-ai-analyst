@@ -59798,7 +59798,7 @@ export interface components {
             items_delivered: number;
             /**
              * Items Reached
-             * @description Distinct items with a usage row (delivered, returned by a search or cited) in the conversations counted in conversations_attributed, so the two agree. Set while `honest_numbers` is on.
+             * @description Distinct organisation items with a usage row (delivered, returned by a search or cited) in the conversations counted in conversations_attributed, so the two agree. A personal or agent note is private and not counted. Set while `honest_numbers` is on.
              * @default 0
              */
             items_reached: number;
