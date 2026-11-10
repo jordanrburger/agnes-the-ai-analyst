@@ -187,7 +187,19 @@ export const useArtifactDock = ({
     )
   }, [])
 
-  return { target, status, src, mode, frameKey, frameRef, show, hide, setMode, canRestore }
+  return {
+    target,
+    status,
+    src,
+    mode,
+    frameKey,
+    frameRef,
+    readerOrigin,
+    show,
+    hide,
+    setMode,
+    canRestore,
+  }
 }
 
 export type ArtifactDock = ReturnType<typeof useArtifactDock>

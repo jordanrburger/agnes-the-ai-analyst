@@ -3,6 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { StateView } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
+import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
+import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
+import { useEmbedPlayer } from '../artifact-embeds/useEmbedPlayer'
 import { readableError, type EditorApi } from './api'
 
 export function PreviewDialog({
@@ -24,6 +27,8 @@ export function PreviewDialog({
     staleTime: Infinity,
     retry: false,
   })
+  const readerOrigin = code.data ? originOf(code.data.url) : ''
+  const player = useEmbedPlayer({ enabled: artifactEmbedsOn(), readerOrigin })
   return (
     <DialogShell
       open
@@ -52,6 +57,7 @@ export function PreviewDialog({
       {code.isSuccess && (
         <iframe
           key={code.data.url}
+          ref={player.frameRef('preview', code.data.url)}
           src={code.data.url}
           title="Preview of the document"
           sandbox="allow-scripts"
@@ -65,6 +71,15 @@ export function PreviewDialog({
           }}
         />
       )}
+      <EmbedPlayerDialog player={player} />
     </DialogShell>
   )
+}
+
+const originOf = (url: string): string => {
+  try {
+    return new URL(url).origin
+  } catch {
+    return ''
+  }
 }
