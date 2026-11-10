@@ -5516,7 +5516,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_check_recovery",
         purpose="rollout",
-        issue=0,
+        issue=7102,
         introduced="2026-11-10",
         config_keys=("features", "memory_check_recovery"),
         env_var="",
