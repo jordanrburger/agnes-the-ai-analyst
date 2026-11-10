@@ -434,7 +434,7 @@ jobs:
     name: S3 ${{ matrix.instance }} ${{ matrix.shard.shard }}
     needs: [readiness, align]
     if: needs.align.outputs.aligned == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.shard.shard == 'ui' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -736,7 +736,7 @@ jobs:
     name: S4 rerun ${{ matrix.instance }} ${{ matrix.shard.shard }}
     needs: [readiness, align, suite, suite-exclusive]
     if: ${{ !cancelled() && needs.align.outputs.aligned == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.shard.shard == 'ui' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 270
     permissions:
       contents: read
@@ -987,7 +987,7 @@ jobs:
     name: S4 rerun exclusive ${{ matrix.instance }} ${{ matrix.shard.shard }}
     needs: [readiness, align, suite, suite-exclusive, rerun]
     if: ${{ !cancelled() && needs.align.outputs.aligned == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.shard.shard == 'ui' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 270
     permissions:
       contents: read

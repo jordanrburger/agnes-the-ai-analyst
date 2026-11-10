@@ -25,7 +25,7 @@ from tests.remote._seed import Seeder, SeedError
 
 REMOTE_DIR = Path(__file__).resolve().parent
 KNOWN_ISSUES_PATH = REMOTE_DIR / "known_issues.yaml"
-KNOWN_ISSUE_KEYS = ("issue", "note", "match")
+KNOWN_ISSUE_KEYS = ("issue", "note", "match", "intermittent")
 TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*)$")
 _TEARDOWN_KEY = pytest.StashKey[list[str]]()
 _KEPT_KEY = pytest.StashKey[list[str]]()
@@ -65,6 +65,10 @@ def _known_issue(source: str, node_id: str, entry: object) -> KnownIssue:
         )
     if not isinstance(note, str) or not note.strip():
         raise pytest.UsageError(f"{where} needs a one-line 'note' saying what fails")
+    if not isinstance(entry.get("intermittent", False), bool):
+        raise pytest.UsageError(f"{where}: 'intermittent' must be true or false")
+    if entry.get("intermittent") is True and not (isinstance(pattern, str) and pattern.strip()):
+        raise pytest.UsageError(f"{where}: an 'intermittent' entry needs a 'match', so another failure is not hidden")
     if pattern is None:
         return KnownIssue(issue, note)
     if not isinstance(pattern, str) or not pattern:

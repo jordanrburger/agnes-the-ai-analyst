@@ -1,2 +1,0 @@
-### Added
-- The web editor uploads pasted and dropped images as assets when the document is already saved as an artifact, writes `![name](agnes-asset:<hash>)` and shows them in the editor through a new editor-only preview address; MP4, WebM, MP3 and Ogg files can be dropped too and are added as links. Uploads show progress and a failed upload leaves the document untouched. Unsaved documents keep the image inside the text. Behind the `artifact_knowledge_spaces` switch.

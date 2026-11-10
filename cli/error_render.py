@@ -67,6 +67,9 @@ _ACCESS_POLICY_HINTS: dict[str, str] = {
         "session with several participants). Open the table in a solo "
         "session and retry."
     ),
+    "policy_requires_linked_identity": (
+        "Sign in with SSO in the browser; this token keeps working once your account is linked."
+    ),
     "policy_mapping_empty": (
         "This is a data problem, not a permissions problem — the access "
         "policy depends on a mapping table that is currently empty or was "

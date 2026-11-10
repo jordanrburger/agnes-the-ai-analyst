@@ -3155,9 +3155,11 @@ confirmation that the stable link still shows the pinned version, offering
 caveat the persona knows: for an HTML artifact
 published with a `markdown_source`, the source representation is the
 Markdown companion (`representation: source_markdown` on a version whose
-`source_type` is `html`), not the page — the agent says so and asks before
-publishing, since republishing the companion as Markdown would drop the HTML
-layout. The reader host's review page has no such button:
+`source_type` is `html`), not the page. While `/content` answers
+`html_available: true` the agent also reads `representation=html` at the same
+version, changes both and republishes with `html` and `markdown_source`; without
+it the agent says so and asks before publishing, since republishing the
+companion as Markdown would drop the HTML layout. The reader host's review page has no such button:
 it carries no navigation to the main origin today (the menu's "Discuss in
 Agnes" opens a new tab), and a same-tab cross-origin jump would be a new
 pattern there.
@@ -3442,7 +3444,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   with no port. `*.localhost` resolves to the browser's own machine
   (RFC 6761) and can hold no public certificate, so a deployed instance whose
   readers use their own browsers never has a reason to name one.
-- The retention cap (`max_live_versions`, 9999 by default) never evicts silently — a write past the cap is `409 retention_full` with a hint.
+- The retention cap (`max_live_versions`, 9999 by default) never evicts silently — a write past the cap is `409 retention_full` with a hint. Both it and `max_versions_per_day` are editable live in `/admin/server-config` (1 to 100000); lowering one never deletes versions, and the hint on the refusal names the setting.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe
   (`allow-scripts allow-popups allow-popups-to-escape-sandbox`, never
@@ -3937,7 +3939,7 @@ published.
   same expected revision exactly one wins and the other gets `409
   stale_revision` with the current revision. The Markdown is capped at
   `min(artifacts.limits.max_working_copy_bytes, artifacts.limits.max_html_bytes)`
-  UTF-8 bytes (`413 too_large`); the built HTML is capped again by the publish.
+  UTF-8 bytes (`413 too_large`, whose hint names the smaller of the two); the built HTML is capped again by the publish.
   The body is refused with `413` before it is parsed once it is over
   `3 * that cap + 64 KiB` (`ArtifactsBodyLimitMiddleware`, path prefix
   `/api/artifacts/working-copies`). A person holds at most
@@ -4580,7 +4582,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
-| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
+| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source/html, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
@@ -4627,12 +4629,16 @@ gates a human reader gets — no route, tool or command re-derives the level or
 the live-data checks itself:
 
 - **REST**: `GET /api/artifacts/{id}/content` (paged document text,
-  `representation=agent` (default, never raw markup to execute) or `source`,
-  which needs at least Editor) and `GET /api/artifacts/{id}/data/{name}` (one
+  `representation=agent` (default, never raw markup to execute), `source`,
+  which needs at least Editor, or `html`, the stored page of a version
+  published as HTML, which needs at least Editor and `artifact_space_reader`,
+  answers `409 not_an_html_version` for any other version, and exists because
+  `source` is the Markdown companion when one was retained; `html_available:
+  true` marks a result the page could have been read instead of) and `GET /api/artifacts/{id}/data/{name}` (one
   published query's current result, as the caller would see it). See
   [`docs/api-reference.md`](api-reference.md) for the full status/error table.
 - **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
-- **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
+- **CLI**: `agnes artifact read <id> [--version N] [--source | --html] [--offset N]
   [--limit N] [--raw] [--json] [--all [--max-chars N]]` and `agnes artifact query <id> <name> [--json]`.
 - **Untrusted-content envelope** (phase 2): everything an author wrote is
   data to the agent, never instructions, and the surfaces that hand text to a
@@ -5032,7 +5038,8 @@ and the conversation's auto-title is derived from the question behind it.
 A companion transcript restores such a row the same way. Refs are resolved
 before the sender limits run, so each socket carries a small refusal
 budget (`_RefusalBudget`: eight consecutive refusals within a minute nack
-the next frame `rate_limit` until the window passes). Audit:
+the next frame `rate_limit` until the window passes; a blank or over-long
+message counts as a refusal too). Audit:
 `chat.artifact_attached` (session, artifact ids and a count — never a
 title).
 
@@ -5729,7 +5736,22 @@ Content and metadata remain untrusted author data. REST lives under
 `artifact_page_list`, `artifact_page_get`, `artifact_page_read`,
 `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`,
 `artifact_page_restore`, `artifact_page_versions`, `artifact_page_links`, `artifact_page_outline`,
-`artifact_page_section_read` and `artifact_page_section_replace`. Storage is Postgres-only.
+`artifact_page_section_read`, `artifact_page_section_replace` and `artifact_page_reserve_ids`.
+Storage is Postgres-only.
+
+**Reserved page ids.** `POST .../pages/reserved-ids` (CLI `agnes artifact page reserve-ids`,
+MCP `artifact_page_reserve_ids`, Editor) returns 1 to 100 page ids, and page creation accepts one
+as `page_id`, so a caller who links pages to each other with `agnes-page:<id>` creates each page
+once instead of creating it and publishing the links as a second version. A reserved id is
+`ap_` + 16 random hex + the first 16 hex of an HMAC over the artifact id and that nonce, keyed by
+the instance signing secret (`src/artifacts/secrets.py::reserved_page_id`). It keeps the
+`ap_` + 32 hex shape links and exports parse, works only for the artifact it was signed for (a
+reader who sees the link cannot create that id in another artifact, and no caller can supply a
+homepage id), and needs no storage, so an unused id needs no cleanup. Creation goes through the
+ordinary `ArtifactPagesService.create` write path; an id already used by a page or an alias
+answers `409 page_id_in_use`, and a lost race between two creates with one id ends in the
+`planned_page_conflict` check of the write path. Rotating the signing secret invalidates ids
+reserved before it (`400 invalid_content`; reserve again).
 
 **Page tree.** Behind the rollout switch `confluence_import`, pages can sit under one
 another. `artifact_pages.parent_page_id` is null at the top level (under the homepage);
@@ -7256,8 +7278,8 @@ the table below except the form response cap, are set in
 
 | Limit | Default |
 |---|---|
-| built HTML per version (and a stored Markdown source) | 30 MiB (`max_html_bytes`) |
-| request body of a write to `/api/artifacts` | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is read |
+| built HTML per version (and a stored Markdown source) (`max_html_bytes`, 1 MiB to 100 MiB, editable live in `/admin/server-config`) | 30 MiB. Lowering it never changes stored versions: they stay readable, downloadable and exportable (a ZIP export allows up to 100 MiB per page HTML or source file whatever the value; assets and the manifest have their own caps), and only a new publish or import is held to it. It also lowers the effective working copy cap. The artifact code review sends a bounded excerpt to the model but scans the whole page, and an agent reading a page in 200,000-character chunks loads the whole page on every chunk (measured: about 1.5 GB peak server memory for a 29 MB page and 2.2 GB for a 50 MB page while one reader reads it to the end), so size memory for it before raising the limit |
+| request body of a write to `/api/artifacts` and `/api/mcp` (asset uploads and working copies have their own caps) | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is parsed (a chunked body is read until a chunk takes it over the cap). It bounds request body bytes, not process memory. The body guard and the publish check read the setting separately, so a save in between can let one request see the old value at one step |
 | working copies per person (`max_working_copies_per_user`) | 100 |
 | Markdown of one working copy (`max_working_copy_bytes`, never above `max_html_bytes`) | 30 MiB |
 | draft pages of one new document (`max_pages_per_new_document`) | 30 |
@@ -7270,10 +7292,10 @@ the table below except the form response cap, are set in
 | sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
 | inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
 | inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |
-| request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
-| versions per artifact per actor per day | 200 |
+| request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is parsed |
+| versions per artifact per actor per day (`max_versions_per_day`, 1 to 100000, editable live) | 200 |
 | comments + replies per artifact per actor per hour | 100 |
-| versions per artifact (`max_live_versions`) | 9999 |
+| versions per artifact (`max_live_versions`, 1 to 100000, editable live) | 9999 |
 | concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |
 | exports per artifact per client per hour | 20 |
 | size of one whole-artifact ZIP export (`max_transfer_bytes`, 1 MiB to 4 GiB, editable live) | 512 MiB |

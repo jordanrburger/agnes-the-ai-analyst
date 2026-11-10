@@ -18,6 +18,11 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
 - `/admin/users` — accounts: who has signed in, their groups, per-user
   detail pages (where an admin can also edit the person's display name).
 - `/admin/tokens` — API tokens (PATs) across the instance.
+- `/admin/service-accounts/{id}` — one service account (when service
+  accounts for automations is on; its name on `/admin/users` opens it): owner
+  group, purpose, its groups and grants, and its tokens with what each can do
+  and when it expires. Edit, deactivate, mint a token (read-only by default)
+  and revoke one here.
 
 ### Data
 
@@ -114,8 +119,10 @@ who receives it:
     kind of signal, and whether retrieval is on the lexical fallback.
   - Impact (`/admin/improvement/impact`, admins only): proposals created and
     approved, the share their memory checks verified, items delivered, and the
-    success rate of chat and analyst conversations that used an item beside
-    comparable ones that did not, per Conversation Theme, Category and Topic.
+    success rate of chat and analyst conversations an item reached beside ones
+    none reached (in the same Topics when topic clustering has an active run),
+    per Conversation Theme, Category and Topic. This is not a measure of effect:
+    who an item reaches isn't random.
   - Unless the `improvement_five_tabs` switch is off there are five tabs: Conflicts
     is Review filtered on the Resolve conflict action (an Items involved
     column appears), and Loop health and Impact are one Health & impact tab

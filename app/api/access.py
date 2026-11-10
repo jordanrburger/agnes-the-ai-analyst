@@ -15,7 +15,6 @@ for every mutation so an admin's group/grant changes are traceable.
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
@@ -85,6 +84,9 @@ from src.grant_scopes import normalize as normalize_scope
 from src.grant_sources import ACCESS_PAGE, resolve_source
 from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import section_for as grant_section
+from src.powerbi_sync.names import PREFIX as POWERBI_PREFIX
+from src.powerbi_sync.names import SYNC_CREATOR as POWERBI_SYNC_CREATOR
+from src.powerbi_sync.names import is_reserved as is_powerbi_sync_name
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -150,6 +152,11 @@ _SYNC_MANAGED_SENTINELS: dict = {
         "the Entra admin center",
     ),
     "system:okta-sync": ("okta_managed_readonly", "Okta group sync", "the Okta admin console"),
+    POWERBI_SYNC_CREATOR: (
+        "powerbi_managed_readonly",
+        "the Power BI row rules sync",
+        "Power BI; the next sync run overwrites any change made here",
+    ),
 }
 
 
@@ -187,9 +194,10 @@ def _sync_managed_reason(g: dict) -> tuple | None:
     if created_by in _SYNC_MANAGED_SENTINELS:
         return _SYNC_MANAGED_SENTINELS[created_by]
     if g.get("is_system"):
+        from app.auth.group_sources import google_config
         from src.db import SYSTEM_ADMIN_GROUP
 
-        admin_email = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip().lower()
+        admin_email = google_config.active().admin_group
         if admin_email and g.get("name") == SYSTEM_ADMIN_GROUP:
             return _SYNC_MANAGED_SENTINELS["system:google-sync"]
     return None
@@ -878,9 +886,10 @@ def _derive_origin(g: dict) -> str:
     cb = g.get("created_by") or ""
     name = g.get("name") or ""
     if is_system:
+        from app.auth.group_sources import google_config
         from src.db import SYSTEM_ADMIN_GROUP
 
-        admin_email = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip()
+        admin_email = google_config.active().admin_group
         if admin_email and name == SYSTEM_ADMIN_GROUP:
             return "google_sync"
         return "system"
@@ -894,7 +903,9 @@ def _derive_origin(g: dict) -> str:
 def google_group_display_name(name: str, origin: str) -> str:
     if origin != "google_sync" or not name or name in ("Admin", "Everyone"):
         return name
-    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
+    from app.auth.group_sources import google_config
+
+    prefix = google_config.active().group_prefix
     full_local = name.split("@", 1)[0]
     local = full_local
     if prefix and local.lower().startswith(prefix):
@@ -920,8 +931,9 @@ def _mapped_email(g: dict) -> str | None:
     from src.db import SYSTEM_ADMIN_GROUP
 
     if g.get("name") == SYSTEM_ADMIN_GROUP:
-        v = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip()
-        return v or None
+        from app.auth.group_sources import google_config
+
+        return google_config.active().admin_group or None
     return None
 
 
@@ -981,6 +993,14 @@ def _single_group_response(g: dict, user: dict) -> GroupResponse:
 def _reject_reserved_name(name: str) -> None:
     if is_reserved_group_name(name):
         raise HTTPException(status_code=409, detail=f"The name {name.strip()!r} is reserved for the super admin group")
+    if is_powerbi_sync_name(name):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "group_name_reserved",
+                "message": f"Names starting with {POWERBI_PREFIX!r} are reserved for groups the Power BI sync manages.",
+            },
+        )
 
 
 @router.get("/groups", response_model=list[GroupResponse])

@@ -74,7 +74,7 @@ AREAS: list[_Area] = [
     {
         "id": "privacy",
         "name": "Privacy & data kept",
-        "about": "How long Agnes keeps conversations and backups, and how it protects document permissions.",
+        "about": "How long Agnes keeps session transcripts and backups, and how it protects document permissions.",
         "operator": False,
     },
     {
@@ -235,6 +235,21 @@ CARDS: list[_Card] = [
             "Entra client secret",
             "Test Entra connection",
             "Entra group sync on",
+        ],
+    },
+    {
+        "card_id": "google-group-source-section",
+        "title": "Google group sync",
+        "area": "access",
+        "group": "Group sync",
+        "items": [
+            "Google Workspace admin address",
+            "Google service account",
+            "Google group name prefix",
+            "Google admin group",
+            "Google service-account key",
+            "Test Google connection",
+            "Google group sync on",
         ],
     },
     {
@@ -494,6 +509,16 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 21,
     },
+    "features.sharepoint_parent_scope_proposal": {
+        "label": "Suggest the parent folder as a SharePoint scope",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "advanced",
+        "help": "When most of a folder's subfolders are scopes, the connect flow and a bulk scope add suggest the "
+        "parent folder instead, so subfolders created later are crawled too. Nothing changes until an admin "
+        "accepts. Off, no suggestion.",
+        "control": "toggle",
+    },
     "sharepoint.access.rate_limit_ru_per_minute": {
         "label": "SharePoint permission reads per minute",
         "area": "privacy",
@@ -631,6 +656,46 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows which Entra groups are mirrored: only those whose mail (or display "
         "name, for a group without mail) starts with this text, or all if empty. Edit "
         "Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.enabled": {
+        "label": "Google group sync on",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows whether Google group sync is managed here and on. It switches on by itself after a passing test. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.subject": {
+        "label": "Google Workspace admin address",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the Workspace admin address the service account impersonates. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.sa_email": {
+        "label": "Google service account",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the service account used on the keyless path. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.group_prefix": {
+        "label": "Google group name prefix",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows which Workspace groups are mirrored: only those whose email starts with this text, or all if empty. Nothing is saved here. Edit Google in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.google.admin_group": {
+        "label": "Google admin group",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the Workspace group whose members get the Admin role. Nothing is saved here. Edit Google in the Group sync card instead.",
         "hidden": "duplicate",
     },
     "group_sources.okta.group_prefix": {
@@ -787,12 +852,13 @@ FIELDS: dict[str, _Field] = {
         "deletes them. 0 keeps them forever.",
     },
     "retention.session_transcripts_days": {
-        "label": "Keep conversations for",
+        "label": "Keep session transcripts for",
         "area": "privacy",
         "group": "Retention",
         "tier": "basic",
         "unit": "days",
-        "help": "Older conversations are deleted. Choose Forever to keep everything.",
+        "help": "Older transcripts and telemetry in Sessions are deleted, with their analysis. Web chats stay "
+        "in their owners' chat history. Choose Forever to keep everything.",
         "control": "duration",
         "essential": 36,
     },
@@ -1134,6 +1200,15 @@ FIELDS: dict[str, _Field] = {
         "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
         "audit errors, signals, proposals, memory items and checks.",
     },
+    "ops_export.include_product_events": {
+        "label": "Include product events",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "Off by default. Turn on to send the queued product events to the table agnes_event while "
+        "product events are on and have no receiver endpoint. A person appears only as a hashed id, and "
+        "product_events.include_person removes even that.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",
@@ -1371,6 +1446,31 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
     },
+    "artifacts.limits.max_versions_per_day": {
+        "label": "Versions per artifact per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one person may publish to one artifact per UTC day, its pages included, "
+        "1 to 100,000. A publish over it is refused until midnight UTC.",
+    },
+    "artifacts.limits.max_html_bytes": {
+        "label": "Largest page",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one artifact or page version may hold, built HTML or Markdown source, 1 MiB to "
+        "100 MiB. A publish or import over it is refused; lowering it never changes stored versions. A reverse "
+        "proxy in front of Agnes needs a request body limit above about 6 x this value + 1 MiB.",
+    },
+    "artifacts.limits.max_live_versions": {
+        "label": "Versions kept per artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one artifact keeps, 1 to 100,000; for a page, every revision of that page "
+        "counts. A publish at the cap is refused; lowering it never deletes versions.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
@@ -1587,6 +1687,27 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "When a Conversation Topic's conversations have moved this far from where it was named, the next run asks whether the name still fits. 0.5 to 1.0.",
     },
+    "session_analysis.taxonomy.max_name_fit_checks_per_run": {
+        "label": "Conversation Topic name checks per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most Conversation Topics one naming run checks because their name no longer matches their conversations; one AI call each. 0 to 100.",
+    },
+    "session_analysis.taxonomy.name_fit_below": {
+        "label": "When a Conversation Topic's name needs checking",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A Conversation Topic is checked when fewer than this share of its conversations' labels and summaries share a word with its name. 0 to 1.",
+    },
+    "session_analysis.taxonomy.name_fit_recheck_days": {
+        "label": "Days between Conversation Topic name checks",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Days before a Conversation Topic that was named or checked is checked again. 1 to 365.",
+    },
     "session_analysis.taxonomy.max_naming_calls_per_run": {
         "label": "Naming calls per run",
         "area": "knowledge",
@@ -1631,6 +1752,56 @@ FIELDS: dict[str, _Field] = {
         "analysis, with what changed, renaming, moving, merging and retiring, and "
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
+    },
+    "session_analysis.needs_attention.enabled": {
+        "label": "Open the page with what needs attention",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Shows open Topic Findings and the worst problems in the selected window at the "
+        "top of Session analysis, each linking to its conversations. No AI call. Off by default.",
+    },
+    "session_analysis.run_end.enabled": {
+        "label": "Use how a run ended in the verdict",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Files a run the platform recorded as stopped as a technical failure, even "
+        "where the model called it a success. No AI call. Applies to conversations analysed "
+        "from now on. Off by default.",
+    },
+    "session_analysis.started_by.enabled": {
+        "label": "Filter the page by who started a conversation",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Adds Started by, Person and Agent filters to Session analysis, so "
+        "success rates can be read without automated conversations. Off by default.",
+    },
+    "session_analysis.correct_refusal.enabled": {
+        "label": "Find correct refusals",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Reads failed conversations for a request the assistant rightly withheld, so it "
+        "leaves failure rates and stays visible. One small AI call per failed conversation, from "
+        "stored text only. Off by default.",
+    },
+    "session_analysis.correct_refusal.model": {
+        "label": "Model for finding correct refusals",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Use the cheapest model this instance can call.",
+    },
+    "session_analysis.manual_capture.enabled": {
+        "label": "Let admins send one conversation to memory",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turns on an admin route that sends one chat conversation's stored signals to "
+        "corporate memory now, for a conversation re-extracted after it was captured. Each call "
+        "spends one capture's AI calls. Off by default.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -2131,6 +2302,42 @@ FIELDS: dict[str, _Field] = {
         "for skill and for memory.",
         "control": "toggle",
     },
+    "graph.record_organisations": {
+        "label": "Add organisations from an entity list",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The hourly sweep also records one organisation per row of the entity list named below, keyed by the "
+        "row's id, so two organisations with the same name stay apart. A skill or organisational memory item that "
+        "names exactly one row is linked to it; a name that matches two rows links to neither and goes on the review "
+        "list. Only the id and name columns are read, with no LLM call. People see these organisations only if they "
+        "may read the list table. Needs the sweep above turned on too. Off, the sweep skips the list and what it "
+        "already wrote is hidden from everyone.",
+        "control": "toggle",
+    },
+    "graph.organisation_list_table": {
+        "label": "Entity list table",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The registered table whose rows are the organisations the graph knows, such as a CRM accounts "
+        "table. It can't be an internal table or one with an access policy, because everyone who may read the table "
+        "sees every organisation on it. Attaching a policy later hides them at once.",
+    },
+    "graph.organisation_list_id_column": {
+        "label": "Entity list id column",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The column that identifies a row. Two rows with the same name stay two organisations by it.",
+    },
+    "graph.organisation_list_name_column": {
+        "label": "Entity list name column",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The column holding the organisation's name. It's the only text from the table that enters the graph.",
+    },
     "graph.library_read_timeout_s": {
         "label": "Library graph query time limit",
         "area": "knowledge",
@@ -2417,7 +2624,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
-
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -2800,6 +3006,57 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.data_app_autoscaling_enabled": {
+        "label": "Autoscale hosted app backends",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Turns on the background agent that reviews hosted apps and their logs on a schedule and resizes a "
+        "backend that is too small or needlessly large, telling admins what it changed. It starts in the mode "
+        "chosen below, which defaults to dry run, so nothing is resized until you opt in. Needs a Postgres-backed "
+        "instance. Off by default.",
+        "control": "toggle",
+    },
+    "features.data_app_autoscaling_mode": {
+        "label": "What the autoscaling agent does",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Dry run records what it would change, notify only also tells admins and suggests the new size, "
+        "auto applies the resize and tells admins. Used only while autoscaling is on.",
+        "control": "radio",
+        "option_labels": {
+            "dry_run": ["Dry run", "Record decisions only"],
+            "notify_only": ["Notify only", "Tell admins what to change"],
+            "auto": ["Automatic", "Resize and tell admins"],
+        },
+    },
+    "features.data_app_autoscaling_interval_minutes": {
+        "label": "Autoscaling run interval",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "minutes",
+        "control": "number",
+        "help": "Minutes between autoscaling runs, 5 to 1440. Applies without a restart.",
+    },
+    "features.data_app_autoscaling_cooldown_minutes": {
+        "label": "Autoscaling cooldown",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "minutes",
+        "control": "number",
+        "help": "Minutes an app is left alone after the agent resized it, 0 to 1440. Applies without a restart.",
+    },
+    "features.data_app_autoscaling_daily_cap": {
+        "label": "Autoscaling resizes per app per day",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Most resizes the agent makes to one app per day, 1 to 10. Applies without a restart.",
+    },
     "features.data_app_labels_enabled": {
         "label": "My labels on apps",
         "area": "integrations",
@@ -2816,6 +3073,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
         "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
+    "features.learned_check_results": {
+        "label": "Show check results on Brain › Learned",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Each waiting proposal on Brain › Learned shows its check result, and Approve appears only on "
+        "verified ones. Review no longer leads with Approve on failed or unchecked proposals. Off by default.",
         "control": "toggle",
     },
     "features.unsaved_changes_guard": {
@@ -3077,6 +3343,15 @@ FIELDS: dict[str, _Field] = {
         "control": "text",
         "help": "Request header carrying the edge's request id, recorded on each audited tool call. Default Cf-Ray.",
     },
+    "mcp_edge_identity.client_ip_header": {
+        "label": "Client IP header",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Request header in which the edge proxy reports the client's IP address, recorded on each "
+        "audited call. Default Cf-Connecting-Ip. A value that is not an IP address is ignored.",
+    },
     "mcp_edge_identity.jwks_url": {
         "label": "Signing keys address",
         "area": "integrations",
@@ -3145,14 +3420,6 @@ FIELDS: dict[str, _Field] = {
         "control": "seg",
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
         "essential": 43,
-    },
-    "instance.client_navigation": {
-        "label": "Menu drawn by the app",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
@@ -3277,6 +3544,17 @@ FIELDS: dict[str, _Field] = {
         "help": "Agnes answers in Slack as native cards with fields, a searchable data table, charts as images and "
         "the suggested next steps as buttons, and updates the reply while the agent writes it. Chart images need "
         "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
+        "control": "toggle",
+    },
+    "features.synced_row_rules": {
+        "label": "Rules synced from Power BI",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
+        "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
+        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
+        "in force.",
         "control": "toggle",
     },
     "features.mcp_display_names": {
@@ -3966,6 +4244,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.google_group_source": {
+        "label": "Manage Google group sync here",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "Lets admins set up Google Workspace group sync in the Group sync card or with the CLI, "
+        "store a service-account key for instances off GCP, and clears the groups of a person deleted from "
+        "Workspace. Off by default: group sync keeps running from the environment variables.",
+        "control": "toggle",
+    },
     "features.inline_agent_output": {
         "label": "Agent work in the main chat",
         "area": "chat",
@@ -3976,6 +4264,16 @@ FIELDS: dict[str, _Field] = {
         "stays on the agent's schedules and in admin. Off by default.",
         "control": "toggle",
     },
+    "features.compact_agent_panel": {
+        "label": "Compact agent panel",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Beside an agent's chat on the Agents page, a narrow panel of small cards you can collapse or hide: "
+        "about the agent, what it works with, activity, work in progress, outputs, schedule and spending. About "
+        "fields save as you leave them, with Undo. Off by default.",
+        "control": "toggle",
+    },
     "features.simple_agents_list": {
         "label": "Simple agents list",
         "area": "chat",
@@ -3983,6 +4281,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
         "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
+        "control": "toggle",
+    },
+    "features.quick_search": {
+        "label": "Quick search",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
+        "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
     "features.agent_first_prompts": {
@@ -4926,6 +5233,15 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_access_request_context": {
+        "label": "Context on the Request access page",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The page a person lands on after opening an artifact link they cannot read shows who owns the "
+        "artifact, who the request goes to and when it was last updated, before they send the request.",
+        "control": "toggle",
+    },
     "features.artifact_watch_manager_events": {
         "label": "Read and Expiry on watch channels",
         "area": "integrations",
@@ -5104,6 +5420,43 @@ FIELDS: dict[str, _Field] = {
         "queries in one call, limited to what the person it works for may see.",
         "control": "toggle",
     },
+    "features.data_app_service_identity": {
+        "label": "Service apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "An admin can bind a hosted app to a service account; the app then reads with that account's grants "
+        "instead of its owner's.",
+        "control": "toggle",
+    },
+    "features.service_accounts_v2": {
+        "label": "Service accounts for automations",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Each service account gets an owner group, a purpose and its own group, can hold only data-sharing "
+        "grants (data packages, collections, MCP servers, artifacts), takes token scopes on its tokens, and has a "
+        "detail view listing its groups, grants and tokens.",
+        "control": "toggle",
+    },
+    "service_accounts.default_token_ttl_days": {
+        "label": "Service account token lifetime",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long a service account's token lasts when it is minted without an expiry, 1 to 365 days. "
+        "Needs service accounts for automations.",
+    },
+    "service_accounts.expiry_warning_days": {
+        "label": "Warn before a service account token expires",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Admins get an inbox item this many days before a service account's token expires, 1 to 90 days. "
+        "Needs service accounts for automations.",
+    },
     "features.usage_visible_to_everyone": {
         "label": "Everyone sees everyone's sessions",
         "area": "access",
@@ -5188,6 +5541,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
         "control": "toggle",
     },
+    "features.session_topic_name_fit_check": {
+        "label": "Recheck Conversation Topic names against their conversations",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After each refit, Conversation Topics whose name no longer matches their conversations are asked whether the name still fits, and renamed when it does not. Pinned names never change. Refits also start new clusters where they help most, so more new Topics survive.",
+        "control": "toggle",
+    },
     "features.personal_memory_capture": {
         "label": "Propose notes from what people say about themselves",
         "area": "chat",
@@ -5267,7 +5628,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Microsoft Teams",
         "tier": "advanced",
         "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
-        "endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+        "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
     },
     "teams.app_id": {
         "label": "Teams app ID",
@@ -5534,6 +5895,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
         "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
+    },
+    "features.copilot_model_providers": {
+        "label": "Copilot on named providers",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI-compatible named provider: pin "
+        "the model on the agent and list it under that provider. Needs Route AI calls by task, the provider's key "
+        "and an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
+        "default.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",
@@ -5804,6 +6175,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "features.agent_git_github_app": {
+        "label": "GitHub App as an agent's git identity",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent can push to GitHub as a GitHub App instead of with a stored token: its owner saves the "
+        "App's private key, and Agnes asks GitHub for a short-lived token for each push. Off by default.",
+        "control": "toggle",
     },
     "features.scout_runtime": {
         "label": "Scout Runs in the sandbox",

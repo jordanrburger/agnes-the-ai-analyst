@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import math
 import sys
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -63,6 +64,7 @@ class Attempt:
     recorded_at: str
     jobs: set[tuple[str, str]] = field(default_factory=set)
     has_empty_job: bool = False
+    pr_number: str = ""
 
     @property
     def key(self) -> tuple[str, str]:
@@ -83,8 +85,9 @@ def expected_rosters(attempts: list[Attempt]) -> dict[str, set[tuple[str, str]]]
 
 
 class RunIndex:
-    def __init__(self, attempts: Iterable[Attempt]) -> None:
+    def __init__(self, attempts: Iterable[Attempt], files_run: dict[tuple[str, str, str, str], set[str]] | None = None) -> None:
         listed = list(attempts)
+        self.files_run = files_run or {}
         self.attempts = {attempt.key: attempt for attempt in listed}
         rosters = expected_rosters(listed)
         self.complete = sorted(
@@ -102,6 +105,19 @@ class RunIndex:
 
     def complete_runs(self) -> int:
         return len({attempt.run_id for attempt in self.complete})
+
+    def ran_file(self, attempt: Attempt, job: str, shard: str, test_file: str) -> bool:
+        files = self.files_run.get((attempt.run_id, attempt.run_attempt, job, shard))
+        return files is None or not test_file or test_file in files
+
+    def runs_with_jobs(self, jobs: set[str], test_file: str = "") -> int:
+        return len(
+            {
+                attempt.run_id
+                for attempt in self.complete
+                if any(job in jobs and self.ran_file(attempt, job, shard, test_file) for job, shard in attempt.jobs)
+            }
+        )
 
 
 @dataclass
@@ -161,14 +177,24 @@ def load_runs(source: Source, since: datetime) -> RunIndex:
         attempt = attempts.get(key)
         if attempt is None:
             attempt = attempts[key] = Attempt(
-                key[0], key[1], row.get("event", ""), row.get("head_sha", ""), row.get("base_sha", ""), stamp
+                key[0],
+                key[1],
+                row.get("event", ""),
+                row.get("head_sha", ""),
+                row.get("base_sha", ""),
+                stamp,
+                pr_number=row.get("pr_number", ""),
             )
         attempt.recorded_at = min(attempt.recorded_at, stamp) if attempt.recorded_at else stamp
         attempt.jobs.add((row.get("job", ""), row.get("shard", "")))
         ran = row.get("tests_run", "")
         if not ran.isdigit() or int(ran) == 0:
             attempt.has_empty_job = True
-    return RunIndex(attempts.values())
+    files_run: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
+    for row in source.rows("test_files_run", since):
+        key = (row["run_id"], row.get("run_attempt", ""), row.get("job", ""), row.get("shard", ""))
+        files_run[key].add(row["test_file"])
+    return RunIndex(attempts.values(), files_run)
 
 
 def load_changed(source: Source, since: datetime) -> dict[str, set[str]]:
@@ -222,11 +248,11 @@ def score_tests(
     index: RunIndex,
 ) -> list[TestScore]:
     scores = []
-    runs = index.complete_runs()
     for test_id, rows in results.items():
         evidence = evidence_for(test_id, rows, changed, index)
         if not evidence:
             continue
+        runs = index.runs_with_jobs({row.job for row in rows}, source_file(test_id))
         weighted = sum(EVENT_WEIGHTS[item.kind] for item in evidence)
         scores.append(TestScore(test_id, posterior_score(weighted, runs), runs, weighted, evidence))
     return sorted(scores, key=lambda item: (-item.score, item.test_id))
@@ -234,6 +260,136 @@ def score_tests(
 
 def candidates(scores: Iterable[TestScore], min_events: int, min_score: float) -> list[TestScore]:
     return [item for item in scores if item.event_count >= min_events and item.score >= min_score]
+
+
+@dataclass(frozen=True)
+class ModuleNames:
+    top_level: set[str]
+    methods: dict[str, set[str]]
+    bases: dict[str, list[str | None]]
+    imports: dict[str, tuple[str, str]]
+    module_aliases: dict[str, str]
+
+
+def base_name(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        owner = base_name(node.value)
+        return f"{owner}.{node.attr}" if owner else None
+    return None
+
+
+def import_module(file_part: str, node: ast.ImportFrom) -> str:
+    package = list(Path(file_part).parent.parts)
+    if node.level:
+        package = package[: len(package) - (node.level - 1)] if node.level > 1 else package
+        return ".".join([*package, *(node.module.split(".") if node.module else [])])
+    return node.module or ""
+
+
+def defined_names(path: Path, file_part: str) -> ModuleNames | None:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return None
+    top_level: set[str] = set()
+    methods: dict[str, set[str]] = {}
+    bases: dict[str, list[str | None]] = {}
+    imports: dict[str, tuple[str, str]] = {}
+    module_aliases: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            top_level.add(node.name)
+            methods[node.name] = {
+                child.name for child in ast.walk(node) if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef)
+            }
+            bases[node.name] = [
+                base_name(base) for base in node.bases if not (isinstance(base, ast.Name) and base.id == "object")
+            ]
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            top_level.add(node.name)
+        elif isinstance(node, ast.ImportFrom):
+            module = import_module(file_part, node)
+            for alias in node.names:
+                imports[alias.asname or alias.name] = (module, alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split(".", 1)[0]
+                module_aliases[local] = alias.name if alias.asname else local
+    return ModuleNames(top_level, methods, bases, imports, module_aliases)
+
+
+def exists_in_checkout(root: Path) -> Callable[[str], bool]:
+    cache: dict[str, ModuleNames | None] = {}
+
+    def load(file_part: str) -> ModuleNames | None:
+        if file_part not in cache:
+            cache[file_part] = defined_names(root / file_part, file_part)
+        return cache[file_part]
+
+    def module_file(dotted: str) -> str | None:
+        stem = dotted.replace(".", "/")
+        for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
+            if (root / candidate).is_file():
+                return candidate
+        return None
+
+    def outside_checkout(module: str) -> bool:
+        return module.partition(".")[0] not in sys.stdlib_module_names
+
+    def resolve(module: str, attr: str, method: str, seen: frozenset[tuple[str, str]]) -> bool:
+        target = module_file(module)
+        if target is None:
+            return outside_checkout(module)
+        return class_has(target, attr, method, seen)
+
+    def class_has(file_part: str, class_name: str, method: str, seen: frozenset[tuple[str, str]]) -> bool:
+        key = (file_part, class_name)
+        if key in seen:
+            return False
+        names = load(file_part)
+        if names is None:
+            return True
+        if class_name in names.methods:
+            if method in names.methods[class_name]:
+                return True
+            return any(base_has(file_part, names, base, method, seen | {key}) for base in names.bases[class_name])
+        if class_name in names.imports:
+            module, attr = names.imports[class_name]
+            return resolve(module, attr, method, seen | {key})
+        return True
+
+    def base_has(
+        file_part: str, names: ModuleNames, base: str | None, method: str, seen: frozenset[tuple[str, str]]
+    ) -> bool:
+        if base is None:
+            return True
+        if "." not in base:
+            return class_has(file_part, base, method, seen)
+        owner, attr = base.rsplit(".", 1)
+        first, _, rest = owner.partition(".")
+        if first in names.imports:
+            module, name = names.imports[first]
+            prefix = f"{module}.{name}" if module else name
+        else:
+            prefix = names.module_aliases.get(first, first)
+        return resolve(prefix + (f".{rest}" if rest else ""), attr, method, seen)
+
+    def check(test_id: str) -> bool:
+        file_part, *parts = test_id.split("[", 1)[0].split("::")
+        if not (root / file_part).is_file():
+            return False
+        names = load(file_part)
+        if names is None or not parts:
+            return True
+        if len(parts) == 1:
+            return parts[0] in names.top_level or parts[0] in names.imports
+        if parts[0] not in names.methods and parts[0] not in names.imports:
+            return False
+        return class_has(file_part, parts[0], parts[-1], frozenset())
+
+    return check
 
 
 def quarantined_prefixes(path: Path) -> list[str]:
@@ -266,8 +422,11 @@ def build_report(
     min_score: float,
     top: int,
     today: date,
+    exists: Callable[[str], bool] = lambda test_id: True,
 ) -> dict:
-    flaky = candidates(scores, min_events, min_score)
+    scored = candidates(scores, min_events, min_score)
+    flaky = [item for item in scored if exists(item.test_id)]
+    retired = [item.test_id for item in scored if not exists(item.test_id)]
     fresh = [item for item in flaky if not is_quarantined(item.test_id, quarantine)]
     return {
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -275,6 +434,7 @@ def build_report(
         "thresholds": {"min_events": min_events, "min_score": min_score},
         "tests_with_evidence": len(scores),
         "flaky_candidates": len(flaky),
+        "retired": retired,
         "already_quarantined": [item.test_id for item in flaky if is_quarantined(item.test_id, quarantine)],
         "top": [
             {
@@ -312,6 +472,9 @@ def render_markdown(report: dict) -> str:
             lines.append(f"| {item['score']:.3f} | `{item['test_id']}` | {item['runs']} | {shown} |")
     else:
         lines.append("No test passes the thresholds.")
+    if report.get("retired"):
+        lines += ["", f"Not in this checkout any more, so not suggested: {len(report['retired'])}."]
+        lines += [f"- `{test_id}`" for test_id in report["retired"]]
     if report["already_quarantined"]:
         lines += ["", f"Already quarantined: {len(report['already_quarantined'])}."]
     if report["suggested_quarantine"]:
@@ -333,6 +496,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-events", type=int, default=DEFAULT_MIN_EVENTS)
     parser.add_argument("--min-score", type=float, default=DEFAULT_MIN_SCORE)
     parser.add_argument("--quarantine", type=Path, default=REPO / "tests" / "quarantine.json")
+    parser.add_argument(
+        "--repo", type=Path, default=REPO, help="checkout whose test files decide which tests still exist"
+    )
     parser.add_argument("--from-dir", type=Path, help="read <table>.csv exports from this directory instead of Keboola")
     parser.add_argument("--json", type=Path, default=Path("flakiness-report.json"))
     parser.add_argument("--markdown", type=Path, default=Path("flakiness-report.md"))
@@ -352,6 +518,7 @@ def main(argv: list[str] | None = None) -> int:
         args.min_score,
         args.top,
         datetime.now(UTC).date(),
+        exists_in_checkout(args.repo),
     )
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     args.markdown.write_text(render_markdown(report), encoding="utf-8")

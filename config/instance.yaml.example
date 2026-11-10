@@ -294,6 +294,24 @@ auth:
   # sso:
   #   group_sync_enabled: false
 
+# --- Google Workspace group source, admin-managed (optional) ---
+# Used only with the google_group_source rollout switch on (off by default;
+# with it off this section is ignored and Google group sync is configured by
+# the GOOGLE_ADMIN_SDK_SUBJECT, GOOGLE_ADMIN_SDK_SA_EMAIL,
+# AGNES_GOOGLE_GROUP_PREFIX and AGNES_GROUP_ADMIN_EMAIL environment
+# variables). Set it from /admin/server-config (Access, Google card) or
+# `agnes admin group-source google`, not by hand: the source is turned on only
+# after a passing test. Once `enabled` is present these keys replace the
+# environment variables. The service-account key is never stored here; it is
+# a vault row. See docs/auth-group-sources.md.
+# group_sources:
+#   google:
+#     enabled: false              # written by Turn on / Turn off
+#     subject: ""                 # Workspace admin email impersonated through domain-wide delegation
+#     sa_email: ""                # optional; keyless path only, ignored when a key is stored
+#     group_prefix: ""            # only groups whose email starts with this are mirrored; also the sign-in gate
+#     admin_group: ""             # Workspace group email whose members also hold the Admin role
+
 # --- Security (optional) ---
 # security:
 #   # Hostnames exempt from the private/reserved-network SSRF guard on admin-
@@ -2628,7 +2646,7 @@ studio:
 #     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
 #     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
-#     max_html_bytes: 31457280
+#     max_html_bytes: 31457280   # editable in Server config, 1048576 to 104857600
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
 #     form_response_max_bytes: 32768
@@ -2816,3 +2834,12 @@ studio:
 #   audience: <application AUD tag>
 #   allowed_email_domains: [example.com]
 #   tool_allowlist: [whoami]
+
+# Service account tokens (needs the service_accounts_v2 switch). A service
+# account's token minted without an expiry lasts default_token_ttl_days
+# (1-365); every admin gets one Needs you item expiry_warning_days (1-90)
+# before such a token expires. People's own tokens are not affected. Editable
+# in /admin/server-config, read on every call. See docs/RBAC.md#token-scopes.
+# service_accounts:
+#   default_token_ttl_days: 90
+#   expiry_warning_days: 14

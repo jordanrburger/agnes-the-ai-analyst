@@ -163,6 +163,7 @@ flowchart TB
     e_dataAppsEgressProxy["dataapps-egress-proxy<br/>[Container: Python]"]
     e_telegramBot["Telegram bot<br/>[Container: Python]"]
     e_sandbox["Chat sandbox<br/>[Container: Docker]"]
+    e_sandboxMetadataGuard["Sandbox metadata guard<br/>[Container: Python]"]
     e_kaiAgent["kai-agent engine<br/>[Container: Node.js, external image]"]
     e_dataApp["Hosted data app<br/>[Container: Docker]"]
     e_coordination["Coordination backend<br/>[Container: Redis #124; in-process]"]
@@ -230,6 +231,8 @@ flowchart TB
   e_oneShotExtract -->|"Writes the Keboola extract.duckdb and parquet [File]"| e_extracts
   e_oneShotExtract -->|"Rebuilds the master views once [DuckDB]"| e_analytics
   e_appsRunner -->|"Creates, pauses, resumes and removes the container; relays stdin, the frame…"| e_sandbox
+  e_appsRunner -->|"Creates it in the sandbox's network namespace for every sandbox start, waits…"| e_sandboxMetadataGuard
+  e_sandboxMetadataGuard -->|"Blackholes the cloud metadata routes in its network namespace, then releases…"| e_sandbox
   e_appsRunner -->|"Reverse-proxies the kai-agent engine's envd file and command calls to local…"| e_sandbox
   e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_api
   e_appsRunner -->|"Creates, wakes and sleeps the container [Docker socket]"| e_dataApp
@@ -263,7 +266,7 @@ flowchart TB
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
-  class e_sandbox,e_dataApp ephemeral
+  class e_sandbox,e_sandboxMetadataGuard,e_dataApp ephemeral
   class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
@@ -311,7 +314,7 @@ flowchart TB
         e_apiMcp["MCP server<br/>[Component: Python, MCP]"]
       end
       subgraph b8["Web UI"]
-        e_apiWeb["Web pages<br/>[Component: Jinja2, FastAPI]"]
+        e_apiWeb["Web pages<br/>[Component: FastAPI, Jinja2]"]
       end
     end
   end
@@ -493,6 +496,7 @@ flowchart TB
     e_appsRunner["apps-runner<br/>[Container: Python]"]
     e_egressProxy["egress-proxy<br/>[Container: Python]"]
     e_sandbox["Chat sandbox<br/>[Container: Docker]"]
+    e_sandboxMetadataGuard["Sandbox metadata guard<br/>[Container: Python]"]
     e_kaiAgent["kai-agent engine<br/>[Container: Node.js, external image]"]
     e_coordination["Coordination backend<br/>[Container: Redis #124; in-process]"]
     e_appState[("App state<br/>[Container: PostgreSQL #124; DuckDB]")]
@@ -521,6 +525,8 @@ flowchart TB
   e_api -->|"Rate limits, caches, leases, notifications [Redis]"| e_coordination
   e_api -->|"Config overlay, uploads, clones, collection files and queued backend-switch…"| e_stateDisk
   e_appsRunner -->|"Creates, pauses, resumes and removes the container; relays stdin, the frame…"| e_sandbox
+  e_appsRunner -->|"Creates it in the sandbox's network namespace for every sandbox start, waits…"| e_sandboxMetadataGuard
+  e_sandboxMetadataGuard -->|"Blackholes the cloud metadata routes in its network namespace, then releases…"| e_sandbox
   e_appsRunner -->|"Reverse-proxies the kai-agent engine's envd file and command calls to local…"| e_sandbox
   e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_api
   e_sandbox -->|"Docker provider: Agnes API and MCP calls over the internal network; model…"| e_api
@@ -580,7 +586,7 @@ flowchart TB
   class e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwRouting,e_gwReplay,e_gwProvider,e_gwWorkspace,e_gwAgentRuns,e_gwArtifacts,e_gwTurnHandoff component
   class e_api container
   class e_appState,e_stateDisk datastore
-  class e_sandbox ephemeral
+  class e_sandbox,e_sandboxMetadataGuard ephemeral
   class e_anthropic,e_vertex,e_objectStore external
   class e_appsRunner,e_egressProxy,e_kaiAgent,e_coordination infra
 ```
@@ -602,7 +608,7 @@ flowchart LR
   e_spaImprovement["Improvement page<br/>[Component in Web SPA: React]"]
   e_spaWorkflows["Workflow pages<br/>[Component in Web SPA: React]"]
   e_spaPersonal["Personal pages<br/>[Component in Web SPA: React]"]
-  e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
+  e_apiWeb["Web pages<br/>[Component in role: api: FastAPI, Jinja2]"]
   subgraph b2["Agnes"]
     subgraph b1["Web SPA"]
       subgraph b3["Runtime"]
@@ -753,7 +759,7 @@ flowchart LR
   e_apiPushDevices["Push devices and notification queue<br/>[Component in role: api: FastAPI]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
   e_apiWalletApi["Agent wallet API<br/>[Component in role: api: FastAPI]"]
-  e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
+  e_apiWeb["Web pages<br/>[Component in role: api: FastAPI, Jinja2]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_wkProductEventsJobs["Product-event jobs<br/>[Component in role: worker: Python]"]
@@ -890,7 +896,7 @@ flowchart LR
   e_apiMarketplaceServer["Aggregated marketplace server<br/>[Component in role: api: FastAPI, git]"]
   e_apiSessionTelemetry["Session telemetry and search<br/>[Component in role: api: Python]"]
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
-  e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
+  e_apiWeb["Web pages<br/>[Component in role: api: FastAPI, Jinja2]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwChatChannels["Chat Channels<br/>[Component in role: gateway: FastAPI, Python]"]
   e_gwGrounding["Answer grounding and suggestions<br/>[Component in role: gateway: Python]"]
@@ -1333,7 +1339,7 @@ flowchart LR
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiLibraryModels["Library read models<br/>[Component in role: api: Python]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
-  e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
+  e_apiWeb["Web pages<br/>[Component in role: api: FastAPI, Jinja2]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
   e_gwWorkspace["Workspace and profile staging<br/>[Component in role: gateway: Python]"]
@@ -1475,6 +1481,7 @@ flowchart LR
   e_keboola["Keboola<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
+  e_openaiCompat["OpenAI-compatible endpoint<br/>[Software System]"]
   e_llmDispatcher["LLM dispatcher<br/>[Software System]"]
   e_llmGateway["LLM gateway<br/>[Software System]"]
   e_gitHosts["Git hosts<br/>[Software System]"]
@@ -1585,7 +1592,8 @@ flowchart LR
   e_apiBroker -->|"Forwards the prompt with a Google access token [HTTPS]"| e_vertex
   e_apiBroker -->|"Forwards /v1/messages when a dispatcher is configured [HTTPS]"| e_llmDispatcher
   e_apiBroker -->|"Forwards Messages calls and token counts with the gateway's vault key when…"| e_llmGateway
-  e_apiBroker -->|"Git smart HTTP with the agent's git credential [HTTPS]"| e_gitHosts
+  e_apiBroker -->|"Forwards a Copilot session's chat completions with the named provider's vault…"| e_openaiCompat
+  e_apiBroker -->|"Git smart HTTP with the agent's git credential; mints a GitHub App…"| e_gitHosts
   e_apiBroker -->|"Relays the engine sandbox's OTLP batches [HTTPS]"| e_otlpCollector
   e_apiBroker -->|"Per-turn usage counters and the monthly budget cache [Redis]"| e_coordination
   e_apiBroker -->|"Broker tickets, llm_calls, the model pin, token budget and fenced durable turn…"| e_appState
@@ -1642,7 +1650,7 @@ flowchart LR
   class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAudit,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiConversationalAgents,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwAgentExchanges,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_sandbox ephemeral
-  class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_llmGateway,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
+  class e_keboola,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_llmGateway,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
   class e_coordination infra
 ```
 
@@ -1685,7 +1693,7 @@ flowchart LR
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
-  e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
+  e_apiWeb["Web pages<br/>[Component in role: api: FastAPI, Jinja2]"]
   e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwContributedChannels["Contributed channels and Collaborative Sessions<br/>[Component in role: gateway: FastAPI, Python]"]
@@ -1861,7 +1869,7 @@ flowchart LR
   e_apiOnboarding["Onboarding and self-service API<br/>[Component in role: api: FastAPI]"]
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
-  e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
+  e_apiWeb["Web pages<br/>[Component in role: api: FastAPI, Jinja2]"]
   e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwWorkspace["Workspace and profile staging<br/>[Component in role: gateway: Python]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
@@ -2053,7 +2061,7 @@ flowchart LR
   e_apiWorkspaceTemplates["Workspace templates and prompts<br/>[Component in role: api: Python, Jinja2]"]
   e_apiWalletPayments["Agent wallet payments<br/>[Component in role: api: Python, x402]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
-  e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
+  e_apiWeb["Web pages<br/>[Component in role: api: FastAPI, Jinja2]"]
   e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_apiWebAssets["Web UI static assets<br/>[Component in role: api: JavaScript, CSS]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
@@ -2227,7 +2235,7 @@ flowchart LR
   e_gwChatManager -->|"Records product events [in-process]"| e_apiProductEvents
   e_gwAgentRuns -->|"Notifies the owner when a run needs attention [in-process]"| e_apiNotify
   e_wkRuntime -->|"analytics-rebuild materializes the BigQuery extract [in-process]"| e_apiInstanceAdmin
-  e_wkRuntime -->|"admin-queue-notifications and sharepoint-crawl-watch [in-process]"| e_apiNotify
+  e_wkRuntime -->|"admin-queue-notifications, sharepoint-crawl-watch and…"| e_apiNotify
   e_wkProductJobs -->|"Retries undelivered support reports and comments [in-process]"| e_apiNotify
   e_wkPersonalAgent -->|"One trace per wake model call [in-process]"| e_apiLlmObservability
   e_wkPersonalAgent -->|"In-app notification of a message the agent decided to send, or the standard…"| e_apiNotify
@@ -2380,7 +2388,7 @@ flowchart LR
   subgraph b2["Agnes"]
     subgraph b1["role: api"]
       subgraph b3["Web UI"]
-        e_apiWeb["Web pages<br/>[Component: Jinja2, FastAPI]"]
+        e_apiWeb["Web pages<br/>[Component: FastAPI, Jinja2]"]
         e_apiChatClient["Chat browser client<br/>[Component: TypeScript (React)]"]
         e_apiWebAssets["Web UI static assets<br/>[Component: JavaScript, CSS]"]
       end
@@ -2533,6 +2541,7 @@ flowchart LR
   e_gwChatManager -->|"Publishes the turn record; reads broker-metered usage [in-process]"| e_gwTurnHandoff
   e_gwChatManager -->|"Hydrates routed turns from actual call records while preserving known usage…"| e_apiLlmObservability
   e_gwChatManager -->|"Streams a Slack-started turn back through SlackSinkBridge [in-process]"| e_gwSlackBot
+  e_gwChatManager -->|"Streams a Teams-started turn back through TeamsSinkBridge, built from the…"| e_gwSlackBot
   e_gwChatManager -->|"Checks the token budget; mints kai-agent engine session tokens [in-process]"| e_apiBroker
   e_gwChatManager -->|"chat_sessions, chat_messages, pending-turn dispatch claims, participants…"| e_appState
   e_gwChatManager -->|"Per-user session status pub/sub; push presence for the person's open chat…"| e_coordination
@@ -2760,6 +2769,7 @@ flowchart LR
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
   e_gwChatApi -->|"Hands signature-verified Slack events, commands and interactivity over…"| e_gwSlackBot
   e_gwChatManager -->|"Streams a Slack-started turn back through SlackSinkBridge [in-process]"| e_gwSlackBot
+  e_gwChatManager -->|"Streams a Teams-started turn back through TeamsSinkBridge, built from the…"| e_gwSlackBot
   e_gwSlackBot -->|"Runs a direct message or mention as a chat turn [in-process]"| e_gwChatManager
   e_gwSlackBot -->|"Threaded replies, ephemeral messages and reactions [HTTPS]"| e_slack
   e_gwSlackBot -->|"Receives events over Socket Mode [WebSocket]"| e_slack
@@ -2917,7 +2927,7 @@ flowchart LR
   e_wkRuntime -->|"data-app-tables-rebuild runs the owed view rebuild [in-process]"| e_apiDataAppTables
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
   e_wkRuntime -->|"jira-refresh updates _meta; jira-org-refresh rebuilds organizations [in-process]"| e_apiJiraConnector
-  e_wkRuntime -->|"admin-queue-notifications and sharepoint-crawl-watch [in-process]"| e_apiNotify
+  e_wkRuntime -->|"admin-queue-notifications, sharepoint-crawl-watch and…"| e_apiNotify
   e_wkProductJobs -->|"Runs the agent turn on the live ChatManager [in-process]"| e_gwChatManager
   e_wkProductJobs -->|"Posts exchange status notes, wakes waiting tasks and delivers finished…"| e_gwAgentExchanges
   e_wkProductJobs -->|"Retries undelivered support reports and comments [in-process]"| e_apiNotify
@@ -2960,7 +2970,7 @@ flowchart LR
   e_wkProductEventsJobs -->|"Claims, sends and prunes the outbox [SQL]"| e_appState
   e_wkProductEventsJobs -->|"The switch, the settings and the receiver's vault secrets [in-process]"| e_apiConfig
   e_wkOpsExport -->|"Table description, row deletes and gzipped CSV uploads of the operating…"| e_keboola
-  e_wkOpsExport -->|"Reads the ops_* views; run state and per-table watermarks [SQL]"| e_appState
+  e_wkOpsExport -->|"Reads the ops_* views; run state and per-table watermarks; claims and marks…"| e_appState
   e_wkOpsExport -->|"The switch, the settings and the Storage token in the vault [in-process]"| e_apiConfig
   e_wkOpsExport -->|"Pinned public address and no redirects on every Storage request [in-process]"| e_apiEgressSafety
   e_wkOrchestrator -->|"Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]"| e_wkRuntime
@@ -3396,7 +3406,7 @@ flowchart LR
   e_apiPatResolver["Caller resolution<br/>[Component in role: api: Python]"]
   e_apiIdentityApi["Users, groups and tokens API<br/>[Component in role: api: FastAPI]"]
   e_apiOnboarding["Onboarding and self-service API<br/>[Component in role: api: FastAPI]"]
-  e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
+  e_apiWeb["Web pages<br/>[Component in role: api: FastAPI, Jinja2]"]
   e_gwAgentSessions["Agent sessions API<br/>[Component in role: gateway: FastAPI, SSE]"]
   e_cliConverge["Init, update and hooks<br/>[Component in agnes CLI: Python]"]
   e_cliClients["User scope and agent-client adapters<br/>[Component in agnes CLI: Python]"]

@@ -1,7 +1,6 @@
 """User management endpoints (#11)."""
 
 import logging
-import os
 import uuid
 from datetime import UTC, datetime
 
@@ -12,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
 from app.api._display_name import normalize_display_name
+from app.api.data_apps_identity import revoke_account_credentials
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import (
@@ -29,12 +29,14 @@ from app.auth.super_admin import (
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
+from src.powerbi_sync import groups as sync_groups
 from src.product_events import emit as product_events
 from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
+from src.service_accounts import is_service_account
 from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 
@@ -218,7 +220,9 @@ def _is_sso_user(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) ->
     rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
     if not rows:
         return False
-    admin_mapped = bool(os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip())
+    from app.auth.group_sources import google_config
+
+    admin_mapped = bool(google_config.active().admin_group)
     for _row in rows:
         name = _row["name"]
         is_system = _row["is_system"]
@@ -560,6 +564,7 @@ async def update_user(
                 attrs={"by_admin": True},
             )
             _reconcile_requester_notices(user_id)
+            revoke_account_credentials(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
@@ -782,6 +787,10 @@ async def delete_user(
     user_id: str,
     request: Request,
     hard: bool = False,
+    delete_sync_groups: bool = Query(
+        False,
+        description="Also delete the Power BI sync groups this service account owns, with their members and grants.",
+    ),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -791,6 +800,20 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     if target["id"] == user["id"]:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
+    sync_group_count = sync_groups.owned_group_count(target["id"]) if is_service_account(target) else 0
+    if sync_group_count and not delete_sync_groups:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "owns_sync_groups",
+                "group_count": sync_group_count,
+                "message": (
+                    f"This service account manages {sync_group_count} Power BI sync "
+                    f"{'group' if sync_group_count == 1 else 'groups'}. Deleting it deletes them too, with their "
+                    "members and the table grants on them. Confirm to delete the account and its groups."
+                ),
+            },
+        )
     guard_protected_account(target["id"], user, conn)
     _reject_if_sso(target["id"], conn)
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
@@ -801,6 +824,8 @@ async def delete_user(
     target_email = target["email"]
     if hard:
         await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
+    if sync_group_count:
+        sync_groups.delete_all_for_owner(target["id"], user["id"])
     try:
         repo.delete(user_id)
     except sa_exc.IntegrityError:

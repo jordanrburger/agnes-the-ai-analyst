@@ -114,5 +114,8 @@ class RunnerClient:
     def status(self, slug: str) -> dict:
         return self._request("GET", f"/apps/{slug}/status")
 
+    def stats(self, slug: str) -> dict:
+        return self._request("GET", f"/apps/{slug}/stats")
+
     def logs(self, slug: str, tail: int = 200) -> str:
         return self._request("GET", f"/apps/{slug}/logs", params={"tail": tail}).get("logs", "")

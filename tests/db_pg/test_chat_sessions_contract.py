@@ -116,6 +116,20 @@ def test_set_title_if_unset_never_invents_a_row(repo):
     assert repo.get_session("chat_does_not_exist") is None
 
 
+def test_get_teams_dm_session_is_the_latest_unarchived_of_the_user(repo):
+    older = repo.create_session(user_email="u@x.com", surface=Surface.TEAMS_DM)
+    newer = repo.create_session(user_email="u@x.com", surface=Surface.TEAMS_DM)
+    repo.create_session(user_email="other@x.com", surface=Surface.TEAMS_DM)
+    repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    found = repo.get_teams_dm_session("u@x.com")
+    assert found is not None and found.id == newer.id
+    repo.archive_session(newer.id)
+    again = repo.get_teams_dm_session("u@x.com")
+    assert again is not None and again.id == older.id
+    repo.archive_session(older.id)
+    assert repo.get_teams_dm_session("u@x.com") is None
+
+
 def test_a_slack_thread_holds_one_session_per_person(repo):
     first = repo.create_session(
         user_email="a@x.com", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="100.1"
@@ -1061,3 +1075,22 @@ def test_runner_protocol_proof_rejects_previous_gateway_with_identical_refs(pg_e
             assert successor.result(timeout=3) > replacement
     finally:
         sa.event.remove(pg_engine_at_head, "before_cursor_execute", observe)
+
+
+def test_teams_threads_list_the_open_sessions_of_a_conversation(pg_engine_at_head):
+    from src.repositories.teams_threads_pg import TeamsThreadsPgRepository
+
+    sessions = _make_pg_repo(pg_engine_at_head)
+    threads = TeamsThreadsPgRepository(pg_engine_at_head)
+    first = sessions.create_session(user_email="a@x.com", surface=Surface.TEAMS_THREAD)
+    second = sessions.create_session(user_email="b@x.com", surface=Surface.TEAMS_THREAD)
+    thread = "19:c@thread.tacv2;messageid=1"
+    threads.record(chat_id=first.id, conversation_id=thread, user_email="a@x.com")
+    threads.record(chat_id=first.id, conversation_id=thread, user_email="a@x.com")
+    threads.record(chat_id=second.id, conversation_id=thread, user_email="b@x.com")
+    assert sorted((s.chat_id, s.user_email) for s in threads.open_sessions(thread)) == sorted(
+        [(first.id, "a@x.com"), (second.id, "b@x.com")]
+    )
+    assert threads.open_sessions("19:c@thread.tacv2;messageid=2") == []
+    sessions.archive_session(first.id)
+    assert [s.chat_id for s in threads.open_sessions(thread)] == [second.id]

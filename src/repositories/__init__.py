@@ -230,6 +230,7 @@ __all__ = [
     "chat_uploads_repo",
     "chat_upload_conversions_repo",
     "chat_turns_repo",
+    "chat_turn_outputs_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
@@ -287,6 +288,8 @@ __all__ = [
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
+    "powerbi_sync_groups_repo",
+    "sync_writer_watermarks_repo",
     "source_enforcement_snapshot_repo",
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
@@ -319,6 +322,7 @@ __all__ = [
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "data_app_user_tags_repo",
+    "data_app_scaling_decisions_repo",
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
@@ -401,6 +405,7 @@ __all__ = [
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
     "teams_identities_repo",
+    "teams_threads_repo",
 ]
 
 
@@ -963,6 +968,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_turns": {
         PG: ("src.repositories.chat_turns_pg", "ChatTurnsPgRepository"),
     },
+    "chat_turn_outputs": {
+        PG: ("src.repositories.chat_turn_outputs_pg", "ChatTurnOutputsPgRepository"),
+    },
     # Per-assistant-turn token usage — POSTGRES-ONLY, same reasoning. Note
     # the neighbour: "usage" above is the frozen session-grain pair; this is
     # a separate, finer-grained table, not a second backend for it.
@@ -1162,6 +1170,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "group_sync_state": {
         PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
     },
+    "powerbi_sync_groups": {
+        PG: ("src.repositories.powerbi_sync_groups_pg", "PowerBiSyncGroupsPgRepository"),
+    },
+    "sync_writer_watermarks": {
+        PG: ("src.repositories.sync_writer_watermarks_pg", "SyncWriterWatermarksPgRepository"),
+    },
     "source_enforcement_snapshot": {
         PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
     },
@@ -1263,6 +1277,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "data_app_user_tags": {
         PG: ("src.repositories.data_app_user_tags_pg", "DataAppUserTagsPgRepository"),
+    },
+    "data_app_scaling_decisions": {
+        PG: ("src.repositories.data_app_scaling_decisions_pg", "DataAppScalingDecisionsPgRepository"),
     },
     # Artifact watches (migration 0159_artifact_watches) — POSTGRES-ONLY,
     # A3 ratchet: brand-new app-state table, no DuckDB backend.
@@ -1516,6 +1533,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "teams_identities": {
         PG: ("src.repositories.teams_identities_pg", "TeamsIdentitiesPgRepository"),
+    },
+    "teams_threads": {
+        PG: ("src.repositories.teams_threads_pg", "TeamsThreadsPgRepository"),
     },
 }
 
@@ -2080,6 +2100,10 @@ def chat_upload_conversions_repo() -> Any:
     return _build("chat_upload_conversions")
 
 
+def chat_turn_outputs_repo() -> Any:
+    return _build("chat_turn_outputs")
+
+
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; callers write
 # through src.memory_detection_logging.record_detection_run, which catches
@@ -2300,6 +2324,14 @@ def group_sync_state_repo() -> Any:
     return _build("group_sync_state")
 
 
+def powerbi_sync_groups_repo() -> Any:
+    return _build("powerbi_sync_groups")
+
+
+def sync_writer_watermarks_repo() -> Any:
+    return _build("sync_writer_watermarks")
+
+
 def source_enforcement_snapshot_repo() -> Any:
     return _build("source_enforcement_snapshot")
 
@@ -2415,6 +2447,10 @@ def artifact_user_tags_repo() -> Any:
 
 def data_app_user_tags_repo() -> Any:
     return _build("data_app_user_tags")
+
+
+def data_app_scaling_decisions_repo() -> Any:
+    return _build("data_app_scaling_decisions")
 
 
 def artifact_watches_repo() -> Any:
@@ -2751,6 +2787,10 @@ def voice_dtmf_failures_repo() -> Any:
 
 def teams_identities_repo() -> Any:
     return _build("teams_identities")
+
+
+def teams_threads_repo() -> Any:
+    return _build("teams_threads")
 
 
 def artifact_pages_repo() -> Any:

@@ -755,6 +755,7 @@ class ArchiveReader:
             budget=[self.limits.max_file_bytes],
             text=text,
             keep=True,
+            size_hint=transfer.PAGE_SIZE_HINT,
         )
         if digest != ref.sha256 or size != ref.size:
             raise ArchiveInvalid(

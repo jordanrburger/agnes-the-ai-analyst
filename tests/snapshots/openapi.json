@@ -1157,6 +1157,49 @@
         "title": "AccessRequestBody",
         "type": "object"
       },
+      "AccessRequestContext": {
+        "properties": {
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's display name; null when it is missing or looks like an email.",
+            "title": "Owner Name"
+          },
+          "recipient": {
+            "description": "Who can answer the request: the owner, or the instance administrators when the owner cannot.",
+            "enum": [
+              "owner",
+              "admins"
+            ],
+            "title": "Recipient",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the artifact was last updated.",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "recipient"
+        ],
+        "title": "AccessRequestContext",
+        "type": "object"
+      },
       "AccessRequestCreate": {
         "properties": {
           "message": {
@@ -1372,6 +1415,17 @@
       },
       "AccessRequestMine": {
         "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRequestContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner, recipient and last update of the artifact; null while the rollout switch `artifact_access_request_context` is off and when state is `has_access`."
+          },
           "reader_url": {
             "anyOf": [
               {
@@ -7048,6 +7102,34 @@
         "title": "AgentResponseRequest",
         "type": "object"
       },
+      "AgentRow": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name",
+          "total",
+          "succeeded"
+        ],
+        "title": "AgentRow",
+        "type": "object"
+      },
       "AgentRunCancelOut": {
         "description": "Body of `POST /api/v1/agent-runs/{run_id}/cancel`.",
         "properties": {
@@ -10252,6 +10334,60 @@
         "title": "AllowanceView",
         "type": "object"
       },
+      "AmbiguousOrganisation": {
+        "properties": {
+          "mentioned_by": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Mentioned By",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "row_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Row Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "row_ids"
+        ],
+        "title": "AmbiguousOrganisation",
+        "type": "object"
+      },
       "AnalystInitialWorkspaceResponse": {
         "description": "PAT-authed analyst view; what ``agnes init`` consumes.",
         "properties": {
@@ -12442,6 +12578,18 @@
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "html_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when this version's HTML page can be read with representation=html instead.",
+            "title": "Html Available"
           },
           "links": {
             "anyOf": [
@@ -22839,6 +22987,72 @@
         "title": "AutoNotedMemory",
         "type": "object"
       },
+      "AutoscalingRunResponse": {
+        "properties": {
+          "actions": {
+            "default": 0,
+            "title": "Actions",
+            "type": "integer"
+          },
+          "applied": {
+            "default": 0,
+            "title": "Applied",
+            "type": "integer"
+          },
+          "evaluated": {
+            "default": 0,
+            "title": "Evaluated",
+            "type": "integer"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "notified": {
+            "default": 0,
+            "title": "Notified",
+            "type": "integer"
+          },
+          "ran": {
+            "title": "Ran",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "ran"
+        ],
+        "title": "AutoscalingRunResponse",
+        "type": "object"
+      },
       "AvatarLooksResponse": {
         "properties": {
           "looks": {
@@ -22890,6 +23104,11 @@
             "title": "Model",
             "type": "string"
           },
+          "model_priced": {
+            "description": "The model has a known price. Off, the figures use the costliest tier and can be far too high.",
+            "title": "Model Priced",
+            "type": "boolean"
+          },
           "per_conversation_usd": {
             "title": "Per Conversation Usd",
             "type": "number"
@@ -22898,6 +23117,7 @@
         "required": [
           "enabled",
           "model",
+          "model_priced",
           "per_conversation_usd",
           "analyzed_count",
           "estimated_usd"
@@ -25401,6 +25621,31 @@
           "waiting_notes"
         ],
         "title": "CaptureProgress",
+        "type": "object"
+      },
+      "CaptureResult": {
+        "properties": {
+          "status": {
+            "enum": [
+              "off",
+              "stored",
+              "unchanged",
+              "pending",
+              "abandoned"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stored_signals": {
+            "title": "Stored Signals",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "stored_signals"
+        ],
+        "title": "CaptureResult",
         "type": "object"
       },
       "CardFilter": {
@@ -37844,6 +38089,102 @@
         "title": "CorpusImpactOut",
         "type": "object"
       },
+      "CorrectRefusalLabel": {
+        "properties": {
+          "correct_refusal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct Refusal"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id"
+        ],
+        "title": "CorrectRefusalLabel",
+        "type": "object"
+      },
+      "CorrectRefusalRun": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "failed_calls": {
+            "title": "Failed Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "marked": {
+            "title": "Marked",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/CorrectRefusalLabel"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dry_run",
+          "checked",
+          "marked",
+          "calls",
+          "failed_calls",
+          "input_tokens",
+          "output_tokens",
+          "cost_usd",
+          "results"
+        ],
+        "title": "CorrectRefusalRun",
+        "type": "object"
+      },
       "CostRowOut": {
         "properties": {
           "calls": {
@@ -39604,9 +39945,43 @@
       },
       "CreateServiceAccountRequest": {
         "properties": {
+          "create_group": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Create Group"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "owner_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Group Id"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
           },
           "slug": {
             "title": "Slug",
@@ -39768,6 +40143,21 @@
             "title": "Scope",
             "type": "string"
           },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Token scopes: the routes the token may call, never wider than its account's grants (`read:data`). Only a service account's token takes them; on `POST /auth/tokens` any scope answers `422 token_scopes_service_accounts_only`.",
+            "title": "Scopes"
+          },
           "surface": {
             "default": "all",
             "title": "Surface",
@@ -39819,6 +40209,14 @@
           "prefix": {
             "title": "Prefix",
             "type": "string"
+          },
+          "scopes": {
+            "description": "The token scopes; empty when the token has none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
           },
           "token": {
             "title": "Token",
@@ -41166,10 +41564,23 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -41511,6 +41922,17 @@
             "default": false,
             "title": "Sent To Me",
             "type": "boolean"
+          },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
           },
           "size": {
             "anyOf": [
@@ -42066,10 +42488,23 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -42388,6 +42823,17 @@
             "title": "Sent To Me",
             "type": "boolean"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
+          },
           "size": {
             "anyOf": [
               {
@@ -42534,10 +42980,23 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -42827,6 +43286,17 @@
             ],
             "title": "Runtime Tag"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
+          },
           "size": {
             "anyOf": [
               {
@@ -42970,7 +43440,8 @@
           "data_identity": {
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -43216,6 +43687,36 @@
           "secrets"
         ],
         "title": "DataAppSecretsListOut",
+        "type": "object"
+      },
+      "DataAppServiceAccountRef": {
+        "properties": {
+          "active": {
+            "description": "Whether the account is active; while it is not, the app cannot read data.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "active"
+        ],
+        "title": "DataAppServiceAccountRef",
         "type": "object"
       },
       "DataAppStopOut": {
@@ -53343,6 +53844,17 @@
             ],
             "title": "Conversation Start"
           },
+          "correct_refusal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct Refusal"
+          },
           "estimated_satisfaction": {
             "anyOf": [
               {
@@ -53577,9 +54089,35 @@
             ],
             "title": "Prompt Version"
           },
+          "run_end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunEnd"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "automated",
+                  "api"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By"
           },
           "success_signal_source": {
             "anyOf": [
@@ -58445,6 +58983,374 @@
           "row"
         ],
         "title": "GoneExtraction",
+        "type": "object"
+      },
+      "GoogleAdminGroupReport": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "in_groups": {
+            "title": "In Groups",
+            "type": "boolean"
+          },
+          "matches_prefix": {
+            "title": "Matches Prefix",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "in_groups",
+          "matches_prefix",
+          "error_code",
+          "hint"
+        ],
+        "title": "GoogleAdminGroupReport",
+        "type": "object"
+      },
+      "GoogleConfigBody": {
+        "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Group"
+          },
+          "group_prefix": {
+            "default": "",
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "sa_email": {
+            "default": "",
+            "title": "Sa Email",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "title": "GoogleConfigBody",
+        "type": "object"
+      },
+      "GoogleEnvironment": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "admin_group": {
+            "title": "Admin Group",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "group_prefix": {
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "sa_email": {
+            "title": "Sa Email",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "enabled",
+          "subject",
+          "sa_email",
+          "group_prefix",
+          "admin_group"
+        ],
+        "title": "GoogleEnvironment",
+        "type": "object"
+      },
+      "GoogleKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "GoogleKeyBody",
+        "type": "object"
+      },
+      "GoogleSourceStatus": {
+        "properties": {
+          "admin_group": {
+            "title": "Admin Group",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/GoogleEnvironment"
+          },
+          "google_memberships": {
+            "title": "Google Memberships",
+            "type": "integer"
+          },
+          "group_prefix": {
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "it_request": {
+            "title": "It Request",
+            "type": "string"
+          },
+          "key_client_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Client Email"
+          },
+          "key_present": {
+            "title": "Key Present",
+            "type": "boolean"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_failure_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure Outcome"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "sa_email": {
+            "title": "Sa Email",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "synced_users": {
+            "title": "Synced Users",
+            "type": "integer"
+          },
+          "vault_ready": {
+            "title": "Vault Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "managed",
+          "enabled",
+          "subject",
+          "sa_email",
+          "group_prefix",
+          "admin_group",
+          "environment",
+          "key_present",
+          "key_client_email",
+          "vault_ready",
+          "synced_users",
+          "google_memberships",
+          "last_success_at",
+          "last_failure_at",
+          "last_failure_outcome",
+          "it_request"
+        ],
+        "title": "GoogleSourceStatus",
+        "type": "object"
+      },
+      "GoogleStateBody": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "GoogleStateBody",
+        "type": "object"
+      },
+      "GoogleStateResult": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "removed_memberships": {
+            "title": "Removed Memberships",
+            "type": "integer"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoogleTestResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "removed_memberships",
+          "test"
+        ],
+        "title": "GoogleStateResult",
+        "type": "object"
+      },
+      "GoogleTestBody": {
+        "properties": {
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          }
+        },
+        "title": "GoogleTestBody",
+        "type": "object"
+      },
+      "GoogleTestGroup": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "matches_prefix": {
+            "title": "Matches Prefix",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "matches_prefix"
+        ],
+        "title": "GoogleTestGroup",
+        "type": "object"
+      },
+      "GoogleTestResult": {
+        "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAdminGroupReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GoogleTestGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "would_deny_sign_in": {
+            "default": false,
+            "title": "Would Deny Sign In",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "enabled",
+          "error_code",
+          "hint",
+          "login",
+          "groups"
+        ],
+        "title": "GoogleTestResult",
         "type": "object"
       },
       "GrantBatchItem": {
@@ -72701,6 +73607,18 @@
             "title": "Id",
             "type": "string"
           },
+          "pending_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On its way to being paid from this mandate; with `usage=true`.",
+            "title": "Pending Usd"
+          },
           "per_purchase_cap_usd": {
             "anyOf": [
               {
@@ -72715,6 +73633,18 @@
           "period": {
             "title": "Period",
             "type": "string"
+          },
+          "remaining_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mandate's own headroom while it is active, `null` otherwise; with `usage=true`.",
+            "title": "Remaining Usd"
           },
           "revision": {
             "title": "Revision",
@@ -72741,6 +73671,18 @@
               }
             ],
             "title": "Session Id"
+          },
+          "settled_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Paid from this mandate in its usage window (the current UTC month for a monthly one); with `usage=true`.",
+            "title": "Settled Usd"
           },
           "spenders": {
             "anyOf": [
@@ -81229,6 +82171,67 @@
         "title": "MigrateResponse",
         "type": "object"
       },
+      "MintServiceAccountTokenRequest": {
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days the token lasts, at most 365. Leave it out for the instance's service account token lifetime (`service_accounts.default_token_ttl_days`, 90 days by default); `null` with `scope: telemetry` never expires.",
+            "title": "Expires In Days"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scope": {
+            "default": "general",
+            "title": "Scope",
+            "type": "string"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Token scopes: the routes the token may call, never wider than its account's grants (`read:data`). Only a service account's token takes them; on `POST /auth/tokens` any scope answers `422 token_scopes_service_accounts_only`.",
+            "title": "Scopes"
+          },
+          "surface": {
+            "default": "all",
+            "title": "Surface",
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttl Seconds"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "MintServiceAccountTokenRequest",
+        "type": "object"
+      },
       "MissedCreate": {
         "properties": {
           "event_id": {
@@ -82517,7 +83520,7 @@
             "title": "Parent Id"
           },
           "unattributed": {
-            "description": "Conversations under this node that used no item, in Conversation Topics where some conversation did.",
+            "description": "Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation.",
             "title": "Unattributed",
             "type": "integer"
           },
@@ -85169,6 +86172,11 @@
             ],
             "title": "Interval Hours"
           },
+          "product_events": {
+            "default": false,
+            "title": "Product Events",
+            "type": "boolean"
+          },
           "project_id": {
             "default": "",
             "maxLength": 64,
@@ -85207,6 +86215,11 @@
               }
             ],
             "title": "Job Id"
+          },
+          "product_events_enabled_by_provision": {
+            "default": false,
+            "title": "Product Events Enabled By Provision",
+            "type": "boolean"
           },
           "status": {
             "$ref": "#/components/schemas/OpsExportStatus"
@@ -85494,6 +86507,103 @@
           "has_value"
         ],
         "title": "OpsExportTokenPresence",
+        "type": "object"
+      },
+      "OrganisationNameSeen": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "names"
+        ],
+        "title": "OrganisationNameSeen",
+        "type": "object"
+      },
+      "OrganisationReviewResult": {
+        "properties": {
+          "ambiguous": {
+            "items": {
+              "$ref": "#/components/schemas/AmbiguousOrganisation"
+            },
+            "title": "Ambiguous",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "names_seen": {
+            "items": {
+              "$ref": "#/components/schemas/OrganisationNameSeen"
+            },
+            "title": "Names Seen",
+            "type": "array"
+          },
+          "names_too_short": {
+            "title": "Names Too Short",
+            "type": "integer"
+          },
+          "proposed_merges": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedOrganisationMerge"
+            },
+            "title": "Proposed Merges",
+            "type": "array"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "table",
+          "refusal",
+          "rows",
+          "names_too_short",
+          "ambiguous",
+          "names_seen",
+          "proposed_merges",
+          "truncated"
+        ],
+        "title": "OrganisationReviewResult",
         "type": "object"
       },
       "OriginSourceOut": {
@@ -86996,6 +88106,17 @@
             "title": "Content",
             "type": "string"
           },
+          "html_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Available"
+          },
           "kind": {
             "anyOf": [
               {
@@ -87174,6 +88295,18 @@
             ],
             "title": "Markdown Source"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
           "parent_page_id": {
             "anyOf": [
               {
@@ -87239,6 +88372,19 @@
           "message"
         ],
         "title": "PageError",
+        "type": "object"
+      },
+      "PageIdReserve": {
+        "properties": {
+          "count": {
+            "default": 1,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "title": "PageIdReserve",
         "type": "object"
       },
       "PageInfo": {
@@ -88344,19 +89490,28 @@
             "title": "Confirm Broad Share",
             "type": "boolean"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
             "anyOf": [
               {
-                "enum": [
-                  "owner",
-                  "viewer"
-                ],
+                "maxLength": 100,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "`owner`, `viewer`, or `service_account:<id or slug>` to run the app as that service account (an admin only).",
             "title": "Data Identity"
           },
           "data_package_ids": {
@@ -88838,6 +89993,24 @@
           "name"
         ],
         "title": "PersonRefOut",
+        "type": "object"
+      },
+      "PersonRow": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "title": "PersonRow",
         "type": "object"
       },
       "PersonalAgentPageData": {
@@ -92277,11 +93450,16 @@
             },
             "title": "Task Categories",
             "type": "array"
+          },
+          "transcript_abridgement": {
+            "title": "Transcript Abridgement",
+            "type": "string"
           }
         },
         "required": [
           "prompt_version",
           "system_prompt",
+          "transcript_abridgement",
           "task_categories",
           "outcome_types",
           "failure_types",
@@ -92546,6 +93724,24 @@
           }
         },
         "title": "ProposeScheduleRequest",
+        "type": "object"
+      },
+      "ProposedOrganisationMerge": {
+        "properties": {
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "merged_id": {
+            "title": "Merged Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "canonical_id",
+          "merged_id"
+        ],
+        "title": "ProposedOrganisationMerge",
         "type": "object"
       },
       "ProviderKeyStatus": {
@@ -95337,6 +96533,17 @@
       },
       "RecordKindReport": {
         "properties": {
+          "ambiguous": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ambiguous"
+          },
           "anchors": {
             "anyOf": [
               {
@@ -95460,7 +96667,8 @@
           "kind": {
             "enum": [
               "skill",
-              "memory"
+              "memory",
+              "organisation"
             ],
             "title": "Kind",
             "type": "string"
@@ -95486,6 +96694,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "orphan_sweep_skipped": {
+            "title": "Orphan Sweep Skipped",
+            "type": "boolean"
+          },
           "orphans_deleted": {
             "title": "Orphans Deleted",
             "type": "integer"
@@ -95495,7 +96707,8 @@
           "kind",
           "anchors_removed",
           "collection_removed",
-          "orphans_deleted"
+          "orphans_deleted",
+          "orphan_sweep_skipped"
         ],
         "title": "RecordRemoveResult",
         "type": "object"
@@ -96146,6 +97359,29 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
+      "RejectedReason": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_text": {
+            "title": "Reason Text",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "reason_text",
+          "requests"
+        ],
+        "title": "RejectedReason",
+        "type": "object"
+      },
       "RejectedToken": {
         "properties": {
           "first_seen_at": {
@@ -96170,6 +97406,17 @@
             "title": "Requests",
             "type": "integer"
           },
+          "scheme": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheme"
+          },
           "token_id": {
             "anyOf": [
               {
@@ -96191,6 +97438,21 @@
               }
             ],
             "title": "Token Name"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent"
+          },
+          "user_agents": {
+            "title": "User Agents",
+            "type": "integer"
           },
           "user_email": {
             "anyOf": [
@@ -96222,6 +97484,9 @@
           "user_email",
           "reason",
           "reason_text",
+          "scheme",
+          "user_agent",
+          "user_agents",
           "requests",
           "first_seen_at",
           "last_seen_at"
@@ -96234,6 +97499,13 @@
           "anonymous_requests": {
             "title": "Anonymous Requests",
             "type": "integer"
+          },
+          "by_reason": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedReason"
+            },
+            "title": "By Reason",
+            "type": "array"
           },
           "identified_requests": {
             "title": "Identified Requests",
@@ -96249,6 +97521,7 @@
         },
         "required": [
           "tokens",
+          "by_reason",
           "identified_requests",
           "anonymous_requests"
         ],
@@ -97620,6 +98893,22 @@
           "expires_at"
         ],
         "title": "RescopeSurfaceResponse",
+        "type": "object"
+      },
+      "ReservedPageIds": {
+        "properties": {
+          "page_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Page Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "page_ids"
+        ],
+        "title": "ReservedPageIds",
         "type": "object"
       },
       "ResetPasswordResponse": {
@@ -100225,6 +101514,102 @@
         "title": "RunDetailConsoleOut",
         "type": "object"
       },
+      "RunEnd": {
+        "properties": {
+          "api_error_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Error Status"
+          },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "local_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Cause"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trigger_kind",
+          "status"
+        ],
+        "title": "RunEnd",
+        "type": "object"
+      },
       "RunFixOut": {
         "description": "The next step for a failed or waiting run \u2014 see `src.agent_runs.fix_for`.",
         "properties": {
@@ -101508,6 +102893,102 @@
           "library_url"
         ],
         "title": "SaveArtefactResponse",
+        "type": "object"
+      },
+      "ScalingDecision": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "classification": {
+            "title": "Classification",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "criticality": {
+            "title": "Criticality",
+            "type": "integer"
+          },
+          "from_size": {
+            "title": "From Size",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "signals": {
+            "additionalProperties": true,
+            "title": "Signals",
+            "type": "object"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "to_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Size"
+          }
+        },
+        "required": [
+          "slug",
+          "run_id",
+          "created_at",
+          "mode",
+          "criticality",
+          "classification",
+          "action",
+          "reason",
+          "from_size",
+          "applied"
+        ],
+        "title": "ScalingDecision",
+        "type": "object"
+      },
+      "ScalingDecisionsResponse": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ScalingDecision"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decisions",
+          "total"
+        ],
+        "title": "ScalingDecisionsResponse",
         "type": "object"
       },
       "ScheduleOut": {
@@ -107573,11 +109054,48 @@
         "title": "ServerConfigUpdateResponse",
         "type": "object"
       },
-      "ServiceAccountResponse": {
+      "ServiceAccountBoundApp": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "state_label": {
+            "description": "The app's state in words, as its page shows it, such as `not deployed`.",
+            "title": "State Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "state",
+          "state_label"
+        ],
+        "title": "ServiceAccountBoundApp",
+        "type": "object"
+      },
+      "ServiceAccountDetailResponse": {
         "properties": {
           "active": {
             "title": "Active",
             "type": "boolean"
+          },
+          "bound_apps": {
+            "description": "The hosted apps an admin bound to this account, which run as it.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountBoundApp"
+            },
+            "title": "Bound Apps",
+            "type": "array"
           },
           "created_at": {
             "title": "Created At",
@@ -107597,6 +109115,24 @@
           "email": {
             "title": "Email",
             "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountGroup"
+            },
+            "title": "Groups",
+            "type": "array"
           },
           "id": {
             "title": "Id",
@@ -107624,6 +109160,220 @@
             ],
             "title": "Name"
           },
+          "owner_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Group Id"
+          },
+          "owner_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Group Name"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "rights": {
+            "description": "Every grant of the groups the account is in.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountRight"
+            },
+            "title": "Rights",
+            "type": "array"
+          },
+          "soonest_expiry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Soonest Expiry"
+          },
+          "token_count": {
+            "default": 0,
+            "title": "Token Count",
+            "type": "integer"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountToken"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "active",
+          "created_at"
+        ],
+        "title": "ServiceAccountDetailResponse",
+        "type": "object"
+      },
+      "ServiceAccountGroup": {
+        "properties": {
+          "added_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_own_group": {
+            "title": "Is Own Group",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "is_own_group"
+        ],
+        "title": "ServiceAccountGroup",
+        "type": "object"
+      },
+      "ServiceAccountResponse": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "deactivated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deactivated At"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "owner_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Group Id"
+          },
+          "owner_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Group Name"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
           "soonest_expiry": {
             "anyOf": [
               {
@@ -107648,6 +109398,274 @@
           "created_at"
         ],
         "title": "ServiceAccountResponse",
+        "type": "object"
+      },
+      "ServiceAccountRight": {
+        "properties": {
+          "assigned_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned At"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "resource_type_display": {
+            "description": "The right's name as the Access page shows it, such as `Data packages`.",
+            "title": "Resource Type Display",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which writer made the grant when it was not made by hand on the Access page, such as `Mirrored from SharePoint permissions`; empty for a grant made there.",
+            "title": "Source Label"
+          }
+        },
+        "required": [
+          "group_id",
+          "resource_type",
+          "resource_type_display",
+          "resource_id"
+        ],
+        "title": "ServiceAccountRight",
+        "type": "object"
+      },
+      "ServiceAccountToken": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "last_used_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used Ip"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The token's tag: `general`, or `telemetry` for a token that reaches only the telemetry ingest.",
+            "title": "Scope"
+          },
+          "scopes": {
+            "description": "The token scopes; empty when the token reaches everything the account's grants allow.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ServiceAccountToken",
+        "type": "object"
+      },
+      "ServiceProblem": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Details shown to admins.",
+            "title": "Body"
+          },
+          "key": {
+            "description": "Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.",
+            "maxLength": 100,
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "description": "One line shown to admins.",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title"
+        ],
+        "title": "ServiceProblem",
+        "type": "object"
+      },
+      "ServiceProblemsReport": {
+        "properties": {
+          "complete": {
+            "default": true,
+            "description": "True: this is every current problem, so any other open one is closed. False: the run did not check everything, so nothing is closed.",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceProblem"
+            },
+            "maxItems": 100,
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "problems"
+        ],
+        "title": "ServiceProblemsReport",
+        "type": "object"
+      },
+      "ServiceProblemsResult": {
+        "properties": {
+          "handled": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Handled",
+            "type": "array"
+          },
+          "new": {
+            "items": {
+              "type": "string"
+            },
+            "title": "New",
+            "type": "array"
+          },
+          "open": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open",
+            "type": "array"
+          }
+        },
+        "required": [
+          "open",
+          "new",
+          "handled"
+        ],
+        "title": "ServiceProblemsResult",
         "type": "object"
       },
       "ServingProcess": {
@@ -107845,6 +109863,12 @@
             "title": "Model",
             "type": "string"
           },
+          "needs_attention": {
+            "default": false,
+            "description": "The `session_analysis_needs_attention` switch: the page shows Needs attention.",
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
           "oldest_waiting_at": {
             "anyOf": [
               {
@@ -107855,6 +109879,11 @@
               }
             ],
             "title": "Oldest Waiting At"
+          },
+          "started_by": {
+            "default": false,
+            "title": "Started By",
+            "type": "boolean"
           },
           "telemetry_sessions": {
             "title": "Telemetry Sessions",
@@ -107895,6 +109924,14 @@
             "title": "Behavioral Failures",
             "type": "integer"
           },
+          "by_agent": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AgentRow"
+            },
+            "title": "By Agent",
+            "type": "array"
+          },
           "by_category": {
             "items": {
               "$ref": "#/components/schemas/CategoryRow"
@@ -107916,6 +109953,14 @@
             "title": "By Failure Type",
             "type": "array"
           },
+          "by_person": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PersonRow"
+            },
+            "title": "By Person",
+            "type": "array"
+          },
           "by_sentiment": {
             "items": {
               "$ref": "#/components/schemas/SentimentRow"
@@ -107930,12 +109975,25 @@
             "title": "By Source",
             "type": "array"
           },
+          "by_started_by": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StartedByRow"
+            },
+            "title": "By Started By",
+            "type": "array"
+          },
           "by_theme": {
             "items": {
               "$ref": "#/components/schemas/ThemeRow"
             },
             "title": "By Theme",
             "type": "array"
+          },
+          "correct_refusals": {
+            "default": 0,
+            "title": "Correct Refusals",
+            "type": "integer"
           },
           "days": {
             "title": "Days",
@@ -107962,6 +110020,12 @@
           },
           "total": {
             "title": "Total",
+            "type": "integer"
+          },
+          "verdict_only": {
+            "default": 0,
+            "description": "Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.",
+            "title": "Verdict Only",
             "type": "integer"
           }
         },
@@ -117378,6 +119442,11 @@
             "title": "Current Prompt Version",
             "type": "integer"
           },
+          "rendered_differently": {
+            "default": false,
+            "title": "Rendered Differently",
+            "type": "boolean"
+          },
           "row": {
             "$ref": "#/components/schemas/FacetRow"
           },
@@ -117437,6 +119506,34 @@
           "undoable"
         ],
         "title": "StandingInstructionEvent",
+        "type": "object"
+      },
+      "StartedByRow": {
+        "properties": {
+          "started_by": {
+            "enum": [
+              "person",
+              "automated",
+              "api"
+            ],
+            "title": "Started By",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "started_by",
+          "total",
+          "succeeded"
+        ],
+        "title": "StartedByRow",
         "type": "object"
       },
       "StatsRebuildRequest": {
@@ -119760,6 +121857,203 @@
         "title": "SupportSecretsStatus",
         "type": "object"
       },
+      "SyncGroupMembers": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shown to admins; used only when the group is created.",
+            "title": "Description"
+          },
+          "members": {
+            "description": "Entra object IDs of the people who should be in the group.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20000,
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "description": "pbi:<model GUID>, pbi:<model GUID>::all or pbi:<model GUID>:<role>.",
+            "maxLength": 300,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SyncGroupMembers",
+        "type": "object"
+      },
+      "SyncGroupOutcome": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "group_id",
+          "created",
+          "deleted",
+          "added",
+          "removed",
+          "unmatched"
+        ],
+        "title": "SyncGroupOutcome",
+        "type": "object"
+      },
+      "SyncGroupSummary": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "model_id",
+          "member_count"
+        ],
+        "title": "SyncGroupSummary",
+        "type": "object"
+      },
+      "SyncGroupsDelete": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2000,
+            "title": "Names",
+            "type": "array"
+          },
+          "read_at": {
+            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "read_at",
+          "names"
+        ],
+        "title": "SyncGroupsDelete",
+        "type": "object"
+      },
+      "SyncGroupsResult": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupOutcome"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "SyncGroupsResult",
+        "type": "object"
+      },
+      "SyncGroupsWrite": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupMembers"
+            },
+            "maxItems": 2000,
+            "title": "Groups",
+            "type": "array"
+          },
+          "identity": {
+            "description": "The linked identity the members are matched by: entra_oidc:<tenant GUID>.",
+            "title": "Identity",
+            "type": "string"
+          },
+          "read_at": {
+            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "read_at",
+          "identity",
+          "groups"
+        ],
+        "title": "SyncGroupsWrite",
+        "type": "object"
+      },
       "SyncSettingsUpdate": {
         "properties": {
           "datasets": {
@@ -120130,6 +122424,17 @@
               }
             ],
             "title": "Access Policy Note"
+          },
+          "access_policy_required_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Policy Required Identity"
           },
           "access_policy_sql": {
             "anyOf": [
@@ -121554,7 +123859,7 @@
           },
           "conversations": {
             "default": 0,
-            "description": "Placed conversations in the active run under this node.",
+            "description": "Placed conversations in the active run under this node, all time. For the window, read `health.conversations`.",
             "title": "Conversations",
             "type": "integer"
           },
@@ -121609,7 +123914,7 @@
                 "type": "null"
               }
             ],
-            "description": "Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off."
+            "description": "Success with and without a corporate memory item under this node over the same window: conversations an item reached (delivered to them, returned by a search or cited) beside those in the same Conversation Topics that none reached. Not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. Null while corporate memory is off."
           },
           "last_run_id": {
             "anyOf": [
@@ -128758,16 +131063,43 @@
         "type": "object"
       },
       "UpdateServiceAccountRequest": {
-        "description": "Activation is a state change on the resource (`{\"active\": bool}`),\nnot a verb segment \u2014 tests/test_api_design_rules.py, same rework the\nshare-request lifecycle went through.",
+        "description": "What to change on a service account; a field left out stays as it is.",
         "properties": {
           "active": {
-            "title": "Active",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "owner_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Group Id"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
           }
         },
-        "required": [
-          "active"
-        ],
         "title": "UpdateServiceAccountRequest",
         "type": "object"
       },
@@ -128783,6 +131115,18 @@
               }
             ],
             "title": "Access Policy Note"
+          },
+          "access_policy_required_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Linked identity the table's access rule requires of every non-admin reader, as 'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules switch to set; null clears it. Postgres app-state only.",
+            "title": "Access Policy Required Identity"
           },
           "access_policy_sql": {
             "anyOf": [
@@ -138061,7 +140405,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -144483,6 +146827,146 @@
         ]
       }
     },
+    "/api/admin/data-apps/autoscaling/decisions": {
+      "get": {
+        "operationId": "list_autoscaling_decisions_api_admin_data_apps_autoscaling_decisions_get",
+        "parameters": [
+          {
+            "description": "Only this app's slug",
+            "in": "query",
+            "name": "app",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this app's slug",
+              "title": "App"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScalingDecisionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Autoscaling Decisions",
+        "tags": [
+          "admin-data-apps"
+        ]
+      }
+    },
+    "/api/admin/data-apps/autoscaling/passes": {
+      "post": {
+        "operationId": "run_autoscaling_api_admin_data_apps_autoscaling_passes_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoscalingRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Autoscaling",
+        "tags": [
+          "admin-data-apps"
+        ]
+      }
+    },
     "/api/admin/data-apps/gc": {
       "post": {
         "operationId": "collect_idle_data_apps_api_admin_data_apps_gc_post",
@@ -147439,7 +149923,7 @@
     },
     "/api/admin/graph/merges": {
       "get": {
-        "description": "List past merges and separations, newest first, with what each moved.",
+        "description": "List past merges and separations, newest first, with what each moved.\n\nNames every alias a merge moved, whatever collection it came from.",
         "operationId": "graph_merges_list_api_admin_graph_merges_get",
         "parameters": [
           {
@@ -147524,7 +150008,7 @@
     },
     "/api/admin/graph/merges/apply": {
       "post": {
-        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
+        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`, or the same quote\ngives them different values for an attribute without\n`keep_canonical_attr_values`, or the Node to merge away is a row of the\nEntity List. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
         "operationId": "graph_merges_apply_api_admin_graph_merges_apply_post",
         "parameters": [
           {
@@ -147723,6 +150207,74 @@
           }
         },
         "summary": "Graph Node Separate",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/organisations/review": {
+      "get": {
+        "description": "What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations\nfrom other evidence whose name matches no row, and those that match exactly one row, as merge entries for\n`POST /api/admin/graph/merges/apply`. Answers for the caller: it needs the list table, and shows only the names\nand mentioning sources they may read. Nothing is written.",
+        "operationId": "graph_organisations_review_api_admin_graph_organisations_review_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationReviewResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Organisations Review",
         "tags": [
           "admin"
         ]
@@ -148445,6 +150997,366 @@
           }
         },
         "summary": "Test Entra Source",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google": {
+      "get": {
+        "description": "Settings, key presence and health of the Google Workspace group source: `managed` says whether the settings come from instance.yaml or from the environment variables, `environment` shows the environment values, `key_client_email` is the stored service account's address. Never returns key material.",
+        "operationId": "get_google_source_api_admin_group_sources_google_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Google Source",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/config": {
+      "put": {
+        "description": "Save the Workspace admin address, optional service account (keyless path), group prefix and optional admin group (a Workspace group email: its members get the Admin role). Writes only instance.yaml and never `enabled`, so an instance on the environment variables stays on them until the source is turned on. Changing the admin address while the source is managed and on turns it off, without removing memberships. An omitted `admin_group` stays as it is; an empty one clears it.",
+        "operationId": "put_google_config_api_admin_group_sources_google_config_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleConfigBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Google Config",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/service-account-key": {
+      "delete": {
+        "description": "Remove the stored service-account key. The source falls back to the keyless path on GCP and is not turned off.",
+        "operationId": "clear_google_service_account_key_api_admin_group_sources_google_service_account_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Google Service Account Key",
+        "tags": [
+          "admin-group-sources"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the service account's JSON key in the vault. Write-only; the value is never returned. The key must be a service-account key file.",
+        "operationId": "set_google_service_account_key_api_admin_group_sources_google_service_account_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Service Account Key",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/state": {
+      "put": {
+        "description": "Turn the source on or off. On runs the test for the caller's own address with the saved settings (blank ones copied from the environment while the instance has not taken over) and enables only if it passes; from then on the instance.yaml settings replace the environment variables. Off removes every `google_sync` membership while groups and their grants stay, and the group-prefix sign-in gate no longer applies; the source stays off until turned on again.",
+        "operationId": "set_google_source_state_api_admin_group_sources_google_state_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleStateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleStateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Source State",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/google/test": {
+      "post": {
+        "description": "List the groups of one address with the saved settings and the stored key, each marked with whether it matches the group prefix, plus a report on the admin group. Settings not saved yet fall back to the environment values while the instance has not taken over. Writes nothing.",
+        "operationId": "test_google_source_api_admin_group_sources_google_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleTestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Google Source",
         "tags": [
           "admin-group-sources"
         ]
@@ -163749,7 +166661,7 @@
         ]
       },
       "post": {
-        "description": "Create a headless identity: `kind='service'`, `active=true`, a\nsynthetic `<slug>@service.local` address, NEVER in the Admin group (its\nown guard lives in `user_group_members(_pg).add_member`, not here).",
+        "description": "Create a headless identity: `kind='service'`, `active=true`, a\nsynthetic `<slug>@service.local` address, never in the Admin group, owned\nby the Admin group unless `owner_group_id` names another group.\n\nWith service accounts v2 on, it also gets its own group `svc:<slug>` with\nitself as the only member (`create_group: false` skips it; an existing\ngroup of that name answers `409 group_name_taken`). With it off, sending\n`purpose` or `owner_group_id` answers `409 service_accounts_v2_disabled`.",
         "operationId": "create_service_account_api_admin_service_accounts_post",
         "parameters": [
           {
@@ -163814,8 +166726,71 @@
       }
     },
     "/api/admin/service-accounts/{service_account_id}": {
+      "get": {
+        "description": "One service account: its owner group and purpose, the groups it is in,\nevery grant those groups hold, and its tokens with their scope, expiry\nand last use. Needs\nservice accounts v2 (`409 service_accounts_v2_disabled` while it is off).",
+        "operationId": "service_account_detail_api_admin_service_accounts__service_account_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "service_account_id",
+            "required": true,
+            "schema": {
+              "title": "Service Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Service Account Detail",
+        "tags": [
+          "service-accounts"
+        ]
+      },
       "patch": {
-        "description": "Flip `users.active` \u2014 the SAME primitive\n`POST /api/users/{id}/deactivate` uses. `pat_resolver`'s existing\n`active` check then kills every one of the account's PATs with zero new\ncode; re-activation clears `deactivated_at`/`deactivated_by`.",
+        "description": "Change a service account. `active: false` deactivates it, which stops\nevery token it holds at once, and `active: true` turns it back on.\n`purpose` and `owner_group_id` need service accounts v2 (`409\nservice_accounts_v2_disabled` while it is off); `owner_group_id: null`\ngives the account back to the Admin group, and naming Everyone\nanswers `422 owner_group_invalid`.",
         "operationId": "update_service_account_api_admin_service_accounts__service_account_id__patch",
         "parameters": [
           {
@@ -164027,7 +167002,7 @@
     },
     "/api/admin/service-accounts/{service_account_id}/tokens": {
       "post": {
-        "description": "Mint a PAT FOR the service account.\n\nCRITICAL GATE: admin AND session-token-only (mirrors `POST /auth/tokens`\n\u2014 a PAT-authenticated admin gets a typed 403 here too via\n`require_session_token`, preserving the #1292 boundary: durable\ncredentials are only ever minted from an interactive session). Reuses\nthe exact PAT pipeline `POST /auth/tokens` uses (`app.api.tokens.mint_pat`)\n\u2014 the minted row's `user_id` is the SERVICE ACCOUNT's id, `typ` stays\n`\"pat\"` (nothing here needs a new token kind: pat_resolver's whole\nvalidity chain \u2014 revoked/expired/hash-mismatch/active-check \u2014 already\ntreats any `users` row as a first-class PAT holder regardless of `kind`).",
+        "description": "Mint a PAT FOR the service account.\n\nCRITICAL GATE: admin AND session-token-only (mirrors `POST /auth/tokens`\n\u2014 a PAT-authenticated admin gets a typed 403 here too via\n`require_session_token`, preserving the #1292 boundary: durable\ncredentials are only ever minted from an interactive session). Reuses\nthe exact PAT pipeline `POST /auth/tokens` uses (`app.api.tokens.mint_pat`)\n\u2014 the minted row's `user_id` is the SERVICE ACCOUNT's id, `typ` stays\n`\"pat\"` (nothing here needs a new token kind: pat_resolver's whole\nvalidity chain \u2014 revoked/expired/hash-mismatch/active-check \u2014 already\ntreats any `users` row as a first-class PAT holder regardless of `kind`).\n\nWith service accounts v2 on, `scopes` narrows the token to the routes\nthose token scopes admit (an unknown or malformed one answers `422\ntoken_scope_invalid` naming it; repeats are folded), and a token minted\nwithout `expires_in_days` or `ttl_seconds` expires after\n`service_accounts.default_token_ttl_days`. With it off, `scopes` answers\n`409 service_accounts_v2_disabled`.",
         "operationId": "mint_service_account_token_api_admin_service_accounts__service_account_id__tokens_post",
         "parameters": [
           {
@@ -164060,7 +167035,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateTokenRequest"
+                "$ref": "#/components/schemas/MintServiceAccountTokenRequest"
               }
             }
           },
@@ -164259,6 +167234,88 @@
         ]
       }
     },
+    "/api/admin/session-analysis/correct-refusal-checks": {
+      "post": {
+        "description": "Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.",
+        "operationId": "run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post",
+        "parameters": [
+          {
+            "description": "Classify and report, writing nothing.",
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Classify and report, writing nothing.",
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many unchecked failed conversations to read.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "How many unchecked failed conversations to read.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectRefusalRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Correct Refusals",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/facets": {
       "get": {
         "description": "One page of analysed conversations, newest first.\n\nReturns `total` alongside the page so the drill-through can say \"showing\n20 of 137\" \u2014 without it the page cannot tell a full last page from a\ntruncated one, and cannot page at all.",
@@ -164409,6 +167466,48 @@
             }
           },
           {
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "started_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "person",
+                    "automated",
+                    "api"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "title": "Started By"
+            }
+          },
+          {
+            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "User Id"
+            }
+          },
+          {
             "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
             "in": "query",
             "name": "flag",
@@ -164485,6 +167584,60 @@
             }
           },
           {
+            "description": "Only conversations that raised this kind of memory signal.",
+            "in": "query",
+            "name": "signal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "knowledge_missing",
+                    "source_gap",
+                    "user_corrected",
+                    "user_taught"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations that raised this kind of memory signal.",
+              "title": "Signal"
+            }
+          },
+          {
+            "description": "Only conversations a memory item reached.",
+            "in": "query",
+            "name": "memory_reached",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only conversations a memory item reached.",
+              "title": "Memory Reached",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only conversations marked as a Correct Refusal (`true`) or not (`false`).",
+            "in": "query",
+            "name": "correct_refusal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations marked as a Correct Refusal (`true`) or not (`false`).",
+              "title": "Correct Refusal"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -164554,6 +167707,71 @@
           }
         },
         "summary": "Facets",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": {
+      "post": {
+        "description": "Send one chat conversation's stored signals to corporate memory now, synchronously.\n\nRuns the capture the session-facets job runs, on the signals of the stored facet row, for a\nconversation the job does not capture again because it has not changed since its last capture,\nsuch as after a re-extraction. Returns the capture status and how many memory signals the stored row\nheld, never content. `unchanged` means nothing was written: the capture failed or ran out of time\nand the stored set was kept, or a newer capture of the conversation came first. It is not queued\nfor the job; calling again is safe, and a conversation that has continued is refused. Needs the `session_analysis_manual_capture` switch (`404` while it is off).\n`409` while session analysis, its chat corpus or corporate memory is off, when the stored row\ncomes from a prompt without memory signals, or when the conversation has continued since the\nrow was written; `404` when there is no stored row or the conversation can no longer be read.",
+        "operationId": "capture_api_admin_session_analysis_facets_chat__thread_id__capture_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capture",
         "tags": [
           "admin-session-analysis"
         ]
@@ -164933,6 +168151,67 @@
             }
           },
           {
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "started_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "person",
+                    "automated",
+                    "api"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "title": "Started By"
+            }
+          },
+          {
+            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "User Id"
+            }
+          },
+          {
+            "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "Agent Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -164985,7 +168264,7 @@
     },
     "/api/admin/session-analysis/taxonomy": {
       "get": {
-        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.\n\n`placement` counts the analysed conversations that have a Conversation\nCategory (`placed`), have none (`unplaced`: outside every Topic, not yet\ngrouped, or in a Topic with no Category yet), or were set aside as probe\nand test traffic (`probe`).",
+        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.\n\n`conversations` is all time; `health` covers the `days` window, the same\none `/summary` uses. `placement` is all time and counts the analysed conversations that have a Conversation\nCategory (`placed`), have none (`unplaced`: outside every Topic, not yet\ngrouped, or in a Topic with no Category yet), or were set aside as probe\nand test traffic (`probe`).",
         "operationId": "get_tree_api_admin_session_analysis_taxonomy_get",
         "parameters": [
           {
@@ -165120,6 +168399,7 @@
                     "enum": [
                       "created",
                       "renamed",
+                      "description_changed",
                       "moved",
                       "merged",
                       "split",
@@ -170356,7 +173636,7 @@
         ]
       },
       "post": {
-        "description": "Confirm many site/library/folder paths as scopes in one call \u2014 the\nfast path for splitting one large SharePoint site across several\nconnections (each with its own crawl and facts jobs, so they run in\nparallel): resolve each admin-typed ``paths`` entry to a Graph drive\nitem (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and\nwrite a scope row for it, same shape :func:`confirm_scope` writes\n(``access_mode=body.access_mode`` \u2014 ``\"manual\"`` unless the caller\npasses ``\"mirrored\"``, which is retired and answers ``409\nmirrored_mode_retired`` before anything is created \u2014 and\n``include_excluded_subtrees=False``, the same default a single manual\nconfirm gets; #2032 made these round-trip through list/confirm and this\nendpoint honours the same contract) \u2014 minus the wizard's own\ngroup-grant step (``group_ids``), which stays a separate, deliberate\naction on each created scope. ``drive_id`` is always resolved before\nany scope is created (see below), so ``access_mode=\"mirrored\"`` never\nhits the ``400 missing_drive_id`` a single :func:`confirm_scope` call\ncan.\n\n``min_modified`` (TCRD-296 gap #80), when given, is stored as every\nscope THIS call creates' OWN \"modified since\" filter \u2014 a bulk default,\nnot a per-path choice (same one-shape-for-the-whole-batch rule\n``access_mode`` already applies). ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.\n\nNever all-or-nothing: every path is resolved and reported independently\nin the response, ``{\"created\": [...], \"skipped\": [...], \"failed\":\n[{\"path\", \"reason\"}]}`` \u2014\n\n* **created** \u2014 a fresh scope, collection minted (or re-adopted from a\n  matching untick tombstone, same as :func:`confirm_scope`) \u2014 UNLESS\n  ``body.collection_id``/``body.collection`` names a shared target, in\n  which case every scope this call creates routes there instead (no\n  per-path mint, no tombstone re-adoption); each entry is `{\"path\",\n  **scope}` (the same projection ``GET \u2026/scopes`` returns).\n* **skipped** \u2014 the path resolved to a ``source_scope_id`` ALREADY\n  present among this connection's scopes (the idempotency key\n  :func:`confirm_scope` itself uses) \u2014 ``{\"path\", \"source_scope_id\",\n  \"reason\": \"already_present\"}``.\n* **failed** \u2014 Graph could not resolve the path: ``{\"path\", \"reason\"}``\n  with ``reason`` one of ``\"not_found\"`` (404) or ``\"forbidden\"``\n  (403) \u2014 the same routine-permissions-fact classification\n  :func:`connectors.sharepoint.graph_client.search_folders` already\n  uses, never surfaced as a whole-request failure.\n\nAny OTHER Graph failure (401/429/5xx, a network fault) is not a\nper-path fact \u2014 it means the whole call is broken, same rule\n:func:`connectors.sharepoint.graph_client.search_folders` documents \u2014\nand aborts the remaining, unprocessed paths with a typed ``502\nsharepoint_graph_error``; whatever was already resolved and created\nbefore that point is still persisted (already-report paths are not\nrolled back by a later path's outage).\n\n``drive_id`` is required unless this connection already has at least\none scope with one set (reused from the first match) \u2014 a brand-new\nconnection with zero scopes (:func:`clone_connection`'s own starting\npoint) must supply it explicitly (``400 drive_id_required``\notherwise); a malformed one is a typed ``422`` (see\n:func:`_validate_graph_id`), same as ``POST \u2026/scopes``'s own\n``drive_id``.\n\n``collection_id``/``collection`` (mutually exclusive \u2014 ``400\nboth_collection_id_and_collection``) route every scope THIS call\ncreates to ONE shared collection instead of minting one per path \u2014 the\nfix for a large site otherwise forking across as many collections as\nthere are confirmed scopes across the split's several connections.\n``collection_id`` must name an existing, live collection\n(``404 collection_not_found`` otherwise); ``collection`` mints a new\none, by name. A path already ``skipped`` (already present) keeps\nwhatever collection it already owns \u2014 the shared target never moves an\nexisting scope.",
+        "description": "Confirm many site/library/folder paths as scopes in one call \u2014 the\nfast path for splitting one large SharePoint site across several\nconnections (each with its own crawl and facts jobs, so they run in\nparallel): resolve each admin-typed ``paths`` entry to a Graph drive\nitem (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and\nwrite a scope row for it, same shape :func:`confirm_scope` writes\n(``access_mode=body.access_mode`` \u2014 ``\"manual\"`` unless the caller\npasses ``\"mirrored\"``, which is retired and answers ``409\nmirrored_mode_retired`` before anything is created \u2014 and\n``include_excluded_subtrees=False``, the same default a single manual\nconfirm gets; #2032 made these round-trip through list/confirm and this\nendpoint honours the same contract) \u2014 minus the wizard's own\ngroup-grant step (``group_ids``), which stays a separate, deliberate\naction on each created scope. ``drive_id`` is always resolved before\nany scope is created (see below), so ``access_mode=\"mirrored\"`` never\nhits the ``400 missing_drive_id`` a single :func:`confirm_scope` call\ncan.\n\n``min_modified`` (TCRD-296 gap #80), when given, is stored as every\nscope THIS call creates' OWN \"modified since\" filter \u2014 a bulk default,\nnot a per-path choice (same one-shape-for-the-whole-batch rule\n``access_mode`` already applies). ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.\n\nNever all-or-nothing: every path is resolved and reported independently\nin the response, ``{\"created\": [...], \"skipped\": [...], \"failed\":\n[{\"path\", \"reason\"}]}`` \u2014\n\n* **created** \u2014 a fresh scope, collection minted (or re-adopted from a\n  matching untick tombstone, same as :func:`confirm_scope`) \u2014 UNLESS\n  ``body.collection_id``/``body.collection`` names a shared target, in\n  which case every scope this call creates routes there instead (no\n  per-path mint, no tombstone re-adoption); each entry is `{\"path\",\n  **scope}` (the same projection ``GET \u2026/scopes`` returns).\n* **skipped** \u2014 the path resolved to a ``source_scope_id`` ALREADY\n  present among this connection's scopes (the idempotency key\n  :func:`confirm_scope` itself uses) \u2014 ``{\"path\", \"source_scope_id\",\n  \"reason\": \"already_present\"}``.\n* **failed** \u2014 Graph could not resolve the path: ``{\"path\", \"reason\"}``\n  with ``reason`` one of ``\"not_found\"`` (404) or ``\"forbidden\"``\n  (403) \u2014 the same routine-permissions-fact classification\n  :func:`connectors.sharepoint.graph_client.search_folders` already\n  uses, never surfaced as a whole-request failure.\n\nAny OTHER Graph failure (401/429/5xx, a network fault) is not a\nper-path fact \u2014 it means the whole call is broken, same rule\n:func:`connectors.sharepoint.graph_client.search_folders` documents \u2014\nand aborts the remaining, unprocessed paths with a typed ``502\nsharepoint_graph_error``; whatever was already resolved and created\nbefore that point is still persisted (already-report paths are not\nrolled back by a later path's outage).\n\n``drive_id`` is required unless this connection already has a scope\nwith one set (reused from the first match): ``400 drive_id_required``\notherwise, a typed ``422`` when malformed (:func:`_validate_graph_id`).\n\nWith ``sharepoint_parent_scope_proposal`` on, ``parent_scope_proposals``\nlists parents of these paths where most subfolders are now scopes.\n\n``collection_id``/``collection`` (mutually exclusive \u2014 ``400\nboth_collection_id_and_collection``) route every scope THIS call\ncreates to ONE shared collection instead of minting one per path \u2014 the\nfix for a large site otherwise forking across as many collections as\nthere are confirmed scopes across the split's several connections.\n``collection_id`` must name an existing, live collection\n(``404 collection_not_found`` otherwise); ``collection`` mints a new\none, by name. A path already ``skipped`` (already present) keeps\nwhatever collection it already owns \u2014 the shared target never moves an\nexisting scope.",
         "operationId": "bulk_add_scopes_api_admin_sharepoint_connections__connection_id__scopes_bulk_post",
         "parameters": [
           {
@@ -184607,7 +187887,7 @@
     },
     "/api/artifacts/{artifact_id}/content": {
       "get": {
-        "description": "One version's text, paged \u2014 the read surface an agent (MCP tool /\nCLI, later tasks) answers a question about the document from.\n\n``representation=\"agent\"`` (default) is the author's own Markdown when\nthere is one, else a Markdown/plain-text conversion \u2014 never raw markup\nto execute. ``\"source\"`` is the retained source verbatim and needs at\nleast Editor (``manage``) access, same as the export/source routes.\nCharges the per-artifact-per-client hourly export counter under the\ncaller's id \u2014 one unit per version and representation per hour,\nwhatever the ``offset`` \u2014 and only once the version is known to exist.\n\n``{artifact_id}`` is the internal id or the share id. Besides a grant, a\nsigned-in person may read a ``public`` link they hold no grant for,\nexactly as the reader host does \u2014 but only when addressing it by its\nCURRENT share id, so \"Rotate link\" cuts them off here too\n(``agent_read_level``).",
+        "description": "One version's text, paged \u2014 the read surface an agent (MCP tool /\nCLI, later tasks) answers a question about the document from.\n\n``representation=\"agent\"`` (default) is the author's own Markdown when\nthere is one, else a Markdown/plain-text conversion \u2014 never raw markup\nto execute. ``\"source\"`` is the retained source verbatim and needs at\nleast Editor (``manage``) access, same as the export/source routes.\n``\"html\"`` is the stored page of a version published as HTML, needs the\nsame access and the Space reader switches; ``html_available`` says when\nthat page exists but another representation was returned.\nCharges the per-artifact-per-client hourly export counter under the\ncaller's id \u2014 one unit per version and representation per hour,\nwhatever the ``offset`` \u2014 and only once the version is known to exist.\n\n``{artifact_id}`` is the internal id or the share id. Besides a grant, a\nsigned-in person may read a ``public`` link they hold no grant for,\nexactly as the reader host does \u2014 but only when addressing it by its\nCURRENT share id, so \"Rotate link\" cuts them off here too\n(``agent_read_level``).",
         "operationId": "get_content_api_artifacts__artifact_id__content_get",
         "parameters": [
           {
@@ -184635,7 +187915,8 @@
               "default": "agent",
               "enum": [
                 "agent",
-                "source"
+                "source",
+                "html"
               ],
               "title": "Representation",
               "type": "string"
@@ -186465,6 +189746,80 @@
           }
         },
         "summary": "Create Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/reserved-ids": {
+      "post": {
+        "operationId": "reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageIdReserve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservedPageIds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reserve Page Ids",
         "tags": [
           "artifacts"
         ]
@@ -190966,6 +194321,30 @@
           }
         },
         "summary": "Repository Git",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
+    "/api/broker/openai/chat/completions": {
+      "post": {
+        "description": "Forward one Chat Completions call of a Copilot chat session to the named provider that lists its model.",
+        "operationId": "broker_openai_chat_completions",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "The provider's completion, passed through as it arrives"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Chat Completions",
         "tags": [
           "broker"
         ]
@@ -218289,7 +221668,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {
@@ -224505,6 +227884,72 @@
         ]
       }
     },
+    "/api/service-problems": {
+      "put": {
+        "description": "Tell every admin about this account's current problems, once per problem; closes the ones no longer reported.",
+        "operationId": "report_service_problems_api_service_problems_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceProblemsReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceProblemsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Service Problems",
+        "tags": [
+          "service-problems"
+        ]
+      }
+    },
     "/api/settings": {
       "get": {
         "description": "Get current user's sync settings.\n\nThe legacy ``permissions`` field that mirrored ``dataset_permissions``\nwas removed in v19 \u2014 table access is now via ``resource_grants``,\nqueryable through ``GET /api/me/effective-access``.",
@@ -228428,6 +231873,264 @@
         ]
       }
     },
+    "/api/sync/groups": {
+      "get": {
+        "description": "The groups this service account manages for the Power BI sync, with member counts.",
+        "operationId": "list_sync_groups_api_sync_groups_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SyncGroupSummary"
+                  },
+                  "title": "Response List Sync Groups Api Sync Groups Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Sync Groups",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/add-members": {
+      "post": {
+        "description": "Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes.",
+        "operationId": "add_sync_group_members_api_sync_groups_add_members_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Sync Group Members",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/delete": {
+      "post": {
+        "description": "Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants.",
+        "operationId": "delete_sync_groups_api_sync_groups_delete_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsDelete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Sync Groups",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/remove-members": {
+      "post": {
+        "description": "Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction.",
+        "operationId": "remove_sync_group_members_api_sync_groups_remove_members_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Sync Group Members",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
     "/api/sync/manifest": {
       "get": {
         "description": "Return hash-based manifest of all synced data, filtered per user.\n\nSide-effect: stamps ``users.last_pull_at`` so the /home status frame\ncan show when the analyst last pulled. This GET is the canonical\n\"I am about to sync\" signal \u2014 agnes pull hits it first, then\ndownloads parquets whose hash changed. UI bumps (manifest browsed in\na browser session) also count; cheap and accurate enough for a\nhomepage card.",
@@ -230320,6 +234023,18 @@
             "schema": {
               "default": false,
               "title": "Hard",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+            "in": "query",
+            "name": "delete_sync_groups",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+              "title": "Delete Sync Groups",
               "type": "boolean"
             }
           },
@@ -232616,7 +236331,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "post": {
-        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
         "parameters": [
           {
@@ -252147,7 +255862,7 @@
     },
     "/api/v1/wallet/mandates": {
       "get": {
-        "description": "The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.",
+        "description": "The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate. `usage=true` adds what each of your own mandates has paid in its usage window, what is pending, and its remaining headroom.",
         "operationId": "list_mandates_api_v1_wallet_mandates_get",
         "parameters": [
           {
@@ -252222,6 +255937,18 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+            "in": "query",
+            "name": "usage",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+              "title": "Usage",
+              "type": "boolean"
             }
           },
           {

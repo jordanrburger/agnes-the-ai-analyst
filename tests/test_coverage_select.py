@@ -102,8 +102,16 @@ def test_a_data_file_only_a_test_helper_reads_selects_the_tests_importing_that_h
 
 def test_a_module_level_binding_change_selects_the_tests_of_the_functions_using_it(repo):
     repo_dir, base = repo
+    base = _commit(
+        repo_dir,
+        {
+            "tests/test_registry.py": 'import importlib\n\n\ndef test_registry():\n    assert importlib.import_module("src." + "report").LIMIT\n'
+        },
+    )
     head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
-    assert _select(repo_dir, base, head).tests == {"tests/test_total.py::test_total"}
+    selection = _select(repo_dir, base, head, {**MAP, "tests": [*TESTS, "tests/test_registry.py::test_registry"]})
+    assert selection.tests == {"tests/test_total.py::test_total"}
+    assert "tests/test_registry.py" in selection.files
 
 
 @pytest.mark.parametrize("statement", ["register(LIMIT)", "ROUTE = router.add(LIMIT)"])
@@ -284,6 +292,61 @@ def test_route_callers_are_found_in_the_head_revision_not_the_checkout(tmp_path)
     )
     _commit(repo_dir, {"tests/test_widget_calls.py": "def test_call(client):\n    pass\n"})
     assert "tests/test_widget_calls.py" in _select(repo_dir, base, head, None).files
+
+
+def _routes_module(count: int, extra_param: bool) -> str:
+    lines = ["from fastapi import APIRouter", "", "router = APIRouter(prefix='/api/widgets')", ""]
+    for number in range(count):
+        signature = "flag=None, extra=None" if extra_param and number == 3 else "flag=None"
+        lines += ["", f"@router.get('/kind{number}/list')", f"def kind{number}({signature}):", "    return []", ""]
+    return "\n".join(lines)
+
+
+def test_a_changed_route_of_a_file_with_many_routes_selects_the_tests_calling_that_route(tmp_path):
+    repo_dir = tmp_path / "many_routes"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": _routes_module(14, False),
+            "tests/test_kind_three.py": "def test_it(client):\n    client.get('/api/widgets/kind3/list')\n",
+            "tests/test_kind_five.py": "def test_it(client):\n    client.get('/api/widgets/kind5/list')\n",
+        },
+    )
+    head = _commit(repo_dir, {"app/api/widgets.py": _routes_module(14, True)})
+    files = _select(repo_dir, base, head, None).files
+    assert "tests/test_kind_three.py" in files
+    assert "tests/test_kind_five.py" not in files
+
+
+def test_a_deletion_only_edit_of_a_route_in_a_large_router_selects_the_tests_calling_it(tmp_path):
+    repo_dir = tmp_path / "deleted_lines"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": _routes_module(14, False),
+            "tests/test_kind_three.py": "def test_it(client):\n    client.get('/api/widgets/kind3/list')\n",
+            "tests/test_kind_five.py": "def test_it(client):\n    client.get('/api/widgets/kind5/list')\n",
+        },
+    )
+    source = _routes_module(14, False)
+    deleted = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": source.replace(
+                "@router.get('/kind3/list')\ndef kind3(flag=None):\n    return []\n", ""
+            )
+        },
+    )
+    assert "tests/test_kind_three.py" in _select(repo_dir, base, deleted, None).files
+    assert "tests/test_kind_five.py" not in _select(repo_dir, base, deleted, None).files
 
 
 def _pg_repo(tmp_path: Path) -> tuple[Path, str]:

@@ -17,6 +17,8 @@ from __future__ import annotations
 import importlib.util
 from dataclasses import dataclass
 
+MAX_SEED_CANDIDATES = 200
+
 
 def clustering_available() -> bool:
     """True when scikit-learn is importable, without importing it.
@@ -102,6 +104,33 @@ def warm_start_centres(
         index = int(np.argmax(nearest))
         centres.append(matrix[index])
         nearest = np.minimum(nearest, np.linalg.norm(matrix - matrix[index], axis=1))
+    return [[float(x) for x in c] for c in centres]
+
+
+def split_start_centres(
+    previous: list[list[float]],
+    vectors: list[list[float]],
+    k: int,
+) -> list[list[float]]:
+    if k <= len(previous):
+        return warm_start_centres(previous, vectors, k)
+    if not vectors:
+        raise ValueError("split_start_centres needs vectors to seed extra centres")
+
+    import numpy as np
+
+    matrix = np.asarray(vectors, dtype=np.float32)
+    candidates = matrix[np.linspace(0, len(matrix) - 1, min(len(matrix), MAX_SEED_CANDIDATES), dtype=int)]
+    to_candidate = np.sum(matrix**2, axis=1, keepdims=True) + np.sum(candidates**2, axis=1) - 2 * matrix @ candidates.T
+    centres = [np.asarray(c, dtype=np.float32) for c in previous]
+    nearest = np.full(len(matrix), np.inf, dtype=np.float32)
+    for centre in centres:
+        nearest = np.minimum(nearest, np.sum((matrix - centre) ** 2, axis=1))
+    while len(centres) < k:
+        gain = np.maximum(nearest[:, None] - to_candidate, 0.0).sum(axis=0)
+        best = int(np.argmax(gain))
+        centres.append(candidates[best])
+        nearest = np.minimum(nearest, to_candidate[:, best])
     return [[float(x) for x in c] for c in centres]
 
 

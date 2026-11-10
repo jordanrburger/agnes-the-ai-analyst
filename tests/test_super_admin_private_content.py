@@ -4,6 +4,7 @@ import pytest
 
 from app.auth.jwt import create_access_token
 from app.resource_types import ResourceType
+from tests._page_refusal import refused_with
 
 PRIVATE_CONTENT_SUPER_ADMIN_ROUTES: list[tuple[str, str]] = [
     ("POST", "/api/admin/agents/{agent_id}/transfer-ownership"),
@@ -153,7 +154,7 @@ def test_a_content_admin_cannot_rename_or_delete_another_persons_collection(seed
     rename = client.patch(f"/api/collections/{private}", headers=ADMIN, json={"name": "Taken"})
     assert rename.status_code == 404, rename.text
     assert client.delete(f"/api/collections/{private}", headers=ADMIN).status_code == 404
-    assert client.get("/library/private", headers=ADMIN).status_code == 404
+    assert refused_with(client, "/library/private", headers=ADMIN) == 404
     rename = client.patch(f"/api/collections/{shared}", headers=ADMIN, json={"name": "Taken"})
     assert rename.status_code == 403 and rename.json()["detail"] == "collection_not_owned", rename.text
     assert client.delete(f"/api/collections/{shared}", headers=ADMIN).status_code == 403

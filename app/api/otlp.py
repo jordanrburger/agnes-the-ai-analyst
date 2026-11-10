@@ -10,7 +10,7 @@ from sqlalchemy.exc import NoResultFound, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.requests import ClientDisconnect
 
-from app.api.otlp_outcomes import REFUSAL_ATTRIBUTE, CountedRoute, request_timings, watch_client
+from app.api.otlp_outcomes import REFUSAL_ATTRIBUTE, CountedRoute, request_timings, usable_bearer, watch_client
 from app.auth.pat_resolver import TELEMETRY_SCOPE, resolve_token_to_user
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.observability.otlp_scrub import empty_export_response
@@ -66,8 +66,7 @@ def _busy() -> HTTPException:
 
 
 async def require_otlp_principal(request: Request) -> dict:
-    auth = request.headers.get("authorization") or ""
-    token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
+    token = usable_bearer(request.headers.get("authorization"))
     if not token:
         raise HTTPException(status_code=401, detail={"code": "otlp_unauthorized"})
     try:

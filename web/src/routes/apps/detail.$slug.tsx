@@ -116,6 +116,8 @@ function DataAppDetailRoute() {
           api,
           canManage,
           isAdmin: bootstrap.user.is_admin,
+          canBindServiceAccount:
+            bootstrap.user.is_admin && bootstrap.switches?.data_app_service_identity === true,
           form,
           canChat: bootstrap.user.can_chat === true,
           openShare: actions?.openShare,

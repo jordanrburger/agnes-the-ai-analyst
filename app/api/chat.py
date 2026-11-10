@@ -94,6 +94,7 @@ from app.chat.manager import (
     SessionRuntimeUnavailable,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
+    content_refusal,
 )
 from app.chat.message_parts import (
     artifact_read_uses_at_or_before,
@@ -3582,12 +3583,43 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
     return getattr(m, "client_msg_id", None)
 
 
+def _recorded_turn_outputs(chat_id: str) -> list[dict]:
+    from src.repositories import chat_turn_outputs_repo
+
+    try:
+        rows = chat_turn_outputs_repo().list_for_session(chat_id)
+    except RequiresPostgresBackend:
+        return []
+    except Exception:
+        logger.exception("chat history: recorded turn outputs lookup failed for session %s", chat_id)
+        return []
+    return [
+        {
+            "filename": row["name"],
+            "size_bytes": row["size_bytes"],
+            "turn_id": row["turn_id"],
+            "created_at": row["recorded_at"],
+        }
+        for row in rows
+    ]
+
+
+def _row_time(row: dict) -> datetime:
+    stamp = row.get("created_at")
+    if not isinstance(stamp, datetime):
+        return datetime.min.replace(tzinfo=UTC)
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
 def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
     from app.chat.artifact_harvest import is_helper_script_name, sanitize_filename
 
     by_turn: dict[str, list[dict]] = {}
-    rows = _harvested_rows(chat_id)
+    harvested = _harvested_rows(chat_id)
+    harvested_turns = {row.get("turn_id") for row in harvested}
+    recorded = [row for row in _recorded_turn_outputs(chat_id) if row["turn_id"] not in harvested_turns]
+    rows = sorted(harvested + recorded, key=_row_time)
     newest_turn_by_name = {
         sanitize_filename(str(row.get("filename") or "")): row.get("turn_id") for row in rows if row.get("turn_id")
     }
@@ -4410,7 +4442,7 @@ async def _compose_user_msg(
     audit rows record the verdict and lengths, or the artifact ids and a
     count — a quote or a title is content and never enters ``params``.
     """
-    if raw_selection is None and raw_artifacts is None:
+    if raw_selection is None and raw_artifacts is None and content_refusal(text) is None:
         # An accepted frame all the same: it clears the socket's run of
         # refusals (Devin on #3021 — without this, eight refused attachments
         # locked the next valid one out for the whole window, however many
@@ -4439,6 +4471,10 @@ async def _compose_user_msg(
     if budget is not None and budget.exhausted():
         await _refuse("rate_limit", _REFUSAL_BUDGET_MESSAGE)
         return None
+    if raw_selection is None and raw_artifacts is None:
+        if budget is not None:
+            budget.note_refused()
+        return text
 
     def _compose() -> tuple[str, Any, list[Any]]:
         from app.chat.artifact_attachments import parse_refs, render_attached, resolve_attachments
@@ -4495,8 +4531,10 @@ async def _compose_user_msg(
                 {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
             )
         return None
-    if budget is not None:
+    if budget is not None and content_refusal(composed) is None:
         budget.note_accepted()
+    elif budget is not None:
+        budget.note_refused()
     if grounded is not None:
         # Verdict, lengths and counts only — a text selection's quote, a
         # pick's keys and rows are content and never enter ``params`` (each

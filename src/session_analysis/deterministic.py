@@ -8,11 +8,13 @@ statistics and flow signals to the aggregate rather than vanishing from it.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections import Counter
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
-from src.session_analysis.record import ConversationRecord
+from src.session_analysis.record import ConversationRecord, ToolResult
 
 #: Regexes that indicate the conversation carries code or a query. Deliberately
 #: coarse — the facet answers "is this a code-shaped conversation", not "what
@@ -103,7 +105,9 @@ def _normalise_probe_text(text: str) -> str:
 def is_probe(record: ConversationRecord) -> bool:
     if record.tool_call_count or record.tool_names:
         return False
-    if record.has_error or record.explicit_feedback_rating is not None or record.external_outcome_rating is not None:
+    if record.run_stopped or record.has_error:
+        return False
+    if record.explicit_feedback_rating is not None or record.external_outcome_rating is not None:
         return False
     if any(m.role not in ("user", "assistant") for m in record.messages):
         return False
@@ -136,6 +140,7 @@ class DeterministicFacets:
     is_very_short_conversation: bool
     is_very_long_conversation: bool
     abandonment_risk_score: float
+    failure_signatures: dict[str, tuple[str, ...]]
 
 
 def _detect_language(text: str) -> str | None:
@@ -200,6 +205,21 @@ def _final_message_complete(content: str) -> bool:
     return last_word not in _INCOMPLETE_WORDS
 
 
+_TOOLS_WAITING_FOR_A_PERSON = frozenset({"AskUserQuestion"})
+
+
+def _ended_without_a_reply(record: ConversationRecord) -> bool:
+    last = record.messages[-1]
+    return (
+        record.source == "chat"
+        and not record.unattended
+        and last.role == "assistant"
+        and not last.content.strip()
+        and bool(record.last_turn_tool_names)
+        and record.last_turn_tool_names[-1] not in _TOOLS_WAITING_FOR_A_PERSON
+    )
+
+
 def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:
     """Every non-LLM facet for one conversation."""
     counts = Counter(record.tool_names)
@@ -212,7 +232,7 @@ def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:
         last_role = last.role
         # "Ended on a tool result with no assistant message after it" is the
         # signature of a run that died mid-flight.
-        responded_after_tool = last.role != "tool"
+        responded_after_tool = last.role != "tool" and not _ended_without_a_reply(record)
         if last.role == "assistant":
             final_complete = _final_message_complete(last.content)
 
@@ -238,4 +258,105 @@ def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:
         is_very_short_conversation=very_short,
         is_very_long_conversation=very_long,
         abandonment_risk_score=abandonment,
+        failure_signatures=failure_signatures(record),
     )
+
+
+FAILURE_SIGNATURES: tuple[tuple[str, bool], ...] = (
+    ("unattended_denied", True),
+    ("unpaired_tool_call", True),
+    ("not_declared_read_only", True),
+    ("upload_missing", True),
+    ("source_401", True),
+    ("foreign_link_host", True),
+    ("claimed_no_tool", False),
+    ("source_not_connected", False),
+    ("egress_denied", False),
+)
+FILING_SIGNATURES: tuple[str, ...] = tuple(code for code, files in FAILURE_SIGNATURES if files)
+
+_TOOL_OUTPUT_SIGNATURES: dict[str, re.Pattern[str]] = {
+    "unattended_denied": re.compile(r"needs a human to approve it,? and this session has no interactive client"),
+    "unpaired_tool_call": re.compile(r"cannot be uniquely paired with its registered execution"),
+    "not_declared_read_only": re.compile(r"is not declared read-only, so it can change state"),
+    "upload_missing": re.compile(r"\buploads/[^\n]*?: No such file or directory"),
+    "source_401": re.compile(
+        r"(?:your sign-in for this source was|the source) rejected (?:the shared credential )?\(HTTP 401\)"
+    ),
+    "source_not_connected": re.compile(
+        r"You are not connected to (?:'[^'\n]{1,200}'|\"[^\"\n]{1,200}\")\. (?:Open|Run) "
+    ),
+    "egress_denied": re.compile(r"is not in the (?:Agnes )?egress allowlist|\Aegress denied: "),
+}
+_MISSING_FILE_RE = re.compile(r"\A(?:<tool_use_error>)?(?:Error calling tool \(Read\): )?File does not exist\b")
+_LINK_HOST_RE = re.compile(r"\bhttps?://([A-Za-z0-9.:\[\]-]+)", re.IGNORECASE)
+_NO_TOOL_RE = re.compile(
+    r"\b(?:"
+    r"I (?:don't|do not|don’t) (?:have|see) (?:a|an|any|the) (?:[\w-]+ ){0,3}tools?\b"
+    r"|I have no (?:[\w-]+ ){0,2}tools?\b"
+    r"|I (?:don't|do not|don’t) have access to (?:a|an|any|the) (?:[\w-]+ ){0,3}tools?\b"
+    r"|(?:there is|there's|there’s) no (?:[\w-]+ ){0,2}tool\b"
+    r"|no (?:such )?tool (?:is )?(?:available|exists|here)\b"
+    r"|tools? (?:is|are|isn't|aren't) (?:not )?available (?:to me|here|on this deployment)\b"
+    r"|nemám (?:k dispozici |přístup k )?(?:žádný |žádné )?(?:\w+ )?nástroj"
+    r"|(?:žádný|neexistuje) (?:\w+ ){0,3}nástroj"
+    r"|nevidím (?:\w+ )?nástroj"
+    r"|nástroj\w* (?:[\w-]+ ){0,4}(?:není|nejsou) (?:k dispozici|dostupn)"
+    r"|nástroj\w* (?:[\w-]+ ){0,4}v mém seznamu (?:není|nejsou)"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _matches(code: str, result: ToolResult) -> bool:
+    if _TOOL_OUTPUT_SIGNATURES[code].search(result.output):
+        return True
+    return code == "upload_missing" and "uploads/" in result.input and bool(_MISSING_FILE_RE.match(result.output))
+
+
+def _foreign_host(host: str, public_host: str | None) -> bool:
+    if public_host and host == public_host.lower():
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host
+    return address.is_private or address.is_loopback or address.is_link_local
+
+
+def _link_hosts(text: str) -> set[str]:
+    hosts: set[str] = set()
+    for match in _LINK_HOST_RE.finditer(text):
+        try:
+            host = urlsplit(f"http://{match.group(1)}").hostname
+        except ValueError:
+            continue
+        if host:
+            hosts.add(host.lower())
+    return hosts
+
+
+def _has_foreign_link(record: ConversationRecord) -> bool:
+    return any(
+        _foreign_host(host, record.public_host)
+        for message in record.messages
+        if message.role == "assistant"
+        for host in _link_hosts(message.content)
+    )
+
+
+def _claims_no_tool(record: ConversationRecord) -> bool:
+    return any(message.role == "assistant" and _NO_TOOL_RE.search(message.content) for message in record.messages)
+
+
+def failure_signatures(record: ConversationRecord) -> dict[str, tuple[str, ...]]:
+    found: dict[str, set[str]] = {}
+    for result in record.tool_results:
+        for code in _TOOL_OUTPUT_SIGNATURES:
+            if _matches(code, result):
+                found.setdefault(code, set()).add(result.tool_name)
+    if record.source == "chat" and _has_foreign_link(record):
+        found.setdefault("foreign_link_host", set())
+    if record.source == "chat" and _claims_no_tool(record):
+        found.setdefault("claimed_no_tool", set())
+    return {code: tuple(sorted(found[code])) for code, _files in FAILURE_SIGNATURES if code in found}

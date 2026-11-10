@@ -10,7 +10,6 @@ function boot(extra: Partial<Bootstrap> = {}, isAdmin = false): Bootstrap {
     csrf_token: 'tok',
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: '/',
-    client_navigation: true,
     routes: [
       { path: '/admin/knowledge-digests', spa: true, guard: 'knowledge_digests' },
       { path: '/whats-new', spa: true, guard: 'agnes_features' },
@@ -49,15 +48,13 @@ function answer(status: number, body: unknown = {}) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('clientGate', () => {
-  it('leaves the first load to the server and stays open with the switch off', async () => {
-    const fetch = answer(404)
-    const memory = createGateMemory()
+  it('gates the first load but leaves its redirects to the server', async () => {
+    answer(404)
     const api = createApiClient('tok', 'http://localhost')
-    expect(await clientGate(boot(), api, memory, '/admin/improvement/items/x', '')).toEqual({
-      state: 'open',
-    })
-    expect(await gate(boot({ client_navigation: false }), '/whats-new')).toEqual({ state: 'open' })
-    expect(fetch).not.toHaveBeenCalled()
+    expect(
+      await clientGate(boot(), api, createGateMemory(), '/admin/improvement/items/x', ''),
+    ).toEqual({ state: 'not_found' })
+    expect(await clientGate(boot(), api, createGateMemory(), '/agents', '?new=1')).toEqual(OPEN)
   })
 
   it('maps a switched-off guard to the off page, the not-found state or home', async () => {

@@ -6,6 +6,7 @@ import { DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { ApproveProposalDialog } from '../../../../features/improvement/ApproveProposalDialog'
 import { approvedText } from '../../../../features/improvement/effects'
+import { approveHeldBack, heldBackSentence } from '../../../../features/improvement/approveHeldBack'
 import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
 import { MergeDialog } from '../../../../features/improvement/MergeDialog'
 import { allWaiting, mergeMessage, mergeTargets } from '../../../../features/improvement/merge'
@@ -116,6 +117,7 @@ function ProposalRoute() {
   })
   const isAdmin = bootstrap.user.is_admin
   const statusOn = reviewStatusOn(bootstrap)
+  const checksLead = bootstrap.switches?.learned_check_results === true
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
@@ -283,6 +285,7 @@ function ProposalRoute() {
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
+    holdApprove: checksLead && proposal.data ? approveHeldBack(proposal.data) : false,
     approve: () => setDialog('approve'),
     reject: () => setDialog('reject'),
     requeue: () => {
@@ -337,6 +340,9 @@ function ProposalRoute() {
               audiences={audiences.data ?? []}
               busy={decide.isPending}
               asNewItem={approvalAddsNewItem(proposal.data, current.data ?? null)}
+              {...(handlers.holdApprove
+                ? { title: 'Approve anyway', lead: heldBackSentence(proposal.data) }
+                : {})}
               reach={client.reach}
               onCancel={() => setDialog(null)}
               onApprove={(body) => decide.mutate(body)}

@@ -97,3 +97,11 @@ export const ControlledOpen: Story = {
   },
   render: () => <RightClickBox />,
 }
+
+export const GenericTooltip: Story = {
+  args: {
+    label: 'More for Sales Watch',
+    tooltip: 'More actions',
+    items: [{ label: 'Rename', onSelect: () => {} }],
+  },
+}

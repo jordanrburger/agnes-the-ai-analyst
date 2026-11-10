@@ -697,13 +697,15 @@ def me_profile_refetch_groups(
     auth layer means even JSON POSTs are not automatically CSRF-exempt)."""
     if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
-    from app.auth.group_sync import fetch_user_groups
+    from app.auth.group_sync import fetch_group_answer
 
-    fetched = fetch_user_groups(user["email"])
+    fetched = fetch_group_answer(user["email"]).groups
     soft_failed = fetched is None
     fetched_list = list(fetched) if fetched else []
 
-    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
+    from app.auth.group_sources import google_config
+
+    prefix = google_config.active().group_prefix
     if prefix:
         relevant = [g.lower() for g in fetched_list if g.lower().startswith(prefix)]
     else:
@@ -715,8 +717,8 @@ def me_profile_refetch_groups(
     current_names = [r["name"] for r in current_rows]
 
     fetched_set = set(relevant)
-    would_add = sorted(fetched_set - current_external_ids)
-    would_remove = sorted(current_external_ids - fetched_set) if has_ext else []
+    would_add = [] if soft_failed else sorted(fetched_set - current_external_ids)
+    would_remove = sorted(current_external_ids - fetched_set) if has_ext and not soft_failed else []
 
     return {
         "soft_failed": soft_failed,

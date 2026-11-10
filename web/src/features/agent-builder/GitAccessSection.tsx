@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, PasswordInput, Select } from '@keboola/design'
+import { Button, FileUpload, FormGroup, Label, PasswordInput, Select } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { ConfirmAction, Note, StateView } from '../../patterns'
@@ -34,6 +34,23 @@ const allowedRepos = (credential: Credential): string[] => {
     : []
 }
 
+interface GitHubApp {
+  app_id: string | number
+  installation_id: number
+}
+
+const githubAppOf = (credential: Credential): GitHubApp | null => {
+  const app = credential.config.github_app as Record<string, unknown> | null | undefined
+  if (!app || typeof app !== 'object') return null
+  const { app_id, installation_id } = app
+  if (
+    (typeof app_id !== 'string' && typeof app_id !== 'number') ||
+    typeof installation_id !== 'number'
+  )
+    return null
+  return { app_id, installation_id }
+}
+
 const credentialKey = (credential: Credential) => `${credential.kind}:${credential.ref}`
 
 function useStoreToken(autonomy: Autonomy) {
@@ -45,6 +62,7 @@ function useStoreToken(autonomy: Autonomy) {
     ref: string,
     draft: TokenDraft,
     copy: { emptyRepos: string; fallback: string; done: string },
+    githubApp?: GitHubApp,
   ): Promise<boolean> => {
     const repos = addChips(draft.repos, draft.reposDraft)
     if (!draft.value) {
@@ -58,7 +76,14 @@ function useStoreToken(autonomy: Autonomy) {
     setBusy(true)
     setError('')
     try {
-      await autonomy.client.putCredential(id, 'git', ref, draft.value, repos)
+      await autonomy.client.putCredential(
+        id,
+        'git',
+        ref,
+        draft.value,
+        repos,
+        githubApp ? { ...githubApp } : undefined,
+      )
       toast.success(copy.done)
       await queryClient.invalidateQueries({ queryKey: autonomyKey(id, 'credentials') })
       return true
@@ -79,6 +104,7 @@ function TokenFields({
   valuePlaceholder,
   reposLabel,
   disabled,
+  keyFile = false,
 }: {
   draft: TokenDraft
   onChange: (next: TokenDraft) => void
@@ -86,8 +112,29 @@ function TokenFields({
   valuePlaceholder?: string
   reposLabel: string
   disabled: boolean
+  keyFile?: boolean
 }) {
   const id = useId()
+  const [file, setFile] = useState<File | null>(null)
+  const [rejected, setRejected] = useState<string[]>([])
+  const choose = (chosen: File | null) => {
+    setFile(chosen)
+    setRejected([])
+    if (!chosen) {
+      onChange({ ...draft, value: '' })
+      return
+    }
+    chosen
+      .text()
+      .then((value) => {
+        if (!value.trim()) setRejected([`${chosen.name} is empty. Choose the key file again.`])
+        onChange({ ...draft, value: value.trim() ? value : '' })
+      })
+      .catch(() => {
+        setRejected([`Could not read ${chosen.name}. Choose the key file again.`])
+        onChange({ ...draft, value: '' })
+      })
+  }
   return (
     <>
       <ChipField
@@ -100,14 +147,40 @@ function TokenFields({
       />
       <FormGroup>
         <Label htmlFor={id}>{valueLabel}</Label>
-        <PasswordInput
-          id={id}
-          value={draft.value}
-          autoComplete="new-password"
-          placeholder={valuePlaceholder}
-          disabled={disabled}
-          onValueChange={(value) => onChange({ ...draft, value })}
-        />
+        {keyFile ? (
+          <>
+            <FileUpload
+              accept={{ 'application/x-pem-file': ['.pem'] }}
+              maxFiles={1}
+              multiple={false}
+              disabled={disabled}
+              onFilesChange={(chosen) => {
+                if (chosen.length > 0) choose(chosen[0] ?? null)
+              }}
+              onFilesRejected={(rejections) => {
+                choose(null)
+                setRejected(
+                  rejections.map((rejection) => `${rejection.file.name} is not a .pem key file.`),
+                )
+              }}
+            >
+              <FileUpload.DropZone inputId={id} />
+              {file && draft.value && (
+                <FileUpload.FileList files={[file]} onRemove={() => choose(null)} />
+              )}
+            </FileUpload>
+            <FormGroup.Error errors={rejected} />
+          </>
+        ) : (
+          <PasswordInput
+            id={id}
+            value={draft.value}
+            autoComplete="new-password"
+            placeholder={valuePlaceholder}
+            disabled={disabled}
+            onValueChange={(value) => onChange({ ...draft, value })}
+          />
+        )}
       </FormGroup>
     </>
   )
@@ -126,17 +199,23 @@ function CredentialRow({
   const { busy, error, store } = useStoreToken(autonomy)
   const repos = allowedRepos(credential)
   const isGit = credential.kind === 'git'
+  const app = isGit ? githubAppOf(credential) : null
   const mine = !!credential.updated_by && credential.updated_by === autonomy.facts.data?.ownerUserId
   const replace = () =>
     draft &&
-    void store(credential.ref, draft, {
-      emptyRepos: 'Keep at least one repository.',
-      fallback: 'Could not replace the credential — try again.',
-      done: 'Credential replaced',
-    }).then((ok) => (ok ? setDraft(null) : setDraft({ ...draft, value: '' })))
+    void store(
+      credential.ref,
+      draft,
+      {
+        emptyRepos: 'Keep at least one repository.',
+        fallback: 'Could not replace the credential — try again.',
+        done: 'Credential replaced',
+      },
+      app ?? undefined,
+    ).then((ok) => (ok ? setDraft(null) : setDraft({ ...draft, value: '' })))
   return (
     <BuilderItem
-      title={`${credential.label || credential.ref} · ${isGit ? 'Git host' : 'MCP source'}`}
+      title={`${credential.label || credential.ref} · ${app ? 'GitHub App' : isGit ? 'Git host' : 'MCP source'}`}
       actions={
         <span className="tw:flex tw:gap-2">
           <Button
@@ -152,6 +231,11 @@ function CredentialRow({
         </span>
       }
     >
+      {app && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          App {app.app_id} · installation {app.installation_id}
+        </p>
+      )}
       {isGit && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           Repositories: {repos.join(' ')}
@@ -166,12 +250,19 @@ function CredentialRow({
           <TokenFields
             draft={draft}
             onChange={setDraft}
-            valueLabel="New value — replaces the stored one"
+            valueLabel={
+              app
+                ? 'New private key file (.pem) — replaces the stored one'
+                : 'New value — replaces the stored one'
+            }
             reposLabel="Allowed repositories — owner/repo or owner/*"
             disabled={busy}
+            keyFile={!!app}
           />
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-            Changing the repositories needs the token again — the stored one is never read back.
+            {app
+              ? 'Changing the repositories needs the private key file again — the stored one is never read back. The App and its installation stay the same.'
+              : 'Changing the repositories needs the token again — the stored one is never read back.'}
           </p>
           {error && (
             <Note tone="danger" role="alert">
@@ -180,7 +271,7 @@ function CredentialRow({
           )}
           <span>
             <Button variant="primary" size="small" disabled={busy} onClick={replace}>
-              {busy ? 'Replacing…' : 'Replace token'}
+              {busy ? 'Replacing…' : app ? 'Replace key' : 'Replace token'}
             </Button>
           </span>
         </>

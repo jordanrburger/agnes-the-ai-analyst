@@ -60,6 +60,45 @@ def _image_pending_detail(result) -> dict:
 _VIEW_UNAVAILABLE = "table_view_unavailable"
 _REINGEST_REQUESTED = "reingest requested"
 _PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
+EMBED_SLICE_SIZE = 32
+_STOPPED_DETAIL = {"tier": 1, "reason": "ingest stopped because the collection was deleted; reingest the file"}
+
+
+class IngestTargetGone(Exception):
+    pass
+
+
+def _collection_live(corpus_id: str) -> bool:
+    from src.source_anchors import is_anchor_collection
+
+    return is_anchor_collection(corpus_id) or file_corpora_repo().get(corpus_id) is not None
+
+
+def _live_corpus_id(file_id: str) -> str:
+    previous = None
+    while True:
+        current = corpus_files_repo().get(file_id)
+        if not current:
+            raise IngestTargetGone(file_id)
+        corpus_id = current["corpus_id"]
+        if _collection_live(corpus_id):
+            return corpus_id
+        if corpus_id == previous:
+            raise IngestTargetGone(file_id)
+        previous = corpus_id
+
+
+def _embed_while_live(file_id: str, texts: list[str]) -> list | None:
+    from src.ingest.embeddings import embed_texts
+
+    vectors: list = []
+    for start in range(0, len(texts), EMBED_SLICE_SIZE):
+        _live_corpus_id(file_id)
+        part = embed_texts(texts[start : start + EMBED_SLICE_SIZE])
+        if part is None:
+            return None
+        vectors.extend(part)
+    return vectors
 
 
 def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> dict:
@@ -133,16 +172,6 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     Returns ``(chunk_count, embedded)``. Idempotent: clears the file's prior
     chunks first. Embedding is best-effort (optional extra); failure → vectors
     NULL and lexical-only retrieval, never an ingest failure.
-
-    ``corpus_id`` is re-read from the file row here rather than trusted from
-    the caller. ``ingest_file`` reads it once at the top and everything slow
-    happens in between (conversion, OCR, embedding), so a file MOVED to
-    another collection in that window would otherwise have these chunks
-    written under the collection it has already left: the move re-homes the
-    rows that exist when it runs and cannot touch rows written after it, so
-    the ingest would silently restore the very leak the move closed
-    (``app/api/collections.py::move_file``). The passed value stays the
-    fallback for a file row that has since disappeared.
     """
     chunks = chunk_text(source)
     chunks_repo = corpus_chunks_repo()
@@ -161,15 +190,18 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     ]
     embedded = False
     try:
-        from src.ingest.embeddings import embed_texts
-
-        vectors = embed_texts([r["text"] for r in rows]) if rows else None
+        vectors = _embed_while_live(file_id, [str(r["text"]) for r in rows]) if rows else None
         if vectors is not None and len(vectors) == len(rows):
             for r, v in zip(rows, vectors):
                 r["embedding"] = v
             embedded = True
+    except IngestTargetGone:
+        raise
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
+    corpus_id = _live_corpus_id(file_id)
+    for r in rows:
+        r["corpus_id"] = corpus_id
     n = chunks_repo.add_many(rows)
     return n, embedded
 
@@ -268,7 +300,19 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
     if row.get("processing_status") == "rejected":
         return "rejected"  # already rejected at upload (unsupported type)
 
-    corpus_id = row["corpus_id"]
+    try:
+        corpus_id = _live_corpus_id(file_id)
+    except IngestTargetGone:
+        current = cf_repo.get(file_id) or {}
+        guarded = (
+            ("sha256", "processing_status", "updated_at")
+            if row.get("processing_status") == "processing"
+            else ("sha256", "processing_status")
+        )
+        if any(current.get(key) != row.get(key) for key in guarded):
+            return current.get("processing_status") or "missing"
+        cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
+        return "needs_review"
     filename = row.get("filename") or ""
     storage_path = row.get("storage_path")
     file_type = row.get("file_type")
@@ -389,6 +433,13 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         cf_repo.set_status(file_id, status="indexed", detail=detail)
         return "indexed"
 
+    except IngestTargetGone:
+        logger.info("ingest stopped for file_id=%s: the file or its collection was deleted", file_id)
+        superseded = _superseded_status(cf_repo, row)
+        if superseded is not None:
+            return superseded
+        cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
+        return "needs_review"
     except (UnsupportedTabular, UnsupportedDocument) as exc:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
     except ScanOcrFailed as exc:

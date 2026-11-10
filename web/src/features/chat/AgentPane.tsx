@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
-import { PanelBody } from '../../islands/agent-panel/AgentPanelIsland'
+import { PanelBody } from '../agent-panel/PanelBody'
 import { useNarrow } from '../../patterns'
 import { handoffsApi } from '../agent-handoffs/api'
 import { agentPanelApi } from '../agent-panel/api'

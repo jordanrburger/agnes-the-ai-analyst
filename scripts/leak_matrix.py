@@ -358,6 +358,11 @@ def _source_readable(client: Client, p: Persona, source: dict) -> bool | None:
     elif kind == "table":
         name = str(source.get("name") or source_id)
         status, _ = client.call("POST", "/api/query", p.token, {"sql": f"SELECT * FROM {quote_ident(name)} LIMIT 1"})
+    elif kind == "organisation":
+        name = str(source.get("name") or source_id)
+        status, body = client.call("POST", "/api/query", p.token, {"sql": f"SELECT * FROM {quote_ident(name)} LIMIT 1"})
+        if status == 200:
+            return not (isinstance(body, dict) and body.get("row_scope"))
     elif kind == "metric":
         status, _ = client.call("GET", f"/api/metrics/{urllib.parse.quote(source_id, safe='/')}", p.token)
     elif kind == "skill":

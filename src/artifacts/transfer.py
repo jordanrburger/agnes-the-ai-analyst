@@ -54,6 +54,8 @@ ASSET_EXTENSIONS = {
     "audio/ogg": "ogg",
 }
 DEFAULT_MAX_ASSET_BYTES = 209715200
+MAX_HTML_BYTES_CEILING = 104857600
+PAGE_SIZE_HINT = "split the document, or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config"
 _ASSET_PATH = re.compile(r"assets/([0-9a-f]{64})\.[a-z0-9]{1,5}")
 MAX_MANIFEST_BYTES = 128 * 1024 * 1024
 MAX_JSON_DEPTH = 64
@@ -122,11 +124,13 @@ Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class ArchiveInvalid(ArtifactError):
-    def __init__(self, message: str, *, reason: str = "invalid", member: str | None = None) -> None:
+    def __init__(
+        self, message: str, *, reason: str = "invalid", member: str | None = None, hint: str | None = None
+    ) -> None:
         extra: dict[str, Any] = {"reason": reason}
         if member is not None:
             extra["member"] = member
-        super().__init__("archive_invalid", 422, message, extra=extra)
+        super().__init__("archive_invalid", 422, message, hint=hint, extra=extra)
         self.reason = reason
         self.member = member
 
@@ -529,7 +533,7 @@ class ArchiveWriter:
                 if size > cap:
                     raise TooLarge(
                         f"{path} is over the {cap} byte file limit",
-                        hint="raise artifacts.limits.max_html_bytes in /admin/server-config",
+                        hint=PAGE_SIZE_HINT,
                     )
                 self._written += len(chunk)
                 if self._written > self._max_bytes:
@@ -743,6 +747,7 @@ def _stream_member(
     budget: list[int],
     text: bool,
     keep: bool,
+    size_hint: str | None = None,
 ) -> tuple[str, int, bytes | None]:
     name = info.filename
     digest = hashlib.sha256()
@@ -755,7 +760,10 @@ def _stream_member(
             budget[0] -= len(chunk)
             if size > file_cap:
                 raise ArchiveInvalid(
-                    f"{name} is over the {file_cap} byte file limit", reason="file_too_large", member=name
+                    f"{name} is over the {file_cap} byte file limit",
+                    reason="file_too_large",
+                    member=name,
+                    hint=size_hint,
                 )
             if budget[0] < 0:
                 raise ArchiveInvalid(
@@ -1178,6 +1186,7 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
                 budget=budget,
                 text=role in _TEXT_ROLES,
                 keep=False,
+                size_hint=PAGE_SIZE_HINT if role in ("html", "source") else None,
             )
             if role == "projection":
                 if read_size != ref.size or digest != ref.sha256:

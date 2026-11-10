@@ -51,6 +51,8 @@ class OtlpRejectedTokenMinute(Base):
     token_id: Mapped[str] = mapped_column(String, primary_key=True)
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     reason: Mapped[str] = mapped_column(String, primary_key=True)
+    scheme: Mapped[str] = mapped_column(String, primary_key=True, server_default=text("''"))
+    user_agent: Mapped[str] = mapped_column(String, primary_key=True, server_default=text("''"))
     requests: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
 

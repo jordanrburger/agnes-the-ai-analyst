@@ -8,15 +8,10 @@ import { FORBIDDEN } from '../features/error-page/forbidden'
 import { NOT_FOUND } from '../features/error-page/notFound'
 import { FeatureOff } from '../patterns/FeatureOff'
 import type { Bootstrap, PageError } from '../bootstrap'
+import { useTellPaneUnavailable } from '../embeddedUnavailable'
 import { pageBootstrap } from '../pageData'
 import { clientGate, createGateMemory, OPEN, type Gate } from '../routeGate'
-import {
-  clientNavigation,
-  matchesTemplate,
-  servedAsSpa,
-  shellKey,
-  shellSection,
-} from '../routePattern'
+import { servedAsSpa, shellKey } from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   beforeLoad: async ({ context, location }): Promise<{ gate: Gate; bootstrap: Bootstrap }> => {
@@ -60,15 +55,13 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 function ServerGate() {
   const { bootstrap, embedded } = Route.useRouteContext()
   const { pathname } = useLocation()
-  const navigation = clientNavigation(bootstrap)
-  const page =
-    navigation && !embedded ? (
-      <ShellLayout bootstrap={bootstrap} pathname={pathname}>
-        <GatedPage />
-      </ShellLayout>
-    ) : (
+  const page = !embedded ? (
+    <ShellLayout bootstrap={bootstrap} pathname={pathname}>
       <GatedPage />
-    )
+    </ShellLayout>
+  ) : (
+    <GatedPage />
+  )
   if (!bootstrap.nav || embedded) return page
   return (
     <>
@@ -82,30 +75,18 @@ function GatedPage() {
   const { bootstrap, embedded, gate } = Route.useRouteContext()
   const { pathname } = useLocation()
   if (bootstrap.error && pathname === bootstrap.route) return <ErrorState error={bootstrap.error} />
-  const off = bootstrap.feature_off
-  const offHere = off && matchesTemplate(bootstrap.route, pathname)
-  if (!offHere && !servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
-  const navigation = clientNavigation(bootstrap)
+  if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
   if (
     !embedded &&
-    shellKey(bootstrap.routes, pathname, navigation) !==
-      shellKey(bootstrap.routes, bootstrap.route, navigation)
+    shellKey(bootstrap.routes, pathname) !== shellKey(bootstrap.routes, bootstrap.route)
   )
     return <SectionHandoff />
-  if (off && offHere)
-    return (
-      <FeatureOff
-        name={off.name}
-        what={off.what}
-        settingHref={off.setting_href}
-        askHref={bootstrap.instance.support?.find((part) => part.href)?.href}
-      />
-    )
   return <GateState gate={gate} />
 }
 
 function GateState({ gate }: { gate: Gate }) {
   const { bootstrap } = Route.useRouteContext()
+  useTellPaneUnavailable(gate.state === 'not_found' || gate.state === 'forbidden', bootstrap.framed)
   if (gate.state === 'leave') return null
   if (gate.state === 'off')
     return (
@@ -120,8 +101,6 @@ function GateState({ gate }: { gate: Gate }) {
   if (gate.state === 'forbidden') return <ErrorState error={gate.error ?? FORBIDDEN} />
   return <Outlet />
 }
-
-export { shellSection }
 
 function SectionHandoff() {
   const { pathname } = useLocation()
@@ -148,7 +127,7 @@ export function legacyHandoffUrl(pathname: string, search: string, hash: string)
 function LegacyHandoff() {
   const { bootstrap } = Route.useRouteContext()
   const { pathname } = useLocation()
-  const shellAnswered = pathname === bootstrap.route && (bootstrap.error ?? bootstrap.feature_off)
+  const shellAnswered = pathname === bootstrap.route && bootstrap.error
   const isServerSpaRoute = servedAsSpa(bootstrap.routes, pathname) || Boolean(shellAnswered)
   const notFound = bootstrap.not_found === true && pathname === bootstrap.route
   useEffect(() => {

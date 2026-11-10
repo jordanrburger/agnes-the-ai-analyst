@@ -1505,6 +1505,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_get",
     "artifact_page_read",
     "artifact_page_create",
+    "artifact_page_reserve_ids",
     "artifact_page_publish",
     "artifact_page_trash",
     "artifact_page_restore",
@@ -1532,6 +1533,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_artifacts_gc",
     "admin_artifacts_audience",
     "admin_data_apps_usage",
+    "admin_data_app_scaling_decisions",
     "admin_data_app_transfer",
     "admin_data_apps_gc",
     # The viewer-data security review: status/re-run, and the admin override.
@@ -2098,12 +2100,19 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
-        | {"data_app_link", "admin_data_apps_usage", "admin_data_app_transfer", "admin_data_apps_gc"},
+        | {
+            "data_app_link",
+            "admin_data_apps_usage",
+            "admin_data_app_scaling_decisions",
+            "admin_data_app_transfer",
+            "admin_data_apps_gc",
+        },
         "data_apps",
         "enabled",
         "AGNES_DATA_APPS_ENABLED",
         False,
     ),
+    (frozenset({"admin_data_app_scaling_decisions"}), "features", "data_app_autoscaling_enabled", "", False),
     (
         ARTIFACT_TOOL_NAMES | PERSONAL_ARTIFACT_AGENT_TOOL_NAMES,
         "artifacts",
@@ -2412,6 +2421,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_get",
             "artifact_page_read",
             "artifact_page_create",
+            "artifact_page_reserve_ids",
             "artifact_page_publish",
             "artifact_page_trash",
             "artifact_page_restore",
@@ -8136,17 +8146,18 @@ def register_foundation_tools(
         Without ``node_id`` returns ``{"run", "placement", "nodes"}``: every
         active or dormant node with ``id``, ``level`` (theme, category,
         topic), ``parent_id``, ``name``, ``description``, ``status``,
-        ``name_pinned``, ``conversations`` and ``health`` over the trailing
-        ``days`` (1-365, default 30), summarised as conversations, users,
+        ``name_pinned``, ``conversations`` (all time) and ``health`` over the
+        trailing ``days`` (1-365, default 30), summarised as conversations, users,
         success rate, behavioural failure share, knowledge-missing signals and
         attributed share; the tree leaves out descriptions. ``level`` (theme,
         category, topic) narrows the tree. A node read carries the description
         and the full health row, with the failure-type mix and memory signals
         per conversation. ``impact`` (null while corporate memory is off)
-        counts the node's conversations that used a corporate-memory item
-        and those in the same Topics that used none, with each group's
-        success rate. ``placement`` counts placed, unplaced (no Conversation Category) and
-        probe conversations in the active run.
+        counts the node's conversations a corporate-memory item reached and
+        those in the same Topics that none reached, with each group's
+        success rate; it is not a measure of effect, because who an item
+        reaches is not random. ``placement`` counts placed, unplaced (no Conversation Category) and
+        probe conversations in the active run, all time.
 
         With ``node_id`` returns that node with its ``path``, live
         ``children`` and ``conversations_total``. It never returns member
@@ -12674,19 +12685,20 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, idempotent=True)
-    async def data_app_set_data_identity(
-        slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
-    ) -> dict:
+    async def data_app_set_data_identity(slug: str, data_identity: str, confirm_broad_share: bool = False) -> dict:
         """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
         ``"owner"`` (today's default) runs the app's server-side data calls as
         its creator; ``"viewer"`` narrows that to the caller currently loading
         the app, so a shared app's data access follows the viewer rather than
         always the creator. Redeploys the app when it's already running.
+        ``"service_account:<id or slug>"`` (an admin only, while service apps are
+        switched on) binds the app to that service account, so it reads with the
+        account's grants; an owner or collaborator gets ``403 data_identity_admin_only``.
 
         Args:
             slug:                The app's slug.
-            data_identity:       ``"owner"`` or ``"viewer"``.
+            data_identity:       ``"owner"``, ``"viewer"`` or ``"service_account:<id or slug>"``.
             confirm_broad_share: Required (``True``) if setting ``"owner"``
                                   would leave an ALREADY broadly-shared app
                                   with data packages declared — every viewer
@@ -13164,6 +13176,7 @@ def register_foundation_tools(
         idle_timeout_s: int | None = None,
         sleep_mode: Literal["recreate", "pause"] | None = None,
         files_cache_ttl_s: int | None = None,
+        criticality: Literal[1, 2, 3] | None = None,
         size: Literal["xsmall", "small", "medium", "large"] | None = None,
         env: dict[str, str] | None = None,
         unset_env: list[str] | None = None,
@@ -13190,6 +13203,8 @@ def register_foundation_tools(
             files_cache_ttl_s: Seconds browsers may cache files served from this
                                app's Files feature (0-86400; 0 disables caching).
                                Postgres app-state only.
+            criticality:       ``1`` (most critical), ``2`` or ``3`` (default): how readily the autoscaling
+                               agent grows this app's backend. Postgres app-state only.
             size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
             env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
             unset_env:         Names to remove.
@@ -13206,6 +13221,7 @@ def register_foundation_tools(
                 "idle_timeout_s": idle_timeout_s,
                 "sleep_mode": sleep_mode,
                 "files_cache_ttl_s": files_cache_ttl_s,
+                "criticality": criticality,
                 "size": size,
                 "env": env,
                 "unset_env": unset_env,
@@ -14658,7 +14674,7 @@ def register_foundation_tools(
     async def artifact_read(
         artifact_id: str,
         version: int | None = None,
-        representation: Literal["agent", "source"] = "agent",
+        representation: Literal["agent", "source", "html"] = "agent",
         offset: int = 0,
         limit: int = 40000,
     ) -> dict:
@@ -14680,7 +14696,14 @@ def register_foundation_tools(
             representation: ``"agent"`` (default) — the author's own
                              Markdown, or a Markdown/plain-text conversion.
                              ``"source"`` — the retained source verbatim;
-                             needs at least Editor access.
+                             needs at least Editor access. For a page
+                             published with a Markdown companion this is the
+                             companion, and ``html_available`` is true.
+                             ``"html"`` — the stored page of a version
+                             published as HTML; needs at least Editor access.
+                             To change the page, read it here, read the
+                             companion at the same ``version``, and publish
+                             both with ``artifact_update``.
             offset:         Character offset to resume from — ``0`` for the
                              start, the previous page's ``next_offset`` to
                              continue.
@@ -14688,7 +14711,8 @@ def register_foundation_tools(
 
         Returns ``{"artifact_id", "title", "share_id", "url", "version",
         "representation", "sha256", "total_chars", "offset", "truncated",
-        "next_offset", "content", "untrusted", "notice"}``, plus ``links``
+        "next_offset", "content", "untrusted", "notice"}``, plus
+        ``html_available`` when the HTML page can be read instead, ``links``
         (``[{target, resolved_page_id, url, status}]``) when the text links to
         other pages, or ``links_omitted: "too_large"`` when the text is over
         ``artifacts.limits.max_link_rewrite_bytes``. Cite the
@@ -15395,11 +15419,13 @@ def register_foundation_tools(
         keywords: list[str] | None = None,
         properties: dict[str, Any] | None = None,
         parent_page_id: str | None = None,
+        page_id: str | None = None,
     ) -> dict:
         """Create a versioned Markdown or self-contained HTML page with a Markdown companion as an Editor or explicitly granted agent with current independent read access.
 
         Supply exactly markdown or html with a meaningful markdown_source companion.
         parent_page_id puts the page under another published page of the artifact; leave it out for the top level.
+        page_id is an id from artifact_page_reserve_ids; leave it out to let the server pick one.
         summary (one or two sentences) and keywords describe the page's first revision.
         properties is an optional flat map for the revision; its values are untrusted author data.
         Pages inherit the parent's permissions and have no separate grants.
@@ -15416,9 +15442,23 @@ def register_foundation_tools(
                 **({"keywords": keywords} if keywords is not None else {}),
                 **({"properties": properties} if properties is not None else {}),
                 **({"parent_page_id": parent_page_id} if parent_page_id is not None else {}),
+                **({"page_id": page_id} if page_id is not None else {}),
             },
         )
         return _artifact_page_data(body)
+
+    @tool(read_only=True, title="Get Reserved Ids For New Artifact Pages")
+    async def artifact_page_reserve_ids(artifact_id: str, count: int = 1) -> dict:
+        """Reserve 1 to 100 page ids for new pages of an artifact as an Editor or explicitly granted agent with current independent read access.
+
+        Use it before publishing pages that link to each other: write agnes-page:<id> links with the
+        reserved ids, then create each page once with artifact_page_create(page_id=...). Nothing is stored;
+        an id that is never used costs nothing, and each id works only for this artifact.
+        Mirrors POST /api/artifacts/{id}/pages/reserved-ids.
+        """
+        return await _artifact_call(
+            "post", f"{await _artifact_page_path(artifact_id)}/reserved-ids", json={"count": count}
+        )
 
     @tool(read_only=False, idempotent=True, title="Move Artifact Page")
     async def artifact_page_move(
@@ -16635,6 +16675,33 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/admin/data-apps/usage",
                 params={"days": days} if days else None,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            if _is_data_apps_disabled_response(r):
+                return _data_apps_disabled_payload()
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List App Autoscaling Decisions")
+    async def admin_data_app_scaling_decisions(app: str | None = None, limit: int = 100) -> dict:
+        """List what the autoscaling agent decided for hosted data apps, newest first (admin only).
+
+        ``app`` limits the list to one app's slug; ``limit`` is 1-500. Returns
+        ``{"decisions": [...], "total": N}``; each decision carries ``slug``, ``run_id``,
+        ``created_at``, ``mode`` (``dry_run``, ``notify_only`` or ``auto``), ``criticality``,
+        ``classification``, ``action`` (``none``, ``scale_up``, ``scale_down`` or
+        ``needs_human``), ``reason``, ``from_size``, ``to_size``, ``applied`` and the
+        ``signals`` it was based on. Mirrors ``GET /api/admin/data-apps/autoscaling/decisions``
+        and ``agnes admin apps autoscaling``.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if app:
+            params["app"] = app
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/data-apps/autoscaling/decisions",
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )

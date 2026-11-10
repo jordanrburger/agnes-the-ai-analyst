@@ -2,6 +2,7 @@ import { agentDisplayName, agentProblem, type AgentIndexRow } from './model'
 
 export interface ConversationActivity {
   agent_id: string
+  session_id?: string
   last_inbound_at?: string | null
   last_message_preview?: string | null
   last_message_role?: 'user' | 'assistant' | null
@@ -16,6 +17,7 @@ export interface FinishedRun {
 
 export type ActivityByAgent = ReadonlyMap<string, string>
 export type ConversationsByAgent = ReadonlyMap<string, ConversationActivity>
+export type MainSessionByAgent = ReadonlyMap<string, string>
 
 const FINISHED_RUNS: ReadonlySet<string> = new Set([
   'succeeded',
@@ -56,6 +58,19 @@ export const finishedRunActivity = (
         if (stamp(run.finished_at) > stamp(out.get(agentId))) out.set(agentId, run.finished_at)
   return out
 }
+
+export const mainSessionByAgent = (rows: readonly ConversationActivity[]): MainSessionByAgent =>
+  new Map(rows.flatMap((row) => (row.session_id ? [[row.agent_id, row.session_id] as const] : [])))
+
+export const panelSessionFor = (
+  agentId: string,
+  reported: { agentId: string; sessionId: string | null } | null,
+  urlSession: string | undefined,
+  mainSessions: MainSessionByAgent,
+): string | null =>
+  reported?.agentId === agentId
+    ? reported.sessionId
+    : (urlSession ?? mainSessions.get(agentId) ?? null)
 
 export const latestActivity = (...sources: ActivityByAgent[]): ActivityByAgent => {
   const out = new Map<string, string>()

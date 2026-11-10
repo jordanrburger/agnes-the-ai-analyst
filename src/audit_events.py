@@ -150,6 +150,11 @@ CATALOG: dict[str, AuditEvent] = {
     "query.internal": AuditEvent("query.internal", "read", "An internal/server-side query ran."),
     "query.local": AuditEvent("query.local", "read", "A local-scope query ran."),
     "query.remote": AuditEvent("query.remote", "read", "A remote-scope (BigQuery/Databricks) query ran."),
+    "service_problem.report": AuditEvent(
+        "service_problem.report",
+        "mutation",
+        "A service account reported its current problems to the admins.",
+    ),
     "session.transcript_view": AuditEvent("session.transcript_view", "read", "An admin viewed a session transcript."),
     "session_bulk_download": AuditEvent("session_bulk_download", "read", "Multiple sessions were bulk-downloaded."),
     "session_download": AuditEvent("session_download", "read", "A single session file was downloaded."),
@@ -254,6 +259,13 @@ CATALOG: dict[str, AuditEvent] = {
         "session-analysis Audit view. Cataloged like session_analysis.run: it "
         "spends money (one LLM call) and overwrites the conversation's stored verdict.",
     ),
+    "session_analysis.capture.run": AuditEvent(
+        "session_analysis.capture.run",
+        "system",
+        "An admin sent one chat conversation's stored signals to corporate memory through the "
+        "capture the session-facets job runs. It spends money (the capture's AI calls) and "
+        "replaces the conversation's stored memory signals.",
+    ),
     "session_analysis.failure_issue.filed": AuditEvent(
         "session_analysis.failure_issue.filed",
         "system",
@@ -274,6 +286,13 @@ CATALOG: dict[str, AuditEvent] = {
         "session_analysis.finding.list_view",
         "read",
         "An admin listed Topic Findings with their evidence (sample conversation keys from several people).",
+    ),
+    "session_analysis.correct_refusal.run": AuditEvent(
+        "session_analysis.correct_refusal.run",
+        "system",
+        "An admin read failed conversations for Correct Refusals from /admin/session-analysis or the CLI, "
+        "as a dry run or storing the marks. Cataloged because it spends money: one small LLM call per "
+        "conversation read.",
     ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
@@ -445,6 +464,11 @@ CATALOG: dict[str, AuditEvent] = {
         "graph.merge.apply", "mutation", "A reviewed list of node merges was applied or dry-run."
     ),
     "graph.merge.list": AuditEvent("graph.merge.list", "read", "An admin listed past node merges and separations."),
+    "graph.organisations.review": AuditEvent(
+        "graph.organisations.review",
+        "read",
+        "An admin read the Entity List review: names matching several rows, names not on the list, proposed merges.",
+    ),
     "graph.node.separate": AuditEvent(
         "graph.node.separate", "mutation", "Claims and aliases were moved off a graph node onto a new one."
     ),
@@ -1242,6 +1266,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "slack.message": AuditEvent(
         "slack.message", "read", "The Slack bot accepted an inbound DM or channel mention from a bound user."
+    ),
+    "teams.message": AuditEvent(
+        "teams.message", "read", "The Teams bot accepted an inbound personal chat message from a linked user."
     ),
     "slack.command": AuditEvent("slack.command", "mutation", "A Slack slash command was dispatched."),
     "chat_upload.pdf_conversion": AuditEvent(
@@ -3271,6 +3298,19 @@ CATALOG: dict[str, AuditEvent] = {
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
     ),
+    "data_app.identity_bound": AuditEvent(
+        "data_app.identity_bound",
+        "mutation",
+        "An admin bound a hosted App to a service account, so the App's runtime token and container git credential "
+        "belong to that account and the tokens it held before were revoked; params carry the account id, from/to "
+        "and whether the container was redeployed.",
+    ),
+    "data_app.identity_unbound": AuditEvent(
+        "data_app.identity_unbound",
+        "mutation",
+        "An admin moved a hosted App off a service account and the account's tokens for the App were revoked; "
+        "params carry the account id, from/to and whether the container was redeployed.",
+    ),
     "data_app.broad_share_risk_on_policy": AuditEvent(
         "data_app.broad_share_risk_on_policy",
         "mutation",
@@ -3441,6 +3481,16 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.secrets_list",
         "read",
         "The names of a hosted data app's secrets were listed; never the values.",
+    ),
+    "data_app.autoscaling_run": AuditEvent(
+        "data_app.autoscaling_run",
+        "mutation",
+        "An autoscaling pass over the hosted data apps ran; it records decisions and may resize backends.",
+    ),
+    "data_app.autoscaled": AuditEvent(
+        "data_app.autoscaled",
+        "mutation",
+        "The autoscaling agent changed a hosted data app's backend size; params carry the old and new size and the run id.",
     ),
     "data_app.settings_update": AuditEvent(
         "data_app.settings_update",
@@ -3942,6 +3992,9 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.space.member.remove", "mutation", "An artifact was removed from a Space."
     ),
     "artifact.page.create": AuditEvent("artifact.page.create", "mutation", "An artifact page was created."),
+    "artifact.page.id.reserve": AuditEvent(
+        "artifact.page.id.reserve", "mutation", "Page ids were reserved for new pages of an artifact."
+    ),
     "artifact.page.version.create": AuditEvent(
         "artifact.page.version.create", "mutation", "An artifact page version was published."
     ),
@@ -4504,6 +4557,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A refused or failed attempt to answer an access request, written by the audit fallback: resource names the request path, params carry the response status.",
     ),
+    "artifact.access_request.view": AuditEvent(
+        "artifact.access_request.view",
+        "read",
+        "A signed-in person opened the Request access page of an artifact link; with the context switch on the "
+        "response names the artifact's owner (never an email).",
+    ),
     "artifact.access_request.list": AuditEvent(
         "artifact.access_request.list",
         "read",
@@ -4936,6 +4995,16 @@ CATALOG: dict[str, AuditEvent] = {
         "identity.protected_refused",
         "auth",
         "Retired, no live writer: a change to a protected identity was refused.",
+    ),
+    "user.service_account_update": AuditEvent(
+        "user.service_account_update",
+        "mutation",
+        "An admin changed a service account: its purpose, its owner group or whether it is active.",
+    ),
+    "user.service_account_read": AuditEvent(
+        "user.service_account_read",
+        "read",
+        "An admin read one service account's detail: its owner group, groups, rights and tokens.",
     ),
 }
 
