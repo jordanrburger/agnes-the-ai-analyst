@@ -44,6 +44,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
+from src.artifacts import embeds
+from src.artifacts.embeds import EmbedRef
+
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
 #: re-points tokens and nothing has to be restated.
@@ -1299,6 +1302,58 @@ def ask_helper_script_tag(origin: str) -> str:
     return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
 
 
+def embeds_script_tag(*, mode: str, google: bool, parent_origin: str, player: str) -> str:
+    return (
+        '<script src="/_static/embeds.js"'
+        f"{_html_attr('data-mode', mode)}"
+        f"{_html_attr('data-google', 'on' if google else 'off')}"
+        f"{_html_attr('data-parent-origin', parent_origin)}"
+        f"{_html_attr('data-player', player)}"
+        "></script>"
+    )
+
+
+_PLAYER_CSS = """
+:root { color-scheme: light dark; --bar: #f6f8fb; --ink: #0d1622; --muted: #38455a; --line: #d5dbe4; --accent: #1f6feb; }
+@media (prefers-color-scheme: dark) {
+  :root { --bar: #151b24; --ink: #e8edf4; --muted: #a6b2c3; --line: #2b3441; --accent: #6ea8fe; }
+}
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bar); color: var(--ink);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px;
+  border-bottom: 1px solid var(--line); flex: none; }
+header strong { font-weight: 600; }
+header small { color: var(--muted); margin-left: 8px; }
+header a { color: var(--accent); text-decoration: none; white-space: nowrap; }
+header a:hover, header a:focus-visible { text-decoration: underline; }
+iframe { flex: 1 1 auto; width: 100%; border: 0; background: #000; }
+"""
+
+
+def embed_player_page(ref: EmbedRef) -> str:
+    provider = embeds.PROVIDERS[ref.provider]
+    src = html.escape(embeds.player_url(ref), quote=True)
+    public = html.escape(embeds.public_url(ref), quote=True)
+    name = html.escape(provider.name)
+    allow = html.escape(provider.allow, quote=True)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta name="robots" content="noindex, nofollow">\n'
+        f"<title>{name} player</title>\n"
+        f"<style>{_PLAYER_CSS}</style>\n"
+        "</head>\n<body>\n"
+        f"<header><span><strong>{name}</strong><small>Opened from an Agnes page</small></span>"
+        f'<a href="{public}" target="_blank" rel="noopener noreferrer">Open on {name} \u2197</a></header>\n'
+        f'<iframe src="{src}" title="{name} player" allow="{allow}" allowfullscreen '
+        'referrerpolicy="strict-origin-when-cross-origin"></iframe>\n'
+        "</body>\n</html>\n"
+    )
+
+
 def read_notice_script_tag(*, named: bool = False) -> str:
     attr = ' data-named="1"' if named else ""
     return f'<script src="/_static/read-notice.js"{attr}></script>'
@@ -1780,6 +1835,7 @@ def review_page(
     base_url: str = "",
     closed_note: str = "Comments are closed for you on this artifact.",
     comment_flow: bool = False,
+    embeds: bool = False,
     page_id: str | None = None,
     revision: int | None = None,
     head_revision: int | None = None,
@@ -1830,6 +1886,7 @@ def review_page(
         return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
 
     flow_attr = ' data-comment-flow="1"' if comment_flow else ""
+    embeds_tag = '\n<script src="/_static/review-embed.js"></script>' if embeds else ""
 
     body = f"""<div class="rv" id="rv-root">
 <header class="rv-top">
@@ -1950,7 +2007,7 @@ it</button>
 <script src="/_static/markdown-safe.js"></script>
 <script src="/_static/when.js"></script>
 <script src="/_static/review.js" data-share="{safe_id}"{flow_attr}{page_attrs}
-  data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
+  data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>{embeds_tag}
 {agent_note(base_url, share_id) if base_url else ""}"""
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)
 

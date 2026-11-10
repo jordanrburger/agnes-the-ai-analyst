@@ -107,7 +107,20 @@ GATE_CSP = (
 )
 
 
-def content_csp(asset_origin: str | None = None, *, frame: bool = False, assets: str | None = None) -> str:
+GOOGLE_FRAME_SRC = "frame-src https://docs.google.com/spreadsheets/ https://docs.google.com/document/"
+
+
+def _open_google_frames(policy: str) -> str:
+    return policy.replace("frame-src 'none'", GOOGLE_FRAME_SRC)
+
+
+def content_csp(
+    asset_origin: str | None = None,
+    *,
+    frame: bool = False,
+    assets: str | None = None,
+    google_frames: bool = False,
+) -> str:
     """The §8.1 policy, with the reader host named EXPLICITLY as a source.
 
     ``sandbox`` (without ``allow-same-origin``) gives the document an opaque
@@ -120,6 +133,8 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False, assets:
     that resolve it from the URL (Chromium does; verified headless).
     """
     base = FRAME_CSP if frame else CONTENT_CSP
+    if google_frames:
+        base = _open_google_frames(base)
     if not asset_origin:
         return base
     from app.switches import switch_value
@@ -162,7 +177,12 @@ def assets_source_for(request: object) -> str | None:
 
 
 def apply_content_headers(
-    response: Response, *, frame: bool = False, asset_origin: str | None = None, assets: str | None = None
+    response: Response,
+    *,
+    frame: bool = False,
+    asset_origin: str | None = None,
+    assets: str | None = None,
+    google_frames: bool = False,
 ) -> None:
     """Stamp the §8.1 set on a response that carries author content.
 
@@ -179,7 +199,7 @@ def apply_content_headers(
     the two headers agreeing about the same decision.
     """
     h = response.headers
-    h["content-security-policy"] = content_csp(asset_origin, frame=frame, assets=assets)
+    h["content-security-policy"] = content_csp(asset_origin, frame=frame, assets=assets, google_frames=google_frames)
     h["x-frame-options"] = "SAMEORIGIN" if frame else "DENY"
     h["x-content-type-options"] = "nosniff"
     # No speculative DNS resolution of hosts named in author content: a
@@ -234,7 +254,12 @@ def main_origin() -> str:
 
 
 def embed_csp(
-    asset_origin: str | None, parent_origin: str, *, ask: bool = False, assets: str | None = None
+    asset_origin: str | None,
+    parent_origin: str,
+    *,
+    ask: bool = False,
+    assets: str | None = None,
+    google_frames: bool = False,
 ) -> str:
     """The content policy for ``/p/{share_id}/v/{n}/embed``.
 
@@ -251,7 +276,7 @@ def embed_csp(
       reader host's own origin, exactly as on ``/p/{share_id}``: the frame
       gets the rules of the reading page, nothing more.
     """
-    policy = content_csp(asset_origin, assets=assets)
+    policy = content_csp(asset_origin, assets=assets, google_frames=google_frames)
     if asset_origin and not ask:
         policy = policy.replace(f"connect-src {asset_origin}", "connect-src 'none'")
     ancestors = parent_origin or "'none'"
@@ -291,6 +316,34 @@ def apply_embed_headers(response: Response, *, csp: str, parent_origin: str) -> 
     h["referrer-policy"] = "no-referrer"
     h["cache-control"] = "private, no-store"
     h["permissions-policy"] = PERMISSIONS_POLICY
+    h["x-robots-tag"] = ROBOTS
+
+
+def player_csp(player_origin: str, parent_origin: str) -> str:
+    ancestors = f"'self' {parent_origin}" if parent_origin else "'self'"
+    return (
+        f"default-src 'none'; frame-src {player_origin}; style-src 'unsafe-inline'; img-src data:; "
+        f"script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors {ancestors}"
+    )
+
+
+def player_permissions_policy(player_origin: str) -> str:
+    return PERMISSIONS_POLICY.replace(
+        "fullscreen=(self)", f'fullscreen=(self "{player_origin}"), autoplay=(self "{player_origin}")'
+    )
+
+
+def apply_player_headers(response: Response, *, player_origin: str, parent_origin: str) -> None:
+    h = response.headers
+    h["content-security-policy"] = player_csp(player_origin, parent_origin)
+    h[FRAME_ALLOWLIST_SENTINEL] = "1"
+    if "x-frame-options" in h:
+        del h["x-frame-options"]
+    h["x-content-type-options"] = "nosniff"
+    h["referrer-policy"] = "strict-origin-when-cross-origin"
+    h["cache-control"] = "private, no-store"
+    h["cross-origin-opener-policy"] = "same-origin"
+    h["permissions-policy"] = player_permissions_policy(player_origin)
     h["x-robots-tag"] = ROBOTS
 
 
@@ -356,15 +409,19 @@ __all__ = [
     "FRAME_ALLOWLIST_SENTINEL",
     "FRAME_CSP",
     "GATE_CSP",
+    "GOOGLE_FRAME_SRC",
     "PERMISSIONS_POLICY",
     "ROBOTS",
     "apply_asset_headers",
     "apply_chrome_headers",
     "apply_content_headers",
     "apply_embed_headers",
+    "apply_player_headers",
     "apply_static_headers",
     "assets_source_for",
     "embed_csp",
     "embed_gate_csp",
     "main_origin",
+    "player_csp",
+    "player_permissions_policy",
 ]
