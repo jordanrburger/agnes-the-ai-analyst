@@ -24,10 +24,15 @@ def _parser() -> argparse.ArgumentParser:
     prove.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/stub/instance"))
     answer = sub.add_parser(
         "answer",
-        help="Ask arm A (graph off) or arm B (graph, today's tools) the cases of some tiers and keep each answer.",
+        help="Ask arm A, B or C the cases of some tiers and keep each answer.",
     )
     answer.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
-    answer.add_argument("--arm", choices=("A", "B"), default="A", help="A: graph off; B: graph, today's tools")
+    answer.add_argument(
+        "--arm",
+        choices=("A", "B", "C"),
+        default="A",
+        help="A: graph off; B: graph, today's tools; C: graph with the aggregate tool (turns graph.exact_answers on)",
+    )
     answer.add_argument("--tiers", required=True, help="Comma-separated: narrow, medium, wide")
     answer.add_argument("--runs", type=int, default=1, help="Answers per case")
     answer.add_argument("--max-usd", type=float, required=True, help="Stop before an answer would pass this spend")

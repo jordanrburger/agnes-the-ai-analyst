@@ -47,8 +47,10 @@ TIERS = ("narrow", "medium", "wide")
 STACK_SCRIPTED = "scripted"
 STACK_PAID = "paid"
 PROFILE_KEYS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd", "max_run_minutes")
-ARM_NAMES = {"A": ARM_BASELINE, "B": ARM_CANDIDATE}
-ARM_LABELS = {"A": "graph off", "B": "graph, today's tools"}
+ARM_NAMES = {"A": ARM_BASELINE, "B": ARM_CANDIDATE, "C": ARM_CANDIDATE}
+ARM_LABELS = {"A": "graph off", "B": "graph, today's tools", "C": "graph with the aggregate tool"}
+GRAPH_ARMS = ("B", "C")
+AGGREGATE_PROBE = {"metric": "count", "type": "product", "limit": 1}
 NO_EXPECTATION = CheckExpect(must_contain=(), must_not_contain=(), tables=(), metrics=(), expected_source=None)
 
 
@@ -108,6 +110,24 @@ def restore_answer_budget(driver: Driver, agent_id: str, ours: float, before: fl
     stored.pop("run_budget_usd")
     _put_profile(driver, path, token, stored if before is None else stored | {"run_budget_usd": before})
     return f"restored to {before}"
+
+
+def set_exact_answers(driver: Driver, on: bool) -> None:
+    driver.configure({"graph": {"exact_answers": on}})
+    try:
+        driver.admin.request("POST", "/api/graph/aggregate", json=AGGREGATE_PROBE)
+        answers = True
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 404 or on:
+            raise CheckRefused(
+                f"the aggregate tool answered {exc.response.status_code} with graph.exact_answers {on}: "
+                f"{exc.response.text[:300]}"
+            ) from exc
+        answers = False
+    if answers != on:
+        raise CheckRefused(
+            f"graph.exact_answers is {on} but the aggregate tool {'answers' if answers else 'is hidden'}"
+        )
 
 
 def wide_cases(lock_path: Path, tiers: Sequence[str]) -> list[Case]:
@@ -195,12 +215,14 @@ def _answer(
         raise CheckRefused(
             f"askers not provisioned on the stack: {', '.join(missing)}; run `run_eval load-build` first"
         )
-    if request.arm == "B":
+    if request.arm in GRAPH_ARMS:
         try:
             require_graph_on(driver, lock)
             require_built_graph(driver, tokens, lock, {c.asker for c in cases}, scripted=scripted)
         except BuildRefused as exc:
             raise CheckRefused(str(exc)) from exc
+        set_exact_answers(driver, request.arm == "C")
+        log(f"answer: graph.exact_answers is {request.arm == 'C'} for arm {request.arm}")
     kind = KINDS[GRAPH_KIND]
     ensure_askers_group(driver, (c.asker for c in cases))
     kind.prepare(driver, eval_agent=settings.eval_agent, answer_model=settings.answer_model)
@@ -248,6 +270,8 @@ def _ask(
         "stack": request.stack,
         "answer_budget_usd": request.answer_budget_usd,
     }
+    if request.arm == "C":
+        identity["graph_exact_answers"] = True
     stack_now = baseline_fingerprint(stack_state(driver, slug, settings.answer_model))
     checkpoint = Checkpoint.open(request.out / CHECKPOINT_FILE, identity, _read_stack_start(driver), stack_now)
     stack_changed = bool(checkpoint.answers) and checkpoint.stack_fingerprint != stack_now
