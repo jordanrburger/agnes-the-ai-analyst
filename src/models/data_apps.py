@@ -78,6 +78,7 @@ class DataApp(Base):
     trashed_by: Mapped[str | None] = mapped_column(String, nullable=True)
     usage_tracking: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     files_cache_ttl_s: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    criticality: Mapped[int] = mapped_column(Integer, server_default=text("3"), nullable=False)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL
     # (both rely on the default) — mirror that exactly so autogenerate
     # doesn't see a constraint the applied migration never creates.
@@ -86,6 +87,7 @@ class DataApp(Base):
 
     __table_args__ = (
         CheckConstraint("size IS NULL OR size IN ('xsmall', 'small', 'medium', 'large')", name="ck_data_apps_size"),
+        CheckConstraint("criticality IN (1, 2, 3)", name="ck_data_apps_criticality"),
     )
 
 
@@ -100,3 +102,25 @@ class DataAppUserTag(Base):
     )
 
     __table_args__ = (Index("ix_data_app_user_tags_user_tag", "user_id", "tag"),)
+
+
+class DataAppScalingDecision(Base):
+    __tablename__ = "data_app_scaling_decisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), nullable=False)
+    run_id: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    mode: Mapped[str] = mapped_column(String, nullable=False)
+    criticality: Mapped[int] = mapped_column(Integer, nullable=False)
+    classification: Mapped[str] = mapped_column(String, nullable=False)
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    reason: Mapped[str] = mapped_column(String, nullable=False)
+    from_size: Mapped[str] = mapped_column(String, nullable=False)
+    to_size: Mapped[str | None] = mapped_column(String, nullable=True)
+    applied: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    signals: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+
+    __table_args__ = (Index("ix_data_app_scaling_decisions_app_created", "app_id", "created_at"),)

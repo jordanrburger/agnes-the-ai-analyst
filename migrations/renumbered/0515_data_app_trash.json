@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0515_data_app_criticality",
+    "0516_data_app_scaling_decisions"
+  ],
+  "stamp": "0517_data_app_trash"
+}

@@ -580,6 +580,86 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_autoscaling",
+        purpose="rollout",
+        introduced="2026-11-05",
+        issue=6648,
+        config_keys=("features", "data_app_autoscaling_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The background agent that reviews hosted apps and their logs on a "
+            "schedule and resizes a backend that is too small or needlessly large, "
+            "telling admins what it changed. Off by default while it proves itself: "
+            "turning it on starts in the mode set by data_app_autoscaling_mode, which "
+            "itself defaults to dry_run, so nothing is resized until an admin opts in."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_mode",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_mode"),
+        env_var="",
+        kind="select",
+        options=("dry_run", "notify_only", "auto"),
+        default="dry_run",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What the autoscaling agent does with a decision: dry_run records "
+            "and reports what it would change, notify_only also tells admins and "
+            "suggests the new size, auto applies the resize and tells admins. Read only "
+            "while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_interval_minutes",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_interval_minutes"),
+        env_var="",
+        kind="int",
+        default=1440,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Minutes between autoscaling runs (5-1440). Read by the scheduler on every tick. Used only while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_cooldown_minutes",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_cooldown_minutes"),
+        env_var="",
+        kind="int",
+        default=60,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Minutes an app is left alone after the agent resized it (0-1440). Read on every run. Used only while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_daily_cap",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_daily_cap"),
+        env_var="",
+        kind="int",
+        default=2,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Most resizes the agent makes to one app per day (1-10). Read on every run. Used only while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
         name="native_table_definition_push",
         purpose="rollout",
         issue=6089,
