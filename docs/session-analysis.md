@@ -1045,6 +1045,19 @@ driver leaves the session unprocessed so the runner offers it again. A capture
 the analyst driver cannot record, or whose state it cannot read, leaves the
 session unprocessed for the next tick; facets are always stored first, so a
 broken signal store never costs a facet row. See `src/corporate_memory/capture.py`.
+Deleting a chat or an account, and transcript retention, delete a
+conversation's signals and capture state together with its facets. So do
+session-store retention and account purge for a session received over
+telemetry, unless another session, usage summary or transcript file still
+holds its session id, and the daily `retention-prune` sweeps analysis whose
+source is already gone once it is 7 days old (trail
+`session_analysis_orphans`, `src/session_purge.py`). Both refuse to delete
+anything, and report `transcript_files` as failed, when a usage summary or the
+processor ledger records an uploaded transcript but a configured transcript
+folder cannot be read or holds no file, so a missing, empty or unmounted
+volume never reads as "no transcript holds this session". An
+instance that has only telemetry needs no transcript folder. Nothing
+here is delivered to agents yet; this is the capture stage only.
 
 The sweep never captures a conversation again while its `conversation_end` stays
 where its completed capture left it, so a chat conversation re-extracted without
@@ -1064,19 +1077,6 @@ capture status (`stored`, `pending`, `abandoned`, `stale` or `off`) and how many
 signals it offered, never content. Each call spends one capture's AI calls
 (purposes `memory_signal` and `personal_signal_pass`). It needs admin, and
 Transcript access with super admin mode on.
-Deleting a chat or an account, and transcript retention, delete a
-conversation's signals and capture state together with its facets. So do
-session-store retention and account purge for a session received over
-telemetry, unless another session, usage summary or transcript file still
-holds its session id, and the daily `retention-prune` sweeps analysis whose
-source is already gone once it is 7 days old (trail
-`session_analysis_orphans`, `src/session_purge.py`). Both refuse to delete
-anything, and report `transcript_files` as failed, when a usage summary or the
-processor ledger records an uploaded transcript but a configured transcript
-folder cannot be read or holds no file, so a missing, empty or unmounted
-volume never reads as "no transcript holds this session". An
-instance that has only telemetry needs no transcript folder. Nothing
-here is delivered to agents yet; this is the capture stage only.
 
 ## Memory usage attribution
 

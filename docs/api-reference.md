@@ -2036,8 +2036,8 @@ above, for a single `stale` row rather than a batch. It costs one LLM call. With
 `session_analysis_telemetry_sessions` off it answers `409` for an analyst session
 that has telemetry.
 `facets/chat/{thread_id}/capture`, behind the `session_analysis_manual_capture`
-switch (`404` while it is off), sends one chat conversation's stored signals to
-corporate memory now, through the capture the session-facets job runs, for a
+switch (`404` while it is off), sends one chat conversation's stored memory
+signals to corporate memory now, through the capture the session-facets job runs, for a
 conversation the job does not capture again because it has not changed. It
 answers `{status, signals_offered}`: `409` while session analysis, its chat
 corpus or corporate memory is off, when the stored row comes from a prompt
