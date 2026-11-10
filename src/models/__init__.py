@@ -285,7 +285,7 @@ from src.models.telemetry import (
     UsageTurn,
     UserObservabilityView,
 )
-from src.models.teams import TeamsBindingCode, TeamsIdentity
+from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
@@ -702,4 +702,5 @@ __all__ = [
     "VoiceOutboundCall",
     "TeamsIdentity",
     "TeamsBindingCode",
+    "TeamsThread",
 ]

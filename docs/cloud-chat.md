@@ -209,6 +209,21 @@ the owner builds the sink through `app/chat/reply_origins.py`, which maps a
 registered origin kind to a sink factory. An api-role replica has no chat manager and
 answers that chat is unavailable.
 
+In a channel or a group chat (manifest scopes `team` and `groupChat`) the bot sees only
+messages that @mention it, strips the mention, and answers only where the Everyone
+group holds a `teams_channel` grant on the place's ID (the channel ID from
+`channelData.channel.id`, or the group chat's conversation ID; default-deny, like
+`slack_channel`). The session is a `teams_thread` one (origin `teams_thread`): a public
+audience, so it reads with its starter's chat access but is refused reads under a
+person's own source identity, keeps no personal memory and gets the public standing
+instructions, as a Slack channel thread does. The Postgres-only `teams_threads` table maps
+a Teams conversation ID to its sessions: a channel thread's ID carries `;messageid=` and
+belongs to the first person who mentioned the bot (another person is told privately to
+start their own post); a group chat holds one session per person, and `new` restarts it.
+Notices for one person (the link code, no access, not enabled, limits) go to a 1:1 chat
+the bot opens with `POST /v3/conversations`; when Teams refuses that, the code is
+replaced in the thread by a request to message the bot directly.
+
 ## Cost & limits
 
 Per-user defaults (the three per-sender limits are editable under
