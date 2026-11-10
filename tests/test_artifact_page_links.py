@@ -231,14 +231,27 @@ def test_a_draft_only_target_is_plain_text_in_the_resolver(linked):
     assert page_links.PageLinkResolver(None, base_url="https://r")("home") is None
 
 
-def test_an_html_artifact_with_its_own_meta_and_marker_is_not_rewritten(reader_client, reader_state, linked):
+def test_an_html_artifact_with_its_own_meta_and_marker_resolves_its_links(reader_client, reader_state, linked):
     from src.artifacts.builder import build_from_html
 
-    authored = build_from_html(f"<html>{HEAD}<body>{_m('home', 'H')}</body></html>", "T").html
+    authored = build_from_html(f"<html>{HEAD}<body>{_m('home', 'H')} {_m(TRASHED, 'Gone')}</body></html>", "T").html
     reader_state["service"].html = authored.encode()
     reader_state["repo"].versions[0]["source_type"] = "html"
-    assert page_links.start_marker("home", NONCE) in reader_client.get(f"/p/{SHARE}").text
-    assert reader_client.get(f"/p/{SHARE}/v/1").text.count("data-agnes-n") == 1
+    for path in (f"/p/{SHARE}", f"/p/{SHARE}/v/1"):
+        body = reader_client.get(path).text
+        assert f'href="{_fx.BASE_URL}/p/{SHARE}"' in body
+        assert "<span>Gone</span>" in body and TRASHED not in body
+        assert "data-agnes-n" not in body
+    assert reader_client.get(f"/p/{SHARE}/raw").text == authored
+
+
+def test_an_html_artifact_without_the_meta_is_served_as_published(reader_client, reader_state, linked):
+    authored = (
+        f'<html><body><a href="agnes-page:home" data-agnes-page="home" data-agnes-n="{NONCE}">H</a></body></html>'
+    )
+    reader_state["service"].html = authored.encode()
+    reader_state["repo"].versions[0]["source_type"] = "html"
+    assert authored in reader_client.get(f"/p/{SHARE}").text
 
 
 def test_a_long_title_is_shortened_not_dropped():
