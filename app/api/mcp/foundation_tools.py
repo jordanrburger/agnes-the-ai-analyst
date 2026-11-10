@@ -3052,7 +3052,7 @@ def register_foundation_tools(
 
         A refused search (``search_query_too_broad``) carries a ``reason``:
         ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
-        means the candidate limit filled before anything matched, so the
+        means the candidate or time limit was reached before anything matched, so the
         search read only PART of the documents in scope — that is not
         evidence the document is absent, and the fix is a narrower scope
         (``path_prefix``/``collection_id``) or a more distinctive term, not a
