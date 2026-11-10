@@ -1,9 +1,6 @@
-import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from './api/client'
-import { forgetIdentity } from './api/identityChange'
 import type { Bootstrap } from './bootstrap'
-import { serverConfigApi, SETTINGS_QUERY_KEY } from './features/admin-server-config/api'
 import { routeRecords } from '../gates/lib/pageRegistry'
 import { clientGate, createGateMemory, ENTITY_CHECKS, OPEN } from './routeGate'
 
@@ -140,67 +137,6 @@ describe('clientGate', () => {
     expect(await gate(boot(), '/admin/server-config/ai')).toEqual({ state: 'open' })
     answer(200, { areas: [{ id: 'ai' }], settings: [], cards: [] })
     expect(await gate(boot(), '/admin/server-config/nope')).toEqual({ state: 'not_found' })
-  })
-
-  it('shares the settings it fetched with the page instead of fetching them again', async () => {
-    const fetch = answer(200, { areas: [{ id: 'ai' }], settings: [], cards: [] })
-    const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000 } } })
-    const memory = createGateMemory()
-    const api = createApiClient('tok', 'http://localhost')
-    expect(
-      await clientGate(boot(), api, memory, '/admin/server-config/ai', '', queryClient),
-    ).toEqual(OPEN)
-    const page = new QueryObserver(queryClient, {
-      queryKey: SETTINGS_QUERY_KEY,
-      queryFn: serverConfigApi(api).settings,
-    })
-    const stop = page.subscribe(() => {})
-    expect(page.getCurrentResult().data).toMatchObject({ areas: [{ id: 'ai' }] })
-    expect(page.getCurrentResult().isFetching).toBe(false)
-    stop()
-    expect(fetch).toHaveBeenCalledTimes(1)
-  })
-
-  it('leaves the shared settings alone when they changed or the identity was forgotten mid-check', async () => {
-    const queryClient = new QueryClient()
-    let during = () => {}
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => {
-        during()
-        return new Response(JSON.stringify({ areas: [{ id: 'ai' }], settings: [], cards: [] }))
-      }),
-    )
-    const api = createApiClient('tok', 'http://localhost')
-    const path = '/admin/server-config/ai'
-    during = () => queryClient.setQueryData(SETTINGS_QUERY_KEY, { areas: [], fresher: true })
-    await clientGate(boot(), api, createGateMemory(), path, '', queryClient)
-    expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toMatchObject({ fresher: true })
-    queryClient.clear()
-    during = () => forgetIdentity(queryClient)
-    await clientGate(boot(), api, createGateMemory(), path, '', queryClient)
-    expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toBeUndefined()
-  })
-
-  it('asks the API on every check even with fresh shared settings, so a revoked admin is refused', async () => {
-    let status = 200
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify({ areas: [{ id: 'ai' }], settings: [], cards: [] }), {
-            status,
-          }),
-      ),
-    )
-    const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000 } } })
-    const api = createApiClient('tok', 'http://localhost')
-    const path = '/admin/server-config/ai'
-    expect(await clientGate(boot(), api, createGateMemory(), path, '', queryClient)).toEqual(OPEN)
-    status = 403
-    expect(await clientGate(boot(), api, createGateMemory(), path, '', queryClient)).toEqual({
-      state: 'forbidden',
-    })
   })
 
   it('sends an agents link that opens the builder to the builder', async () => {
