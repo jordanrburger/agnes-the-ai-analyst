@@ -253,6 +253,21 @@ def test_a_run_counts_the_failures_of_its_latest_complete_attempt_and_keeps_a_cu
     assert collected == {"1": {"t/test_y.py::still_failing"}, "2": {"t/test_w.py::missing_shard_run"}}
 
 
+def test_a_run_counts_for_a_test_only_when_the_job_that_saw_it_ran_its_file() -> None:
+    def attempt(number: str) -> flakiness_score.Attempt:
+        return flakiness_score.Attempt("1", number, "merge_group", "a" * 40, "", "01", {("sel", "1"), ("full", "1")})
+
+    files_run = {
+        ("1", "1", "sel", "1"): {"tests/test_b.py"},
+        ("1", "1", "full", "1"): {"tests/test_a.py", "tests/test_b.py"},
+    }
+    index = flakiness_score.RunIndex([attempt("1")], files_run)
+    assert index.runs_with_jobs({"sel"}, "tests/test_a.py") == 0
+    assert index.runs_with_jobs({"sel", "full"}, "tests/test_a.py") == 1
+    assert index.runs_with_jobs({"sel"}, "tests/test_b.py") == 1
+    assert flakiness_score.RunIndex([attempt("1")]).runs_with_jobs({"sel"}, "tests/test_a.py") == 1
+
+
 @pytest.mark.parametrize(
     "url",
     [

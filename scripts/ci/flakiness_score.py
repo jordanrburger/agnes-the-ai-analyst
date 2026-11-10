@@ -85,7 +85,7 @@ def expected_rosters(attempts: list[Attempt]) -> dict[str, set[tuple[str, str]]]
 
 
 class RunIndex:
-    def __init__(self, attempts: Iterable[Attempt], files_run: dict[str, set[str]] | None = None) -> None:
+    def __init__(self, attempts: Iterable[Attempt], files_run: dict[tuple[str, str, str, str], set[str]] | None = None) -> None:
         listed = list(attempts)
         self.files_run = files_run or {}
         self.attempts = {attempt.key: attempt for attempt in listed}
@@ -106,15 +106,18 @@ class RunIndex:
     def complete_runs(self) -> int:
         return len({attempt.run_id for attempt in self.complete})
 
+    def ran_file(self, attempt: Attempt, job: str, shard: str, test_file: str) -> bool:
+        files = self.files_run.get((attempt.run_id, attempt.run_attempt, job, shard))
+        return files is None or not test_file or test_file in files
+
     def runs_with_jobs(self, jobs: set[str], test_file: str = "") -> int:
-        counted = set()
-        for attempt in self.complete:
-            if not any(job in jobs for job, _ in attempt.jobs):
-                continue
-            if attempt.run_id in self.files_run and test_file and test_file not in self.files_run[attempt.run_id]:
-                continue
-            counted.add(attempt.run_id)
-        return len(counted)
+        return len(
+            {
+                attempt.run_id
+                for attempt in self.complete
+                if any(job in jobs and self.ran_file(attempt, job, shard, test_file) for job, shard in attempt.jobs)
+            }
+        )
 
 
 @dataclass
@@ -187,9 +190,10 @@ def load_runs(source: Source, since: datetime) -> RunIndex:
         ran = row.get("tests_run", "")
         if not ran.isdigit() or int(ran) == 0:
             attempt.has_empty_job = True
-    files_run: dict[str, set[str]] = defaultdict(set)
+    files_run: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     for row in source.rows("test_files_run", since):
-        files_run[row["run_id"]].add(row["test_file"])
+        key = (row["run_id"], row.get("run_attempt", ""), row.get("job", ""), row.get("shard", ""))
+        files_run[key].add(row["test_file"])
     return RunIndex(attempts.values(), files_run)
 
 
