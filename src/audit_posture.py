@@ -441,6 +441,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/group-sources/entra/client-secret": "group_source.secret_clear",
     "POST /api/admin/group-sources/entra/test": "group_source.test",
     "PUT /api/admin/group-sources/entra/config": "group_source.config_update",
+    "PUT /api/admin/group-sources/google/state": "group_source.state_change",
+    "PUT /api/admin/group-sources/google/service-account-key": "group_source.secret_set",
+    "DELETE /api/admin/group-sources/google/service-account-key": "group_source.secret_clear",
+    "POST /api/admin/group-sources/google/test": "group_source.test",
+    "PUT /api/admin/group-sources/google/config": "group_source.config_update",
     # -- app.api.admin_usage ---------------------------------------------------
     "POST /api/admin/telemetry/ask": "usage.ask",
     "POST /api/admin/telemetry/prune": "usage.prune",
@@ -1792,6 +1797,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/directory/unit": "directory.unit_read",
     "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     "GET /api/admin/group-sources/entra": "group_source.read",
+    "GET /api/admin/group-sources/google": "group_source.read",
     "GET /api/admin/group-sources/entra/bindings": "group_source.bindings_read",
     # -- app.api.admin_upgrade_freeze --
     "GET /api/admin/upgrade-freeze": "exempt:ui_support",

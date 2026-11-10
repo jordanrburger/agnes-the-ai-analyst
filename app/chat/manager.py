@@ -1066,6 +1066,7 @@ class LiveSession:
     prompt_free_approvals: set = field(default_factory=set)
     critical_approvals: set = field(default_factory=set)
     critical_consents: set = field(default_factory=set)
+    sharing_approvals: set = field(default_factory=set)
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
@@ -1678,6 +1679,7 @@ class ChatManager:
         self._prewarm_started_at: dict[str, float] = {}
         self._prewarm_inflight: set[str] = set()
         self._prewarm_tasks: set[asyncio.Task] = set()
+        self._background_tasks: set[asyncio.Task] = set()
         self._prewarm_fast_ids: set[str] = set()
         self._audit_writes: set[asyncio.Task] = set()
         self._runner_installs: set[asyncio.Task] = set()
@@ -5785,10 +5787,15 @@ class ChatManager:
             live.linger_task.cancel()
         live.linger_task = None
 
+    def _spawn_background(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
     def _on_all_sinks_gone(self, live: LiveSession) -> None:
         if self._config.on_detach == "kill":
             if not self._agent_job_turns.holds_chat(live.chat_id):
-                asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+                self._spawn_background(self.kill(live.chat_id, reason="ws_disconnect"))
                 return
             self._cancel_linger(live)
             live.linger_task = asyncio.create_task(self._kill_after_bound_turns(live))
@@ -6908,7 +6915,7 @@ class ChatManager:
         if live.linger_task is not None and not live.linger_task.done():
             live.linger_task.cancel()
         for entry in list(live.sinks):
-            asyncio.create_task(self._safe_close(entry.sink))
+            self._spawn_background(self._safe_close(entry.sink))
         live.sinks = []
 
     async def add_sink(
@@ -8356,6 +8363,7 @@ class ChatManager:
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
                 live.critical_consents.discard(frame.get("request_id"))
+                live.sharing_approvals.discard(frame.get("request_id"))
                 if frame.get("request_id") in live.critical_approvals:
                     live.critical_approvals.discard(frame.get("request_id"))
                     if frame.get("decision") not in ("allow", "allow_session"):
@@ -9183,7 +9191,7 @@ class ChatManager:
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
-            asyncio.create_task(self._safe_close(entry.sink))
+            self._spawn_background(self._safe_close(entry.sink))
         # A dead-sink sweep can be the moment the LAST sink disappears (e.g.
         # a co-drive joiner's socket died without a clean detach_sink). Fire
         # the same on-detach policy detach_sink would have, or the session
@@ -11017,12 +11025,17 @@ class ChatManager:
             critical = await asyncio.to_thread(
                 approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")
             )
+            sharing = critical and await asyncio.to_thread(
+                approval_level.opens_sharing, frame.get("tool"), arguments, frame.get("command")
+            )
         except Exception:
             logger.warning("approval level classification failed for session %s", live.chat_id, exc_info=True)
-            critical = True
+            critical, sharing = True, False
         if critical:
             live.critical_approvals.add(request_id)
             frame["allow_session"] = False
+        if sharing:
+            live.sharing_approvals.add(request_id)
 
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
@@ -11038,6 +11051,7 @@ class ChatManager:
                 by_person
                 and decision == "allow"
                 and request_id in live.critical_approvals
+                and request_id in live.sharing_approvals
                 and request_id not in live.critical_consents
             )
             if consents:

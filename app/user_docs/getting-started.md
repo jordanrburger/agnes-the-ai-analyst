@@ -148,6 +148,19 @@ artifact, a skill or an earlier upload, the same as on Home. Choosing a
 suggested question sends it right away too, and **New chat** at the top of the
 list opens an empty chat. Admin pages keep the plain search.
 
+When your instance has quick search turned on, **Ctrl+K** (**Cmd+K** on a
+Mac) and **Search** in the navigation open quick search instead, on every page,
+admin pages too. It finds the agents you can use by name or role, your
+conversations with them by the agent (and by their last message where the
+agents list shows it), and, from two characters, words from your earlier plain
+chats with {{ brand }}; conversations with other agents are found by the agent,
+not by their words. Results come in three groups, **Agents**, **Conversations** and
+**Messages**; use the arrow keys to move through all of them and **Enter** to
+open one. An agent opens on the Agents page, and a conversation or a message
+opens the conversation it belongs to. Messages are not searched when you chose
+**Don't remember** in your memory settings or personal memory is off on your
+instance; quick search then says so under **Messages**.
+
 Admins also find every admin page here, so you can jump straight to, say,
 **Tokens** without opening the admin menu first.
 
@@ -161,8 +174,8 @@ opens the API guide and reference in a new tab. **Exit admin** at the top
 returns you to the page you came from. On a computer the admin navigation
 always stays at full width so every section and page keeps its name; if you
 collapsed the navigation, it is collapsed again when you exit admin. A number
-beside an admin page, such as [Submissions](/admin/store/submissions) or
-[Issue reports](/admin/issues), counts the items
+beside an admin page, such as **Submissions** or
+**Issue reports**, counts the items
 waiting for an admin's decision there, and a closed section shows the total of
 its pages.
 

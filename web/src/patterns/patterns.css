@@ -6233,6 +6233,10 @@ button.resource-chip:active {
   color: var(--ds-text-secondary);
 }
 
+.code-field {
+  display: contents;
+}
+
 .code-field__editor .cm-editor {
   max-height: min(60vh, 520px);
 }
