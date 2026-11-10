@@ -256,6 +256,44 @@ def test_an_update_of_an_existing_item_targets_it(store):
     assert items.get("mem_1", reader=MemoryReader.organisation())["revision"] == 1
 
 
+@pytest.mark.parametrize("recovery", [False, True])
+def test_an_update_that_repeats_the_item_is_not_proposed(store, monkeypatch, recovery):
+    from app import switches
+
+    signals, proposals, items = store
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: recovery if name == "memory_check_recovery" else real(name)
+    )
+    items.create_item(
+        item_id="mem_1",
+        title="definition of bench",
+        statement="Bench means the is_bench flag.",
+        entities=[],
+        scope="all",
+        domain_ids=["md_finance"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by=None,
+    )
+    _capture(signals, "c1", [_signal(0, kind="user_corrected")])
+    stats = _run(
+        Scripted(
+            {
+                "action": "update",
+                "target_id": "mem_1",
+                "conflict_item_ids": [],
+                "title": "definition of bench",
+                "statement": "  bench means the IS_BENCH  flag. ",
+                "domain_ids": [],
+                "reason": "correction",
+            }
+        )
+    )
+    filed = proposals.list(reader=MemoryReader.organisation())
+    assert (len(filed), stats["same_as_item"]) == ((0, 1) if recovery else (1, 0))
+
+
 def test_a_hallucinated_target_becomes_a_reviewable_create(store):
     signals, proposals, items = store
     items.create_item(

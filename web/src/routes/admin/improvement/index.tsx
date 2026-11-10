@@ -24,6 +24,7 @@ import {
 import { reviewFacets } from '../../../features/improvement/review-facets'
 import { labelledFacetCounts } from '../../../features/improvement/reviewFilters'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
+import { approveHeldBack } from '../../../features/improvement/approveHeldBack'
 import {
   fiveTabsOn,
   IMPROVEMENT_PATH,
@@ -108,6 +109,7 @@ function ReviewRoute() {
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
   const statusOn = reviewStatusOn(bootstrap)
+  const checksLead = bootstrap.switches?.learned_check_results === true
 
   const serverFilters = reviewCountsOn(bootstrap)
   const status = VIEW_STATUS[view]
@@ -270,6 +272,7 @@ function ReviewRoute() {
                     onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
                     statusShown={statusOn}
+                    holdApprove={checksLead && approveHeldBack(row)}
                   />
                 ),
               },

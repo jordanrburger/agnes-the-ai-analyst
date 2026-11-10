@@ -1505,6 +1505,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_get",
     "artifact_page_read",
     "artifact_page_create",
+    "artifact_page_reserve_ids",
     "artifact_page_publish",
     "artifact_page_trash",
     "artifact_page_restore",
@@ -2420,6 +2421,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_get",
             "artifact_page_read",
             "artifact_page_create",
+            "artifact_page_reserve_ids",
             "artifact_page_publish",
             "artifact_page_trash",
             "artifact_page_restore",
@@ -4843,7 +4845,7 @@ def register_foundation_tools(
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
 
-    @tool(read_only=False, idempotent=True)
+    @tool(read_only=False, destructive=True, idempotent=True)
     async def my_schedule_delete(name: str) -> dict:
         """Delete one schedule of the agent you are running as, by name. Deleting a name that does not exist is harmless. Works only inside a live session of the agent's owner. Runs without a prompt.
 
@@ -7491,7 +7493,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, idempotent=True)
+    @tool(read_only=False, destructive=True, idempotent=True)
     async def library_remove(kind: str, item_id: str) -> dict:
         """Remove a Library row from what your agents can use.
 
@@ -9426,7 +9428,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False)
+    @tool(read_only=False, destructive=True)
     async def semantic_model_unlink_package(slug: str, package_id: str) -> dict:
         """Take a semantic model out of a Data Package's audience (admin only).
 
@@ -9964,7 +9966,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False)
+    @tool(read_only=False, destructive=True)
     async def issue_unlink_external(issue_id: str, reason: str) -> dict:
         """Release a report from the external support tracker (admin only).
 
@@ -10243,7 +10245,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False)
+    @tool(read_only=False, destructive=True)
     async def issue_participant_remove(issue_id: str, participant: str = "me") -> dict:
         """Take a participant off an issue report, or leave one yourself.
 
@@ -11244,7 +11246,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False)
+    @tool(read_only=False, destructive=True)
     async def agent_template_delete(template_id: str) -> dict:
         """Delete one of your own agent templates.
 
@@ -13298,7 +13300,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, idempotent=True)
+    @tool(read_only=False, destructive=True, idempotent=True)
     async def data_app_stop(slug: str) -> dict:
         """Stop a running hosted app and revoke its service token - owner/Admin only.
 
@@ -15117,7 +15119,7 @@ def register_foundation_tools(
             "put", f"/api/artifacts/{_path_segment(artifact_id)}/agent-content-grants/{_path_segment(agent_id)}"
         )
 
-    @tool(read_only=False, idempotent=True, title="Revoke Agent Content Editing")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Revoke Agent Content Editing")
     async def artifact_agent_content_revoke(artifact_id: str, agent_id: str) -> dict:
         """Revoke a content editing grant; requires the human artifact owner's credential.
 
@@ -15290,7 +15292,7 @@ def register_foundation_tools(
             json={"position": position},
         )
 
-    @tool(read_only=False, idempotent=True, title="Remove Space Member")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove Space Member")
     async def artifact_space_member_remove(artifact_id: str, member_id: str) -> dict:
         """Remove membership; Editor on the Space required.
 
@@ -15417,11 +15419,13 @@ def register_foundation_tools(
         keywords: list[str] | None = None,
         properties: dict[str, Any] | None = None,
         parent_page_id: str | None = None,
+        page_id: str | None = None,
     ) -> dict:
         """Create a versioned Markdown or self-contained HTML page with a Markdown companion as an Editor or explicitly granted agent with current independent read access.
 
         Supply exactly markdown or html with a meaningful markdown_source companion.
         parent_page_id puts the page under another published page of the artifact; leave it out for the top level.
+        page_id is an id from artifact_page_reserve_ids; leave it out to let the server pick one.
         summary (one or two sentences) and keywords describe the page's first revision.
         properties is an optional flat map for the revision; its values are untrusted author data.
         Pages inherit the parent's permissions and have no separate grants.
@@ -15438,9 +15442,23 @@ def register_foundation_tools(
                 **({"keywords": keywords} if keywords is not None else {}),
                 **({"properties": properties} if properties is not None else {}),
                 **({"parent_page_id": parent_page_id} if parent_page_id is not None else {}),
+                **({"page_id": page_id} if page_id is not None else {}),
             },
         )
         return _artifact_page_data(body)
+
+    @tool(read_only=True, title="Get Reserved Ids For New Artifact Pages")
+    async def artifact_page_reserve_ids(artifact_id: str, count: int = 1) -> dict:
+        """Reserve 1 to 100 page ids for new pages of an artifact as an Editor or explicitly granted agent with current independent read access.
+
+        Use it before publishing pages that link to each other: write agnes-page:<id> links with the
+        reserved ids, then create each page once with artifact_page_create(page_id=...). Nothing is stored;
+        an id that is never used costs nothing, and each id works only for this artifact.
+        Mirrors POST /api/artifacts/{id}/pages/reserved-ids.
+        """
+        return await _artifact_call(
+            "post", f"{await _artifact_page_path(artifact_id)}/reserved-ids", json={"count": count}
+        )
 
     @tool(read_only=False, idempotent=True, title="Move Artifact Page")
     async def artifact_page_move(
@@ -15500,7 +15518,7 @@ def register_foundation_tools(
         )
         return _with_pinned_head_notice(_artifact_page_data(body), artifact_id, body.get("published_version"))
 
-    @tool(read_only=False, idempotent=True, title="Remove Artifact Page")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Page")
     async def artifact_page_trash(artifact_id: str, page_id: str) -> dict:
         """Move a page to the bin as an Editor or explicitly granted agent with current independent read access.
 
@@ -15569,7 +15587,7 @@ def register_foundation_tools(
         body = await _artifact_call("get", f"/api/artifacts/{_path_segment(resolved)}/assets/{_path_segment(sha256)}")
         return _artifact_page_data(body)
 
-    @tool(read_only=False, idempotent=True, title="Delete Unused Artifact Asset")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Delete Unused Artifact Asset")
     async def artifact_asset_delete(artifact_id: str, sha256: str) -> dict:
         """Mark an asset no page uses as unused now; it is deleted after the grace period.
 
@@ -15718,7 +15736,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, title="Unlink Related Artifact")
+    @tool(read_only=False, destructive=True, title="Unlink Related Artifact")
     async def artifact_link_remove(artifact_id: str, target: str) -> dict:
         """Remove a related link between two artifacts — Editor of ``artifact_id``.
 
@@ -17088,7 +17106,7 @@ def register_foundation_tools(
             "users": state.get("users") or [],
         }
 
-    @tool(read_only=False, idempotent=True, title="Remove Artifact Sharing")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Sharing")
     async def artifact_unshare(artifact_id: str, group_id: str | None = None, users: list[str] | None = None) -> dict:
         """Stop sharing an artifact with one group and/or specific people — owner or Admin only.
 
@@ -17792,7 +17810,7 @@ def register_foundation_tools(
         """
         return await _artifact_call("get", f"/api/workflow-runs/{_path_segment(run_id)}")
 
-    @tool(read_only=False, title="Cancel A Workflow Run")
+    @tool(read_only=False, destructive=True, title="Cancel A Workflow Run")
     async def workflow_cancel_run(run_id: str) -> dict:
         """Stop a run and every run nested in it. An attempt in flight becomes outcome-unknown and is never retried.
 
@@ -18000,7 +18018,7 @@ def register_foundation_tools(
                 payload[key] = value
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consents", json=payload)
 
-    @tool(read_only=False, idempotent=True, title="Revoke A Workflow Consent")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Revoke A Workflow Consent")
     async def workflow_consent_revoke(artifact_id: str, consent_id: str) -> dict:
         """Withdraw a consent — the person who gave it or the workflow's owner. An active workflow is paused.
 
@@ -18045,7 +18063,7 @@ def register_foundation_tools(
             json={"ends_at": ends_at},
         )
 
-    @tool(read_only=False, idempotent=True, title="Remove A Workflow Deputy")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove A Workflow Deputy")
     async def workflow_deputy_remove(artifact_id: str, deputy_user_id: str) -> dict:
         """End a deputy grant — owner only. Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy remove``.

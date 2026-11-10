@@ -51,6 +51,7 @@ const KINDS: Record<string, KindStyle> = {
     glyph: 'connection',
     tone: 'neutral',
   },
+  service_problem: { label: 'Service problem', glyph: 'connection', tone: 'neutral' },
   issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
   issue_participant: { label: 'Participant', glyph: 'flag', tone: 'neutral' },
   issue_awaiting_reply: { label: 'Waiting for your reply', glyph: 'flag', tone: 'neutral' },

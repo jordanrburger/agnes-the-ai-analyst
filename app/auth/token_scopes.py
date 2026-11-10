@@ -11,9 +11,11 @@ from src.service_accounts import is_service_account
 
 READ_DATA_SCOPE = "read:data"
 SYNC_GROUPS_SCOPE = "write:sync-groups"
+SERVICE_PROBLEMS_SCOPE = "write:service-problems"
 MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE})
-SERVER_MINTED_SCOPES = frozenset({SYNC_GROUPS_SCOPE})
+SERVER_MINTED_SCOPES = frozenset({SYNC_GROUPS_SCOPE, SERVICE_PROBLEMS_SCOPE})
 SYNC_GROUPS_PATH = "/api/sync/groups"
+SERVICE_PROBLEMS_PATH = "/api/service-problems"
 
 _READ_METHODS = frozenset({"GET", "HEAD"})
 _QUERY_METHODS = _READ_METHODS | {"POST"}
@@ -30,9 +32,14 @@ def _on_sync_groups_surface(method: str, path: str) -> bool:
     return path == SYNC_GROUPS_PATH or path.startswith(SYNC_GROUPS_PATH + "/")
 
 
+def _on_service_problems_surface(method: str, path: str) -> bool:
+    return path == SERVICE_PROBLEMS_PATH and method == "PUT"
+
+
 _SURFACES: dict[str, Callable[[str, str], bool]] = {
     READ_DATA_SCOPE: _on_read_surface,
     SYNC_GROUPS_SCOPE: _on_sync_groups_surface,
+    SERVICE_PROBLEMS_SCOPE: _on_service_problems_surface,
 }
 
 

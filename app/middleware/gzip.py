@@ -51,6 +51,23 @@ async def _sent_after_early_start(responder: IdentityResponder, message: Message
     return False
 
 
+def _start_once_before_body(responder: IdentityResponder, send: Send) -> Send:
+    started = False
+
+    async def ordered(message: Message) -> None:
+        nonlocal started
+        if message["type"] == "http.response.start":
+            if started:
+                return
+            started = True
+        elif not started and message["type"] in ("http.response.body", "http.response.pathsend"):
+            started = True
+            await send(responder.initial_message)
+        await send(message)
+
+    return ordered
+
+
 class _ContentTypeGZipResponder(GZipResponder):
     async def send_with_compression(self, message: Message) -> None:
         if await _sent_after_early_start(self, message):
@@ -87,9 +104,9 @@ class ContentTypeGZipMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        responder: ASGIApp
+        responder: IdentityResponder
         if "gzip" in Headers(scope=scope).get("Accept-Encoding", ""):
             responder = _ContentTypeGZipResponder(self.app, self.minimum_size, compresslevel=self.compresslevel)
         else:
             responder = _EventStreamIdentityResponder(self.app, self.minimum_size)
-        await responder(scope, receive, send)
+        await responder(scope, receive, _start_once_before_body(responder, send))

@@ -51,6 +51,7 @@ export interface ProposalHandlers {
   cosign?: (domainId: string) => void
   readable?: boolean
   approveLabel?: string
+  holdApprove?: boolean
   approve: () => void
   reject: () => void
   requeue: () => void
@@ -95,7 +96,9 @@ function primaryButton(proposal: Proposal, handlers: ProposalHandlers, domains: 
     ) : undefined
   if (proposal.target_kind !== 'source_gap')
     return proposal.can_decide ? (
-      <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
+      handlers.holdApprove ? undefined : (
+        <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
+      )
     ) : (
       cosignButton(proposal, handlers, domains)
     )
@@ -130,6 +133,8 @@ export function proposalHeader(
   const requeueIsRecommended = step?.action?.kind === 'requeue'
   const editIsRecommended = step?.secondaryAction?.kind === 'edit'
   const menu: OverflowMenuItem[] = []
+  if (open && proposal.can_decide && handlers.holdApprove)
+    menu.push({ label: 'Approve anyway', onSelect: handlers.approve })
   if (canEditStatement(proposal) && !editIsRecommended)
     menu.push({ label: 'Edit statement', onSelect: handlers.edit })
   if (
@@ -178,6 +183,7 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
         isAdmin: handlers.isAdmin,
         canDecide: proposal.can_decide,
         canEdit: canEditStatement(proposal),
+        holdApprove: handlers.holdApprove,
         approve: handlers.approve,
         reject: handlers.reject,
         edit: handlers.edit,

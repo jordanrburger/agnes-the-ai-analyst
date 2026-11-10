@@ -9,9 +9,10 @@ audience: admin
 
 A service account is an account a program uses instead of a person: a
 nightly sync, a CI job, an integration. It never signs in, is never an
-admin, and is not reached by grants to everyone. It reaches only what the
-groups you put it in are granted, and its tokens keep working when the
-person who set it up leaves.
+admin, and is not reached by grants to everyone. It reaches what the
+groups you put it in are granted, what is shared with it directly and the
+artifacts it creates itself, and its tokens keep working when the person who
+set it up leaves.
 
 ## Create one
 
@@ -95,6 +96,10 @@ groups are granted.
 - `write:sync-groups` lets the Power BI sync job keep its own `pbi:` groups.
   {{ brand }} gives it only to the job's token for one run; you cannot mint
   it yourself.
+- `write:service-problems` lets a job tell every admin about a problem it
+  cannot fix itself, such as a failed run or a Power BI role it left out.
+  {{ brand }} gives it only to the job's token for one run; you cannot mint
+  it yourself.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
 gets `read:data`; untick it only when the automation needs more. A token
@@ -127,6 +132,9 @@ daily credential renewal.
   when the automation really should read everything that team reads.
 - **Write the purpose.** Whoever finds the account in a year reads there
   what it is for and which team to ask.
+- **Publishing a report on a schedule?** Mint its token without token
+  scopes; [Publishing an artifact on a schedule](/documentation/artifact-scheduled-publishing)
+  walks through the whole job.
 
 ## From the CLI (technical)
 

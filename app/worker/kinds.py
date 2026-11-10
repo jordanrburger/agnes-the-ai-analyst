@@ -2376,7 +2376,7 @@ def _run_session_topics_assign(payload: dict) -> dict:
 def _run_corpus_chunks_embed(payload: dict) -> dict:
     from src.ingest.embedding_backfill import backfill_missing_embeddings
 
-    return backfill_missing_embeddings()
+    return backfill_missing_embeddings(after_id=(payload or {}).get("after_id") or None)
 
 
 def _run_graph_record_reconcile(payload: dict) -> dict:
@@ -2406,6 +2406,12 @@ def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
 
     return run()
+
+
+def _run_session_failure_signatures_backfill(payload: dict) -> dict:
+    from app.worker.kinds_session_failure_signatures import run
+
+    return run(payload)
 
 
 def _run_issue_triage(payload: dict) -> dict:
@@ -3877,6 +3883,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-failure-signatures-backfill",
+            handler=_run_session_failure_signatures_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

@@ -11,6 +11,7 @@ from typing import Any
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
+from src.corporate_memory.check_recovery import recovery_on, same_as_item
 from src.corporate_memory.conflict_owner import (
     RESOLVE_CONFLICT,
     STATEMENT_AUTHOR_KEY,
@@ -277,6 +278,7 @@ class _Run:
             "attached": 0,
             "combined": 0,
             "no_change": 0,
+            "same_as_item": 0,
             "skipped": 0,
             "held_source_gaps": 0,
             "held_findings": 0,
@@ -719,6 +721,8 @@ class _Run:
             self._write_unless_finding(decision, signal, reopen)
         elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
             self.stats["no_change"] += 1
+        elif self._same_as_item(decision):
+            self.stats["same_as_item"] += 1
         elif decision.action == "attach" and decision.target_id:
             if not self._attach(decision.target_id, signal):
                 self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
@@ -728,6 +732,9 @@ class _Run:
             self._write(decision, signal, reopen)
         handled.add(key)
         return self._last_touched
+
+    def _same_as_item(self, decision: Decision) -> bool:
+        return recovery_on() and same_as_item(decision.action, decision.target_id, decision.statement)
 
     def _joined_conflict(self, decision: Decision, signal: dict, reopen: dict[str, str] | None) -> bool:
         if (

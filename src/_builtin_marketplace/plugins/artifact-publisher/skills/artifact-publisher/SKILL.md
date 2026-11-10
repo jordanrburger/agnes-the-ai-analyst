@@ -576,7 +576,7 @@ The full settings list and every other operation: `references/tools.md`.
 | `403 insufficient_level` | Publishing: post a document comment instead. Commenting: ask the owner for the Commenter role. |
 | `409 finalized` | Tell the user it is final; an Editor may reopen it on request. |
 | `409 retention_full` | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
-| `413 too_large` | Load libraries from `/_static/` instead of inlining them; shrink embedded images. |
+| `413 too_large` | Load libraries from `/_static/` instead of inlining them; shrink embedded images; or ask an admin to raise `artifacts.limits.max_html_bytes` in Server config. |
 | `422 invalid_queries` | Fix the queries named in the findings (`artifact-live-data`). |
 | `422 design_system_invalid` | Send `<id or slug>@<version>` of an existing version (`design_system_get`). |
 | `409 design_system_unavailable` | The base version's design system is gone; ask the user, then send a new one or `clear_design_system=true`. |

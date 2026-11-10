@@ -39,7 +39,6 @@ NOT_EDITABLE: dict[tuple[str, ...], str] = {
     ("limits", "max_comments_per_hour"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_concurrent_streams"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_exports_per_hour"): "size or rate cap not yet exposed in the admin panel",
-    ("limits", "max_html_bytes"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_reads_listed"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_watch_channels_per_user"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_webhook_tests_per_hour"): "size or rate cap not yet exposed in the admin panel",

@@ -150,6 +150,11 @@ CATALOG: dict[str, AuditEvent] = {
     "query.internal": AuditEvent("query.internal", "read", "An internal/server-side query ran."),
     "query.local": AuditEvent("query.local", "read", "A local-scope query ran."),
     "query.remote": AuditEvent("query.remote", "read", "A remote-scope (BigQuery/Databricks) query ran."),
+    "service_problem.report": AuditEvent(
+        "service_problem.report",
+        "mutation",
+        "A service account reported its current problems to the admins.",
+    ),
     "session.transcript_view": AuditEvent("session.transcript_view", "read", "An admin viewed a session transcript."),
     "session_bulk_download": AuditEvent("session_bulk_download", "read", "Multiple sessions were bulk-downloaded."),
     "session_download": AuditEvent("session_download", "read", "A single session file was downloaded."),
@@ -253,6 +258,13 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin re-ran conversation-facet extraction for one conversation from the "
         "session-analysis Audit view. Cataloged like session_analysis.run: it "
         "spends money (one LLM call) and overwrites the conversation's stored verdict.",
+    ),
+    "session_analysis.capture.run": AuditEvent(
+        "session_analysis.capture.run",
+        "system",
+        "An admin sent one chat conversation's stored signals to corporate memory through the "
+        "capture the session-facets job runs. It spends money (the capture's AI calls) and "
+        "replaces the conversation's stored memory signals.",
     ),
     "session_analysis.failure_issue.filed": AuditEvent(
         "session_analysis.failure_issue.filed",
@@ -3980,6 +3992,9 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.space.member.remove", "mutation", "An artifact was removed from a Space."
     ),
     "artifact.page.create": AuditEvent("artifact.page.create", "mutation", "An artifact page was created."),
+    "artifact.page.id.reserve": AuditEvent(
+        "artifact.page.id.reserve", "mutation", "Page ids were reserved for new pages of an artifact."
+    ),
     "artifact.page.version.create": AuditEvent(
         "artifact.page.version.create", "mutation", "An artifact page version was published."
     ),
