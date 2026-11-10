@@ -38,6 +38,7 @@ from src.corporate_memory.improvement_prompt import (
 )
 from src.corporate_memory.knowledge_scope import (
     OUTSIDE_LISTED_REASON,
+    TEAM_EVIDENCE_REASON,
     TEAM_HINT,
     TEAM_HINT_CHOICES_KEY,
     TEAM_HINT_GROUP_KEY,
@@ -358,6 +359,18 @@ class _Run:
         )
         self.stats["outside_listed_groups"] += 1
 
+    def _hold_team_evidence(self, proposal_id: str, author: AuthorScope) -> None:
+        if not author.team_hint:
+            return
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        payload = proposal.get("payload") or {}
+        if payload.get(SCOPE_HELD_KEY) or str(payload.get("scope") or ALL) != ALL:
+            return
+        self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True)
+        self.proposals.set_payload_value(
+            proposal_id, "reason", f"{payload.get('reason') or ''} {TEAM_EVIDENCE_REASON}".strip()
+        )
+
     def _hold_outside_team(self, proposal_id: str, signal: dict) -> None:
         if not self.team_hint_scope or _target_kind(signal) != TARGET_KIND_MEMORY:
             return
@@ -388,6 +401,7 @@ class _Run:
         if author.outside_listed:
             self._note_author_outside_groups(proposal_id)
         self._hold_outside_team(proposal_id, signal)
+        self._hold_team_evidence(proposal_id, author)
         self.stats["attached"] += 1
         self._touch(proposal_id)
         self._after_write(proposal_id)

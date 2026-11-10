@@ -65,7 +65,7 @@ from src.corporate_memory.review import (
     retire_item,
 )
 from src.corporate_memory.scope import MemoryReader
-from src.corporate_memory.sharing import DomainSharing
+from src.corporate_memory.sharing import SHARED_WITH_EVERYONE, SHARED_WITH_GROUPS, DomainSharing
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
     SemanticEdit,
@@ -1007,7 +1007,15 @@ def _team_group(raw: Any) -> dict[str, str] | None:
     return {"id": str(raw["id"]), "name": str(raw["name"])}
 
 
-def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int) -> dict[str, Any]:
+def _reaches_everyone(shared_with: Mapping[str, Any]) -> bool:
+    from src.db import SYSTEM_EVERYONE_GROUP
+
+    if shared_with["kind"] == SHARED_WITH_EVERYONE:
+        return True
+    return shared_with["kind"] == SHARED_WITH_GROUPS and SYSTEM_EVERYONE_GROUP in shared_with["groups"]
+
+
+def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int, everyone: bool) -> dict[str, Any]:
     if not team_hint_scope_on():
         return {"team_hint_group": None, "team_hint_choices": [], "single_person_org_wide": False}
     payload = row.get("payload") or {}
@@ -1018,7 +1026,7 @@ def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int) -> dict[s
     return {
         "team_hint_group": group if group and scope == f"group:{group['id']}" else None,
         "team_hint_choices": choices,
-        "single_person_org_wide": open_memory and scope == "all" and people == 1,
+        "single_person_org_wide": open_memory and everyone and people == 1,
     }
 
 
@@ -1047,6 +1055,7 @@ def _summary(
     scope = str(payload.get("scope") or payload.get("audience") or "all")
     domain_ids = list(payload.get("domain_ids") or [])
     gap = row["target_kind"] == TARGET_KIND_SOURCE_GAP
+    shared_with = sharing.describe(scope, domain_ids).as_dict()
     return {
         "gap_kind": gap_kind(payload) if gap else None,
         "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {}) if gap and row["status"] in OPEN_STATUSES else None,
@@ -1061,7 +1070,7 @@ def _summary(
         "scope": scope,
         "audience": scope,
         "audience_hint": payload.get("audience_hint"),
-        **_team_hint_fields(row, scope, int((evidence or {}).get("people") or 0)),
+        **_team_hint_fields(row, scope, int((evidence or {}).get("people") or 0), _reaches_everyone(shared_with)),
         "domain_ids": domain_ids,
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
         "conflict_items": []
@@ -1073,7 +1082,7 @@ def _summary(
         "evidence_people": int((evidence or {}).get("people") or 0),
         "evidence_conversations": int((evidence or {}).get("conversations") or 0),
         "evidence_added_by": _reviewer_names((evidence or {}).get("reviewer_ids") or [], names or {}),
-        "shared_with": sharing.describe(scope, domain_ids).as_dict(),
+        "shared_with": shared_with,
         "directive_findings": list(row.get("directive_findings") or []),
         "policy_decision": row.get("policy_decision"),
         "decided_by": row.get("decided_by"),

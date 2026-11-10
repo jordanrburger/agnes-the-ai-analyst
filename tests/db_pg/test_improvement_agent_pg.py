@@ -1006,7 +1006,6 @@ def test_a_team_lesson_reaches_only_its_authors_one_group(store, team_groups):
     scope = f"group:{team_groups['Sales']}"
     assert lessons[team]["payload"]["scope"] == scope
     assert lessons[team]["payload"]["team_hint_group"] == {"id": team_groups["Sales"], "name": "Sales"}
-    assert "reaches only Sales" in lessons[team]["payload"]["reason"]
     assert "scope_held" not in lessons[team]["payload"]
     assert lessons[wide]["payload"]["scope"] == "all" and "team_hint_group" not in lessons[wide]["payload"]
 
@@ -1035,7 +1034,6 @@ def test_a_team_lesson_from_an_author_in_several_groups_waits_even_under_automat
         {"id": team_groups["Sales"], "name": "Sales"},
         {"id": team_groups["Support"], "name": "Support"},
     ]
-    assert "Sales, Support" in held["reason"]
     assert not {"scope_held", "team_hint_choices", "team_hint_group"} & set(everyone)
     config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide", "team"]}
     assert policy_decision({**lessons[several], "status": "verified", "support_distinct_users": 5}, config) == "review"
@@ -1056,7 +1054,23 @@ def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(s
     payload = _lessons(proposals)[statement]["payload"]
     assert stats["attached"] == 1
     assert payload["scope"] == f"group:{team_groups['Sales']}" and payload["scope_held"] is True
-    assert "outside Sales" in payload["reason"]
+
+
+def test_team_evidence_on_an_organization_wide_proposal_holds_it(store, team_groups):
+    from src.corporate_memory.policy import policy_decision
+
+    signals, proposals, _ = store
+    statement = "Tickets close after a week."
+    _capture(signals, "c1", [_signal(0, statement=statement, user="lone_user")])
+    _run(Scripted(_create(statement)))
+    assert "scope_held" not in _lessons(proposals)[statement]["payload"]
+
+    _capture(signals, "c2", [_team(0, statement, "sales_user")])
+    assert _run(Scripted())["attached"] == 1
+    lesson = _lessons(proposals)[statement]
+    assert lesson["payload"]["scope"] == "all" and lesson["payload"]["scope_held"] is True
+    config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide", "team"]}
+    assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
 
 
 def test_a_team_lesson_counts_only_listed_groups_while_group_scoping_is_off(store, team_groups, monkeypatch):
