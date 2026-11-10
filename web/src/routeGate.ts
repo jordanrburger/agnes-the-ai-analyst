@@ -1,6 +1,6 @@
-import { isCancelledError, type QueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import type { ApiClient } from './api/client'
-import { ApiError, unwrap } from './api/errors'
+import { identOf } from './api/identityChange'
 import {
   type Bootstrap,
   type FeatureOffInfo,
@@ -417,15 +417,7 @@ export function gateForStatus(status: number, check: EntityCheck, href: string):
   return OPEN
 }
 
-async function askDirectly(
-  check: EntityCheck,
-  api: ApiClient,
-  params: Params,
-  search: URLSearchParams,
-): Promise<{ ok: boolean; status: number; data?: unknown }> {
-  const { response, data } = await check.get(api, params, search)
-  return { ok: response.ok, status: response.status, data }
-}
+const currentIdentity = () => (typeof document === 'undefined' ? '' : identOf(document.cookie))
 
 async function lookUp(
   check: EntityCheck,
@@ -434,27 +426,11 @@ async function lookUp(
   search: URLSearchParams,
   queryClient?: QueryClient,
 ): Promise<{ ok: boolean; status: number; data?: unknown }> {
-  if (
-    !check.queryKey ||
-    !queryClient ||
-    (queryClient.getQueryState(check.queryKey)?.fetchStatus ?? 'idle') !== 'idle'
-  ) {
-    return askDirectly(check, api, params, search)
-  }
-  try {
-    const data = await queryClient.fetchQuery({
-      queryKey: check.queryKey,
-      queryFn: () => unwrap(check.get(api, params, search)),
-      staleTime: 0,
-      networkMode: 'always',
-      retry: false,
-    })
-    return { ok: true, status: 200, data }
-  } catch (error) {
-    if (error instanceof ApiError) return { ok: false, status: error.status }
-    if (isCancelledError(error)) return askDirectly(check, api, params, search)
-    throw error
-  }
+  const identity = currentIdentity()
+  const { response, data } = await check.get(api, params, search)
+  if (response.ok && check.queryKey && queryClient && currentIdentity() === identity)
+    queryClient.setQueryData(check.queryKey, data)
+  return { ok: response.ok, status: response.status, data }
 }
 
 export async function entityGate(
