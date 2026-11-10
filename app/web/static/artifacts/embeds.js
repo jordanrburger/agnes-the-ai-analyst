@@ -348,6 +348,8 @@
   }
 
   function newTabLink(link, text) {
+    link.removeAttribute("aria-label");
+    link.removeAttribute("aria-labelledby");
     link.textContent = text;
     link.setAttribute("target", "_blank");
     link.setAttribute("rel", "noopener noreferrer");

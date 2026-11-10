@@ -151,3 +151,10 @@ def test_a_malformed_document_never_breaks_the_scanner():
     assert embeds.embed_refs("<![bogus]>" + sheet) == []
     assert embeds.has_google_embed("<![bogus]>" + sheet) is False
     assert embeds.publish_notices("<![bogus]>" + sheet, {"data_mode": "viewer"}) == []
+
+
+def test_a_malformed_tail_keeps_the_embeds_found_before_it():
+    sheet = f'<a href="https://docs.google.com/spreadsheets/d/{"1" * 44}/edit" data-agnes-embed>x</a>'
+    refs = embeds.embed_refs(sheet + "<![bogus]>")
+    assert [ref.provider for ref in refs] == ["google_sheets"]
+    assert embeds.has_google_embed(sheet + "<![bogus]>") is True

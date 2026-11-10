@@ -376,7 +376,7 @@ def embed_refs(html: str) -> list[EmbedRef]:
         scanner.feed(html[:MAX_SCAN_BYTES])
         scanner.close()
     except (AssertionError, ValueError, RecursionError):
-        return []
+        return scanner.refs
     return scanner.refs
 
 
