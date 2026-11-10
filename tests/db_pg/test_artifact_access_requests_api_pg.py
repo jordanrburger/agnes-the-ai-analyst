@@ -396,7 +396,7 @@ def test_duckdb_501(state_backend, seeded_app_both):
 def test_mine_exposes_reader_url_only_for_has_access(env):
     mine_url = f"/api/artifacts/access-requests/mine?share_id={env['sid']}"
     form = env["c"].get(mine_url, headers=env["req"]["req1"])
-    assert form.json() == {"state": "form", "request": None, "reader_url": None}
+    assert form.json() == {"state": "form", "request": None, "reader_url": None, "context": None}
     owner = env["c"].get(mine_url, headers=env["owner"]).json()
     assert owner["state"] == "has_access" and owner["reader_url"]
     assert "Secret Plan" not in str(owner) and "analyst" not in str(owner).lower().replace("reader_url", "")
