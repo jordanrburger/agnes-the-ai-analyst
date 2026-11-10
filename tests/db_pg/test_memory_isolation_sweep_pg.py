@@ -427,6 +427,7 @@ def _argument(name, world, conn):
         "target_id": "mi_personal",
         "action": "create",
         "target_kind": "memory",
+        "target_kinds": ["memory", "semantic_model", "skill"],
         "key": "scope",
         "value": "user:analyst1",
         "interval_days": 0,
