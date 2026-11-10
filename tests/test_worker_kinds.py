@@ -137,6 +137,7 @@ class TestRegisterAllKinds:
         "knowledge-repository-relabel-sweep",
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
+        "service-account-token-expiry",
         "sharepoint-origin-classify",
         "sp-acl-walk",
         "sp-membership-refresh",

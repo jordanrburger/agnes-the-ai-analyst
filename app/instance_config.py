@@ -4207,7 +4207,7 @@ def get_conversation_export_config() -> dict | None:
     }
 
 
-def _clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
+def clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
     """Coerce ``raw`` to an ``int`` clamped to ``[lo, hi]``, or ``default``
     when it can't be parsed as one. Shared by :func:`get_session_analysis_config`
     for its two bounded-int knobs, mirroring the inline try/except idiom
@@ -4277,7 +4277,7 @@ def _resolve_session_analysis_interval() -> int:
             "(try '1 day', '12h', '90m') — falling back to interval_minutes",
             raw,
         )
-    return _clamped_int(
+    return clamped_int(
         get_value("session_analysis", "interval_minutes", default=default), default=default, lo=lo, hi=hi
     )
 
@@ -4309,7 +4309,7 @@ def get_session_analysis_config() -> dict | None:
 
     def _bounded(key: str) -> int:
         default, lo, hi = SESSION_ANALYSIS_BOUNDS[key]
-        return _clamped_int(get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi)
+        return clamped_int(get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi)
 
     max_per_run = _bounded("max_conversations_per_run")
     interval_minutes = _resolve_session_analysis_interval()
@@ -4352,7 +4352,7 @@ def session_analysis_quiet_minutes() -> int:
     default, lo, hi = SESSION_ANALYSIS_BOUNDS["quiet_minutes"]
     if not switch_value("session_analysis_quiet_window"):
         return default
-    return _clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
+    return clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
 
 
 def _memory_check_config() -> dict:
@@ -4367,7 +4367,7 @@ def _memory_check_config() -> dict:
             lo=budget_lo,
             hi=budget_hi,
         ),
-        "check_runs_per_arm": _clamped_int(
+        "check_runs_per_arm": clamped_int(
             get_value("corporate_memory_v2", "check_runs_per_arm", default=runs), default=runs, lo=runs_lo, hi=runs_hi
         ),
         "check_margin": _clamped_float(
@@ -4376,7 +4376,7 @@ def _memory_check_config() -> dict:
             lo=margin_lo,
             hi=margin_hi,
         ),
-        "check_parallel_attempts": _clamped_int(
+        "check_parallel_attempts": clamped_int(
             get_value("corporate_memory_v2", "check_parallel_attempts", default=parallel),
             default=parallel,
             lo=parallel_lo,
@@ -4391,7 +4391,7 @@ def _memory_recheck_config() -> dict:
         ("recheck_interval_days", MEMORY_RECHECK_INTERVAL_BOUNDS),
         ("stale_after_days", MEMORY_STALE_AFTER_BOUNDS),
     ):
-        out[key] = _clamped_int(get_value("corporate_memory_v2", key, default=default), default=default, lo=lo, hi=hi)
+        out[key] = clamped_int(get_value("corporate_memory_v2", key, default=default), default=default, lo=lo, hi=hi)
     return out
 
 
@@ -4413,7 +4413,7 @@ def get_memory_config() -> dict | None:
     return {
         "enabled": True,
         "approval_policy": policy if policy in APPROVAL_POLICIES else "review",
-        "min_distinct_users": _clamped_int(
+        "min_distinct_users": clamped_int(
             get_value("corporate_memory_v2", "min_distinct_users", default=default),
             default=default,
             lo=lo,
@@ -4476,7 +4476,7 @@ def get_session_analysis_clustering_config() -> dict | None:
 
     resolved: dict = {}
     for key, (default, lo, hi) in SESSION_ANALYSIS_CLUSTERING_BOUNDS.items():
-        resolved[key] = _clamped_int(
+        resolved[key] = clamped_int(
             get_value("session_analysis", "clustering", key, default=default),
             default=default,
             lo=lo,
@@ -4515,7 +4515,7 @@ def get_session_analysis_taxonomy_policy() -> MatchPolicy:
     if not math.isfinite(threshold):
         threshold = DEFAULT_MATCH_THRESHOLD
     lo, hi = SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS["retire_after_cold_refits"]
-    retire_after = _clamped_int(
+    retire_after = clamped_int(
         get_value("session_analysis", "taxonomy", "retire_after_cold_refits", default=DEFAULT_RETIRE_AFTER_COLD_REFITS),
         default=DEFAULT_RETIRE_AFTER_COLD_REFITS,
         lo=lo,
@@ -4548,7 +4548,7 @@ def get_session_analysis_taxonomy_config() -> NamingPolicy:
 
     def _int(key: str, default: int) -> int:
         lo, hi = SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS[key]
-        return _clamped_int(
+        return clamped_int(
             get_value("session_analysis", "taxonomy", key, default=default), default=default, lo=lo, hi=hi
         )
 
@@ -4589,7 +4589,7 @@ def get_session_analysis_failure_issues_config() -> dict | None:
     if not switch_value("session_analysis_failure_issues"):
         return None
     return {
-        key: _clamped_int(
+        key: clamped_int(
             get_value("session_analysis", "failure_issues", key, default=default),
             default=default,
             lo=lo,
@@ -4623,7 +4623,7 @@ def get_session_analysis_findings_config() -> FindingThresholds | None:
         return None
     defaults = FindingThresholds()
     ints = {
-        key: _clamped_int(
+        key: clamped_int(
             get_value("session_analysis", "findings", key, default=getattr(defaults, key)),
             default=getattr(defaults, key),
             lo=lo,
@@ -4666,7 +4666,7 @@ def get_agent_findings_config() -> AgentFindingThresholds | None:
         return None
     defaults = AgentFindingThresholds()
     ints = {
-        key: _clamped_int(
+        key: clamped_int(
             get_value("session_analysis", "findings", "agent", key, default=getattr(defaults, key)),
             default=getattr(defaults, key),
             lo=lo,

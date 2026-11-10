@@ -4987,6 +4987,16 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "Retired, no live writer: a change to a protected identity was refused.",
     ),
+    "user.service_account_update": AuditEvent(
+        "user.service_account_update",
+        "mutation",
+        "An admin changed a service account: its purpose, its owner group or whether it is active.",
+    ),
+    "user.service_account_read": AuditEvent(
+        "user.service_account_read",
+        "read",
+        "An admin read one service account's detail: its owner group, groups, rights and tokens.",
+    ),
 }
 
 

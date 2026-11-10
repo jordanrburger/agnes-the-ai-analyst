@@ -769,6 +769,21 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+_SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE = "daily 06:50"
+
+
+def _service_account_token_expiry_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no service-account-token-expiry row")
+        return None
+    return _SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE
+
+
 def _sharepoint_origin_classify_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1268,6 +1283,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "service-account-token-expiry": {
+        "kind": "service-account-token-expiry",
+        "idempotency_key": "service-account-token-expiry",
     },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
@@ -2042,6 +2061,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    token_expiry_sched = _service_account_token_expiry_schedule()
+    if token_expiry_sched is not None:
+        jobs.append(
+            (
+                "service-account-token-expiry",
+                token_expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-account-token-expiry"],
             )
         )
 

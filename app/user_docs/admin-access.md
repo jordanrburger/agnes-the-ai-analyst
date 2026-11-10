@@ -186,6 +186,14 @@ ID or an email), attach an access policy to the table.
   ID>`. Such a person gets an error telling them to sign in with SSO once,
   instead of rows. Admins are not affected. Needs the `synced_row_rules`
   switch to set; one already set stays in force when the switch is off.
+- **Rules with a time limit.** With `synced_row_rules` on in [Instance
+  settings](/admin/server-config), a rule may compare `CURRENT_TIMESTAMP`
+  with a fixed instant that has a zone offset, for example
+  `CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'`. After that
+  instant the condition is false, so the rule grants nothing through it.
+  Cached previews, data-app answers and artifact results computed before the
+  instant are not served after it. Copies people already downloaded with
+  `agnes pull` keep their rows until they expire or are refreshed.
 - **Mapping tables on a live BigQuery table.** A policy can filter through
   another table, such as a list of which person may see which accounts.
   Mark that table as a mapping table first. On a live (`remote`) BigQuery
@@ -243,7 +251,8 @@ access tokens across the whole instance, open [Tokens](/admin/tokens).
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access or Audit log access, can be reset, deleted, deactivated or
-have their tokens revoked only by a super admin.
+have their tokens revoked only by a super admin. The accounts your automations
+run as are covered in [Admin guide: service accounts](/documentation/service-accounts).
 
 ## Super admins, Content admins and the two rights
 

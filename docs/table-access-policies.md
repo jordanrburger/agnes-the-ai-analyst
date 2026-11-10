@@ -147,6 +147,20 @@ One function is deliberately outside this: `agnes_hmac()` (the `pseudonymize_key
 
 A policy that fails to transpile to *any* remote engine (BigQuery, Databricks, Snowflake) is rejected at save time (`policy_untranspilable`), not at read time — a policy that denies because it cannot be compiled is an outage wearing an access rule's clothes.
 
+### Time-bound rules
+
+With the `synced_row_rules` switch on, a rule may stop granting rows at a fixed instant ([ADR 0018](adr/0018-table-access-rules-may-depend-on-time.md)):
+
+```sql
+SELECT * FROM orders
+WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'
+  AND list_contains($user_groups, unit)
+```
+
+`CURRENT_TIMESTAMP` is accepted only compared (`<`, `<=`, `>`, `>=`) with `TIMESTAMPTZ '<instant with an explicit offset>'`; anything else is refused with `policy_time_comparison`. The offset is what makes every engine read the same instant: a value without one is read in the session time zone, which differs between DuckDB sessions, BigQuery, Databricks and Snowflake. With the switch off, a rule with `CURRENT_TIMESTAMP` is refused as before (`policy_disallowed_construct`).
+
+Caches respect the bound. The data-app query cache and the `/api/v2/sample` cache do not store a result over a table whose rule has a bound still ahead. Artifact live-data results (per-viewer, filtered, parameter and shared) are withheld when a bound of the table's current rule passed after the rows were computed; a refresh computes them again. Not covered: a snapshot already downloaded with `agnes pull` or `agnes snapshot create` keeps its rows after the bound until it expires or is refreshed (see [Snapshots and staleness](#snapshots-and-staleness)).
+
 ## Mapping tables
 
 The common shape beyond a bare predicate is a join against a table maintained **upstream**, in the source system — a person → cost-centre mapping usually already exists there, and hand-copying it into Agnes creates a second copy that drifts:
@@ -398,6 +412,8 @@ Every policy-related rejection is a structured `reason`-keyed detail (never a ra
 The table id is what makes this work for `--from-query` snapshots (including every `agnes query --remote --auto-snapshot`), where the snapshot's stored `table_id` is the *name* the analyst chose, not a registry id. A snapshot whose source table the manifest does not describe at all is left resolvable rather than blocked: unknown is not stale. The exception is a snapshot that recorded its policied table and whose table the manifest no longer lists anywhere (`data_packages[]` and `direct_tables[]`, by id or name): that is a revoked grant, so the view stays blocked on every pull until the table is granted again, instead of coming back one pull after the first block. The parquet file itself stays on disk, and a physical DuckDB table the analyst created from a result is outside `agnes pull`'s reach; there is no remote wipe (`SECURITY.md`). A snapshot created before the table id was recorded therefore compares against nothing — `agnes snapshot refresh <name>` re-stamps it and restores staleness tracking.
 
 `agnes snapshot create` against a policied table now defaults to a 4h expiry when the caller passes no `--ttl` at all — an unbounded snapshot of policy-filtered rows would otherwise reproduce the same "downloaded forever, never re-checked" risk the fingerprint check above already closes for the pull path. Pass `--ttl none` to opt out and keep the snapshot indefinitely; any other explicit `--ttl` (or a fetch from an unpolicied table) behaves as before. Separately, `agnes pull` now prints a hint — naming the exact `agnes snapshot create` command — for any table that drops out of its auto-sync this run because it just flipped to `server_only` while the caller remained authorized (the hint only claims the resulting fetch is "policy-applied" when the manifest actually marks that table with an access policy).
+
+A time-bound rule ([Time-bound rules](#time-bound-rules)) does not change the fingerprint when its bound passes, so a snapshot downloaded before the bound stays readable after it until it expires or is refreshed.
 
 ## `agnes pull` auto-snapshot (#2536, follow-up to #1979)
 

@@ -2661,6 +2661,12 @@ def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     return run_sharepoint_crawl_watch(payload)
 
 
+def _run_service_account_token_expiry(payload: dict) -> dict:
+    from app.services.service_account_token_expiry import run_service_account_token_expiry
+
+    return run_service_account_token_expiry(payload)
+
+
 def _run_agent_job_deliveries(payload: dict) -> dict:
     from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
 
@@ -3449,6 +3455,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="sharepoint-crawl-watch",
             handler=_run_sharepoint_crawl_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="service-account-token-expiry",
+            handler=_run_service_account_token_expiry,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

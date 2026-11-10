@@ -58,6 +58,7 @@ work — that is worse than not having the flag.
 | `agnes chat conversations` | agent conversations, their topics and read marks are per-user server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes chat conversation [show] <agent>` | your one conversation with an agent is per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the server searched and the snapshot's refresh time, warns on stderr when the snapshot is stale, and ends with `source: server`. |
+| `agnes admin service-account show` | a service account, its groups, grants and tokens are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin teams-secret status` | whether the Teams app password is stored and which Teams settings are filled are server state (the vault and `instance.yaml`), never pulled locally; text output ends with `source: server`. |
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
 | `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |

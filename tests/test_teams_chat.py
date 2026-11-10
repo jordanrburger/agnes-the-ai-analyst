@@ -233,6 +233,8 @@ def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch
         gone = {"type": "error", "kind": "server_restarting", "turn_id": "t1"}
         await bridge.send_json(gone)
         await bridge.send_json(gone)
+        await bridge.send_json({"type": "done", "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "turn_id": "t2", "auto_respawn": True})
         await bridge.send_json({"type": "error", "kind": "boom", "message": "it broke"})
         await bridge.send_json({"type": "cancelled"})
         await bridge.close()

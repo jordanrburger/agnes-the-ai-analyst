@@ -257,6 +257,25 @@ def test_revoke_sessions_sets_a_recent_floor_on_pg_and_is_a_noop_on_duckdb(users
         assert after.get("session_revoked_before") is None, "DuckDB has no such column — must stay unset"
 
 
+def test_service_account_profile_round_trips_on_pg_and_is_refused_on_duckdb(users_repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo, _, backend = users_repo
+    if backend == "duckdb":
+        with pytest.raises(RequiresPostgresBackend):
+            repo.get_service_account("svc-p")
+        with pytest.raises(RequiresPostgresBackend):
+            repo.set_service_account_profile("svc-p", None, "nightly")
+        return
+
+    repo.create_service_account(id="svc-p", email="svc-p@service.local", name="Svc", purpose="nightly")
+    row = repo.get_service_account("svc-p")
+    assert (row["purpose"], row["group_id"]) == ("nightly", None)
+    repo.set_service_account_profile("svc-p", None, "hourly")
+    assert repo.get_service_account("svc-p")["purpose"] == "hourly"
+    assert repo.get_service_account("user-missing") is None
+
+
 def test_revoke_sessions_on_unknown_user_does_not_raise(users_repo):
     """No matching row is a legitimate no-op on both backends (e.g. a stale
     cookie for an already-deleted user posting the logout form)."""

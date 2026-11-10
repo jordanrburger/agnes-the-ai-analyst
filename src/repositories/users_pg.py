@@ -517,7 +517,15 @@ class UsersPgRepository:
                 {"k": SYSTEM_IDENTITY_KIND, "id": user_id},
             )
 
-    def create_service_account(self, id: str, email: str, name: str) -> None:
+    def create_service_account(
+        self,
+        id: str,
+        email: str,
+        name: str,
+        owner_group_id: str | None = None,
+        purpose: str | None = None,
+        own_group_id: str | None = None,
+    ) -> None:
         """Create a `kind='service'` row. Never a password holder — a
         service account authenticates only via a PAT minted for it
         (`POST /api/admin/service-accounts/{id}/tokens`), never a login
@@ -526,10 +534,37 @@ class UsersPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    """INSERT INTO users (id, email, name, password_hash, kind, created_at, updated_at)
-                       VALUES (:id, :email, :name, NULL, 'service', :created_at, :updated_at)"""
+                    """INSERT INTO users
+                       (id, email, name, password_hash, kind, owner_group_id, purpose, own_group_id,
+                        created_at, updated_at)
+                       VALUES (:id, :email, :name, NULL, 'service', :owner_group_id, :purpose, :own_group_id,
+                               :created_at, :updated_at)"""
                 ),
-                {"id": id, "email": email, "name": name, "created_at": now, "updated_at": now},
+                {
+                    "id": id,
+                    "email": email,
+                    "name": name,
+                    "owner_group_id": owner_group_id,
+                    "purpose": purpose,
+                    "own_group_id": own_group_id,
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            )
+
+    def set_service_account_profile(self, user_id: str, owner_group_id: str | None, purpose: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE users SET owner_group_id = :owner_group_id, purpose = :purpose, updated_at = :now "
+                    "WHERE id = :id AND kind = 'service'"
+                ),
+                {
+                    "owner_group_id": owner_group_id,
+                    "purpose": purpose,
+                    "now": datetime.now(UTC),
+                    "id": user_id,
+                },
             )
 
     def list_service_accounts(self) -> List[Dict[str, Any]]:
@@ -547,20 +582,34 @@ class UsersPgRepository:
         (`expires_at IS NULL`) OR the account holds no live tokens — an
         operator reading NULL as "check the token list" is the safe
         ambiguity, never a false "nothing expires soon"."""
-        sql = """
+        return self._service_account_rows(None)
+
+    def get_service_account(self, user_id: str) -> dict[str, Any] | None:
+        rows = self._service_account_rows(user_id)
+        return rows[0] if rows else None
+
+    def _service_account_rows(self, user_id: str | None) -> list[dict[str, Any]]:
+        only_one = "AND u.id = :id" if user_id is not None else ""
+        sql = f"""
             SELECT
                 u.id, u.email, u.name, u.active, u.created_at, u.deactivated_at,
+                u.purpose, u.owner_group_id, og.name AS owner_group_name, u.own_group_id AS group_id,
                 COUNT(t.id) FILTER (WHERE t.revoked_at IS NULL) AS token_count,
                 MAX(t.last_used_at) AS last_used_at,
                 MIN(t.expires_at) FILTER (WHERE t.revoked_at IS NULL) AS soonest_expiry
             FROM users u
+            LEFT JOIN user_groups og ON og.id = u.owner_group_id
             LEFT JOIN personal_access_tokens t ON t.user_id = u.id
-            WHERE u.kind = 'service'
-            GROUP BY u.id, u.email, u.name, u.active, u.created_at, u.deactivated_at
+            WHERE u.kind = 'service' {only_one}
+            GROUP BY u.id, u.email, u.name, u.active, u.created_at, u.deactivated_at,
+                     u.purpose, u.owner_group_id, og.name, u.own_group_id
             ORDER BY u.created_at DESC NULLS LAST, u.email
         """
+        params: dict[str, Any] = {}
+        if user_id is not None:
+            params["id"] = user_id
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql)).mappings().all()
+            rows = conn.execute(sa.text(sql), params).mappings().all()
         return [dict(r) for r in rows]
 
     # -----------------------------------------------------------------
