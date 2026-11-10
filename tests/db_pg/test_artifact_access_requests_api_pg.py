@@ -254,8 +254,13 @@ def _mine(env, who="req1"):
 
 
 @pytest.fixture
-def context_on(monkeypatch):
-    monkeypatch.setattr("app.api.artifacts_access_requests.switch_value", lambda name: True)
+def context_on(env):
+    saved = env["c"].post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"artifact_access_request_context": True}}},
+        headers=env["admin"],
+    )
+    assert saved.status_code == 200, saved.text
 
 
 def _owner_id(env):
