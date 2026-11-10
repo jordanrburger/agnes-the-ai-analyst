@@ -213,6 +213,15 @@ class JudgementRowOut(BaseModel):
     approved_edited: int
     rejected: int
     open: int
+    approved_auto: int = Field(
+        default=0,
+        description="Of approved_as_is, the proposals approved with no reviewer: applied automatically under the "
+        "approval policy. A decision is a reviewer's only when its policy decision is `review`.",
+    )
+    rejected_auto: int = Field(
+        default=0,
+        description="Of rejected, the proposals closed with no reviewer: already known, or their evidence withdrawn.",
+    )
 
 
 class EmbeddingsOut(BaseModel):
@@ -286,6 +295,10 @@ class PipelineOut(BaseModel):
     kai: KaiOut
     captures: CaptureHealthOut
     unbacked_evidence: UnbackedEvidenceOut
+    honest_numbers: bool = Field(
+        default=False,
+        description="The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.",
+    )
 
 
 class ImpactComparisonOut(BaseModel):
@@ -304,6 +317,17 @@ class CorpusImpactOut(BaseModel):
     attributed_success_rate: float | None
 
 
+class NodeFindingOut(BaseModel):
+    id: str
+    kind: str
+    metrics: dict[str, float | int | None]
+
+
+class NodeItemOut(BaseModel):
+    id: str
+    title: str
+
+
 class NodeImpactOut(BaseModel):
     node_id: str
     name: str | None
@@ -316,6 +340,26 @@ class NodeImpactOut(BaseModel):
     )
     unattributed_succeeded: int
     unattributed_success_rate: float | None
+    comparable: bool = Field(
+        default=True,
+        description="Both sides have at least 10 conversations, so the two rates can be set side by side. Set while "
+        "`honest_numbers` is on.",
+    )
+    worse_with_items: bool = Field(
+        default=False,
+        description="Comparable, and conversations an item reached succeeded at least 15 points less often than "
+        "those no item reached. Not a measure of effect. Set while `honest_numbers` is on.",
+    )
+    findings: list[NodeFindingOut] = Field(
+        default_factory=list,
+        description="On a node flagged worse_with_items: its open or acted-on Topic Findings, while the "
+        "`session_analysis_topic_findings` switch is on.",
+    )
+    items: list[NodeItemOut] = Field(
+        default_factory=list,
+        description="On a node flagged worse_with_items: up to five organisation items that reached its conversations.",
+    )
+    items_total: int = Field(default=0, description="How many organisation items reached its conversations.")
 
 
 class ImpactOut(BaseModel):
@@ -325,11 +369,29 @@ class ImpactOut(BaseModel):
     proposals_open: int
     proposals_decided: int = Field(description="Proposals made in the window that someone has approved or rejected.")
     proposals_applied: int = Field(description="Decided proposals that were approved.")
+    proposals_applied_auto: int = Field(
+        default=0, description="Of proposals_applied, those approved with no reviewer, under the approval policy."
+    )
+    proposals_rejected_auto: int = Field(
+        default=0,
+        description="Of the decided proposals that were rejected, those closed with no reviewer: already known, or "
+        "their evidence withdrawn.",
+    )
     proposals_checked: int = Field(description="Proposals made in the window whose memory checks have finished.")
     proposals_verified: int = Field(description="Checked proposals whose checks showed a clear lift.")
     share_approved: float | None
     share_verified: float | None
     items_delivered: int
+    items_reached: int = Field(
+        default=0,
+        description="Distinct items with a usage row (delivered, returned by a search or cited) in the conversations "
+        "counted in conversations_attributed, so the two agree. Set while `honest_numbers` is on.",
+    )
+    honest_numbers: bool = Field(
+        default=False,
+        description="The `memory_impact_honest_numbers` switch is on: the fields marked so are set and the page "
+        "shows them.",
+    )
     conversations_attributed: int
     attributed_success_rate: float | None
     comparison: ImpactComparisonOut
@@ -347,11 +409,14 @@ def memory_pipeline(
     days: int = Query(7, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> PipelineOut:
-    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only."""
+    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only."""
     from app.instance_config import get_memory_config
     from src.corporate_memory.loop_health import pipeline
 
+    from app.switches import switch_value
+
     body = pipeline(days=days, now=datetime.now(UTC), config=get_memory_config() or {})
+    body["honest_numbers"] = bool(switch_value("memory_impact_honest_numbers"))
     for stage in body["stages"]:
         for run in stage["recent"]:
             run["created_at"] = _iso_value(run["created_at"])
@@ -364,11 +429,17 @@ def memory_impact(
     days: int = Query(14, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
-    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only."""
+    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only."""
     from app.auth.super_admin import reads_transcript_derived
+    from app.switches import switch_value
     from src.corporate_memory.impact import compute_impact
 
-    body = compute_impact(days, datetime.now(UTC))
+    body = compute_impact(
+        days,
+        datetime.now(UTC),
+        honest=bool(switch_value("memory_impact_honest_numbers")),
+        findings_on=bool(switch_value("session_analysis_topic_findings")),
+    )
     if not reads_transcript_derived(_user):
         for key in ("topics", "categories", "themes"):
             body[key] = [{**node, "name": None} for node in body[key]]

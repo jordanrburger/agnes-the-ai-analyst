@@ -99,6 +99,22 @@ class MemoryItemUsagePgRepository:
                 deleted += conn.execute(stmt).rowcount or 0
         return deleted
 
+    def items_by_conversation(self, keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], set[str]]:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        usage = self._usage
+        found: dict[tuple[str, str], set[str]] = {}
+        with self._engine.connect() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                stmt = (
+                    sa.select(usage.c.source, usage.c.thread_id, usage.c.item_id)
+                    .where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk))
+                    .distinct()
+                )
+                for source, thread_id, item_id in conn.execute(stmt):
+                    found.setdefault((source, thread_id), set()).add(item_id)
+        return found
+
     def recent_use_counts(
         self,
         item_ids: Sequence[str],

@@ -64,6 +64,7 @@ _EDITED_COUNT = (
     "COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(p.payload -> 'edited_fields') = 'array' "
     "THEN p.payload -> 'edited_fields' END), 0)"
 )
+_DECIDED_WITHOUT_REVIEWER = "coalesce(p.policy_decision, 'review') <> 'review'"
 _JUDGEMENT = sa.text(
     "SELECT e.signal_kind, "
     "COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'applied' AND p.decided_at >= :since "
@@ -71,7 +72,11 @@ _JUDGEMENT = sa.text(
     "COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'applied' AND p.decided_at >= :since "
     f"AND {_EDITED_COUNT} > 0) AS approved_edited, "
     "COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'rejected' AND p.decided_at >= :since) AS rejected, "
-    f"COUNT(DISTINCT p.id) FILTER (WHERE p.status IN {_OPEN_SQL} AND p.created_at >= :since) AS open "
+    f"COUNT(DISTINCT p.id) FILTER (WHERE p.status IN {_OPEN_SQL} AND p.created_at >= :since) AS open, "
+    "COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'applied' AND p.decided_at >= :since "
+    f"AND {_EDITED_COUNT} = 0 AND {_DECIDED_WITHOUT_REVIEWER}) AS approved_auto, "
+    "COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'rejected' AND p.decided_at >= :since "
+    f"AND {_DECIDED_WITHOUT_REVIEWER}) AS rejected_auto "
     "FROM improvement_proposals p JOIN improvement_proposal_evidence e ON e.proposal_id = p.id "
     "WHERE p.target_kind = 'memory' AND e.evidence_kind = 'signal' AND e.signal_kind IS NOT NULL "
     "GROUP BY e.signal_kind ORDER BY e.signal_kind"
@@ -102,6 +107,8 @@ _IMPACT = sa.text(
     f"COUNT(*) FILTER (WHERE p.status IN {_OPEN_SQL}) AS open, "
     "COUNT(*) FILTER (WHERE p.status = 'applied') AS applied, "
     "COUNT(*) FILTER (WHERE p.status IN ('applied', 'rejected')) AS decided, "
+    f"COUNT(*) FILTER (WHERE p.status = 'applied' AND {_DECIDED_WITHOUT_REVIEWER}) AS applied_auto, "
+    f"COUNT(*) FILTER (WHERE p.status = 'rejected' AND {_DECIDED_WITHOUT_REVIEWER}) AS rejected_auto, "
     f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} = 'verified') AS verified, "
     f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} IS NOT NULL) AS checked "
     "FROM improvement_proposals p "
@@ -1551,7 +1558,7 @@ class ImprovementProposalsPgRepository:
             rows = [dict(r._mapping) for r in conn.execute(_JUDGEMENT, {"since": since})]
         counts = ("approved_as_is", "approved_edited", "rejected", "open")
         return [
-            {"signal_kind": r["signal_kind"], **{c: int(r[c]) for c in counts}}
+            {"signal_kind": r["signal_kind"], **{c: int(r[c]) for c in (*counts, "approved_auto", "rejected_auto")}}
             for r in rows
             if any(r[c] for c in counts)
         ]

@@ -25947,7 +25947,7 @@ export interface paths {
         };
         /**
          * Memory Impact
-         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
+         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.
          */
         get: operations["memory_impact_api_memory_impact_get"];
         put?: never;
@@ -26274,7 +26274,7 @@ export interface paths {
         };
         /**
          * Memory Pipeline
-         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
+         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only.
          */
         get: operations["memory_pipeline_api_memory_pipeline_get"];
         put?: never;
@@ -59788,13 +59788,31 @@ export interface components {
             corpora: components["schemas"]["CorpusImpactOut"][];
             /** Days */
             days: number;
+            /**
+             * Honest Numbers
+             * @description The `memory_impact_honest_numbers` switch is on: the fields marked so are set and the page shows them.
+             * @default false
+             */
+            honest_numbers: boolean;
             /** Items Delivered */
             items_delivered: number;
+            /**
+             * Items Reached
+             * @description Distinct items with a usage row (delivered, returned by a search or cited) in the conversations counted in conversations_attributed, so the two agree. Set while `honest_numbers` is on.
+             * @default 0
+             */
+            items_reached: number;
             /**
              * Proposals Applied
              * @description Decided proposals that were approved.
              */
             proposals_applied: number;
+            /**
+             * Proposals Applied Auto
+             * @description Of proposals_applied, those approved with no reviewer, under the approval policy.
+             * @default 0
+             */
+            proposals_applied_auto: number;
             /**
              * Proposals Checked
              * @description Proposals made in the window whose memory checks have finished.
@@ -59809,6 +59827,12 @@ export interface components {
             proposals_decided: number;
             /** Proposals Open */
             proposals_open: number;
+            /**
+             * Proposals Rejected Auto
+             * @description Of the decided proposals that were rejected, those closed with no reviewer: already known, or their evidence withdrawn.
+             * @default 0
+             */
+            proposals_rejected_auto: number;
             /**
              * Proposals Verified
              * @description Checked proposals whose checks showed a clear lift.
@@ -61259,12 +61283,24 @@ export interface components {
         JudgementRowOut: {
             /** Approved As Is */
             approved_as_is: number;
+            /**
+             * Approved Auto
+             * @description Of approved_as_is, the proposals approved with no reviewer: applied automatically under the approval policy. A decision is a reviewer's only when its policy decision is `review`.
+             * @default 0
+             */
+            approved_auto: number;
             /** Approved Edited */
             approved_edited: number;
             /** Open */
             open: number;
             /** Rejected */
             rejected: number;
+            /**
+             * Rejected Auto
+             * @description Of rejected, the proposals closed with no reviewer: already known, or their evidence withdrawn.
+             * @default 0
+             */
+            rejected_auto: number;
             /** Signal Kind */
             signal_kind: string;
         };
@@ -67219,6 +67255,17 @@ export interface components {
             /** Recorded */
             recorded: boolean;
         };
+        /** NodeFindingOut */
+        NodeFindingOut: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Metrics */
+            metrics: {
+                [key: string]: number | null;
+            };
+        };
         /** NodeImpactOut */
         NodeImpactOut: {
             /** Attributed */
@@ -67227,6 +67274,28 @@ export interface components {
             attributed_succeeded: number;
             /** Attributed Success Rate */
             attributed_success_rate: number | null;
+            /**
+             * Comparable
+             * @description Both sides have at least 10 conversations, so the two rates can be set side by side. Set while `honest_numbers` is on.
+             * @default true
+             */
+            comparable: boolean;
+            /**
+             * Findings
+             * @description On a node flagged worse_with_items: its open or acted-on Topic Findings, while the `session_analysis_topic_findings` switch is on.
+             */
+            findings?: components["schemas"]["NodeFindingOut"][];
+            /**
+             * Items
+             * @description On a node flagged worse_with_items: up to five organisation items that reached its conversations.
+             */
+            items?: components["schemas"]["NodeItemOut"][];
+            /**
+             * Items Total
+             * @description How many organisation items reached its conversations.
+             * @default 0
+             */
+            items_total: number;
             /** Name */
             name: string | null;
             /** Node Id */
@@ -67242,6 +67311,19 @@ export interface components {
             unattributed_succeeded: number;
             /** Unattributed Success Rate */
             unattributed_success_rate: number | null;
+            /**
+             * Worse With Items
+             * @description Comparable, and conversations an item reached succeeded at least 15 points less often than those no item reached. Not a measure of effect. Set while `honest_numbers` is on.
+             * @default false
+             */
+            worse_with_items: boolean;
+        };
+        /** NodeItemOut */
+        NodeItemOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** NotSharedReason */
         NotSharedReason: {
@@ -69553,6 +69635,12 @@ export interface components {
             /** Days */
             days: number;
             embeddings: components["schemas"]["EmbeddingsOut"];
+            /**
+             * Honest Numbers
+             * @description The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.
+             * @default false
+             */
+            honest_numbers: boolean;
             /** Judgement */
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];

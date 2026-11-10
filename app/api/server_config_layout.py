@@ -6702,6 +6702,16 @@ FIELDS: dict[str, _Field] = {
         "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
+    "corporate_memory_v2.impact_honest_numbers": {
+        "label": "Honest numbers on Health & impact",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Make the item and conversation counts agree, show success rates only from 10 conversations on "
+        "each side, flag where conversations an item reached do worse, and split automatic approvals from a "
+        "reviewer's.",
+        "control": "toggle",
+    },
     "features.memory_decision_effects": {
         "label": "Show what memory decisions do",
         "area": "knowledge",

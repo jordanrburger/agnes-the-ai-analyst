@@ -794,9 +794,14 @@ def memory_pipeline(
     for proposal in unbacked["proposals"]:
         typer.echo(f"  {proposal['id']}  {proposal['status']:<10}  {proposal['subject']}")
     for row in body["judgement"]:
+        automatic = (
+            f"  of which automatic: approved={row.get('approved_auto', 0)}  closed={row.get('rejected_auto', 0)}"
+            if body.get("honest_numbers")
+            else ""
+        )
         typer.echo(
             f"judged {row['signal_kind']}: as-is={row['approved_as_is']}  edited={row['approved_edited']}  "
-            f"rejected={row['rejected']}  open={row['open']}"
+            f"rejected={row['rejected']}  open={row['open']}{automatic}"
         )
     typer.echo(f"kai notes: active={body['kai']['active']}  withdrawn={body['kai']['withdrawn']}")
 
@@ -823,6 +828,12 @@ def memory_impact(
     typer.echo(f"share approved: {_percent(body['share_approved'])}")
     typer.echo(f"share verified: {_percent(body['share_verified'])}")
     typer.echo(f"items delivered: {body['items_delivered']}")
+    if body.get("honest_numbers"):
+        typer.echo(
+            f"decided automatically: approved={body['proposals_applied_auto']}  "
+            f"closed={body['proposals_rejected_auto']}"
+        )
+        typer.echo(f"items that reached a conversation: {body['items_reached']}")
     for corpus in body["corpora"]:
         if not corpus["attributable"]:
             typer.echo(f"{corpus['corpus']} conversations: {corpus['conversations']}  not attributable yet")
@@ -846,4 +857,5 @@ def memory_impact(
                 f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} reached by an item,"
                 f" {_percent(row['attributed_success_rate'])} succeeded; {row['unattributed']} reached by none,"
                 f" {_percent(row['unattributed_success_rate'])} succeeded"
+                + ("  [did worse with an item]" if row.get("worse_with_items") else "")
             )
