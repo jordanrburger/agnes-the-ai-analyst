@@ -1583,6 +1583,7 @@ FIELDS: dict[str, _Field] = {
         "help": "How often analysis runs, for example 1 day, 12h or 90m. A bare "
         "number means minutes. Between 5 minutes and 1 week. Wins over the "
         "legacy minutes setting.",
+        "hidden": "tuning",
     },
     "session_analysis.interval_minutes": {
         "label": "Analyse every (legacy)",
@@ -1629,6 +1630,7 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "How long a chat conversation must be quiet before it is analysed. A longer wait merges "
         "bursts of one conversation into one AI call. 5 to 1440.",
+        "hidden": "tuning",
     },
     "session_analysis.max_concurrent": {
         "label": "Parallel extractions",
@@ -1637,6 +1639,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many analyses run at the same time, 1 to 32. Higher is "
         "faster but loads your AI provider's shared rate limit.",
+        "hidden": "tuning",
     },
     "session_analysis.clustering.enabled": {
         "label": "Group conversations into topics",
@@ -1655,6 +1658,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Topics are normally refitted from the current ones, so they "
         "stay stable. Every this many days they are refitted from scratch "
         "instead. 1 to 3650.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.match_threshold": {
         "label": "How alike a Conversation Topic must be to keep its identity",
@@ -1664,6 +1668,7 @@ FIELDS: dict[str, _Field] = {
         "help": "After each refit, a new group of conversations keeps an existing "
         "Conversation Topic's name and history only if it is at least this similar. "
         "Lowering it merges different work into one Conversation Topic. 0.5 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.retire_after_cold_refits": {
         "label": "Full refits before an unused Conversation Topic retires",
@@ -1672,6 +1677,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many full refits in a row a Conversation Topic can go unmatched "
         "before it is retired. Until then it is paused and can come back. 1 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.model": {
         "label": "Model for naming Conversation Topics",
@@ -1679,6 +1685,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Writes Conversation Topic names and groups them into Conversation Categories and Themes. Blank uses the session analysis model.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.rename_check_below": {
         "label": "When to recheck a Conversation Topic's name",
@@ -1686,6 +1693,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "When a Conversation Topic's conversations have moved this far from where it was named, the next run asks whether the name still fits. 0.5 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.max_name_fit_checks_per_run": {
         "label": "Conversation Topic name checks per run",
@@ -1693,6 +1701,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most Conversation Topics one naming run checks because their name no longer matches their conversations; one AI call each. 0 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.name_fit_below": {
         "label": "When a Conversation Topic's name needs checking",
@@ -1700,6 +1709,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "A Conversation Topic is checked when fewer than this share of its conversations' labels and summaries share a word with its name. 0 to 1.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.name_fit_recheck_days": {
         "label": "Days between Conversation Topic name checks",
@@ -1707,6 +1717,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Days before a Conversation Topic that was named or checked is checked again. 1 to 365.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.max_naming_calls_per_run": {
         "label": "Naming calls per run",
@@ -1714,6 +1725,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most AI calls one naming run makes; the rest wait for the next run. 0 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.max_new_categories_per_run": {
         "label": "New Conversation Categories per run",
@@ -1721,6 +1733,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most new Conversation Categories one run may add; more go to the closest existing one. 0 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.max_new_themes_per_run": {
         "label": "New Conversation Themes per run",
@@ -1728,6 +1741,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most new Conversation Themes one run may add; more go to the closest existing one. 0 to 50.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.induction_max_topics": {
         "label": "Conversation Topics per grouping call",
@@ -1735,6 +1749,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most Conversation Topics sent in one grouping call; above it they are grouped in batches. 20 to 5000.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.naming_backfill_threshold": {
         "label": "Wait for embeddings before naming",
@@ -1742,6 +1757,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "While more than this share of analysed conversations still waits for an embedding, naming waits. 0.0 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.hierarchy.enabled": {
         "label": "Show the Conversation Taxonomy on the page",
@@ -1793,6 +1809,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Use the cheapest model this instance can call.",
+        "hidden": "tuning",
     },
     "session_analysis.manual_capture.enabled": {
         "label": "Let admins send one conversation to memory",
@@ -1819,6 +1836,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many failing conversations about one tool or gap, within "
         "the window, before a report is filed. 1 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.failure_issues.min_users": {
         "label": "Different people before a report",
@@ -1826,6 +1844,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people those conversations must come from. 1 to 1000.",
+        "hidden": "tuning",
     },
     "session_analysis.failure_issues.window_days": {
         "label": "Days to look back for failures",
@@ -1833,6 +1852,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many days back each daily run looks for failing conversations. 1 to 365.",
+        "hidden": "tuning",
     },
     "session_analysis.failure_issues.max_sessions_per_update": {
         "label": "Conversations listed per report",
@@ -1840,6 +1860,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.enabled": {
         "label": "Flag Topics that need attention",
@@ -1854,6 +1875,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many days of conversations each daily check covers; a finding closes itself once its condition has stayed clear this long. 1 to 365.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.low_success_gap_points": {
         "label": "Success gap that flags a Topic",
@@ -1861,6 +1883,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many percentage points below the instance's success rate a Topic must sit. 1 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.low_success_min_conversations": {
         "label": "Conversations before a success check",
@@ -1868,6 +1891,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many conversations a Topic needs within the window before its success rate is judged. 1 to 100000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.low_success_min_users": {
         "label": "People before a success check",
@@ -1875,6 +1899,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people those conversations must come from. 1 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.low_success_min_behavioral_share": {
         "label": "Share of failures that are behavioural",
@@ -1882,6 +1907,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How much of a Topic's failure must be misunderstanding, incomplete or poor answers rather than technical errors. 0.0 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.missing_knowledge_min_signals": {
         "label": "Missing-knowledge signals that flag a Topic",
@@ -1889,6 +1915,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many times, within the window, conversations in a Topic ran into knowledge the organisation had not written down. 1 to 100000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.missing_knowledge_min_users": {
         "label": "People missing knowledge before a flag",
@@ -1896,6 +1923,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people those signals must come from. 1 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.teaching_rate_multiple": {
         "label": "Teaching rate that flags a Topic",
@@ -1903,6 +1931,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many times the instance's rate of people teaching or correcting the assistant, per conversation, a Topic must reach. 1 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.teaching_min_users": {
         "label": "People teaching before a flag",
@@ -1910,6 +1939,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people must have taught or corrected the assistant in the Topic. 1 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.skill_proposals.enabled": {
         "label": "Draft skills for failing Topics",
@@ -1931,6 +1961,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many percentage points below the rest of the instance, on the same Topics, an agent's success rate must sit. 1 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_conversations": {
         "label": "Conversations before an agent check",
@@ -1938,6 +1969,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many of an agent's conversations, within the window, are needed before its success rate is judged. 1 to 100000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_users": {
         "label": "People before an agent check",
@@ -1945,6 +1977,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people those conversations, and the failures behind an Instruction Proposal, must come from. 3 to 10000; never fewer than 3.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_behavioral_share": {
         "label": "Share of an agent's failures that are behavioural",
@@ -1952,6 +1985,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How much of an agent's failure must be misunderstanding, incomplete or poor answers. 0.0 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_topics": {
         "label": "Topics an agent's failures must span",
@@ -1959,6 +1993,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many Conversation Topics an agent's failures must span before an Instruction Proposal is considered; failures in one Topic are a skill question. 2 to 1000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_failures_per_topic": {
         "label": "Failures that count a Topic",
@@ -1966,6 +2001,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many of an agent's behavioural failures a Topic needs before it counts towards that span. 1 to 100000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.max_person_share": {
         "label": "Largest share one person may hold",
@@ -1973,6 +2009,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "The largest share of an agent's failures one person may account for before an Instruction Proposal is considered; above it, the behaviour is that person's preference. 0.05 to 0.333; never above a third.",
+        "hidden": "tuning",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
