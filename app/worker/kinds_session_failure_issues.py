@@ -134,6 +134,7 @@ def _append(
     body = evidence_comment(cluster, new, build=APP_VERSION)
     attached.update({evidence_key(row): _stamp(row) for row in new})
     links.set_attached(cluster.key, attached, now=now)
+    links.record_conversations(issue["id"], new, now=now)
     try:
         comment = issues.add_comment(
             issue["id"], author_id=SYSTEM_REPORTER_ID, author_email=None, author_kind="reporter", body=body
@@ -186,6 +187,7 @@ def _file(
         attached={evidence_key(r): _stamp(r) for r in conversations},
         now=now,
     )
+    links.record_conversations(row["id"], conversations, now=now)
     log_safe(
         user_id=SYSTEM_REPORTER_ID,
         action="session_analysis.failure_issue.filed",
@@ -201,14 +203,16 @@ def _file(
 
 
 def _adopt(cluster: FailureCluster, issue: dict[str, Any], *, now: datetime, links: Any) -> None:
+    earlier = [r for r in cluster.conversations if r["ended_at"] <= issue["created_at"]]
     links.link(
         cluster_key=cluster.key,
         failure_type=cluster.failure_type,
         subject=cluster.subject,
         issue_id=issue["id"],
-        attached={evidence_key(r): _stamp(r) for r in cluster.conversations if r["ended_at"] <= issue["created_at"]},
+        attached={evidence_key(r): _stamp(r) for r in earlier},
         now=now,
     )
+    links.record_conversations(issue["id"], earlier, now=now)
 
 
 def _stamp(row: dict[str, Any]) -> str:

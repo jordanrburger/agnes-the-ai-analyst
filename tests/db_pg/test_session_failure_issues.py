@@ -56,7 +56,7 @@ def _failure(
 def _threads(issue):
     from src.repositories import session_failure_issues_repo
 
-    return {key.partition(":")[2] for key in session_failure_issues_repo().attached_for_issue(issue["id"])}
+    return {row["thread_id"] for row in session_failure_issues_repo().conversations_for_issue(issue["id"], 200)}
 
 
 def _issues():

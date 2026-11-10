@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from src.models.session_failure_issues import SessionFailureIssue
+from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
 
 _RUN_LOCK_NAME = "session-failure-issues"
 
@@ -72,11 +72,33 @@ class SessionFailureIssuesPgRepository:
                         taken.setdefault(key, row["cluster_key"])
         return taken
 
-    def attached_for_issue(self, issue_id: str) -> dict[str, str]:
-        table = SessionFailureIssue.__table__
+    def record_conversations(self, issue_id: str, conversations: Sequence[dict[str, Any]], *, now: datetime) -> None:
+        if not conversations:
+            return
+        values = [
+            {
+                "issue_id": issue_id,
+                "source": row["source"],
+                "thread_id": row["thread_id"],
+                "ended_at": row["ended_at"],
+                "attached_at": now,
+            }
+            for row in conversations
+        ]
+        stmt = pg_insert(SessionFailureIssueConversation).values(values).on_conflict_do_nothing()
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    def conversations_for_issue(self, issue_id: str, limit: int) -> list[dict[str, Any]]:
+        table = SessionFailureIssueConversation.__table__
+        stmt = (
+            sa.select(table.c.source, table.c.thread_id, table.c.ended_at)
+            .where(table.c.issue_id == issue_id)
+            .order_by(table.c.ended_at.desc(), table.c.thread_id)
+            .limit(limit)
+        )
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.select(table.c.attached).where(table.c.issue_id == issue_id)).scalars()
-            return {key: seen for attached in rows for key, seen in (attached or {}).items()}
+            return [dict(r) for r in conn.execute(stmt).mappings()]
 
     def get(self, cluster_key: str) -> dict[str, Any] | None:
         table = SessionFailureIssue.__table__

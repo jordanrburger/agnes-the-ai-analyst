@@ -1384,10 +1384,16 @@ attached by link.
   lists its conversations, newest first and up to `max_sessions_per_update`,
   each linking to `/admin/session-analysis?thread=<id>&source=<corpus>`, and
   only for a caller with Transcript access (`GET /api/issues/{id}` →
-  `session_analysis_conversations`, read from `session_failure_issues.attached`).
-  A retracted or purged conversation has no facet row, so it is never
-  attached; one attached earlier is a dead link afterwards. Reports filed
-  before this change carry their links in the body and stay restricted.
+  `session_analysis_conversations`). Every conversation a report was filed with
+  or given as evidence is kept for that report in
+  `session_failure_issue_conversations` (Postgres-only, migration `0520`), apart
+  from the `session_failure_issues.attached` map the run uses to dedupe within
+  the window, so the panel keeps a report's conversations after the window
+  moves on or the cluster files a new report. A retracted or purged
+  conversation has no facet row, so it is never attached; one attached earlier
+  is a dead link afterwards. Reports filed before this change carry their
+  earlier links in the body and stay restricted; evidence added to them later
+  is listed on their panel like a new report's.
 - **Where it goes.** An `issue_reports` row created by
   `system:session-analysis` with `source_surface = 'session_analysis_signals'`
   (`kind = bug`). It appears in `/admin/issues` when issue reporting

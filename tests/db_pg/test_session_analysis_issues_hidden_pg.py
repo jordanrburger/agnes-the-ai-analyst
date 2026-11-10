@@ -98,12 +98,9 @@ def test_a_report_without_conversation_links_is_readable_and_its_links_need_the_
         source_surface=SIGNALS_SURFACE,
         context={"session_analysis_cluster": "platform:unpaired_tool_call"},
     )
-    session_failure_issues_repo().link(
-        cluster_key="platform:unpaired_tool_call",
-        failure_type="platform",
-        subject="unpaired_tool_call",
-        issue_id=filed["id"],
-        attached={"chat:chat_abc": "2026-11-09T10:00:00+00:00"},
+    session_failure_issues_repo().record_conversations(
+        filed["id"],
+        [{"source": "chat", "thread_id": "chat_abc", "ended_at": datetime(2026, 11, 9, 10, tzinfo=UTC)}],
         now=datetime.now(UTC),
     )
 

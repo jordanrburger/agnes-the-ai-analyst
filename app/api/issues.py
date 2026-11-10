@@ -2181,20 +2181,20 @@ async def get_issue(
 
 
 def _session_analysis_conversations(row: dict, user: Any) -> list[dict] | None:
-    if row.get("source_surface") != SESSION_ANALYSIS_SIGNALS_SURFACE or not _reads_session_analysis_issues(user):
+    surfaces = (SESSION_ANALYSIS_SURFACE, SESSION_ANALYSIS_SIGNALS_SURFACE)
+    if row.get("source_surface") not in surfaces or not _reads_session_analysis_issues(user):
         return None
     from app.instance_config import SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS, get_session_analysis_failure_issues_config
     from src.repositories import RequiresPostgresBackend, session_failure_issues_repo
-    from src.session_analysis.failure_issues import attached_conversations
+    from src.session_analysis.failure_issues import panel_conversations
 
-    try:
-        attached = session_failure_issues_repo().attached_for_issue(row["id"])
-    except RequiresPostgresBackend:
-        return None
     limit = (get_session_analysis_failure_issues_config() or {}).get(
         "max_sessions_per_update", SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS["max_sessions_per_update"][0]
     )
-    return attached_conversations(attached, "", limit)
+    try:
+        return panel_conversations(session_failure_issues_repo().conversations_for_issue(row["id"], limit))
+    except RequiresPostgresBackend:
+        return None
 
 
 def _tracker_bound_after() -> datetime | None:

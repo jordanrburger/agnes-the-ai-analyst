@@ -215,14 +215,16 @@ def evidence_comment(
     return "\n".join(lines)
 
 
-def attached_conversations(attached: dict[str, str], base_url: str, limit: int) -> list[dict[str, Any]]:
-    rows = []
-    for key, seen in attached.items():
-        source, _, thread_id = key.partition(":")
-        if source and thread_id:
-            rows.append({"source": source, "thread_id": thread_id, "ended_at": seen})
-    rows.sort(key=lambda row: row["ended_at"], reverse=True)
-    return [{**row, "href": conversation_link(base_url, row)} for row in rows[:limit]]
+def panel_conversations(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "source": row["source"],
+            "thread_id": row["thread_id"],
+            "ended_at": row["ended_at"].isoformat(),
+            "href": conversation_link("", row),
+        }
+        for row in rows
+    ]
 
 
 def issue_closed_at(issue: dict[str, Any]) -> datetime | None:

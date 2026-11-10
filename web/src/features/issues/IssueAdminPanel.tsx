@@ -1,6 +1,14 @@
 import { useState } from 'react'
 import { Button, Label, Textarea } from '@keboola/design'
-import { AppLink, CollapsibleList, Timestamp } from '../../patterns'
+import {
+  AppLink,
+  IndexSection,
+  QUICK_FILTER_THRESHOLD,
+  Timestamp,
+  formatAbsolute,
+  type Column,
+} from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import { EXTERNAL_ERROR, PANEL, RESOLVED_BANNER } from './styles'
 import type { IssueDetail } from './types'
 
@@ -154,7 +162,29 @@ export function ResolveBox({
   )
 }
 
+type PanelConversation = NonNullable<IssueDetail['session_analysis_conversations']>[number]
+
+function conversationKind(conversation: PanelConversation): string {
+  return conversation.source === 'chat' ? 'Chat conversation' : 'Analyst session'
+}
+
+const CONVERSATION_COLUMNS: Column<PanelConversation>[] = [
+  {
+    id: 'conversation',
+    header: 'Conversation',
+    cell: (conversation) => (
+      <AppLink href={conversation.href}>{conversationKind(conversation)}</AppLink>
+    ),
+  },
+  {
+    id: 'ended',
+    header: 'Ended',
+    cell: (conversation) => <Timestamp value={conversation.ended_at} />,
+  },
+]
+
 function SessionAnalysisConversations({ detail }: Pick<IssueAdminPanelProps, 'detail'>) {
+  const { term, setTerm } = useUrlSearchTerm('conversations')
   const conversations = detail.session_analysis_conversations
   if (!conversations || conversations.length === 0) return null
   return (
@@ -164,20 +194,31 @@ function SessionAnalysisConversations({ detail }: Pick<IssueAdminPanelProps, 'de
         The conversations session analysis attached to this report, newest first. Only people with
         Transcript access see them.
       </p>
-      <CollapsibleList
-        label="Conversations"
-        initialCount={5}
-        items={conversations.map((conversation) => ({
-          id: conversation.source + ':' + conversation.thread_id,
-          summary: (
-            <>
-              <AppLink href={conversation.href}>
-                {conversation.source === 'chat' ? 'Chat conversation' : 'Analyst session'}
-              </AppLink>{' '}
-              · <Timestamp value={conversation.ended_at} />
-            </>
-          ),
-        }))}
+      <IndexSection
+        headless
+        title="Conversations"
+        query={{ data: conversations, isPending: false, isError: false, error: null }}
+        search={
+          conversations.length > QUICK_FILTER_THRESHOLD
+            ? {
+                label: 'Search conversations',
+                value: term,
+                onChange: setTerm,
+                searchText: (conversation) => [
+                  conversationKind(conversation),
+                  conversation.thread_id,
+                  formatAbsolute(conversation.ended_at),
+                ],
+              }
+            : undefined
+        }
+        nothingFound="No conversations match this search."
+        body={{
+          columns: CONVERSATION_COLUMNS,
+          rowKey: (conversation) => conversation.source + ':' + conversation.thread_id,
+          tableClassName: 'ds-table',
+          messages: { loading: 'Loading conversations', empty: 'No conversations' },
+        }}
       />
     </section>
   )
