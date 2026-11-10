@@ -1668,7 +1668,7 @@ A message one session's agent sends into another session of the same Collaborati
 _Avoid_: Mention, notification, hand-off, delegation
 
 **Teams bot**:
-The instance's own bot in Microsoft Teams, through which a person chats with Agnes in a 1:1 Teams conversation. Each instance registers it in its own Microsoft tenant (an Azure Bot with an Entra app registration) and gives Agnes the registration's app ID, tenant ID, app type and app password; Microsoft sends messages to the instance's messaging endpoint, `/api/teams/messages`. Exists only where the `teams_bot` switch is on.
+The instance's own bot in Microsoft Teams, through which a person chats with Agnes in a 1:1 Teams conversation, or by @mentioning it in a channel or group chat an admin has enabled (a Teams channel grant), where everyone there reads the answers. Each instance registers it in its own Microsoft tenant (an Azure Bot with an Entra app registration) and gives Agnes the registration's app ID, tenant ID, app type and app password; Microsoft sends messages to the instance's messaging endpoint, `/api/teams/messages`. Exists only where the `teams_bot` switch is on.
 _Avoid_: Teams app (the package installed in Teams), Teams integration, Copilot, MS bot
 
 **Teams Account Link**:

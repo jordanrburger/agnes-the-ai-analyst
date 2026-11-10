@@ -8,7 +8,8 @@
     "0514_token_scopes_expiry",
     "0515_data_app_criticality",
     "0516_data_app_scaling_decisions",
-    "0517_powerbi_sync_groups"
+    "0517_powerbi_sync_groups",
+    "0518_teams_threads"
   ],
-  "stamp": "0518_data_app_trash"
+  "stamp": "0519_data_app_trash"
 }
