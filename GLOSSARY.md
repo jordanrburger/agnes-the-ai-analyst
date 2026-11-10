@@ -1026,6 +1026,10 @@ _Avoid_: OTEL key, ingest key
 Where a session in the overviews came from: a web chat, an uploaded transcript, or telemetry received over OpenTelemetry.
 _Avoid_: surface, channel
 
+**Session Transcript**:
+The record of one session that the Sessions overview shows and analyses: an uploaded transcript, a telemetry session, or the copy of a web chat made for the overview. Transcript retention deletes it; the web chat it was copied from stays in its owner's chat history.
+_Avoid_: conversation (for this record), chat log
+
 **Unassigned Session**:
 A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
 _Avoid_: anonymous session, orphan session
