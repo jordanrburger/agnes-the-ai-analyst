@@ -9241,6 +9241,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "instead, so subfolders created later are crawled too. OFF shows no suggestion."
             ),
         },
+        "quick_search": {
+            "kind": "bool",
+            "default": _flag_default("features", "quick_search", False),
+            "hint": (
+                "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
+                "and words from your earlier plain chats with Agnes. OFF keeps the classic search."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
@@ -10516,7 +10524,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "After each refit, Conversation Topics whose name no longer matches their conversations are "
                 "asked whether the name still fits, and renamed when it does not. Pinned names never change. "
-                "OFF by default."
+                "Warm refits also start new clusters where they help most, so more new Topics survive. OFF by default."
             ),
         },
         "personal_memory_capture": {

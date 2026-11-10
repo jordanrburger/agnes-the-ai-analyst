@@ -256,7 +256,9 @@ SWITCHES: tuple[Switch, ...] = (
             "After each refit, Conversation Topics whose name no longer matches their conversations are asked "
             "whether the name still fits, and renamed when it does not. At most "
             "session_analysis.taxonomy.max_name_fit_checks_per_run LLM calls per refit; pinned names never change. "
-            "Off: only Topics whose centroid moved are rechecked."
+            "Warm refits also start each extra cluster where it cuts total distance the most, rather than on the "
+            "farthest conversation, so new Topics survive. Off: only Topics whose centroid moved are rechecked, and "
+            "extra clusters start on the farthest conversation."
         ),
     ),
     Switch(
@@ -333,6 +335,24 @@ SWITCHES: tuple[Switch, ...] = (
             "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
             "and delete sit in a row menu, New agent asks for a name, and templates open from there. Off: the "
             "grouped list with its views, filters and Templates tab. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="quick_search",
+        purpose="rollout",
+        issue=6992,
+        introduced="2026-11-09",
+        config_keys=("features", "quick_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ctrl/Cmd K and the rail's search open one palette that finds the agents you can use (by name and "
+            "role), your conversations with them (by agent and last message) and words from your earlier "
+            "plain chats with Agnes, and opens the one you pick. Off: they open the classic search. Read on every page load."
         ),
     ),
     Switch(
