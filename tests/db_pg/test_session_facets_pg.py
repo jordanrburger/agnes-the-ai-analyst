@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import sqlalchemy as sa
 
 from src.repositories.session_facets_pg import UNPLACED
 from tests.db_pg._conversation_paths import place
@@ -259,6 +260,66 @@ def test_summary_counts_the_technical_split_from_the_stored_column(pg_engine_at_
     assert out["behavioral_failures"] == 1
     # A success is neither, however it was classified.
     assert out["technical_failures"] + out["behavioral_failures"] == out["total"] - out["succeeded"]
+
+
+def test_summary_headline_counts_leave_probes_out(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
+    repo.upsert(_row("ok", task_succeeded=True))
+    repo.upsert(_row("failed", task_succeeded=False, failure_type="capability_gap"))
+    repo.upsert(_row("probe_ok", task_succeeded=True, is_probe=True))
+    repo.upsert(_row("probe_broke", task_succeeded=False, is_technical_failure=True, is_probe=True))
+
+    out = repo.summary(since=None, source=None)
+    assert (out["total"], out["probes"]) == (2, 2)
+    assert out["succeeded"] == 1
+    assert out["technical_failures"] == 0
+    assert out["technical_failures"] + out["behavioral_failures"] == out["total"] - out["succeeded"]
+
+
+def test_a_correct_refusal_leaves_the_rates_and_clears_when_feedback_decides(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
+    repo.upsert(_row("ok", task_succeeded=True))
+    repo.upsert(_row("gap", task_succeeded=False, failure_type="capability_gap"))
+    repo.upsert(_row("refused", task_succeeded=False, failure_type="capability_gap"))
+    repo.upsert(_row("broke", task_succeeded=False, is_technical_failure=True))
+    repo.upsert(_row("thumbed", task_succeeded=False, success_signal_source="explicit_feedback"))
+
+    pending = {row["thread_id"]: row["extracted_at"] for row in repo.pending_correct_refusal_checks(10)}
+    assert set(pending) == {"gap", "refused"}
+    stale = pending["refused"] - timedelta(hours=1)
+    assert not repo.mark_correct_refusal("chat", "refused", True, extracted_at=stale)
+    assert repo.mark_correct_refusal("chat", "refused", True, extracted_at=pending["refused"])
+    assert repo.mark_correct_refusal("chat", "gap", False, extracted_at=pending["gap"])
+    assert not repo.mark_correct_refusal("chat", "refused", False, extracted_at=pending["refused"])
+    assert repo.pending_correct_refusal_checks(10) == []
+
+    out = repo.summary(since=None, source=None)
+    assert (out["total"], out["succeeded"], out["correct_refusals"]) == (4, 1, 1)
+
+    def failed(refusal: bool) -> list[dict]:
+        return repo.list_facets(
+            source=None, category=None, succeeded=False, limit=10, offset=0, correct_refusal=refusal
+        )
+
+    assert [r["thread_id"] for r in failed(True)] == ["refused"]
+    assert {r["thread_id"] for r in failed(False)} == {"gap", "broke", "thumbed"}
+
+    stored = failed(True)[0]
+    assert repo.update_reconciliation(
+        source="chat",
+        thread_id="refused",
+        expected_conversation_end=stored["conversation_end"],
+        expected_prompt_version=stored["prompt_version"],
+        extracted_at=datetime(2026, 9, 3, tzinfo=UTC),
+        task_succeeded=False,
+        failure_type="capability_gap",
+        failure_detail="",
+        failure_category=None,
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+        feedback_seen_at=datetime(2026, 9, 3, tzinfo=UTC),
+    )
+    assert repo.summary(since=None, source=None)["correct_refusals"] == 0
 
 
 def test_a_slower_older_extraction_cannot_overwrite_a_newer_one(pg_engine_at_head, monkeypatch):
@@ -1142,3 +1203,76 @@ def test_a_prompt_upgrade_that_saw_the_same_feedback_rewrites_the_verdict(pg_eng
     )
 
     assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_succeeded"] is True
+
+
+def _run(engine, session_id: str, kind: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, prompt, session_id, status, "
+                "started_at) VALUES (:id, 'a1', 'u1', :kind, 'p', :session, 'succeeded', now())"
+            ),
+            {"id": f"{session_id}:{kind}", "kind": kind, "session": session_id},
+        )
+
+
+def test_started_by_comes_from_the_recorded_runs(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
+    for thread in ("scheduled", "replied", "token", "typed", "unrecorded"):
+        repo.upsert(_row(thread))
+    repo.upsert(_row("laptop", source="analyst"))
+    _run(repo._engine, "scheduled", "schedule")
+    _run(repo._engine, "replied", "schedule")
+    _run(repo._engine, "replied", "chat")
+    _run(repo._engine, "token", "api")
+    _run(repo._engine, "typed", "chat")
+    _run(repo._engine, "laptop", "schedule")
+
+    rows = repo.list_facets(source=None, category=None, succeeded=None, limit=50, offset=0, with_started_by=True)
+    assert {r["thread_id"]: r["started_by"] for r in rows} == {
+        "scheduled": "automated",
+        "replied": "person",
+        "token": "api",
+        "typed": "person",
+        "unrecorded": "person",
+        "laptop": "person",
+    }
+    assert repo.count_facets(source=None, category=None, succeeded=None, started_by="automated") == 1
+
+
+def test_summary_separates_automated_conversations_from_the_rates(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
+    repo.upsert(_row("scheduled", task_succeeded=False, failure_type="abrupt_termination"))
+    repo.upsert(_row("typed", task_succeeded=True))
+    _run(repo._engine, "scheduled", "schedule")
+    _run(repo._engine, "typed", "chat")
+
+    everyone = repo.summary(since=None, source=None)
+    people = repo.summary(since=None, source=None, started_by="person")
+    assert (everyone["total"], everyone["succeeded"]) == (2, 1)
+    assert (people["total"], people["succeeded"]) == (1, 1)
+    assert repo.daily_trend(since=datetime(2026, 1, 1, tzinfo=UTC), source=None, started_by="automated")[0]["total"] == 1
+    audience = repo.audience(since=None, source=None, started_by="person")
+    assert {r["started_by"]: r["total"] for r in audience["by_started_by"]} == {"person": 1, "automated": 1}
+
+
+def test_the_person_filter_lists_no_scores_and_honours_private_marks(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
+    with repo._engine.begin() as conn:
+        for user in ("open", "hidden"):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name) VALUES (:i, :e, :n)"),
+                {"i": user, "e": f"{user}@example.com", "n": user.title()},
+            )
+    repo.upsert(_row("visible", user_id="open"))
+    repo.upsert(_row("marked", user_id="hidden"))
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_sessions (id, user_email, surface, private_since) "
+                "VALUES ('marked', 'hidden@example.com', 'web', now())"
+            )
+        )
+
+    assert repo.audience(since=None, source=None)["by_person"] == [{"user_id": "open", "name": "Open"}]
+    assert repo.count_facets(source=None, category=None, succeeded=None, user_id="hidden") == 0

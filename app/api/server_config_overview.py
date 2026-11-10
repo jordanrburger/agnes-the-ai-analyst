@@ -749,9 +749,9 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     except (TypeError, ValueError):
         days_n = 0
     if days_n <= 0:
-        areas["privacy"] = AreaStatus(status="off", summary="Conversations kept forever")
+        areas["privacy"] = AreaStatus(status="off", summary="Session transcripts kept forever")
     else:
-        areas["privacy"] = AreaStatus(status="ok", summary=f"Conversations kept {_plural(days_n, 'day')}")
+        areas["privacy"] = AreaStatus(status="ok", summary=f"Session transcripts kept {_plural(days_n, 'day')}")
 
     instance_name = str(get_value("instance", "name", default="") or "").strip()
     areas["look"] = AreaStatus(status="ok" if instance_name else "off", summary=instance_name or "No company name set")

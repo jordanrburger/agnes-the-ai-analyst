@@ -71,6 +71,7 @@ function mount(watches: unknown[] = [], channels: unknown[] = []) {
         apiClient={apiClient}
         artifact={{ id: 'a1', title: 'Quarterly review' }}
         trashed={false}
+        agentProfiles
       />
     </QueryClientProvider>,
   )

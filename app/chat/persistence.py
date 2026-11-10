@@ -385,6 +385,18 @@ class ChatRepository:
         ).fetchone()
         return _row_to_session(row) if row else None
 
+    def get_teams_dm_session(self, user_email: str) -> Optional[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.get_teams_dm_session(user_email)
+        row = self._conn.execute(
+            _SESSION_SELECT
+            + " WHERE s.surface = 'teams_dm' AND s.user_email = ? AND s.archived = FALSE"
+            + _SESSION_GROUP
+            + " ORDER BY s.started_at DESC, s.id DESC LIMIT 1",
+            [user_email],
+        ).fetchone()
+        return _row_to_session(row) if row else None
+
     def get_slack_thread_session(
         self,
         slack_channel_id: str,

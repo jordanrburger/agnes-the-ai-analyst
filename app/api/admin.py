@@ -1746,7 +1746,7 @@ def _validate_mcp_edge_identity_section(sections: dict[str, dict[str, Any]]) -> 
             return str(patch[key] or "").strip()
         return str(instance_config.get_value(edge.SECTION, key, default="") or "").strip()
 
-    for key in ("header", "request_id_header"):
+    for key in ("header", "request_id_header", "client_ip_header"):
         name = effective(key)
         if name and not edge.header_name(name):
             raise HTTPException(
@@ -5794,6 +5794,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "Cf-Ray",
             "hint": "Request header carrying the edge's request id, recorded on each audited tool call.",
         },
+        "client_ip_header": {
+            "kind": "string",
+            "default": "Cf-Connecting-Ip",
+            "hint": "Request header in which the edge proxy reports the client's IP address, recorded on each "
+            "audited call. A value that is not an IP address is ignored.",
+        },
         "jwks_url": {
             "kind": "string",
             "default": "",
@@ -7643,6 +7649,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "was named, the next naming run asks whether the name still fits. Clamped 0.5-1.0."
                     ),
                 },
+                "max_name_fit_checks_per_run": {
+                    "kind": "int",
+                    "default": 5,
+                    "hint": (
+                        "Most Conversation Topics one naming run checks because their name no longer matches their "
+                        "conversations, worst first. One LLM call each, with no retry. 0 checks none. Clamped 0-100."
+                    ),
+                },
+                "name_fit_below": {
+                    "kind": "float",
+                    "default": 0.75,
+                    "hint": (
+                        "A Conversation Topic is checked when fewer than this share of its conversations' labels "
+                        "and summaries share a word with its name. Clamped 0.0-1.0."
+                    ),
+                },
+                "name_fit_recheck_days": {
+                    "kind": "int",
+                    "default": 14,
+                    "hint": "Days before a Conversation Topic named or checked is checked again. Clamped 1-365.",
+                },
                 "max_naming_calls_per_run": {
                     "kind": "int",
                     "default": 200,
@@ -7697,6 +7724,67 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "bool",
                     "default": _flag_default_path(("session_analysis", "hierarchy", "enabled"), False),
                     "hint": "Off by default. Applies on the next page load, no restart.",
+                },
+            },
+        },
+        "needs_attention": {
+            "kind": "object",
+            "hint": (
+                "A Needs attention section at the top of the Overview tab on /admin/session-analysis, "
+                "with open Topic Findings and the worst problems in the selected window."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "needs_attention", "enabled"), False),
+                    "hint": "Off by default. Applies on the next page load, no restart.",
+                },
+            },
+        },
+        "run_end": {
+            "kind": "object",
+            "hint": (
+                "A verdict rule that files a conversation whose latest agent run was recorded as "
+                "stopped as a technical failure. It can turn a success into a failure."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "run_end", "enabled"), False),
+                    "hint": "Off by default. Applies to conversations extracted from now on, no restart.",
+                },
+            },
+        },
+        "started_by": {
+            "kind": "object",
+            "hint": (
+                "Started by, Person and Agent filters on /admin/session-analysis, so success rates "
+                "can be read without automated conversations."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "started_by", "enabled"), False),
+                    "hint": "Off by default. Applies on the next page load, no restart.",
+                },
+            },
+        },
+        "correct_refusal": {
+            "kind": "object",
+            "hint": (
+                "Reads failed conversations for a Correct Refusal, so a request the assistant rightly "
+                "withheld leaves failure rates and stays visible. One small AI call per failed conversation."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "correct_refusal", "enabled"), False),
+                    "hint": "Off by default. Spends a small amount per failed conversation.",
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "The model for this check. Use the cheapest one this instance can call.",
                 },
             },
         },
@@ -8272,7 +8360,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "enabled": {
             "kind": "bool",
             "default": False,
-            "hint": "Microsoft Teams bot (being built): shows the Teams card for the app password and messaging endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+            "hint": "Microsoft Teams bot: shows the Teams card for the app password and messaging endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
         },
         "app_id": {
             "kind": "string",
@@ -9151,6 +9239,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF keeps the technical name as the only name, typed by hand."
             ),
         },
+        "quick_search": {
+            "kind": "bool",
+            "default": _flag_default("features", "quick_search", False),
+            "hint": (
+                "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
+                "and words from your earlier plain chats with Agnes. OFF keeps the classic search."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
@@ -9413,11 +9509,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agnes_features", False),
             "hint": (
-                "Agnes features: the product pages that explain what Agnes can "
-                "do and the timeline of what is new, reached from the Help "
-                "menu, plus /api/agnes-features*. OFF by default. OFF: the pages "
-                "and the API answer 404 and Help keeps pointing at the "
-                "documentation and the changelog. Read on every request."
+                "Agnes features: the pages that explain what Agnes can do and what is "
+                "new, reached from the Help menu, plus their API (/api/agnes-features*). "
+                "OFF by default. Off: the pages and the API answer 404."
             ),
         },
         "knowledge_digests_enabled": {
@@ -9452,15 +9546,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Off: the catalog pages and the approval and owner "
                 "APIs answer 404, metric responses carry no approval block, and "
                 "metric entries in an Artifact are not published or verified."
-            ),
-        },
-        "agnes_features": {
-            "kind": "bool",
-            "default": _flag_default("features", "agnes_features", False),
-            "hint": (
-                "Agnes features: the pages that explain what Agnes can do and what is "
-                "new, reached from the Help menu, plus their API (/api/agnes-features*). "
-                "OFF by default. Off: the pages and the API answer 404."
             ),
         },
         "agent_workflows": {
@@ -10426,6 +10511,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
                 "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
+        "session_topic_name_fit_check": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_topic_name_fit_check", False),
+            "hint": (
+                "After each refit, Conversation Topics whose name no longer matches their conversations are "
+                "asked whether the name still fits, and renamed when it does not. Pinned names never change. "
+                "Warm refits also start new clusters where they help most, so more new Topics survive. OFF by default."
             ),
         },
         "personal_memory_capture": {
@@ -18064,22 +18158,18 @@ def update_table(
                         ),
                     )
 
-                from src.access_policy_validate import PolicyValidationError, validate_policy_sql
-
-                _mapping_table_names = {
-                    r["name"] for r in table_registry_repo().list_all() if r.get("policy_mapping") and r.get("name")
-                }
-                try:
-                    validate_policy_sql(
-                        updates["access_policy_sql"],
-                        table_id=table_id,
-                        table_name=merged.get("name") or table_id,
-                        mapping_table_names=_mapping_table_names,
-                        for_remote=(merged.get("query_mode") == "remote"),
-                        view_name=view_name_for_registry_row({**merged, "id": table_id}),
-                    )
-                except PolicyValidationError as e:
-                    raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+                _validate_policy_for_row(
+                    updates["access_policy_sql"],
+                    table_id=table_id,
+                    row={**merged, "enforcement_mode": _final_enforcement_mode},
+                )
+            elif merged.get("access_policy_sql") and updates.keys() & _POLICY_ENGINE_FIELDS:
+                _validate_policy_for_row(
+                    merged["access_policy_sql"],
+                    table_id=table_id,
+                    row={**merged, "enforcement_mode": _final_enforcement_mode},
+                    mappings_only=True,
+                )
 
             # §4 (Task 14) — access_policy_note is MANDATORY whenever a non-null
             # access_policy_sql is attached or replaced. Tasks 2/4 deliberately
@@ -18830,6 +18920,52 @@ def _policy_preview_matrix_derived(
     return union_coverage, no_op, pairwise_overlap
 
 
+_POLICY_ENGINE_FIELDS = frozenset({"source_type", "query_mode", "connection_id", "enforcement_mode"})
+
+
+def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappings_only: bool = False) -> None:
+    from src.access_policy_validate import (
+        PolicyValidationError,
+        reject_unreadable_mapping_tables,
+        remote_policy_engine,
+        rewritten_mapping_names,
+        unreadable_mapping_tables,
+        validate_policy_sql,
+    )
+
+    row = {**row, "id": table_id}
+    registry_rows = table_registry_repo().list_all()
+    table_name = row.get("name") or table_id
+    view_name = view_name_for_registry_row(row)
+    unreadable = unreadable_mapping_tables(row, registry_rows)
+    rewritten = rewritten_mapping_names(row, registry_rows)
+    refuse_qualified = remote_policy_engine(row) == "databricks"
+    try:
+        if mappings_only:
+            reject_unreadable_mapping_tables(
+                policy_sql,
+                table_name=table_name,
+                view_name=view_name,
+                unreadable_mapping_tables=unreadable,
+                rewritten_mapping_names=rewritten,
+                refuse_qualified=refuse_qualified,
+            )
+        else:
+            validate_policy_sql(
+                policy_sql,
+                table_id=table_id,
+                table_name=table_name,
+                mapping_table_names={r["name"] for r in registry_rows if r.get("policy_mapping") and r.get("name")},
+                for_remote=(row.get("query_mode") == "remote"),
+                view_name=view_name,
+                unreadable_mapping_tables=unreadable,
+                rewritten_mapping_names=rewritten,
+                refuse_qualified=refuse_qualified,
+            )
+    except PolicyValidationError as e:
+        raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+
+
 def _policy_preview_dialect(row: dict) -> str | None:
     """Which transpile dialect (if any) a LIVE read of this table's policy
     actually executes in -- so the preview's "Transpiled for <dialect>"
@@ -19213,22 +19349,7 @@ def preview_table_policy(
         )
 
     if is_candidate:
-        from src.access_policy_validate import PolicyValidationError, validate_policy_sql
-
-        mapping_table_names = {
-            r["name"] for r in table_registry_repo().list_all() if r.get("policy_mapping") and r.get("name")
-        }
-        try:
-            validate_policy_sql(
-                policy_sql,
-                table_id=table_id,
-                table_name=row.get("name") or table_id,
-                mapping_table_names=mapping_table_names,
-                for_remote=(row.get("query_mode") == "remote"),
-                view_name=view_name_for_registry_row(row),
-            )
-        except PolicyValidationError as e:
-            raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+        _validate_policy_for_row(policy_sql, table_id=table_id, row=row)
 
     # K1-sweep finding 3 (#1979): a `query_mode='remote'` table on a
     # transpiling engine does NOT execute the DuckDB-dialect text above on a
@@ -19504,7 +19625,6 @@ def preview_table_policy_all_groups(
     ``agnes init`` default, deliberately filtered like an analyst everywhere
     else) is refused here; a browser session or a full-surface PAT is not.
     """
-    from src.access_policy_validate import PolicyValidationError, validate_policy_sql
     from src.db import get_analytics_db_readonly
     from src.repositories import user_groups_repo
     from src.sql_ident import quote_ident
@@ -19525,20 +19645,7 @@ def preview_table_policy_all_groups(
             ),
         )
 
-    mapping_table_names = {
-        r["name"] for r in table_registry_repo().list_all() if r.get("policy_mapping") and r.get("name")
-    }
-    try:
-        validate_policy_sql(
-            policy_sql,
-            table_id=table_id,
-            table_name=row.get("name") or table_id,
-            mapping_table_names=mapping_table_names,
-            for_remote=(row.get("query_mode") == "remote"),
-            view_name=view_name_for_registry_row(row),
-        )
-    except PolicyValidationError as e:
-        raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+    _validate_policy_for_row(policy_sql, table_id=table_id, row=row)
 
     # P2.6 -- checked before running a COUNT per group: a mapping table
     # that never synced at all has no view to query, so every group would
@@ -19881,22 +19988,7 @@ def preview_table_policy_matrix(
         )
 
     if is_candidate:
-        from src.access_policy_validate import PolicyValidationError, validate_policy_sql
-
-        mapping_table_names = {
-            r["name"] for r in table_registry_repo().list_all() if r.get("policy_mapping") and r.get("name")
-        }
-        try:
-            validate_policy_sql(
-                policy_sql,
-                table_id=table_id,
-                table_name=row.get("name") or table_id,
-                mapping_table_names=mapping_table_names,
-                for_remote=(row.get("query_mode") == "remote"),
-                view_name=view_name_for_registry_row(row),
-            )
-        except PolicyValidationError as e:
-            raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+        _validate_policy_for_row(policy_sql, table_id=table_id, row=row)
 
     # K1-sweep finding 3 (#1979), same as `preview_table_policy` above: a
     # `query_mode='remote'` table on a transpiling engine does not execute

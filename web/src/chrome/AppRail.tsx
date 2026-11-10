@@ -9,6 +9,7 @@ import {
 } from 'react'
 import type { Nav } from '../bootstrap'
 import { useRailBell } from '../features/notifications/railBadge'
+import { QuickSearch } from '../features/quick-search/QuickSearch'
 import { AppLink } from '../patterns/AppLink'
 import { AgnesIcon, type AgnesIconName } from '../patterns/icons/AgnesIcon'
 import { AdminRailNav } from './AdminRailNav'
@@ -843,6 +844,7 @@ export function AppRail({ nav }: { nav: Nav }) {
         <RailAccount nav={nav} path={pathname} adminPage={adminPage} menus={menus} cards={cards} />
       </div>
       <span className="rail-tab" ref={tabRef} aria-hidden="true" hidden />
+      <QuickSearch />
     </nav>
   )
 }

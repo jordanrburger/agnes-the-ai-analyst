@@ -1,2 +1,0 @@
-### Fixed
-- **Chat on Vertex AI no longer sends two failing requests to `claude-sonnet-4-5@20250929` on every turn.** The chat CLI asked that model for a session title of its own on each turn, a project that has not enabled it refused both attempts, and each refusal was recorded as a failed model call. The runner now gives the CLI session a name, so the CLI makes no title call on any provider; Agnes titles chats itself. `chat.vertex_background_model` still sets the model for the CLI's other background work, such as reading a web page it fetched.

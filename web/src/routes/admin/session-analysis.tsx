@@ -11,12 +11,16 @@ import {
 import { useAudit } from '../../features/admin-session-analysis/audit'
 import {
   rowKey,
+  useAudienceFilters,
   useConversationFilters,
   useConversations,
 } from '../../features/admin-session-analysis/conversations'
 import { ConversationPanel } from '../../features/admin-session-analysis/detail'
 import type { CategoryOrdering } from '../../features/admin-session-analysis/overview'
+import { useAttentionFindings } from '../../features/admin-session-analysis/attention'
+import { reviewRoles, topicFindingsOn } from '../../features/improvement/paths'
 import { PromptDialog } from '../../features/admin-session-analysis/prompt'
+import { RunConfirm } from '../../features/admin-session-analysis/run'
 import {
   listKey,
   resolve,
@@ -61,11 +65,25 @@ function SessionAnalysisRoute() {
   const openRow = opened && opened.list === currentList ? opened.row : null
   const [openTopic, setOpenTopic] = useState<Topic | null>(null)
   const [prompt, setPrompt] = useState(false)
+  const [confirmingRun, setConfirmingRun] = useState(false)
   const [changesTerm, setChangesTerm] = useState('')
 
   const summary = useQuery({
-    queryKey: ['admin-session-analysis', 'summary', resolved.days, resolved.corpus],
-    queryFn: () => client.summary(resolved.days, resolved.corpus),
+    queryKey: [
+      'admin-session-analysis',
+      'summary',
+      resolved.days,
+      resolved.corpus,
+      search.started,
+      search.person,
+      search.agent,
+    ],
+    queryFn: () =>
+      client.summary(resolved.days, resolved.corpus, {
+        started_by: search.started,
+        user_id: search.person,
+        agent_id: search.agent,
+      }),
     placeholderData: keepPreviousData,
     retry: (failures, error) => !needsPostgres(error) && failures < 1,
   })
@@ -74,6 +92,9 @@ function SessionAnalysisRoute() {
     queryFn: () => client.status(),
   })
   const topics = useTopics(client)
+  const needsAttention = Boolean(status.data?.needs_attention) && resolved.view === 'overview'
+  const findingsOn = topicFindingsOn(bootstrap)
+  const attentionFindings = useAttentionFindings(client, needsAttention && findingsOn)
   const hierarchy = status.data?.hierarchy ?? false
   const overview = resolved.view === 'overview'
   const taxonomy = useTaxonomy(client, resolved.days, hierarchy)
@@ -106,6 +127,7 @@ function SessionAnalysisRoute() {
     setSearch,
     hierarchy ? taxonomy.data : undefined,
   )
+  const audience = useAudienceFilters(search, summary.data, setSearch)
   const conversations = useConversations(client, search, hierarchy)
 
   const run = useMutation({
@@ -133,9 +155,11 @@ function SessionAnalysisRoute() {
     setSearch,
     status: status.data,
     running: run.isPending,
-    onRun: () => run.mutate(),
+    onRun: () => setConfirmingRun(true),
     onPrompt: () => setPrompt(true),
     filters,
+    audience,
+    startedBy: status.data?.started_by ?? false,
     conversations,
     audit,
     topics,
@@ -149,6 +173,13 @@ function SessionAnalysisRoute() {
     setOrdering: (next: CategoryOrdering) =>
       setSearch({ order: next === 'total' ? undefined : next }),
     hierarchy,
+    attention: needsAttention
+      ? {
+          findings: attentionFindings.data,
+          findingsOn: findingsOn && !attentionFindings.isError,
+          roles: reviewRoles(bootstrap),
+        }
+      : null,
     taxonomy,
     index,
     openNode: search.node ?? null,
@@ -202,6 +233,16 @@ function SessionAnalysisRoute() {
         />
       )}
       <PromptDialog client={client} open={prompt} onClose={() => setPrompt(false)} />
+      <RunConfirm
+        client={client}
+        status={status.data}
+        open={confirmingRun}
+        onCancel={() => setConfirmingRun(false)}
+        onConfirm={() => {
+          setConfirmingRun(false)
+          run.mutate()
+        }}
+      />
     </DetailPage>
   )
 }

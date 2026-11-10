@@ -275,6 +275,13 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin listed Topic Findings with their evidence (sample conversation keys from several people).",
     ),
+    "session_analysis.correct_refusal.run": AuditEvent(
+        "session_analysis.correct_refusal.run",
+        "system",
+        "An admin read failed conversations for Correct Refusals from /admin/session-analysis or the CLI, "
+        "as a dry run or storing the marks. Cataloged because it spends money: one small LLM call per "
+        "conversation read.",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
@@ -1247,6 +1254,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "slack.message": AuditEvent(
         "slack.message", "read", "The Slack bot accepted an inbound DM or channel mention from a bound user."
+    ),
+    "teams.message": AuditEvent(
+        "teams.message", "read", "The Teams bot accepted an inbound personal chat message from a linked user."
     ),
     "slack.command": AuditEvent("slack.command", "mutation", "A Slack slash command was dispatched."),
     "chat_upload.pdf_conversion": AuditEvent(

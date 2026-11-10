@@ -74,7 +74,7 @@ AREAS: list[_Area] = [
     {
         "id": "privacy",
         "name": "Privacy & data kept",
-        "about": "How long Agnes keeps conversations and backups, and how it protects document permissions.",
+        "about": "How long Agnes keeps session transcripts and backups, and how it protects document permissions.",
         "operator": False,
     },
     {
@@ -787,12 +787,13 @@ FIELDS: dict[str, _Field] = {
         "deletes them. 0 keeps them forever.",
     },
     "retention.session_transcripts_days": {
-        "label": "Keep conversations for",
+        "label": "Keep session transcripts for",
         "area": "privacy",
         "group": "Retention",
         "tier": "basic",
         "unit": "days",
-        "help": "Older conversations are deleted. Choose Forever to keep everything.",
+        "help": "Older transcripts and telemetry in Sessions are deleted, with their analysis. Web chats stay "
+        "in their owners' chat history. Choose Forever to keep everything.",
         "control": "duration",
         "essential": 36,
     },
@@ -1596,6 +1597,27 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "When a Conversation Topic's conversations have moved this far from where it was named, the next run asks whether the name still fits. 0.5 to 1.0.",
     },
+    "session_analysis.taxonomy.max_name_fit_checks_per_run": {
+        "label": "Conversation Topic name checks per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most Conversation Topics one naming run checks because their name no longer matches their conversations; one AI call each. 0 to 100.",
+    },
+    "session_analysis.taxonomy.name_fit_below": {
+        "label": "When a Conversation Topic's name needs checking",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A Conversation Topic is checked when fewer than this share of its conversations' labels and summaries share a word with its name. 0 to 1.",
+    },
+    "session_analysis.taxonomy.name_fit_recheck_days": {
+        "label": "Days between Conversation Topic name checks",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Days before a Conversation Topic that was named or checked is checked again. 1 to 365.",
+    },
     "session_analysis.taxonomy.max_naming_calls_per_run": {
         "label": "Naming calls per run",
         "area": "knowledge",
@@ -1640,6 +1662,47 @@ FIELDS: dict[str, _Field] = {
         "analysis, with what changed, renaming, moving, merging and retiring, and "
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
+    },
+    "session_analysis.needs_attention.enabled": {
+        "label": "Open the page with what needs attention",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Shows open Topic Findings and the worst problems in the selected window at the "
+        "top of Session analysis, each linking to its conversations. No AI call. Off by default.",
+    },
+    "session_analysis.run_end.enabled": {
+        "label": "Use how a run ended in the verdict",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Files a run the platform recorded as stopped as a technical failure, even "
+        "where the model called it a success. No AI call. Applies to conversations analysed "
+        "from now on. Off by default.",
+    },
+    "session_analysis.started_by.enabled": {
+        "label": "Filter the page by who started a conversation",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Adds Started by, Person and Agent filters to Session analysis, so "
+        "success rates can be read without automated conversations. Off by default.",
+    },
+    "session_analysis.correct_refusal.enabled": {
+        "label": "Find correct refusals",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Reads failed conversations for a request the assistant rightly withheld, so it "
+        "leaves failure rates and stays visible. One small AI call per failed conversation, from "
+        "stored text only. Off by default.",
+    },
+    "session_analysis.correct_refusal.model": {
+        "label": "Model for finding correct refusals",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Use the cheapest model this instance can call.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -3121,6 +3184,15 @@ FIELDS: dict[str, _Field] = {
         "control": "text",
         "help": "Request header carrying the edge's request id, recorded on each audited tool call. Default Cf-Ray.",
     },
+    "mcp_edge_identity.client_ip_header": {
+        "label": "Client IP header",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Request header in which the edge proxy reports the client's IP address, recorded on each "
+        "audited call. Default Cf-Connecting-Ip. A value that is not an IP address is ignored.",
+    },
     "mcp_edge_identity.jwks_url": {
         "label": "Signing keys address",
         "area": "integrations",
@@ -4029,6 +4101,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
         "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
+        "control": "toggle",
+    },
+    "features.quick_search": {
+        "label": "Quick search",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
+        "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
     "features.agent_first_prompts": {
@@ -5244,6 +5325,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
         "control": "toggle",
     },
+    "features.session_topic_name_fit_check": {
+        "label": "Recheck Conversation Topic names against their conversations",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After each refit, Conversation Topics whose name no longer matches their conversations are asked whether the name still fits, and renamed when it does not. Pinned names never change. Refits also start new clusters where they help most, so more new Topics survive.",
+        "control": "toggle",
+    },
     "features.personal_memory_capture": {
         "label": "Propose notes from what people say about themselves",
         "area": "chat",
@@ -5323,7 +5412,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Microsoft Teams",
         "tier": "advanced",
         "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
-        "endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+        "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
     },
     "teams.app_id": {
         "label": "Teams app ID",

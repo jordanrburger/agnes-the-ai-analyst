@@ -1134,3 +1134,18 @@ def test_list_recent_for_owner_keeps_the_owners_agent_work_in_the_window(repo):
 
     assert ids == ["r_long", "r_today", "r_late_finish"]
     assert [r["id"] for r in repo.list_recent_for_owner("u_owner", since=_T0, limit=1)] == ["r_long"]
+
+
+def test_latest_run_ends_reads_each_conversations_newest_run(repo):
+    now = datetime.now(UTC)
+    _open(repo, "older", session_id="s1", started=now - timedelta(hours=1))
+    _open(repo, "newer", session_id="s1", started=now)
+    _open(repo, "other", session_id="s2", started=now)
+    repo.close_run("older", "failed", error_code="boom")
+    repo.close_run("newer", "succeeded")
+
+    ends = repo.latest_run_ends(["s1", "s2", "absent"])
+
+    assert set(ends) == {"s1", "s2"}
+    assert (ends["s1"]["status"], ends["s1"]["error_code"]) == ("succeeded", None)
+    assert repo.latest_run_ends([]) == {}

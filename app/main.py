@@ -590,6 +590,12 @@ async def _chat_docker_sandbox_ok(chat_config) -> bool:
             "update apps-runner to the matching application release before adopting the gateway"
         )
         return False
+    if type(result.get("metadata_guard_protocol")) is not int or result["metadata_guard_protocol"] != 1:
+        logging.getLogger("app.main").error(
+            "Docker chat requires apps-runner metadata guard protocol 1; "
+            "update apps-runner to the matching application release before adopting the gateway"
+        )
+        return False
     if getattr(chat_config, "harness", "claude-code") == "copilot":
         contract = result.get("contract_version")
         if not isinstance(contract, int) or isinstance(contract, bool) or contract < 10:

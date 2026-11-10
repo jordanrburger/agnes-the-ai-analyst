@@ -31,9 +31,11 @@ def _upsert_outcomes() -> sa.TextClause:
 
 _UPSERT_OUTCOMES = _upsert_outcomes()
 _UPSERT_REJECTED = sa.text(
-    "insert into otlp_rejected_token_minutes (minute, replica, token_id, user_id, reason, requests) "
-    "values (:minute, :replica, :token_id, :user_id, :reason, :requests) "
-    "on conflict (minute, replica, token_id, user_id, reason) do update set requests = excluded.requests"
+    "insert into otlp_rejected_token_minutes "
+    "(minute, replica, token_id, user_id, reason, scheme, user_agent, requests) "
+    "values (:minute, :replica, :token_id, :user_id, :reason, :scheme, :user_agent, :requests) "
+    "on conflict (minute, replica, token_id, user_id, reason, scheme, user_agent) "
+    "do update set requests = excluded.requests"
 )
 _UPSERT_LOCK_WAITS = sa.text(
     "insert into otlp_lock_wait_minutes (minute, replica, waiters_max, longest_ms_max) "
@@ -41,6 +43,17 @@ _UPSERT_LOCK_WAITS = sa.text(
     "on conflict (minute, replica) do update set "
     "waiters_max = greatest(otlp_lock_wait_minutes.waiters_max, excluded.waiters_max), "
     "longest_ms_max = greatest(otlp_lock_wait_minutes.longest_ms_max, excluded.longest_ms_max)"
+)
+_REJECTED_GROUPS = sa.text(
+    "with per_agent as (select token_id, user_id, reason, scheme, user_agent, sum(requests)::bigint as requests, "
+    "min(minute) as first_minute, max(minute) as last_minute from otlp_rejected_token_minutes "
+    "where minute >= :since and minute < :until group by token_id, user_id, reason, scheme, user_agent) "
+    "select token_id, user_id, reason, scheme, "
+    "(array_agg(user_agent order by requests desc, user_agent))[1] as user_agent, count(*)::int as user_agents, "
+    "sum(requests)::bigint as requests, min(first_minute) as first_minute, max(last_minute) as last_minute "
+    "from per_agent group by token_id, user_id, reason, scheme, "
+    "case when token_id = '' and user_id = '' then user_agent else '' end "
+    "order by requests desc, last_minute desc limit :limit"
 )
 _HISTOGRAM_SUMS = ", ".join(f"coalesce(sum({c}), 0) as {c}" for c in (*_WAIT_HISTOGRAM, *_INGEST_HISTOGRAM))
 
@@ -170,31 +183,30 @@ class TelemetryHealthPgRepository:
         window = {"since": since, "until": until}
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(
-                    "select token_id, user_id, reason, sum(requests)::bigint as requests, "
-                    "min(minute) as first_minute, max(minute) as last_minute from otlp_rejected_token_minutes "
-                    "where minute >= :since and minute < :until group by token_id, user_id, reason "
-                    "order by requests desc, last_minute desc limit :limit"
-                ),
+                _REJECTED_GROUPS,
                 {**window, "limit": limit},
             ).mappings()
             tokens = [dict(row) for row in rows]
             totals = (
                 conn.execute(
                     sa.text(
-                        "select coalesce(sum(requests) filter (where token_id <> '' or user_id <> ''), 0)::bigint "
-                        "as identified, coalesce(sum(requests) filter (where token_id = '' and user_id = ''), 0)::bigint "
-                        "as anonymous from otlp_rejected_token_minutes where minute >= :since and minute < :until"
+                        "select reason, sum(requests)::bigint as requests, coalesce(sum(requests) "
+                        "filter (where token_id <> '' or user_id <> ''), 0)::bigint as identified "
+                        "from otlp_rejected_token_minutes where minute >= :since and minute < :until "
+                        "group by reason order by requests desc, reason"
                     ),
                     window,
                 )
                 .mappings()
-                .one()
+                .all()
             )
+        by_reason = [{"reason": row["reason"], "requests": int(row["requests"])} for row in totals]
+        identified = sum(int(row["identified"]) for row in totals)
         return {
             "tokens": tokens,
-            "identified_requests": int(totals["identified"]),
-            "anonymous_requests": int(totals["anonymous"]),
+            "by_reason": by_reason,
+            "identified_requests": identified,
+            "anonymous_requests": sum(row["requests"] for row in by_reason) - identified,
         }
 
     def projection_jobs(self, since: datetime, until: datetime, now: datetime) -> dict[str, Any]:

@@ -102,8 +102,16 @@ def test_a_data_file_only_a_test_helper_reads_selects_the_tests_importing_that_h
 
 def test_a_module_level_binding_change_selects_the_tests_of_the_functions_using_it(repo):
     repo_dir, base = repo
+    base = _commit(
+        repo_dir,
+        {
+            "tests/test_registry.py": 'import importlib\n\n\ndef test_registry():\n    assert importlib.import_module("src." + "report").LIMIT\n'
+        },
+    )
     head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
-    assert _select(repo_dir, base, head).tests == {"tests/test_total.py::test_total"}
+    selection = _select(repo_dir, base, head, {**MAP, "tests": [*TESTS, "tests/test_registry.py::test_registry"]})
+    assert selection.tests == {"tests/test_total.py::test_total"}
+    assert "tests/test_registry.py" in selection.files
 
 
 @pytest.mark.parametrize("statement", ["register(LIMIT)", "ROUTE = router.add(LIMIT)"])
