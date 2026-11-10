@@ -1436,6 +1436,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
     },
+    "artifacts.limits.max_versions_per_day": {
+        "label": "Versions per artifact per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one person may publish to one artifact per UTC day, its pages included, "
+        "1 to 100,000. A publish over it is refused until midnight UTC.",
+    },
+    "artifacts.limits.max_live_versions": {
+        "label": "Versions kept per artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many versions one artifact keeps, 1 to 100,000; for a page, every revision of that page "
+        "counts. A publish at the cap is refused; lowering it never deletes versions.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
