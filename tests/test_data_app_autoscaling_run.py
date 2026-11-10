@@ -70,14 +70,13 @@ def world(monkeypatch):
         {"id": "a2", "slug": "calm", "name": "Calm", "state": "running", "size": "small", "criticality": 3},
     ]
     apps, decisions, inbox = FakeApps(rows), FakeDecisions(), FakeInbox()
+    import app.api.data_apps as data_apps_api
     import src.repositories as repos
 
     monkeypatch.setattr(repos, "data_apps_repo", lambda: apps)
     monkeypatch.setattr(repos, "data_app_scaling_decisions_repo", lambda: decisions)
     monkeypatch.setattr(repos, "notifications_inbox_repo", lambda: inbox)
     monkeypatch.setattr(run, "enabled", lambda: True)
-    import app.api.data_apps as data_apps_api
-
     monkeypatch.setattr(repos, "use_pg", lambda: True)
     monkeypatch.setattr(data_apps_api, "try_acquire_op_lease", lambda slug: (True, "holder"))
     monkeypatch.setattr(data_apps_api, "release_op_lease", lambda slug, holder: None)
