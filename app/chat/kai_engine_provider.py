@@ -1963,7 +1963,10 @@ class KaiEngineHandle:
                 "Wait for that answer to finish, or start a new chat session."
             )
         logger.warning("kai engine refused the turn for %s (%s): %s", self._chat_id, resp.status_code, resp.text[:500])
-        return "The engine could not accept this message. Send it again, or start a new chat session."
+        return (
+            f"The chat engine could not accept this message (HTTP {resp.status_code}). "
+            "If it happens again, start a new chat session."
+        )
 
     def _emit_turn_failure(
         self,
