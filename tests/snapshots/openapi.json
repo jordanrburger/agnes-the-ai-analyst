@@ -54456,6 +54456,17 @@
             ],
             "title": "Exclude Paths"
           },
+          "extract_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extract Since"
+          },
           "provider": {
             "anyOf": [
               {

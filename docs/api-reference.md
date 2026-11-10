@@ -3116,6 +3116,18 @@ can be `document_limit`, `spend_cap` or `spend_cap_unreadable`. `reread_notice`
 /api/admin/ontology/drafts/{draft_id}/save` and `PUT
 /api/admin/prompts/facts-extraction`.
 
+**Fact-extraction start date (`facts_extract_since` switch).** `PATCH
+…/extraction/facts-config` accepts `extract_since`, a date written
+`YYYY-MM-DD`. Every facts-extraction pass of the connection then skips
+documents whose SharePoint last-modified time is before 00:00 UTC that day,
+or unknown, and counts them as `docs_skipped_before_since`. They are left
+out of `facts_pending_documents` and get no facts-ledger entry. A run on
+named `doc_ids` still reads them. `null` or an empty string clears the date,
+omitting the field leaves it alone, and a value that is not a date is
+refused with `422`. The response carries the stored `extract_since` while
+the switch is on. While the switch is off the field is refused with `409
+facts_extract_since_disabled` and a stored date is ignored.
+
 **Fact-extraction path exclusions (`facts_exclude_paths` switch).** `PATCH
 …/extraction/facts-config` accepts `exclude_paths`: a list of globs matched
 case-insensitively against each document's whole stored path (`*` is any run

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 import sqlalchemy as sa
@@ -80,6 +80,51 @@ def resolve_exclude_paths(connection: dict[str, Any] | None) -> list[str]:
     return stored_exclude_paths(connection)
 
 
+def extract_since_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("facts_extract_since"))
+
+
+def normalize_extract_since(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise TypeError("extract_since must be a date written YYYY-MM-DD")
+    try:
+        return date.fromisoformat(raw.strip()).isoformat()
+    except ValueError as exc:
+        raise ValueError("extract_since must be a date written YYYY-MM-DD") from exc
+
+
+def stored_extract_since(connection: dict[str, Any] | None) -> str | None:
+    raw = ((((connection or {}).get("config") or {}).get("extraction") or {}).get("facts") or {}).get("extract_since")
+    try:
+        return normalize_extract_since(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def resolve_extract_since(connection: dict[str, Any] | None) -> datetime | None:
+    if not connection or not extract_since_enabled():
+        return None
+    stored = stored_extract_since(connection)
+    return datetime.combine(date.fromisoformat(stored), time.min, tzinfo=UTC) if stored else None
+
+
+def modified_before(modified_at: Any, since: datetime | None) -> bool:
+    if since is None:
+        return False
+    if isinstance(modified_at, str):
+        try:
+            modified_at = datetime.fromisoformat(modified_at)
+        except ValueError:
+            return True
+    if not isinstance(modified_at, datetime):
+        return True
+    if modified_at.tzinfo is None:
+        modified_at = modified_at.replace(tzinfo=UTC)
+    return modified_at < since
+
+
 def _same_char(pattern_char: str, text_char: str) -> bool:
     return pattern_char in ("?", text_char) or pattern_char.lower() == text_char.lower()
 
@@ -133,27 +178,53 @@ def path_is_excluded(path: str | None, patterns: Sequence[str]) -> bool:
     return any(glob_match(path, pattern) for pattern in patterns)
 
 
+def _source_modified_at(corpus_ids: Iterable[str]) -> dict[str, Any]:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT cfs.corpus_file_id, cfs.source_modified_at FROM corpus_file_sources cfs "
+                "JOIN corpus_files cf ON cf.id = cfs.corpus_file_id "
+                "WHERE cf.corpus_id = ANY(:corpus_ids) AND cfs.source_doc_id IS NOT NULL"
+            ),
+            {"corpus_ids": sorted(set(corpus_ids))},
+        ).all()
+    return {str(r[0]): r[1] for r in rows}
+
+
 def included_files(
     rows: Iterable[dict[str, Any]],
     connection: dict[str, Any],
     report: Any,
     partition: tuple[int, int] | None,
     docs_state: dict[str, Any],
+    *,
+    named: bool = False,
 ) -> Iterator[dict[str, Any]]:
     from connectors.sharepoint.facts_extraction import _partition_of
 
+    if partition is not None and partition[1] > 1:
+        rows = [row for row in rows if _partition_of(str(row["id"]), partition[1]) == partition[0]]
     patterns = resolve_exclude_paths(connection)
+    since = None if named else resolve_extract_since(connection)
+    modified: dict[str, Any] = {}
+    if since is not None:
+        rows = list(rows)
+        modified = _source_modified_at(str(row["corpus_id"]) for row in rows if row.get("corpus_id"))
     for row in rows:
-        if not (patterns and path_is_excluded(row.get("path"), patterns)):
-            yield row
-            continue
         file_id = str(row["id"])
-        if partition is not None and partition[1] > 1 and _partition_of(file_id, partition[1]) != partition[0]:
-            continue
-        report.docs_skipped_excluded += 1
         status = (docs_state.get(file_id) or {}).get("status")
-        if status not in (EXCLUDED_STATUS, "batch-submitted"):
-            docs_state[file_id] = {"status": EXCLUDED_STATUS, "at": datetime.now(UTC).isoformat()}
+        if patterns and path_is_excluded(row.get("path"), patterns):
+            report.docs_skipped_excluded += 1
+            if status not in (EXCLUDED_STATUS, "batch-submitted"):
+                docs_state[file_id] = {"status": EXCLUDED_STATUS, "at": datetime.now(UTC).isoformat()}
+            continue
+        held_back = file_id in modified and status != "batch-submitted" and modified_before(modified[file_id], since)
+        if held_back:
+            report.docs_skipped_before_since += 1
+            continue
+        yield row
 
 
 def _excluded_where(selection: ExcludedSelection, alias: str = "f") -> tuple[str, dict[str, Any]]:

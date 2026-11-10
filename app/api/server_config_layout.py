@@ -4118,6 +4118,16 @@ FIELDS: dict[str, _Field] = {
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
     },
+    "features.facts_extract_since": {
+        "label": "Start fact extraction from a date",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Each SharePoint connection can set a date, and fact extraction then reads only documents "
+        "changed in SharePoint on or after it, so turning extraction on does not read the whole backlog. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.memory_defined_term_guard": {
         "label": "Keep changes to agreed definitions out of automatic approval",
         "area": "knowledge",

@@ -2625,6 +2625,51 @@ def test_an_excluded_path_is_skipped_only_while_the_switch_is_on(pg_env, monkeyp
     assert count_pending_documents(CONNECTION_ID) == 1
 
 
+def test_a_start_date_holds_back_older_documents_only_while_the_switch_is_on(pg_env, monkeypatch):
+    from datetime import UTC, datetime
+
+    from connectors.sharepoint.facts_extraction import count_pending_documents, save_state
+    from src.repositories import corpus_file_sources_repo, source_connections_repo
+
+    _seed_two_documents_one_in_a_data_room()
+    corpus_file_sources_repo().set_source_modified_at("cf_own", datetime(2026, 11, 12, tzinfo=UTC))
+    corpus_file_sources_repo().set_source_modified_at("cf_room", datetime(2025, 3, 1, tzinfo=UTC))
+    source_connections_repo().config_patch(CONNECTION_ID, {"extraction": {"facts": {"extract_since": "2026-11-10"}}})
+
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.extract_since_enabled", lambda: False)
+    assert count_pending_documents(CONNECTION_ID) == 2
+
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.extract_since_enabled", lambda: True)
+    assert count_pending_documents(CONNECTION_ID) == 1
+    on = StubExtractor([_stream(_OWN_NODE)])
+    report = _run(on)
+    assert report["docs_extracted"] == 1
+    assert report["docs_skipped_before_since"] == 1
+    assert all("Contoso" not in message for message in on.seen)
+    assert count_pending_documents(CONNECTION_ID) == 0
+
+    trial = StubExtractor([_stream(_ROOM_NODE)])
+    assert _run(trial, doc_ids=["doc_room"])["docs_extracted"] == 1
+
+    save_state(CONNECTION_ID, {"version": 1, "docs": {}})
+    source_connections_repo().config_patch(CONNECTION_ID, {"extraction": {"facts": {}}})
+    assert count_pending_documents(CONNECTION_ID) == 2
+
+
+def test_a_document_with_no_known_change_date_is_held_back_by_a_start_date():
+    from datetime import UTC, datetime
+
+    from connectors.sharepoint.facts_exclusions import modified_before
+
+    since = datetime(2026, 11, 10, tzinfo=UTC)
+    assert modified_before(None, since)
+    assert modified_before("not a date", since)
+    assert modified_before("2026-11-09T23:59:59", since)
+    assert not modified_before("2026-11-10T00:00:00+00:00", since)
+    assert not modified_before(datetime(2026, 11, 11, tzinfo=UTC).replace(tzinfo=None), since)
+    assert not modified_before(None, None)
+
+
 def test_prune_removes_excluded_evidence_and_sweeps_what_it_orphaned(pg_env, monkeypatch):
     _seed_two_documents_one_in_a_data_room()
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
