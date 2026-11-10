@@ -533,7 +533,10 @@ def bound_transaction() -> Iterator[None]:
     finally:
         _after_commit.reset(token)
     for callback in callbacks:
-        callback()
+        try:
+            callback()
+        except Exception:
+            logging.getLogger(__name__).warning("db_pg: an after-commit callback failed", exc_info=True)
 
 
 def after_commit(callback: Callable[[], None]) -> None:
