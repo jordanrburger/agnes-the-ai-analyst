@@ -110214,12 +110214,6 @@
             "title": "Model",
             "type": "string"
           },
-          "needs_attention": {
-            "default": false,
-            "description": "The `session_analysis_needs_attention` switch: the page shows Needs attention.",
-            "title": "Needs Attention",
-            "type": "boolean"
-          },
           "oldest_waiting_at": {
             "anyOf": [
               {
@@ -110230,11 +110224,6 @@
               }
             ],
             "title": "Oldest Waiting At"
-          },
-          "started_by": {
-            "default": false,
-            "title": "Started By",
-            "type": "boolean"
           },
           "telemetry_sessions": {
             "title": "Telemetry Sessions",
@@ -167587,7 +167576,7 @@
     },
     "/api/admin/session-analysis/correct-refusal-checks": {
       "post": {
-        "description": "Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.",
+        "description": "Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks. `409 session_analysis_disabled` while session analysis is off.",
         "operationId": "run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post",
         "parameters": [
           {
@@ -167817,7 +167806,7 @@
             }
           },
           {
-            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token).",
             "in": "query",
             "name": "started_by",
             "required": false,
@@ -167835,12 +167824,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token).",
               "title": "Started By"
             }
           },
           {
-            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "description": "Only one person's conversations (`users.id`).",
             "in": "query",
             "name": "user_id",
             "required": false,
@@ -167854,7 +167843,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "description": "Only one person's conversations (`users.id`).",
               "title": "User Id"
             }
           },
@@ -168065,7 +168054,7 @@
     },
     "/api/admin/session-analysis/facets/chat/{thread_id}/capture": {
       "post": {
-        "description": "Send one chat conversation's stored signals to corporate memory now, synchronously.\n\nRuns the capture the session-facets job runs, on the signals of the stored facet row, for a\nconversation the job does not capture again because it has not changed since its last capture,\nsuch as after a re-extraction. Returns the capture status and how many memory signals the stored row\nheld, never content. `unchanged` means nothing was written: the capture failed or ran out of time\nand the stored set was kept, or a newer capture of the conversation came first. It is not queued\nfor the job; calling again is safe, and a conversation that has continued is refused. Needs the `session_analysis_manual_capture` switch (`404` while it is off).\n`409` while session analysis, its chat corpus or corporate memory is off, when the stored row\ncomes from a prompt without memory signals, or when the conversation has continued since the\nrow was written; `404` when there is no stored row or the conversation can no longer be read.",
+        "description": "Send one chat conversation's stored signals to corporate memory now, synchronously.\n\nRuns the capture the session-facets job runs, on the signals of the stored facet row, for a\nconversation the job does not capture again because it has not changed since its last capture,\nsuch as after a re-extraction. Returns the capture status and how many memory signals the stored row\nheld, never content. `unchanged` means nothing was written: the capture failed or ran out of time\nand the stored set was kept, or a newer capture of the conversation came first. It is not queued\nfor the job; calling again is safe, and a conversation that has continued is refused.\n`409` while session analysis, its chat corpus or corporate memory is off, when the stored row\ncomes from a prompt without memory signals, or when the conversation has continued since the\nrow was written; `404` when there is no stored row or the conversation can no longer be read.",
         "operationId": "capture_api_admin_session_analysis_facets_chat__thread_id__capture_post",
         "parameters": [
           {
@@ -168502,7 +168491,7 @@
             }
           },
           {
-            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token).",
             "in": "query",
             "name": "started_by",
             "required": false,
@@ -168520,12 +168509,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token).",
               "title": "Started By"
             }
           },
           {
-            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "description": "Only one person's conversations (`users.id`).",
             "in": "query",
             "name": "user_id",
             "required": false,
@@ -168539,12 +168528,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "description": "Only one person's conversations (`users.id`).",
               "title": "User Id"
             }
           },
           {
-            "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+            "description": "Only conversations with this agent (`agents.id`).",
             "in": "query",
             "name": "agent_id",
             "required": false,
@@ -168558,7 +168547,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+              "description": "Only conversations with this agent (`agents.id`).",
               "title": "Agent Id"
             }
           },

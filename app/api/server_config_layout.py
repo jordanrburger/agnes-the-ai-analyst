@@ -1753,55 +1753,12 @@ FIELDS: dict[str, _Field] = {
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
     },
-    "session_analysis.needs_attention.enabled": {
-        "label": "Open the page with what needs attention",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Shows open Topic Findings and the worst problems in the selected window at the "
-        "top of Session analysis, each linking to its conversations. No AI call. Off by default.",
-    },
-    "session_analysis.run_end.enabled": {
-        "label": "Use how a run ended in the verdict",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Files a run the platform recorded as stopped as a technical failure, even "
-        "where the model called it a success. No AI call. Applies to conversations analysed "
-        "from now on. Off by default.",
-    },
-    "session_analysis.started_by.enabled": {
-        "label": "Filter the page by who started a conversation",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Adds Started by, Person and Agent filters to Session analysis, so "
-        "success rates can be read without automated conversations. Off by default.",
-    },
-    "session_analysis.correct_refusal.enabled": {
-        "label": "Find correct refusals",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Reads failed conversations for a request the assistant rightly withheld, so it "
-        "leaves failure rates and stays visible. One small AI call per failed conversation, from "
-        "stored text only. Off by default.",
-    },
     "session_analysis.correct_refusal.model": {
         "label": "Model for finding correct refusals",
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Use the cheapest model this instance can call.",
-    },
-    "session_analysis.manual_capture.enabled": {
-        "label": "Let admins send one conversation to memory",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Turns on an admin route that sends one chat conversation's stored signals to "
-        "corporate memory now, for a conversation re-extracted after it was captured. Each call "
-        "spends one capture's AI calls. Off by default.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",

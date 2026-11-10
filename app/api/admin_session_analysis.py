@@ -144,26 +144,10 @@ StartedBy = Literal["person", "automated", "api"]
 
 _STARTED_BY_HELP = (
     "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, "
-    "workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch."
+    "workflow or task) or `api` (a call with an access token)."
 )
-_USER_ID_HELP = "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch."
-_AGENT_ID_HELP = "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch."
-
-
-def started_by_enabled() -> bool:
-    return bool(switch_value("session_analysis_started_by"))
-
-
-def refuse_unless_started_by(**params: object) -> None:
-    used = sorted(name for name, value in params.items() if value)
-    if used and not started_by_enabled():
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "session_analysis_started_by_disabled",
-                "message": f"{', '.join(used)} needs the session_analysis_started_by switch on",
-            },
-        )
+_USER_ID_HELP = "Only one person's conversations (`users.id`)."
+_AGENT_ID_HELP = "Only conversations with this agent (`agents.id`)."
 
 
 class StartedByRow(BaseModel):
@@ -346,10 +330,6 @@ class SessionAnalysisStatus(BaseModel):
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
     hierarchy: bool = False
-    started_by: bool = False
-    needs_attention: bool = Field(
-        default=False, description="The `session_analysis_needs_attention` switch: the page shows Needs attention."
-    )
 
 
 class RunCorpusDetail(BaseModel):
@@ -686,7 +666,6 @@ def summary(
     first as an empty state.
     """
     cfg = get_session_analysis_config()
-    refuse_unless_started_by(started_by=started_by, user_id=user_id, agent_id=agent_id)
     since = window_since(days)
     repo = _repo()
     audience = {"started_by": started_by, "user_id": user_id, "agent_id": agent_id}
@@ -696,7 +675,7 @@ def summary(
     # render is a slower page and a second chance for the two halves to
     # disagree about the window.
     trend = repo.daily_trend(since=since, source=source, **audience)
-    breakdowns = repo.audience(since=since, source=source, **audience) if started_by_enabled() else {}
+    breakdowns = repo.audience(since=since, source=source, **audience)
     return {
         "enabled": cfg is not None,
         "days": days,
@@ -812,7 +791,6 @@ def facets(
     """
     q = q.strip() if q else None
     refuse_unless_hierarchy(q=q, theme=theme, topic=topic)
-    refuse_unless_started_by(started_by=started_by, user_id=user_id)
     since = window_since(days) if days else None
     repo = _repo()
     filters = {
@@ -834,7 +812,7 @@ def facets(
         "memory_reached": memory_reached,
         "correct_refusal": correct_refusal,
     }
-    rows = _with_run_ends(repo.list_facets(limit=limit, offset=offset, with_started_by=started_by_enabled(), **filters))
+    rows = _with_run_ends(repo.list_facets(limit=limit, offset=offset, with_started_by=True, **filters))
     return {
         "rows": rows,
         "total": repo.count_facets(**filters),
@@ -938,8 +916,6 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),
-        "started_by": started_by_enabled(),
-        "needs_attention": bool(switch_value("session_analysis_needs_attention")),
     }
 
 
@@ -969,7 +945,7 @@ def run_correct_refusals(
     _user: dict = Depends(require_admin),
     _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
-    """Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off."""
+    """Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks. `409 session_analysis_disabled` while session analysis is off."""
     from app.worker.kinds_session_facets import check_correct_refusals
     from src.observability.llm_context import llm_context
     from src.repositories import llm_calls_repo
@@ -977,14 +953,6 @@ def run_correct_refusals(
 
     if get_session_analysis_config() is None:
         raise HTTPException(status_code=409, detail={"code": "session_analysis_disabled"})
-    if not dry_run and not switch_value("session_analysis_correct_refusal"):
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "session_analysis_correct_refusal_disabled",
-                "message": "storing marks needs the session_analysis_correct_refusal switch on",
-            },
-        )
     started = datetime.now(UTC)
     run_id = f"correct-refusal-check:{uuid.uuid4().hex}"
     with llm_context(job_id=run_id):
@@ -1521,10 +1489,6 @@ def reextract(
 CAPTURE_SECONDS = 240.0
 
 
-def manual_capture_enabled() -> bool:
-    return bool(switch_value("session_analysis_manual_capture"))
-
-
 @router.post("/facets/chat/{thread_id}/capture", response_model=CaptureResult)
 def capture(
     thread_id: str,
@@ -1538,19 +1502,11 @@ def capture(
     such as after a re-extraction. Returns the capture status and how many memory signals the stored row
     held, never content. `unchanged` means nothing was written: the capture failed or ran out of time
     and the stored set was kept, or a newer capture of the conversation came first. It is not queued
-    for the job; calling again is safe, and a conversation that has continued is refused. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+    for the job; calling again is safe, and a conversation that has continued is refused.
     `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
     comes from a prompt without memory signals, or when the conversation has continued since the
     row was written; `404` when there is no stored row or the conversation can no longer be read.
     """
-    if not manual_capture_enabled():
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "session_analysis_manual_capture_disabled",
-                "message": "capturing one conversation needs the session_analysis_manual_capture switch on",
-            },
-        )
     cfg = get_session_analysis_config()
     if cfg is None:
         raise HTTPException(status_code=409, detail="session_analysis is disabled")

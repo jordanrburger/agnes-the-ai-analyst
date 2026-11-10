@@ -516,8 +516,7 @@ verdict, because a person's own thumb outranks the classifier.
 
 Two ways run it:
 
-- **On the schedule.** With the `session_analysis_correct_refusal` switch
-  on, each facets tick checks up to `max_conversations_per_run` unchecked
+- **On the schedule.** Each facets tick checks up to `max_conversations_per_run` unchecked
   rows after extraction, on `session_analysis.correct_refusal.model` (empty
   uses the facets model; pick the cheapest model the instance can call).
 - **By hand.** `POST /api/admin/session-analysis/correct-refusal-checks`
@@ -594,8 +593,7 @@ to the rule that produced it rather than being a black box:
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-4. **`run_end`** — with the `session_analysis_run_end` switch on, the
-   conversation's latest agent run ended in a way the platform recorded as a
+4. **`run_end`** — the conversation's latest agent run ended in a way the platform recorded as a
    stop: `timed_out`, `budget_exhausted`, `max_turns`, `context_exhausted`,
    `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
    the kai engine report even when they finish well, is not evidence and
@@ -729,7 +727,7 @@ the list to one agent.
 
 ### Who started a conversation
 
-With the `session_analysis_started_by` switch on, every chat row also answers
+Every chat row also answers
 who or what set it going, from the agent runs recorded for that conversation.
 It is computed when read, so it needs no column, no migration and no
 re-extraction, and it covers rows extracted long ago:
@@ -754,8 +752,7 @@ multi-turn session API (`agnes chat`) records no run either, so it reads as
 `agent_id` and answers `by_started_by`, `by_person` and `by_agent`, each
 leaving out its own filter so a choice can be changed without clearing it.
 `GET .../facets` takes `started_by` and `user_id`. Both stay behind Transcript
-access. With the switch off these parameters answer
-`404 session_analysis_started_by_disabled` and the breakdowns are empty.
+access.
 `by_person` lists names only, with no counts or rates, because it exists to fill
 a filter and not to rank people; a person's rates appear only once an admin
 chooses them. Private conversations are left out of all of it. Filters reach
@@ -1125,8 +1122,7 @@ here is delivered to agents yet; this is the capture stage only.
 
 The sweep never captures a conversation again while its `conversation_end` stays
 where its completed capture left it, so a chat conversation re-extracted without
-changing, whose stored signals changed, keeps its old memory signals. With the
-`session_analysis_manual_capture` switch on (off by default),
+changing, whose stored signals changed, keeps its old memory signals.
 `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture` runs the sweep's
 own capture for one such conversation, synchronously: it reads the stored facet
 row's `knowledge_signals`, reads the conversation the way the sweep does, and calls

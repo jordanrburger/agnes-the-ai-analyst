@@ -1192,9 +1192,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 - [Session analysis](/admin/session-analysis): what people use {{ brand }}
-  for and how it went. With **Open the page with what needs attention** on under
-  Session analysis in [Instance settings](/admin/server-config), the Overview
-  tab opens with **Needs attention**: up to three open Topic Findings, then the
+  for and how it went. The Overview tab opens with **Needs attention**: up to three open Topic Findings, then the
   worst problems in the window, source and Started by, Person and Agent filters
   you chose (a Category that succeeds far less often than the rest, the most
   common failure, and frustrated or unhappy people), each linking to the
@@ -1202,8 +1200,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
-  recorded error behind them. With **Find correct refusals** on under Session
-  analysis in [Instance settings](/admin/server-config), a failed conversation in
+  recorded error behind them. A failed conversation in
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
@@ -1243,9 +1240,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   file is analysed from the file alone. This stops new analysis only and erases
   nothing: to remove a session's analysis, mark it private or purge it. Turned back
   on, sessions that waited are analysed.
-  Turn on **Filter the page by who started a conversation** under Session
-  analysis in [Instance settings](/admin/server-config) to read success rates
-  without automated runs. **Started by** splits conversations into **People**,
+  To read success rates without automated runs, use **Started by**. It splits conversations into **People**,
   **Automated** (a schedule, webhook, delegation, workflow or task started it)
   and **API** (a call with an access token, which can be a person or a
   script). A scheduled conversation someone then replied to counts under
@@ -1258,10 +1253,8 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   every conversation, and say so while a filter is on.
   A conversation's panel shows **How the run ended**, from its latest agent
   run. **unknown** means the run recorded no reason, which is common and not a
-  problem by itself. Turn on **Use how a run ended in the verdict** under Session
-  analysis in [Instance settings](/admin/server-config) to count a run recorded
-  as stopped, for example by a time or budget limit, as a technical failure
-  whatever the model concluded. It costs no AI call and applies to conversations
+  problem by itself. A run recorded as stopped, for example by a time or budget
+  limit, counts as a technical failure whatever the model concluded. It costs no AI call and applies to conversations
   analysed from then on; a thumbs up or down still decides first.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
@@ -1271,9 +1264,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   Corporate Memory takes a chat conversation's Memory Signals once, and again
   only when the conversation continues. After you re-analyse a conversation
   that has not changed, its new Memory Signals stay out of Corporate Memory.
-  With **Let admins send one conversation to memory** on under Session analysis
-  in [Instance settings](/admin/server-config), an admin with Transcript access
-  can send them with
+  An admin with Transcript access can send them with
   `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`. It runs
   the same capture Corporate Memory runs on its own and answers `stored`, or
   `unchanged` when nothing was written: the capture failed or ran out of time,

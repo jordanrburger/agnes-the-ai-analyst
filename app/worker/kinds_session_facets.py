@@ -60,7 +60,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
-from app.switches import switch_value
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
@@ -485,8 +484,6 @@ def with_public_host(records: list[ConversationRecord]) -> list[ConversationReco
 
 
 def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
-    if not switch_value("session_analysis_run_end"):
-        return records
     try:
         runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
     except RequiresPostgresBackend:
@@ -919,7 +916,7 @@ def check_correct_refusals(*, limit: int, dry_run: bool, deadline: float | None 
 
 def _sweep_correct_refusals(deadline: float) -> int:
     cfg = get_session_analysis_config()
-    if cfg is None or not switch_value("session_analysis_correct_refusal"):
+    if cfg is None:
         return 0
     try:
         outcome = check_correct_refusals(limit=cfg["max_conversations_per_run"], dry_run=False, deadline=deadline)
