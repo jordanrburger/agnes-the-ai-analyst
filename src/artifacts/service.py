@@ -3329,7 +3329,7 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.comment.action": f"status.{status}"},
         )
-        return updated
+        return self._with_author_names([updated])[0]
 
     def delete_thread(self, *, actor: Any, artifact_id: str, thread_id: str) -> None:
         """Delete a thread and its replies (cascade) — an Editor, or the
@@ -3522,6 +3522,22 @@ class ArtifactsService:
         except KeyError as exc:
             raise NotFound("the stored document is missing from the object store") from exc
         return b"".join(chunks).decode("utf-8", "replace")
+
+    def read_built_html(self, artifact_id: str, number: int | None = None) -> str:
+        version = self._require_version(artifact_id, number, servable=True)
+        if version["source_type"] != "html":
+            raise ArtifactError(
+                "not_an_html_version",
+                409,
+                f"v{version['number']} was not published as HTML",
+                hint="read the source representation and republish it as Markdown",
+            )
+        try:
+            return b"".join(self.read_html(artifact_id, version["number"])).decode("utf-8")
+        except KeyError as exc:
+            raise NotFound("the stored document is missing from the object store") from exc
+        except UnicodeDecodeError as exc:
+            raise StorageFailed("the stored document is not valid UTF-8") from exc
 
     def read_source(self, artifact_id: str, number: int | None = None) -> tuple[str, str] | None:
         """``(content_type, text)`` of the retained source, or ``None``.

@@ -19,6 +19,7 @@ export function PanelCard({
       id={`agent-panel-${card}`}
       title={title}
       meta={meta}
+      density="compact"
       collapsible={open ? 'open' : 'closed'}
       open={open}
       onOpenChange={(next) => {

@@ -11,7 +11,9 @@ UNKNOWN_AGENT_API = "unknown_agent_api"
 UNKNOWN_SLACK_THREAD = "unknown_slack_thread"
 UNKNOWN_ORIGIN = "unknown"
 AGENT_EXCHANGE_ORIGIN = "agent_exchange"
-ALLOWED_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule", "slack_dm", AGENT_EXCHANGE_ORIGIN})
+ALLOWED_ORIGINS: frozenset[str] = frozenset(
+    {"session", "user_pat", "schedule", "slack_dm", "teams_dm", AGENT_EXCHANGE_ORIGIN}
+)
 ORIGINS: frozenset[str] = frozenset(
     {
         *ALLOWED_ORIGINS,
@@ -34,7 +36,7 @@ LEGACY_SURFACE_ORIGINS: dict[str, str] = {
     "web": "session",
     "slack_dm": "slack_dm",
     "slack_thread": UNKNOWN_SLACK_THREAD,
-    "teams_dm": UNKNOWN_ORIGIN,
+    "teams_dm": "teams_dm",
     "api": UNKNOWN_ORIGIN,
     "channel": "channel",
 }

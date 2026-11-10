@@ -1372,7 +1372,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
-| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations that used an item beside comparable ones, per Conversation Theme, Category and Topic. |
+| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations an item reached beside ones none reached, per Conversation Theme, Category and Topic. |
 
 Unless the `improvement_five_tabs` switch is off (TEAG-956) the strip is five tabs:
 Review, Corporate memory, Open questions, Source gaps and Health & impact.
@@ -1583,12 +1583,13 @@ never applies `retire`, so a person decides each one.
 [--json]`) and the *Impact* tab give criterion 7's numbers: proposals
 created in the window, the share approved (applied ÷ decided), the share
 verified (verified ÷ checked by their memory checks), items delivered, and
-the chat and analyst conversations that used an item with their success
+the chat and analyst conversations an item reached with their success
 rate (session analysis's `task_succeeded`). Beside them is the success rate
-of comparable conversations that used no item: those in the same
-Conversation Topics when topic clustering has an active run (`basis:
-same_topics`), otherwise all conversations (`basis: all_conversations`),
-labelled on the page. The comparison is listed per Topic and rolled up to
+of conversations no item reached: those in the same Conversation Topics
+when topic clustering has an active run (`basis: same_topics`), otherwise all
+conversations (`basis: all_conversations`), labelled on the page. This is not
+a measure of effect, because who an item reaches isn't random; memory checks
+test whether an item changes the answer. The comparison is listed per Topic and rolled up to
 Category and Theme, by durable taxonomy node, so it holds across refits
 (`docs/session-analysis.md` → *Impact per node*). An analyst corpus with no
 recorded usage in the window is shown as not attributable yet and left out

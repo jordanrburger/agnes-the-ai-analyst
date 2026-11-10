@@ -461,8 +461,7 @@
           "GET /api/v1/agents/{agent_id}/panel"
         ],
         "paths": [
-          "web/src/features/agent-panel/",
-          "web/src/islands/agent-panel/"
+          "web/src/features/agent-panel/"
         ],
         "keywords": [
           "agent panel"

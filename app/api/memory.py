@@ -312,7 +312,7 @@ class NodeImpactOut(BaseModel):
     attributed_succeeded: int
     attributed_success_rate: float | None
     unattributed: int = Field(
-        description="Conversations under this node that used no item, in Conversation Topics where some conversation did."
+        description="Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation."
     )
     unattributed_succeeded: int
     unattributed_success_rate: float | None
@@ -364,7 +364,7 @@ def memory_impact(
     days: int = Query(14, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
-    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only."""
+    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only."""
     from app.auth.super_admin import reads_transcript_derived
     from src.corporate_memory.impact import compute_impact
 

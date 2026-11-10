@@ -42,6 +42,7 @@ function renderPanel(onOpenPage = vi.fn()) {
         api={currentApi()}
         item={ITEM}
         agentId="ag1"
+        agentProfiles
         now={NOW}
         onOpenPage={onOpenPage}
         onMarkRead={vi.fn()}

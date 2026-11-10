@@ -321,6 +321,25 @@ def test_empty_fetch_is_never_treated_as_leaving_every_group(alice, google, pg_i
     assert _synced(alice["id"]) == {"grp_analysts@example.com"}
 
 
+def test_sign_in_during_an_outage_admits_only_a_recent_snapshot(alice, google, pg_instance, monkeypatch):
+    from app.auth.group_sync import GroupAnswer, apply_user_groups, sign_in_refusal
+
+    monkeypatch.setenv("AGNES_GOOGLE_GROUP_PREFIX", "grp_")
+    google.groups = ["grp_analysts@example.com"]
+    apply_user_groups(alice["id"], alice["email"], None)
+    outage = GroupAnswer(None, None)
+    assert sign_in_refusal(outage, alice["id"]) is None
+
+    with pg_instance.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE google_group_sync_state SET synced_at = current_timestamp - interval '8 days' WHERE user_id = :u"
+            ),
+            {"u": alice["id"]},
+        )
+    assert sign_in_refusal(outage, alice["id"]) == "group_check_unavailable"
+
+
 def test_background_resync_uses_the_current_email(alice, google, pg_instance, monkeypatch):
     """A task queued before an email change must not fetch the OLD address's groups."""
     import app.auth.group_sync as gs

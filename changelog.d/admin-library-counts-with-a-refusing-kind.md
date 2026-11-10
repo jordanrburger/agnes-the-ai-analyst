@@ -1,2 +1,0 @@
-### Fixed
-- **An admin's Library loads quickly again on a large Knowledge Graph when a kind of Source Record can't answer "all".** A collection's fact count now comes from the maintained rollup whenever the admin reads every collection, as it did before Source Records. In `graph.visibility_mode: all_evidence` it stays on the checked path while any kind refuses, because a subject with evidence the admin can't read is hidden there and must not be counted.

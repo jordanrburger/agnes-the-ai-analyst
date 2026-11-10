@@ -135,6 +135,21 @@ def test_warm_start_centres_takes_the_largest_previous_when_k_shrinks():
     assert warm_start_centres(previous, [[0.5, 0.5]], 2) == [[1.0, 0.0], [0.0, 1.0]]
 
 
+def test_split_start_centres_seeds_inside_a_mixed_topic_rather_than_on_an_outlier():
+    pytest.importorskip("numpy")
+    from src.session_analysis.fit import split_start_centres, warm_start_centres
+
+    group_a = [[1.0, 0.0, 0.0]] * 20
+    group_b = [[0.0, 1.0, 0.0]] * 20
+    outlier = [[-1.0, 0.0, 0.0]]
+    vectors = group_a + group_b + outlier
+    previous = [[1.0, 0.0, 0.0]]
+
+    assert warm_start_centres(previous, vectors, 2)[1] == [-1.0, 0.0, 0.0]
+    assert split_start_centres(previous, vectors, 2)[1] == [0.0, 1.0, 0.0]
+    assert split_start_centres(previous, vectors, 1) == previous
+
+
 def test_warm_start_centres_seeds_extra_centres_at_the_farthest_points():
     pytest.importorskip("numpy")
     from src.session_analysis.fit import warm_start_centres

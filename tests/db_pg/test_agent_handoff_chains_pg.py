@@ -209,3 +209,40 @@ def test_without_the_parity_switch_a_connector_cannot_read_chains(world):
     world.flags["agent_surface_parity"] = False
 
     assert world.client.get("/api/v1/agent-handoff-chains", headers=_connector()).status_code == 403
+
+
+def test_unanswered_permission_requests_stop_blocking_handoffs_after_the_wait_window(world):
+    from src.agent_handoffs import service, settings
+    from src.db_pg import get_engine
+
+    def ask() -> dict:
+        return service.hand_off(
+            session_id=world.session_id, caller_user_id=PERSON, agent_ref="Deal Desk", goal="Price a deal."
+        )
+
+    for _ in range(settings.max_open()):
+        assert ask()["status"] == "needs_permission"
+    with pytest.raises(TaskRefusal) as blocked:
+        ask()
+    assert blocked.value.code == "handoff_limit_open"
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agent_handoffs SET created_at = created_at - make_interval(hours => :h)"),
+            {"h": settings.wait_hours() + 1},
+        )
+
+    fresh = ask()
+    assert fresh["status"] == "needs_permission"
+    for row in service._repo().list_for(owner_user_id=PERSON, agent_id=world.pipeline, limit=10):
+        if row["id"] != fresh["handoff_id"]:
+            service.decide_permission(row["id"], PERSON, allow=True)
+    with pytest.raises(TaskRefusal) as over:
+        service.decide_permission(fresh["handoff_id"], PERSON, allow=True)
+    assert over.value.code == "handoff_limit_open"
+    started = next(
+        r
+        for r in service._repo().list_for(owner_user_id=PERSON, agent_id=world.pipeline, limit=10)
+        if r["state"] == "working"
+    )
+    assert service.decide_permission(started["id"], PERSON, allow=True)["changed"] is False

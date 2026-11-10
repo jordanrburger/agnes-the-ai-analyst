@@ -189,8 +189,8 @@ days), and every section covers the same minutes:
 - **Is anything being refused?** {{ brand }} counts every answer the telemetry
   receiver gives, per minute, from the moment this version runs, whether or
   not the page is switched on. The verdict at the top is **Refusing
-  requests** when the receiver refused requests or turned away a token it
-  knows in the period, **Events missing** when batches the receiver already
+  requests** when the receiver refused requests in the period, including
+  requests refused as unauthorized, **Events missing** when batches the receiver already
   stored could not be processed and wait in the telemetry inbox now (a failed
   batch is processed again after the next deploy and expires after seven
   days, and then no longer counts), **Close to the limit** when its slots
@@ -211,8 +211,17 @@ days), and every section covers the same minutes:
   required to send (`session_telemetry.required_for_groups`) who never sent,
   sessions that count toward nobody because they came through a shared token
   (assign them with `agnes admin telemetry identities --unassigned` and
-  `agnes admin telemetry assign`), and tokens the server refuses, with the
-  owner where the token is known, so you can tell who needs a new one.
+  `agnes admin telemetry assign`), and requests refused as unauthorized, with
+  the owner where the token is known, so you can tell who needs a new one.
+  Each refusal names its reason (no `Authorization` header, a header that is
+  not a `Bearer` token, or a token the server refuses) and the client that
+  sent it (its `User-Agent`, shortened to 120 characters). For a header that
+  is not a `Bearer` token only the scheme word is kept (`Basic`, `other` for
+  an unknown one, `none` for a bare value), never the value. The scheme word
+  `Bearer` is read in any letter case. Up to 20 clients a minute per server
+  process are named; the rest are counted as `(other)`. A token used from
+  several clients is listed once, with the client that sent it most. Refusals recorded before this version
+  show the older reason "No usable token was sent" and no client.
 
 The last section, **What this page cannot see**, lists what no count can show:
 batches a client never sent, the last batch of a session, Codex events, and
