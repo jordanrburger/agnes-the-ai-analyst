@@ -49,13 +49,6 @@ def _build_extractor():
 
 
 def _skip_reason(row: dict, resolver: Callable[[], ModeResolver]) -> str | None:
-    """Why autodoc must not describe this table from its stored sample rows, or None.
-
-    A table with an access policy is skipped because its sample rows may hold
-    values some people cannot see, and the description is shown to everyone. A
-    materialized BigQuery table read as each person is skipped because its
-    profile was read under the service account.
-    """
     from src.source_access.refusals import EnforcementUnresolvable, is_materialized_bigquery
 
     if (row.get("access_policy_sql") or "").strip():

@@ -243,16 +243,12 @@ def test_an_unresolvable_bigquery_mode_skips_only_the_bigquery_target(seeded, mo
 
 def test_a_table_with_an_access_policy_is_skipped_and_its_rows_reach_no_prompt(seeded, monkeypatch):
     import cli.commands.admin_autodoc as m
-    from src.db import get_system_db
-    from src.repositories.profiles import ProfileRepository
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import profile_repo, table_registry_repo
 
-    conn = get_system_db()
-    TableRegistryRepository(conn).register(id="ruled", name="Ruled", source_type="keboola")
-    TableRegistryRepository(conn).set_access_policy(
-        "ruled", "SELECT * FROM ruled WHERE owner = $user_email", None, "admin@example.com"
-    )
-    ProfileRepository(conn).save("ruled", {"columns": [{"name": "owner"}], "sample_rows": [{"owner": "SECRET_ROW"}]})
+    registry = table_registry_repo()
+    registry.register(id="ruled", name="Ruled", source_type="keboola")
+    registry.set_access_policy("ruled", "SELECT * FROM ruled WHERE owner = $user_email", None, "admin@example.com")
+    profile_repo().save("ruled", {"columns": [{"name": "owner"}], "sample_rows": [{"owner": "SECRET_ROW"}]})
     fake = _FakeExtractor("Described.")
     monkeypatch.setattr(m, "_build_extractor", lambda: fake)
 
@@ -260,7 +256,7 @@ def test_a_table_with_an_access_policy_is_skipped_and_its_rows_reach_no_prompt(s
 
     assert r.exit_code == 0, r.output
     assert "skip ruled: has an access policy" in r.output
-    assert (_reg().get("ruled")["description"] or "") == ""
-    assert _reg().get("orders")["description"] == "Described."
+    assert (registry.get("ruled")["description"] or "") == ""
+    assert registry.get("orders")["description"] == "Described."
     assert fake.calls
     assert not any("SECRET_ROW" in call["prompt"] for call in fake.calls)

@@ -16,12 +16,6 @@ from typing import Any
 
 
 def draftable(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The tables the auto-draft may survey: none with an access policy.
-
-    The drafting session reads sample values to write a semantic model every
-    reader sees, so a table whose values some people cannot see is left to a
-    human author.
-    """
     return [table for table in tables if not (table.get("access_policy_sql") or "").strip()]
 
 
