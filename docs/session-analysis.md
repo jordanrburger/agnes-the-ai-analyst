@@ -784,13 +784,48 @@ makes no LLM call and stores nothing but codes and tool names; tool output
 never reaches the model. `{}` means the conversation was checked and nothing
 matched, `NULL` that it was extracted before the column existed.
 
+Rows extracted before the column existed are filled by a backfill that makes
+no LLM call and runs only when an admin starts it: `POST /api/jobs` with
+`{"kind": "session-failure-signatures-backfill", "payload": {"limit": 1000}}`
+(`limit` 1-20000, default 1000). It has no scheduler row and nothing enqueues
+it on deploy. It runs while session analysis is on and the chat corpus is
+analysed, whether or not failure reports are filed: the signatures are worth
+having first, and the page counts them. Otherwise it skips (`disabled`,
+`chat_corpus_excluded`). Each run reads the next `limit` chat rows whose
+`failure_signatures` is `NULL`, rebuilds each conversation from the
+conversation export and writes only that column. The ledger is the
+`session_failure_signatures_backfill:chat` watermark, so a second run continues
+where the first stopped; the watermark only moves forward, so a run that
+overlaps another never sets it back. The result counts, per run:
+
+- `checked`: rows written, `with_codes` of them with at least one code;
+- `without_tool_output`, of `checked`: rows whose tool calls kept no output at
+  all (the legacy positionless `tool_calls` column), so no tool-output code
+  could be found and only the link and no-tool checks ran; their `{}` does not
+  mean "no platform error";
+- `changed_since_extraction`: rows whose conversation has moved on since the
+  row was extracted (the export's end differs from the row's). They stay
+  `NULL`, since signatures from newer messages would describe another version
+  of the conversation; the next extraction of the changed conversation writes
+  the column itself. The write is also guarded on the row's
+  `conversation_end`, so an extraction that replaces the row while the run is
+  reading it is never given the older result;
+- `conversation_gone`: rows whose conversation the export no longer returns
+  (retracted or purged); they stay `NULL` and are not retried;
+
+and `coverage`, rows, checked and pending per source. Analyst rows are not
+backfilled (`"analyst": "not_backfilled"`): the analyst pipeline keeps no map
+from a thread to its uploaded file, and sessions that reached Agnes only as
+telemetry have no tool output at all. They gain the column when they are next
+extracted.
+
 | Code | What matched | Files a report |
 |---|---|---|
 | `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes |
 | `unpaired_tool_call` | the Copilot runtime could not pair the call with its registered execution | yes |
 | `not_declared_read_only` | an MCP tool held for approval because it is not declared read-only | yes |
 | `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
-| `source_401` | a source rejecting the sign-in, the person's own or the shared credential, with HTTP 401 or 403 (source health counts both as a rejected sign-in) | yes |
+| `source_401` | a source rejecting the sign-in with HTTP 401, the person's own or the shared credential (a 403 is not matched) | yes |
 | `foreign_link_host` | an assistant link to a host a browser cannot open: a dotless host such as `app` or `localhost`, or a private or loopback address, unless it is the public URL's host (chat only) | yes |
 | `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request (chat only) | no |
 | `source_not_connected` | the person has not connected the source; the reply already tells them how | no |
@@ -1186,6 +1221,9 @@ first experience.
   the store pass's own counts. Returns `400`
   if the processor isn't registered (e.g. the feature is off, or no LLM
   extractor is configured) and `409` if it's already running.
+- **Failure signatures of older rows**: `POST /api/jobs` with
+  `{"kind": "session-failure-signatures-backfill"}`; see
+  [Failure signatures](#failure-signatures). No LLM call.
 - **Chat corpus**: enqueue the worker job directly —
   `POST /api/jobs` with `{"kind": "session-facets"}`. The handler no-ops
   cleanly (a `"skipped"` result, not an error) if the feature is off, the

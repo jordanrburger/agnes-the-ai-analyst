@@ -1244,6 +1244,54 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
+    def rows_without_failure_signatures(
+        self, source: str, after: tuple[datetime, str] | None, limit: int
+    ) -> list[dict[str, Any]]:
+        stmt = (
+            sa.select(SessionFacet.thread_id, SessionFacet.extracted_at, SessionFacet.conversation_end)
+            .where(SessionFacet.source == source)
+            .where(SessionFacet.failure_signatures.is_(None))
+            .where(_not_private())
+            .order_by(SessionFacet.extracted_at, SessionFacet.thread_id)
+            .limit(limit)
+        )
+        if after is not None:
+            stmt = stmt.where(sa.tuple_(SessionFacet.extracted_at, SessionFacet.thread_id) > sa.tuple_(*after))
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def set_failure_signatures(
+        self, source: str, thread_id: str, signatures: dict[str, list[str]], *, conversation_end: datetime | None
+    ) -> bool:
+        same_end = (
+            SessionFacet.conversation_end.is_(None)
+            if conversation_end is None
+            else SessionFacet.conversation_end == conversation_end
+        )
+        stmt = (
+            sa.update(SessionFacet)
+            .where(SessionFacet.source == source)
+            .where(SessionFacet.thread_id == thread_id)
+            .where(SessionFacet.failure_signatures.is_(None))
+            .where(same_end)
+            .values(failure_signatures=signatures)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount > 0
+
+    def failure_signature_coverage(self) -> dict[str, dict[str, int]]:
+        checked = sa.func.count(SessionFacet.failure_signatures)
+        stmt = (
+            sa.select(SessionFacet.source, sa.func.count().label("rows"), checked.label("checked"))
+            .where(_not_private())
+            .group_by(SessionFacet.source)
+        )
+        with self._engine.connect() as conn:
+            return {
+                r.source: {"rows": int(r.rows), "checked": int(r.checked), "pending": int(r.rows) - int(r.checked)}
+                for r in conn.execute(stmt)
+            }
+
     def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
         """One conversation's full facet row, or ``None``.
 
