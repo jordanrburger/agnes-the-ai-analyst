@@ -265,7 +265,7 @@ miss other periods, and a `conflicted` value has no single number. If you have `
 (`agnes graph aggregate`), use it for these instead: it gives the exact number over what you can read,
 one value per subject per period. Report its `conflicted` and `unparsed` counts with the number. That
 number is exact only over what the graph holds: extraction can miss facts and record one thing under
-several ids, so report it as what the graph holds, not as the true total.
+several ids, so report it as a count over the part of the graph you can read, not as the true total.
 
 The graph is also the fastest way to find WHERE a client's documents live:
 `graph_search` on a person or organization names the folder its documents sit

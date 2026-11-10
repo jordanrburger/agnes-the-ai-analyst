@@ -6737,8 +6737,8 @@ def register_foundation_tools(
         `value` is exact over what YOU can read and what the graph holds, not
         the company's true number: extraction can miss facts, and one thing
         recorded under several ids counts more than once. Say so when you
-        report it, as "the graph holds N", never "there are N". `counted` is
-        how many subjects are in it.
+        report it, as "N in the part of the graph you can read", never "there
+        are N". `counted` is how many subjects are in it.
         Report these next to the number, because they were left out of it:
         - `conflicted`: two different values for one subject, or several
           periods with none named. Name a `period` and retry.
