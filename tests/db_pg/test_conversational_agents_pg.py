@@ -116,7 +116,7 @@ def test_interrupted_creation_resumes_same_agent_and_conversation(creation_world
     failed = _create(world, session)
     assert failed.status_code == (422 if interruption == "validation" else 503), failed.text
     partial = [agent for agent in agents_repo().list_for_user("owner1") if agent["id"] not in before]
-    assert len(partial) == (0 if interruption == "validation" else 1)
+    assert len(partial) == (0 if interruption in ("validation", "scope") else 1)
     if partial:
         assert partial[0]["status"] == ("ready" if interruption == "receipt" else "draft")
     conflict = _create(world, session, instructions="Changed responsibility")

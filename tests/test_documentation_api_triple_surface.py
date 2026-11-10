@@ -2630,6 +2630,26 @@ _EXEMPT: dict[str, str] = {
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra unlink`, "
         "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
+    "/api/admin/group-sources/google": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google show`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/google/config": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google configure`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/google/service-account-key": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google set-key` and `clear-key`, "
+        "deliberately never MCP-exposed: it stores the credential it authenticates with; vault writes are never MCP-exposed (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/google/test": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google test`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/google/state": (
+        "Google group source (TEAG-1476) — CLI-reachable via `agnes admin group-source google enable` and `disable`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
     "/api/admin/sso/client-secret": (
         "external SSO client secret (write-only vault write) — CLI-reachable "
         "via `agnes admin sso set-secret|clear-secret`, deliberately never "

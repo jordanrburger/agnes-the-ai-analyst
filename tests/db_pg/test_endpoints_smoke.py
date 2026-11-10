@@ -1257,6 +1257,39 @@ class TestGroupSourcesSmoke:
             entra.set_client_factory(None)
             _reset_ephemeral_key_for_tests()
 
+    def test_every_google_group_source_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app import switches
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        original = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "google_group_source" else original(name)
+        )
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        c, h, backend = seeded_app_both["client"], _admin_headers(seeded_app_both), seeded_app_both["backend"]
+        base = "/api/admin/group-sources/google"
+        calls = [
+            ("GET", base, None),
+            ("PUT", f"{base}/config", {"subject": "boss@example.com"}),
+            ("PUT", f"{base}/service-account-key", {"value": "{}"}),
+            ("DELETE", f"{base}/service-account-key", None),
+            ("POST", f"{base}/test", {}),
+            ("PUT", f"{base}/state", {"enabled": False}),
+        ]
+        try:
+            for method, path, body in calls:
+                resp = c.request(method, path, json=body, headers=h)
+                if backend == "duckdb":
+                    assert resp.status_code == 501, (method, path, resp.text)
+                    assert resp.json()["error"] == "requires_postgres_backend", (method, path)
+                    continue
+                assert resp.status_code in (200, 204, 422), (method, path, resp.text)
+        finally:
+            _reset_ephemeral_key_for_tests()
+
 
 class TestKeboolaLoginProjectsSmoke:
     """Select-mode Keboola project import surface. Depth per this file's

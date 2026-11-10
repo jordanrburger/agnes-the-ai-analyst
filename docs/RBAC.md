@@ -772,7 +772,7 @@ typed into it. Two things change, and nothing more:
 
 **Naming.** The stored group is still `Admin` (`SYSTEM_ADMIN_GROUP`), so
 existing grants, `is_user_admin`, token scopes and directory mappings
-(`AGNES_GROUP_ADMIN_EMAIL`, Okta and Entra `admin_group`) keep working. With
+(`AGNES_GROUP_ADMIN_EMAIL` or the managed Google source's `admin_group`, Okta and Entra `admin_group`) keep working. With
 the mode on, the UI, user docs and error messages call it **Content admin**;
 group payloads keep `name: "Admin"` and add `display_name`, the label to show
 ("Content admin" and "Super admin" with the mode on, the stored name
@@ -909,7 +909,7 @@ does not close them for a super admin's implicit right.
 | History built from audit rows for one object (agent share and approval history, marketplace history, store submission audit) and usage aggregates computed from `audit_log` | unchanged: they describe one object or an aggregate, not everyone's trail | none |
 | Members of `Admin` and of the super admin set; grants of the two rights; groups that carry them, including their rename and delete | refused (`403 super_admin_required`); other groups unchanged | Super admin |
 | Server configuration: `POST /api/admin/server-config`, `POST /api/admin/configure`, every overlay writer, `agnes admin config apply`, feature switches | refused; reading stays allowed with secrets masked | Super admin |
-| Sign-in: SSO configuration, `auth.*`, Okta and Entra group sources (including `admin_group`), identity relink, SSO, Okta and Entra binding deletes, `mcp.oauth_redirect_uri_allowlist` | refused | Super admin |
+| Sign-in: SSO configuration, `auth.*`, Okta, Entra and Google group sources (including `admin_group`), identity relink, SSO, Okta and Entra binding deletes, `mcp.oauth_redirect_uri_allowlist` | refused | Super admin |
 | System secrets: LLM and chat keys, SSO and OAuth clients, telemetry export endpoints and headers, messaging, wallet and object-store credentials, marketplace and initial-workspace tokens (and repointing a repository that has one) | refused | Super admin |
 | Data-source connection secrets and MCP shared secrets | unchanged, write-only | none |
 | Protected accounts (including a service account that holds a right): reset or set password, delete, deactivate, activate, revoke tokens or sessions, mint a service-account token, view-as, ownership transfers away from them | refused | Super admin |
@@ -1124,7 +1124,7 @@ No DB migration, no startup hook, no second wiring step in `access-overview` —
 
 Members are added to groups by the sources below, distinguished by the `source` column. Two more, `super_admin` and `cli_break_glass`, exist only for the `Super Admin` group (see [Super admin mode](#super-admin-mode)); with `system_seed` they are the only sources that confer the super admin role.
 
-- **`google_sync`** — written by the OAuth callback on every login. The previous Google-sync set is wholesale replaced (DELETE + INSERT) so a removed Workspace membership disappears immediately.
+- **`google_sync`** — written by the OAuth callback on every login. The previous Google-sync set is wholesale replaced (DELETE + INSERT) so a removed Workspace membership disappears immediately. With the `google_group_source` switch on and the managed Google source turned on, a person Google reports as deleted loses these rows at the next refresh, and turning the source off removes them all; see [`auth-group-sources.md`](auth-group-sources.md#google-workspace).
 - **`microsoft_sync`** — same DELETE + INSERT mechanism, driven by Microsoft Graph `GET /me/transitiveMemberOf/microsoft.graph.group` instead of the Workspace Admin SDK. Groups are keyed `entra:<object-id>` — the SAME key the SharePoint ACL mirror uses for the same Entra group (`src.entra_identity.entra_group_name`) — and read-only through `/admin/access` (`409 microsoft_managed_readonly`). Config-gated and off by default; see [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md#entra-group-sync-off-by-default).
 - **`okta_sync`** — written by the Okta group source in the background, one wholesale replace per person. Groups are keyed `okta:<group id>` and are read-only through `/admin/access`. When an admin names an Okta admin group, its members also get a row in the system `Admin` group with this source (the Entra group source does the same under `microsoft_sync`), removed again when they leave the directory group or the source is turned off; `admin`, `google_sync` and `system_seed` rows in `Admin` are never touched. See [`auth-group-sources.md`](auth-group-sources.md#admin-from-a-directory-group).
 - **`admin`** — written by admin actions in the UI (`/admin/groups/{id}` → Members), CLI (`agnes admin group add-member …`), or REST (`POST /api/admin/groups/{id}/members`). Survives either sync. Admin can only delete admin-source rows. With super admin mode on, only a super admin changes the members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access.
