@@ -106,8 +106,10 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
     )
     (tmp_path / "tests" / "shared_base.py").write_text("class SharedSetup:\n    def test_base(self): ...\n")
     (tmp_path / "tests" / "test_imported.py").write_text(
-        "import unittest\nfrom tests.shared_base import SharedSetup\n\n"
-        "class TestWidget(SharedSetup):\n    pass\n\nclass TestCase(unittest.TestCase):\n    pass\n"
+        "import unittest\nfrom tests import shared_base\nfrom tests.shared_base import SharedSetup\n"
+        "from installed_pkg import InstalledMixin\n\n"
+        "class TestWidget(SharedSetup):\n    pass\n\nclass TestCase(unittest.TestCase):\n    pass\n\n"
+        "class TestModule(shared_base.SharedSetup):\n    pass\n\nclass TestInstalled(InstalledMixin):\n    pass\n"
     )
     exists = flakiness_score.exists_in_checkout(tmp_path)
     assert exists("tests/test_inherit.py::TestChild::test_shared")
@@ -115,6 +117,9 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
     assert exists("tests/test_imported.py::TestWidget::test_base")
     assert not exists("tests/test_imported.py::TestWidget::test_removed")
     assert not exists("tests/test_imported.py::TestCase::test_removed")
+    assert exists("tests/test_imported.py::TestModule::test_base")
+    assert not exists("tests/test_imported.py::TestModule::test_removed")
+    assert exists("tests/test_imported.py::TestInstalled::test_save")
     assert exists("tests/test_a.py::test_rerun['42'::jsonb]")
     assert not exists("tests/test_a.py::test_deleted['42'::jsonb]")
     source, since = DirectorySource(tmp_path), window_start(1)

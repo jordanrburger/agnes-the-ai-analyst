@@ -320,6 +320,15 @@ def exists_in_checkout(root: Path) -> Callable[[str], bool]:
                 return candidate
         return None
 
+    def outside_checkout(module: str) -> bool:
+        return module.partition(".")[0] not in sys.stdlib_module_names
+
+    def resolve(module: str, attr: str, method: str, seen: frozenset[tuple[str, str]]) -> bool:
+        target = module_file(module)
+        if target is None:
+            return outside_checkout(module)
+        return class_has(target, attr, method, seen)
+
     def class_has(file_part: str, class_name: str, method: str, seen: frozenset[tuple[str, str]]) -> bool:
         key = (file_part, class_name)
         if key in seen:
@@ -333,22 +342,24 @@ def exists_in_checkout(root: Path) -> Callable[[str], bool]:
             return any(base_has(file_part, names, base, method, seen | {key}) for base in names.bases[class_name])
         if class_name in names.imports:
             module, attr = names.imports[class_name]
-            target = module_file(module)
-            return target is not None and class_has(target, attr, method, seen | {key})
-        return False
+            return resolve(module, attr, method, seen | {key})
+        return True
 
     def base_has(
         file_part: str, names: ModuleNames, base: str | None, method: str, seen: frozenset[tuple[str, str]]
     ) -> bool:
         if base is None:
-            return False
+            return True
         if "." not in base:
             return class_has(file_part, base, method, seen)
         owner, attr = base.rsplit(".", 1)
         first, _, rest = owner.partition(".")
-        module = names.module_aliases.get(first, first) + (f".{rest}" if rest else "")
-        target = module_file(module)
-        return target is not None and class_has(target, attr, method, seen)
+        if first in names.imports:
+            module, name = names.imports[first]
+            prefix = f"{module}.{name}" if module else name
+        else:
+            prefix = names.module_aliases.get(first, first)
+        return resolve(prefix + (f".{rest}" if rest else ""), attr, method, seen)
 
     def check(test_id: str) -> bool:
         file_part, *parts = test_id.split("[", 1)[0].split("::")
