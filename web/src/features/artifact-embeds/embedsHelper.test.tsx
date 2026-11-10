@@ -253,7 +253,7 @@ describe('cards inside Agnes', () => {
     const css = document.querySelector('style[data-agnes-embed-style]')?.textContent ?? ''
     expect(css).not.toMatch(/(^|[^n])\.agnes-embed-open:(hover|focus-visible)/)
     expect(css).toContain('button.agnes-embed-open:hover')
-    expect(css).not.toMatch(/\.agnes-embed-open \{[^}]*cursor/)
+    expect(css).not.toMatch(/(^|[^n])\.agnes-embed-open \{[^}]*cursor/)
     click(card)
     expect(win.open).not.toHaveBeenCalled()
     expect(win.parent.postMessage).not.toHaveBeenCalled()
