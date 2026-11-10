@@ -788,16 +788,23 @@ Rows extracted before the column existed are filled by a backfill that makes
 no LLM call and runs only when an admin starts it: `POST /api/jobs` with
 `{"kind": "session-failure-signatures-backfill", "payload": {"limit": 1000}}`
 (`limit` 1-20000, default 1000). It has no scheduler row and nothing enqueues
-it on deploy. Each run reads the next `limit` chat rows whose
+it on deploy. It runs only while the `session_analysis_failure_issues` switch is
+on and the chat corpus is analysed, and otherwise skips (`disabled`,
+`chat_corpus_excluded`). Each run reads the next `limit` chat rows whose
 `failure_signatures` is `NULL`, rebuilds each conversation from the
 conversation export and writes only that column. The ledger is the
 `session_failure_signatures_backfill:chat` watermark, so a second run continues
 where the first stopped. The result counts, per run:
 
 - `checked`: rows written, `with_codes` of them with at least one code;
-- `no_tool_output`: rows whose tool calls survive only in the legacy
-  positionless `tool_calls` column, which kept no output, so only the link and
-  no-tool checks could run on them;
+- `without_tool_output`: rows with tool calls none of which carries any output,
+  mostly calls kept only in the legacy positionless `tool_calls` column, so only
+  the link and no-tool checks could run on them;
+- `changed_since_extraction`: rows whose conversation has moved on since the
+  row was extracted (the export's end differs from the row's). They stay
+  `NULL`, since signatures from newer messages would describe another version
+  of the conversation; the next extraction of the changed conversation writes
+  the column itself;
 - `conversation_gone`: rows whose conversation the export no longer returns
   (retracted or purged); they stay `NULL` and are not retried;
 
