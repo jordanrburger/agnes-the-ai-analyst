@@ -279,7 +279,8 @@ class Selector:
             self.sel.files.update(tests)
             self.sel.note(change.path, f"rule {name}: {len(tests)} test files")
         if change.path.endswith(".py") and not in_test_tree(change.path):
-            routes = self.repo.grep_routes(route_patterns(change.path, self.repo.show(self.repo.head, change.path)))
+            patterns = route_patterns(change.path, self.repo.show(self.repo.head, change.path), change.new_lines)
+            routes = self.repo.grep_routes(patterns)
             if routes:
                 self.sel.files.update(routes)
                 self.sel.note(change.path, f"route URLs called by {len(routes)} test files")

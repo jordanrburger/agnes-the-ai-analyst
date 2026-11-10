@@ -63,7 +63,7 @@ def rule_tests(available: Iterable[str], changed: Iterable[str]) -> dict[str, se
     return selected
 
 
-def route_patterns(path: str, source: str | None) -> list[str]:
+def route_patterns(path: str, source: str | None, changed_lines: set[int] | None = None) -> list[str]:
     if source is None or not (path.startswith(ROUTER_TREE) and path.endswith(".py")):
         return []
     try:
@@ -91,9 +91,12 @@ def route_patterns(path: str, source: str | None) -> list[str]:
                 if isinstance(target, ast.Name):
                     prefixes[target.id] = prefix
     patterns: set[str] = set()
+    changed: set[str] = set()
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
+        first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+        touched = bool(changed_lines) and any(first <= n <= (node.end_lineno or node.lineno) for n in changed_lines)
         for decorator in node.decorator_list:
             if not (
                 isinstance(decorator, ast.Call)
@@ -111,5 +114,9 @@ def route_patterns(path: str, source: str | None) -> list[str]:
                 pieces[-1] = ""
             static = "".join(pieces)
             if len(static) >= MIN_ROUTE_TOKEN and static.count("/") >= 2:
-                patterns.add(ROUTE_PARAMETER.join(re.sub(r"([.\[\]()*+?{}|^$\\])", r"\\\1", piece) for piece in pieces))
-    return sorted(patterns) if len(patterns) <= MAX_ROUTE_TOKENS_PER_FILE else []
+                pattern = ROUTE_PARAMETER.join(re.sub(r"([.\[\]()*+?{}|^$\\])", r"\\\1", piece) for piece in pieces)
+                patterns.add(pattern)
+                if touched:
+                    changed.add(pattern)
+    every = sorted(patterns) if len(patterns) <= MAX_ROUTE_TOKENS_PER_FILE else []
+    return sorted(set(every) | changed)
