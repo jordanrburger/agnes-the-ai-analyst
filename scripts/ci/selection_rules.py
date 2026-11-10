@@ -63,13 +63,28 @@ def rule_tests(available: Iterable[str], changed: Iterable[str]) -> dict[str, se
     return selected
 
 
-def route_patterns(path: str, source: str | None, changed_lines: set[int] | None = None) -> list[str]:
-    if source is None or not (path.startswith(ROUTER_TREE) and path.endswith(".py")):
+def route_patterns(
+    path: str,
+    source: str | None,
+    changed_lines: set[int] | None = None,
+    old_source: str | None = None,
+    old_changed_lines: set[int] | None = None,
+) -> list[str]:
+    if not (path.startswith(ROUTER_TREE) and path.endswith(".py")):
         return []
+    patterns, changed = _scan_routes(source, changed_lines)
+    _, old_changed = _scan_routes(old_source, old_changed_lines)
+    every = sorted(patterns) if len(patterns) <= MAX_ROUTE_TOKENS_PER_FILE else []
+    return sorted(set(every) | changed | old_changed)
+
+
+def _scan_routes(source: str | None, changed_lines: set[int] | None) -> tuple[set[str], set[str]]:
+    if source is None:
+        return set(), set()
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
-        return []
+        return set(), set()
     prefixes: dict[str, str] = {}
     for node in ast.walk(tree):
         if (
@@ -118,5 +133,4 @@ def route_patterns(path: str, source: str | None, changed_lines: set[int] | None
                 patterns.add(pattern)
                 if touched:
                     changed.add(pattern)
-    every = sorted(patterns) if len(patterns) <= MAX_ROUTE_TOKENS_PER_FILE else []
-    return sorted(set(every) | changed)
+    return patterns, changed
