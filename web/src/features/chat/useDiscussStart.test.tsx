@@ -22,22 +22,24 @@ const json = (body: unknown, status = 200) =>
     headers: { 'Content-Type': 'application/json' },
   })
 
-const start = (createStatus: number) => {
+const start = (
+  createStatus: number,
+  failure: unknown = { detail: 'could not create it' },
+  search: Parameters<typeof intentOf>[0] = { data_app: 'sales' },
+) => {
   const posts: unknown[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     if (req.method === 'POST') {
       posts.push(await req.json())
-      return createStatus === 200
-        ? json({ id: 'chat-9' })
-        : json({ detail: 'could not create it' }, createStatus)
+      return createStatus === 200 ? json({ id: 'chat-9' }) : json(failure, createStatus)
     }
     return json([])
   })
   const api = createApiClient('csrf', 'http://localhost')
   const onOpen = vi.fn()
   const onClearLink = vi.fn()
-  const intent = intentOf({ data_app: 'sales' })
+  const intent = intentOf(search)
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
   )
@@ -84,6 +86,21 @@ describe('data app discuss link', () => {
     const { onOpen, onClearLink } = start(500)
     await waitFor(() => expect(onClearLink).toHaveBeenCalled())
     expect(toastMock.error).toHaveBeenCalledWith(DATA_APP_START_FALLBACK)
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+})
+
+describe('artifact discuss link', () => {
+  it('tells the owner of an artifact with Ask turned off that Ask is off, not that access is missing', async () => {
+    const { onOpen, onClearLink } = start(
+      409,
+      { detail: { error: 'artifact_chat_disabled' } },
+      { artifact: 'art-1', ask: '1' },
+    )
+    await waitFor(() => expect(onClearLink).toHaveBeenCalled())
+    expect(toastMock.warning).toHaveBeenCalledWith(
+      expect.stringMatching(/turned off for this artifact/),
+    )
     expect(onOpen).not.toHaveBeenCalled()
   })
 })
