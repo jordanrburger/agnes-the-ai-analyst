@@ -1443,9 +1443,9 @@ def _scoring_sensitivity(source: str):
 
 
 def _guard_restricted(user: dict, source: str, thread_id: str) -> None:
-    from app.auth.session_sensitivity import is_hidden_from
+    from app.auth.session_sensitivity import denies_restricted_read
 
-    if is_hidden_from(user, source, thread_id):
+    if denies_restricted_read(user, source, thread_id, "session_analysis"):
         raise HTTPException(
             status_code=403,
             detail={

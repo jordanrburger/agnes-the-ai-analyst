@@ -606,3 +606,48 @@ async def upload_audit_events(
         client_kind="cli",
     )
     return {"accepted": accepted, "rejected": rejected}
+
+
+class RestrictedSessionBody(BaseModel):
+    restricted: bool
+
+
+class RestrictedSessionResponse(BaseModel):
+    session_id: str
+    restricted: bool
+
+
+@router.put("/restricted-sessions/{session_id}", response_model=RestrictedSessionResponse)
+def mark_session_restricted(
+    session_id: str,
+    body: RestrictedSessionBody,
+    user: dict = Depends(get_current_user),
+) -> RestrictedSessionResponse:
+    """Hold one of the caller's own analyst sessions back, or release that hold.
+
+    A restricted session stays stored but only its owner and a super admin can
+    read it, and the analysis built from it leaves the shared aggregates. The
+    hold only adds to the model's decision: it never lowers a decision the
+    model or a super admin made. Answers 404 when the session is not
+    attributed to the caller.
+    """
+    if not _SESSION_ID_RE.match(session_id):
+        raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
+    from src.repositories import session_classification_repo, session_facets_repo
+
+    facet = session_facets_repo().get("analyst", session_id)
+    owner = str(facet["user_id"]) if facet and facet.get("user_id") else None
+    changed = session_classification_repo().set_owner_restricted(
+        "analyst", session_id, str(user["id"]), body.restricted, fallback_owner=owner
+    )
+    log_safe(
+        user_id=user["id"],
+        action="session.restricted_by_owner",
+        resource=f"analyst/{session_id}",
+        params={"restricted": body.restricted},
+        result="success" if changed else "denied",
+        client_kind=client_kind_from_user(user),
+    )
+    if not changed:
+        raise HTTPException(status_code=404, detail={"error": "session_not_found"})
+    return RestrictedSessionResponse(session_id=session_id, restricted=body.restricted)

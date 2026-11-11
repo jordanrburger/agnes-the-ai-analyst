@@ -1858,13 +1858,13 @@ def _private_upload(session_dir: str, turns: list[dict]) -> bool:
 
 
 def _attach_sensitivity(rows: list[dict], user: dict) -> None:
-    from app.auth.session_sensitivity import hidden_from
-    from src.repositories import RequiresPostgresBackend, session_classification_repo
+    from app.auth.session_sensitivity import held_back_threads, hidden_from
+    from src.repositories import RequiresPostgresBackend
 
     keys = {str(row["session_file"]): _facet_key(row) for row in rows if row.get("session_file")}
     thread_ids = [key[1] for key in keys.values() if key and key[0] == "analyst"]
     try:
-        held = session_classification_repo().held_back("analyst", thread_ids) if thread_ids else {}
+        held = held_back_threads("analyst", thread_ids)
     except RequiresPostgresBackend:
         return
     if not held:
@@ -1885,10 +1885,10 @@ def _restricted_files(rows: list[dict]) -> set[str]:
 
 
 def _restricted_upload(session_dir: str, turns: list[dict], user: dict) -> bool:
-    from app.auth.session_sensitivity import is_hidden_from
+    from app.auth.session_sensitivity import denies_restricted_read
     from services.session_pipeline.lib import thread_id_of
 
-    return is_hidden_from(user, "analyst", thread_id_of(turns))
+    return denies_restricted_read(user, "analyst", thread_id_of(turns), "admin_sessions")
 
 
 def _private_files(rows: list[dict]) -> set[str]:

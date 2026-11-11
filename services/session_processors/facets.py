@@ -477,7 +477,7 @@ class FacetsProcessor:
         if not force and already_extracted(cached, record.conversation_end, self.version):
             refs = (
                 _pending_refs(thread_id, record.conversation_end)
-                if self._knowledge_signals and capture_memory
+                if self._knowledge_signals and capture_memory and not self._held_back(thread_id)
                 else None
             )
             if refs is not None:
@@ -518,8 +518,9 @@ class FacetsProcessor:
             facets = replace(facets, knowledge_signals=())
         with analyst_mark_held(record) as private:
             stored = not private and repo.upsert(facets.to_row())
+            decision = NORMAL
             if not private and self._sensitivity is not None:
-                self._store_classification(facets)
+                decision = self._store_classification(facets)
         if private:
             logger.info("facets: analyst/%s was marked private during extraction, storing nothing", thread_id)
             return ProcessorResult(items_count=0)
@@ -531,7 +532,7 @@ class FacetsProcessor:
                 "session-facets: kept a newer stored row for analyst/%s, discarding this one",
                 record.thread_id,
             )
-        elif capture_memory:
+        elif capture_memory and decision == NORMAL:
             _settle_capture(
                 record.thread_id,
                 _guarded_capture(
@@ -547,25 +548,32 @@ class FacetsProcessor:
             )
         return ProcessorResult(items_count=1)
 
-    def _store_classification(self, facets: Facets) -> None:
-        store_classification(facets, self._sensitivity)
+    def _store_classification(self, facets: Facets) -> str:
+        return store_classification(facets, self._sensitivity)
+
+    def _held_back(self, thread_id: str) -> bool:
+        if self._sensitivity is None:
+            return False
+        return thread_id in session_classification_repo().held_back("analyst", [thread_id], fail_safe=True)
 
 
-def store_classification(facets: Facets, config: SensitivityConfig) -> None:
+def store_classification(facets: Facets, config: SensitivityConfig) -> str:
     scored = facets.sensitivity
     scores = dict(scored.scores) if scored is not None else {}
+    decision = NORMAL if facets.is_probe else decide(scores, config)
     session_classification_repo().upsert(
         source="analyst",
         thread_id=facets.record.thread_id,
         user_id=facets.record.user_id,
         scores=scores,
         reasons=dict(scored.reasons) if scored is not None else {},
-        decision=NORMAL if facets.is_probe else decide(scores, config),
+        decision=decision,
         thresholds_version=config.version,
         model=facets.model,
         prompt_version=facets.prompt_version,
         conversation_end=facets.record.conversation_end,
     )
+    return decision
 
 
 def facets_config_fingerprint() -> "tuple | None":

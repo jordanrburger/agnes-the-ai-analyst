@@ -1,0 +1,82 @@
+import sqlalchemy as sa
+
+from src.repositories import session_taxonomy_pg
+from src.repositories.session_classification_pg import SessionClassificationPgRepository
+
+
+def _classify(repo, thread_id, decision, user_id="owner"):
+    repo.upsert(
+        source="analyst",
+        thread_id=thread_id,
+        user_id=user_id,
+        scores={},
+        reasons={},
+        decision=decision,
+        thresholds_version=1,
+        model=None,
+        prompt_version=None,
+        conversation_end=None,
+    )
+
+
+def _facet(engine, thread_id, user_id="owner"):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into session_facets (source, thread_id, user_id, prompt_version, extracted_at, model) "
+                "values ('analyst', :t, :u, 1, now(), 'm')"
+            ),
+            {"t": thread_id, "u": user_id},
+        )
+
+
+def _visible(engine, monkeypatch, gate):
+    monkeypatch.setattr(session_taxonomy_pg, "_sensitivity_gate_active", lambda: gate)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa.text(f"select thread_id from session_facets f where {session_taxonomy_pg.not_held_sql('f')}")
+        )
+        return {row.thread_id for row in rows}
+
+
+def test_session_without_a_decision_is_held_back_only_when_scoring_is_on(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _facet(pg_engine_at_head, "unclassified")
+    _facet(pg_engine_at_head, "clean")
+    _classify(repo, "clean", "normal")
+    assert repo.held_back("analyst", ["unclassified", "clean"]) == {}
+    assert repo.held_back("analyst", ["unclassified", "clean"], fail_safe=True) == {"unclassified": "owner"}
+
+
+def test_held_sessions_leave_the_shared_aggregates(pg_engine_at_head, monkeypatch):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    for thread, decision in (("clean", "normal"), ("secret", "restricted"), ("junk", "not_saved")):
+        _facet(pg_engine_at_head, thread)
+        _classify(repo, thread, decision)
+    _facet(pg_engine_at_head, "pending")
+    assert _visible(pg_engine_at_head, monkeypatch, gate=True) == {"clean"}
+    assert _visible(pg_engine_at_head, monkeypatch, gate=False) == {"clean", "pending"}
+
+
+def test_owner_hold_only_adds_to_the_decision(pg_engine_at_head, monkeypatch):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _facet(pg_engine_at_head, "mine")
+    _classify(repo, "mine", "normal")
+    assert repo.set_owner_restricted("analyst", "mine", "owner", True)
+    assert repo.held_back("analyst", ["mine"]) == {"mine": "owner"}
+    assert _visible(pg_engine_at_head, monkeypatch, gate=True) == set()
+    repo.set_override("analyst", "mine", "normal", "admin")
+    assert repo.held_back("analyst", ["mine"]) == {"mine": "owner"}
+    _classify(repo, "mine", "normal")
+    assert repo.held_back("analyst", ["mine"]) == {"mine": "owner"}
+    assert repo.set_owner_restricted("analyst", "mine", "owner", False)
+    assert repo.held_back("analyst", ["mine"]) == {}
+
+
+def test_owner_hold_is_refused_for_someone_elses_session(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _classify(repo, "theirs", "normal", user_id="someone")
+    assert not repo.set_owner_restricted("analyst", "theirs", "intruder", True)
+    assert not repo.set_owner_restricted("analyst", "unknown", "intruder", True, fallback_owner="someone")
+    assert repo.set_owner_restricted("analyst", "new", "owner", True, fallback_owner="owner")
+    assert repo.held_back("analyst", ["new"]) == {"new": "owner"}

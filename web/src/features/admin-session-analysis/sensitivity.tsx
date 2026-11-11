@@ -58,7 +58,8 @@ export function sensitivityTiles(report: SensitivityReport): KpiTile[] {
 }
 
 export function effectiveDecision(row: HeldSession): string {
-  return row.override_decision ?? row.decision
+  const decided = row.override_decision ?? row.decision
+  return row.owner_restricted && decided === 'normal' ? 'restricted' : decided
 }
 
 function scoreSummary(row: HeldSession): string {
@@ -102,6 +103,9 @@ function heldColumns(
             <small className="tw:text-muted-foreground">
               {`overridden from ${DECISION_LABELS[row.decision] ?? row.decision}`}
             </small>
+          )}
+          {row.owner_restricted && (
+            <small className="tw:text-muted-foreground">held back by its owner</small>
           )}
           {row.purged_at && <small className="tw:text-muted-foreground">erased</small>}
         </span>

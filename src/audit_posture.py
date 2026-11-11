@@ -1112,6 +1112,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.upload --------------------------------------------------------
     "DELETE /api/upload/sessions/{filename}": "session.retract",
     "PUT /api/upload/private-sessions/{session_id}": "session.private",
+    "PUT /api/upload/restricted-sessions/{session_id}": "session.restricted_by_owner",
     "POST /api/upload/artifacts": "artifact.upload",
     "POST /api/upload/audit-events": "audit_events.upload",
     "POST /api/upload/local-md": "local_md.upload",

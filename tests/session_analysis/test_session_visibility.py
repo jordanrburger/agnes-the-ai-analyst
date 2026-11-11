@@ -23,3 +23,26 @@ def test_owner_and_super_admin_still_read_it(monkeypatch):
 def test_unowned_restricted_session_has_no_owner_exception(monkeypatch):
     _held(monkeypatch, {"s1": None}, reaches=False)
     assert visibility.is_hidden_from({"id": ""}, "analyst", "s1")
+
+
+def test_reading_a_held_session_as_a_super_admin_is_audited(monkeypatch):
+    _held(monkeypatch, {"s1": "owner"}, reaches=True)
+    logged = []
+    monkeypatch.setattr("src.audit_helpers.log_safe", lambda **kwargs: logged.append(kwargs))
+    assert not visibility.denies_restricted_read({"id": "admin"}, "analyst", "s1", "admin_sessions")
+    assert logged[0]["action"] == "session_analysis.restricted_read"
+    assert logged[0]["resource"] == "analyst/s1"
+
+
+def test_the_owner_reading_their_own_held_session_is_not_audited(monkeypatch):
+    _held(monkeypatch, {"s1": "owner"}, reaches=False)
+    logged = []
+    monkeypatch.setattr("src.audit_helpers.log_safe", lambda **kwargs: logged.append(kwargs))
+    assert not visibility.denies_restricted_read({"id": "owner"}, "analyst", "s1", "admin_sessions")
+    assert logged == []
+
+
+def test_a_plain_admin_is_refused_a_held_session(monkeypatch):
+    _held(monkeypatch, {"s1": "owner"}, reaches=False)
+    assert visibility.denies_restricted_read({"id": "admin"}, "analyst", "s1", "admin_sessions")
+    assert not visibility.denies_restricted_read({"id": "admin"}, "analyst", "s2", "admin_sessions")

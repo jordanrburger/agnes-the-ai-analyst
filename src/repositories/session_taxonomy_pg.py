@@ -45,7 +45,36 @@ CURRENT_SIGNAL_SQL = (
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 
 
+_EFFECTIVE_SQL = (
+    "CASE WHEN sc.owner_restricted AND coalesce(sc.override_decision, sc.decision) = 'normal' THEN 'restricted' "
+    "ELSE coalesce(sc.override_decision, sc.decision) END"
+)
+
+
+def _sensitivity_gate_active() -> bool:
+    from app.instance_config import get_session_sensitivity_config
+
+    return get_session_sensitivity_config() is not None
+
+
+def not_held_sql(alias: str) -> str:
+    cleared = (
+        f"SELECT 1 FROM session_classification sc WHERE sc.source = {alias}.source "
+        f"AND sc.thread_id = {alias}.thread_id"
+    )
+    if _sensitivity_gate_active():
+        return (
+            f"({alias}.source <> 'analyst' OR EXISTS ({cleared} "
+            f"AND {_EFFECTIVE_SQL} = 'normal'))"
+        )
+    return f"NOT EXISTS ({cleared} AND {_EFFECTIVE_SQL} <> 'normal')"
+
+
 def not_private_sql(alias: str) -> str:
+    return not_held_sql(alias) + " AND " + _not_private_only_sql(alias)
+
+
+def _not_private_only_sql(alias: str) -> str:
     return (
         f"NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE {alias}.source = 'chat' AND cs.id = {alias}.thread_id "
         "AND cs.private_since IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc "

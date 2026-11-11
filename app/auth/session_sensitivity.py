@@ -17,8 +17,12 @@ def held_back_threads(source: str, thread_ids: Iterable[str | None]) -> dict[str
     ids = [t for t in thread_ids if t]
     if not ids:
         return {}
+    from app.instance_config import get_session_sensitivity_config
+
     try:
-        return session_classification_repo().held_back(source, ids)
+        return session_classification_repo().held_back(
+            source, ids, fail_safe=source == "analyst" and get_session_sensitivity_config() is not None
+        )
     except RequiresPostgresBackend:
         return {}
 
@@ -35,10 +39,34 @@ def is_hidden_from(actor: Any, source: str, thread_id: str | None) -> bool:
     return bool(thread_id) and thread_id in hidden_from(actor, source, [thread_id])
 
 
+def denies_restricted_read(actor: Any, source: str, thread_id: str | None, via: str) -> bool:
+    if not thread_id:
+        return False
+    held = held_back_threads(source, [thread_id])
+    if thread_id not in held:
+        return False
+    owner = held[thread_id]
+    actor_id = str(actor.get("id") or "")
+    if owner and owner == actor_id:
+        return False
+    if not actor_reaches_restricted(actor):
+        return True
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=actor.get("id"),
+        action="session_analysis.restricted_read",
+        resource=f"{source}/{thread_id}",
+        params={"via": via},
+    )
+    return False
+
+
 __all__ = [
     "SENSITIVITY_RESTRICTED",
     "SUPER_ADMIN_REQUIRED",
     "actor_reaches_restricted",
+    "denies_restricted_read",
     "held_back_threads",
     "hidden_from",
     "is_hidden_from",

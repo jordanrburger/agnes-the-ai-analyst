@@ -62175,6 +62175,11 @@
             ],
             "title": "Override Decision"
           },
+          "owner_restricted": {
+            "default": false,
+            "title": "Owner Restricted",
+            "type": "boolean"
+          },
           "purged_at": {
             "anyOf": [
               {
@@ -99793,6 +99798,37 @@
           "pending"
         ],
         "title": "RestartState",
+        "type": "object"
+      },
+      "RestrictedSessionBody": {
+        "properties": {
+          "restricted": {
+            "title": "Restricted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "restricted"
+        ],
+        "title": "RestrictedSessionBody",
+        "type": "object"
+      },
+      "RestrictedSessionResponse": {
+        "properties": {
+          "restricted": {
+            "title": "Restricted",
+            "type": "boolean"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "restricted"
+        ],
+        "title": "RestrictedSessionResponse",
         "type": "object"
       },
       "ResumeAgentResponse": {
@@ -233823,6 +233859,81 @@
           }
         },
         "summary": "Mark Session Private",
+        "tags": [
+          "upload"
+        ]
+      }
+    },
+    "/api/upload/restricted-sessions/{session_id}": {
+      "put": {
+        "description": "Hold one of the caller's own analyst sessions back, or release that hold.\n\nA restricted session stays stored but only its owner and a super admin can\nread it, and the analysis built from it leaves the shared aggregates. The\nhold only adds to the model's decision: it never lowers a decision the\nmodel or a super admin made. Answers 404 when the session is not\nattributed to the caller.",
+        "operationId": "mark_session_restricted_api_upload_restricted_sessions__session_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestrictedSessionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestrictedSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Session Restricted",
         "tags": [
           "upload"
         ]

@@ -29992,6 +29992,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/upload/restricted-sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark Session Restricted
+         * @description Hold one of the caller's own analyst sessions back, or release that hold.
+         *
+         *     A restricted session stays stored but only its owner and a super admin can
+         *     read it, and the analysis built from it leaves the shared aggregates. The
+         *     hold only adds to the model's decision: it never lowers a decision the
+         *     model or a super admin made. Answers 404 when the session is not
+         *     attributed to the caller.
+         */
+        put: operations["mark_session_restricted_api_upload_restricted_sessions__session_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/upload/sessions": {
         parameters: {
             query?: never;
@@ -59526,6 +59552,11 @@ export interface components {
             override_by?: string | null;
             /** Override Decision */
             override_decision?: string | null;
+            /**
+             * Owner Restricted
+             * @default false
+             */
+            owner_restricted: boolean;
             /** Purged At */
             purged_at?: string | null;
             /**
@@ -72987,6 +73018,18 @@ export interface components {
             pending: components["schemas"]["PendingRestart"][];
             /** Reason */
             reason?: string | null;
+        };
+        /** RestrictedSessionBody */
+        RestrictedSessionBody: {
+            /** Restricted */
+            restricted: boolean;
+        };
+        /** RestrictedSessionResponse */
+        RestrictedSessionResponse: {
+            /** Restricted */
+            restricted: boolean;
+            /** Session Id */
+            session_id: string;
         };
         /** ResumeAgentResponse */
         ResumeAgentResponse: {
@@ -149609,6 +149652,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrivateSessionResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_session_restricted_api_upload_restricted_sessions__session_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestrictedSessionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestrictedSessionResponse"];
                 };
             };
             /** @description Not authenticated */

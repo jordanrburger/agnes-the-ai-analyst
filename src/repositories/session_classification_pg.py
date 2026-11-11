@@ -13,6 +13,11 @@ from src.models.session_classification import SessionClassification
 _TABLE = SessionClassification.__table__
 
 
+def _effective() -> Any:
+    decided = sa.func.coalesce(_TABLE.c.override_decision, _TABLE.c.decision)
+    return sa.case((sa.and_(_TABLE.c.owner_restricted, decided == "normal"), "restricted"), else_=decided)
+
+
 class SessionClassificationPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -74,23 +79,37 @@ class SessionClassificationPgRepository:
             rows = conn.execute(sa.select(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id.in_(ids)))
             return {row["thread_id"]: dict(row) for row in rows.mappings()}
 
-    def held_back(self, source: str, thread_ids: Sequence[str]) -> dict[str, str | None]:
+    def held_back(self, source: str, thread_ids: Sequence[str], fail_safe: bool = False) -> dict[str, str | None]:
         ids = list(dict.fromkeys(thread_ids))
         if not ids:
             return {}
-        effective = sa.func.coalesce(_TABLE.c.override_decision, _TABLE.c.decision)
+        effective = _effective()
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.select(_TABLE.c.thread_id, _TABLE.c.user_id).where(
+                sa.select(_TABLE.c.thread_id, _TABLE.c.user_id, effective.label("effective")).where(
                     _TABLE.c.source == source,
                     _TABLE.c.thread_id.in_(ids),
-                    effective != "normal",
                 )
-            )
-            return {row.thread_id: row.user_id for row in rows}
+            ).all()
+            known = {row.thread_id for row in rows}
+            held = {row.thread_id: row.user_id for row in rows if row.effective != "normal"}
+            if fail_safe:
+                unclassified = [thread for thread in ids if thread not in known]
+                if unclassified:
+                    owners = dict(
+                        conn.execute(
+                            sa.text(
+                                "select thread_id, user_id from session_facets "
+                                "where source = :source and thread_id = any(:ids)"
+                            ),
+                            {"source": source, "ids": unclassified},
+                        ).all()
+                    )
+                    held.update({thread: owners.get(thread) for thread in unclassified})
+        return held
 
     def due_for_purge(self, before: datetime, limit: int) -> list[dict[str, Any]]:
-        effective = sa.func.coalesce(_TABLE.c.override_decision, _TABLE.c.decision)
+        effective = _effective()
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.select(_TABLE.c.source, _TABLE.c.thread_id, _TABLE.c.user_id)
@@ -113,7 +132,7 @@ class SessionClassificationPgRepository:
             )
 
     def report(self, since: datetime, limit: int) -> dict[str, Any]:
-        effective = sa.func.coalesce(_TABLE.c.override_decision, _TABLE.c.decision)
+        effective = _effective()
         window = _TABLE.c.classified_at >= since
         with self._engine.connect() as conn:
             counts = {
@@ -140,6 +159,7 @@ class SessionClassificationPgRepository:
                     _TABLE.c.override_decision,
                     _TABLE.c.override_by,
                     _TABLE.c.override_at,
+                    _TABLE.c.owner_restricted,
                     _TABLE.c.purged_at,
                 )
                 .where(window, effective != "normal")
@@ -172,3 +192,33 @@ class SessionClassificationPgRepository:
                 sa.update(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id).values(**values)
             )
         return result.rowcount > 0
+
+    def set_owner_restricted(
+        self, source: str, thread_id: str, user_id: str, restricted: bool, *, fallback_owner: str | None = None
+    ) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.select(_TABLE.c.user_id).where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
+            ).first()
+            if row is None:
+                if fallback_owner != user_id or not restricted:
+                    return False
+                conn.execute(
+                    pg_insert(_TABLE).values(
+                        source=source,
+                        thread_id=thread_id,
+                        user_id=user_id,
+                        decision="restricted",
+                        thresholds_version=0,
+                        owner_restricted=True,
+                    )
+                )
+                return True
+            if row.user_id != user_id:
+                return False
+            conn.execute(
+                sa.update(_TABLE)
+                .where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
+                .values(owner_restricted=restricted)
+            )
+        return True

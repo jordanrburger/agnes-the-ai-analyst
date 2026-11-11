@@ -1434,6 +1434,19 @@ admin only, audited as `session_analysis.sensitivity_override`) sets or clears
 (`{"decision": null}`) the decision that applies instead of the model's. Both are
 reached from the Sensitivity view of the Session analysis page (`?view=sensitivity`).
 
+While scoring is on, an analyst session with no stored decision yet (not analysed,
+the provider failed or refused) is held back like a restricted one; its owner can
+still read it. Held-back sessions are also left out of the facet aggregates, the
+topic and taxonomy views and the memory signals, which are captured only from
+sessions whose decision is `normal`. When a super admin (or an admin with super
+admin mode off) opens or downloads the transcript of a held-back session that is not
+their own, that read is audited as `session_analysis.restricted_read`.
+
+A person can hold one of their own sessions back with
+`PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`; `false`
+releases it). The hold only adds to the decision: it never lowers the model's or a
+super admin's. To erase a session instead, use `agnes mark-private`.
+
 ## Known limitations
 
 - **A thumbs-down on a technical failure is filed as behavioral.** Rule 1

@@ -35,6 +35,7 @@ class HeldSession(BaseModel):
     override_decision: str | None = None
     override_by: str | None = None
     override_at: str | None = None
+    owner_restricted: bool = False
     purged_at: str | None = None
 
 

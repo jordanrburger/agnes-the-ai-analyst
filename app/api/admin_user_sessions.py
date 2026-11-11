@@ -283,10 +283,12 @@ def _withheld_names(names: list[str]) -> set[str]:
 
 
 def _restricted_bytes(data: bytes, actor: dict) -> bool:
-    from app.auth.session_sensitivity import is_hidden_from
+    from app.auth.session_sensitivity import denies_restricted_read
     from services.session_pipeline.lib import parse_jsonl_text, thread_id_of
 
-    return is_hidden_from(actor, "analyst", thread_id_of(parse_jsonl_text(data.decode("utf-8", "replace"))))
+    return denies_restricted_read(
+        actor, "analyst", thread_id_of(parse_jsonl_text(data.decode("utf-8", "replace"))), "admin_user_sessions"
+    )
 
 
 @router.get("/users/{user_id}/sessions/download-all")

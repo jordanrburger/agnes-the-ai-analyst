@@ -265,6 +265,18 @@ CATALOG: dict[str, AuditEvent] = {
         "A super admin set or cleared the decision on one session's sensitivity classification, "
         "which replaces the model's decision for who can read the session.",
     ),
+    "session.restricted_by_owner": AuditEvent(
+        "session.restricted_by_owner",
+        "mutation",
+        "A person held one of their own analyst sessions back as restricted, or released that hold. "
+        "It only adds to the model's decision.",
+    ),
+    "session_analysis.restricted_read": AuditEvent(
+        "session_analysis.restricted_read",
+        "read",
+        "A super admin or an admin with super admin mode off opened or downloaded the transcript of a session "
+        "held back as restricted or not saved, which is not their own session.",
+    ),
     "session_analysis.capture.run": AuditEvent(
         "session_analysis.capture.run",
         "system",

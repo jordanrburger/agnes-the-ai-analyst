@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Index, Integer, String, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +28,7 @@ class SessionClassification(Base):
     override_decision: Mapped[str | None] = mapped_column(String, nullable=True)
     override_by: Mapped[str | None] = mapped_column(String, nullable=True)
     override_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    owner_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
