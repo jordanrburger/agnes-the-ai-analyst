@@ -1,0 +1,494 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection
+
+from src.accounts.catalog import fk_user_id_columns
+from src.user_identity import normalize_email
+
+AUDIT_TRAIL = "audit trail"
+HISTORICAL_LABEL = "historical label"
+NOT_A_USER_REFERENCE = "not a user reference"
+IDENTITY_SWAP = "identity swap"
+IDENTITY_CACHE = "identity cache"
+IMPORT_OWNED = "import-owned"
+MERGE_RECORD = "merge record"
+
+
+@dataclass(frozen=True)
+class Ref:
+    table: str
+    column: str
+    kind: Literal["user_id", "email", "principal", "handler"]
+    policy: Literal["move", "keep"]
+    reason: str = ""
+    principal_type_column: str = ""
+    principal_user_value: str = ""
+    handler: str = ""
+
+
+IDENTITY_TABLES: dict[str, str] = {
+    "user_external_identities": "last_login_at",
+    "group_sync_state": "synced_at",
+    "teams_identities": "bound_at",
+}
+
+EMAIL_HANDLERS = frozenset(
+    {"agent_exchange_allowed_emails", "workflow_person_bindings", "source_connection_user_email"}
+)
+
+
+def _moves(table: str, *columns: str) -> tuple[Ref, ...]:
+    return tuple(Ref(table, column, "user_id", "move") for column in columns)
+
+
+def _email_keys(table: str, *columns: str) -> tuple[Ref, ...]:
+    return tuple(Ref(table, column, "email", "move") for column in columns)
+
+
+def _labels(table: str, *columns: str) -> tuple[Ref, ...]:
+    return tuple(Ref(table, column, "email", "keep", HISTORICAL_LABEL) for column in columns)
+
+
+def _keeps(table: str, reason: str, *columns: str) -> tuple[Ref, ...]:
+    return tuple(Ref(table, column, "email" if "email" in column else "user_id", "keep", reason) for column in columns)
+
+
+def _not_refs(table: str, *columns: str) -> tuple[Ref, ...]:
+    return _keeps(table, NOT_A_USER_REFERENCE, *columns)
+
+
+def _principal(table: str, column: str, type_column: str, user_value: str) -> Ref:
+    return Ref(table, column, "principal", "move", principal_type_column=type_column, principal_user_value=user_value)
+
+
+def _handler(table: str, column: str, handler: str) -> Ref:
+    return Ref(table, column, "handler", "move", handler=handler)
+
+
+_ACCOUNT_REFS: tuple[Ref, ...] = (
+    *_keeps("account_merges", MERGE_RECORD, "merged_user_id", "survivor_user_id", "merged_by", "kept_email"),
+    *_keeps("audit_log", AUDIT_TRAIL, "user_id"),
+    *(Ref(table, "user_id", "user_id", "keep", IDENTITY_SWAP) for table in IDENTITY_TABLES),
+    *_labels("user_external_identities", "email_at_link"),
+    *_keeps("user_org_attributes", IMPORT_OWNED, "email", "manager_email"),
+    *_keeps("sp_membership_snapshots", IDENTITY_CACHE, "user_id"),
+    *_keeps("sp_membership_snapshot_members", IDENTITY_CACHE, "user_id"),
+    *_not_refs("sp_membership_snapshot_members", "principal_kind", "principal_ref"),
+    *_not_refs("sp_acl_set_principals", "principal_kind", "principal_ref"),
+    *_not_refs("sp_site_group_snapshot_members", "principal_kind", "principal_ref"),
+    *_not_refs("sp_site_policy_principals", "principal_kind", "principal_ref"),
+    *_moves("personal_access_tokens", "user_id"),
+    *_moves("oauth_access_tokens", "subject"),
+    *_moves("oauth_auth_codes", "subject"),
+    *_moves("oauth_refresh_tokens", "subject"),
+    *_moves("setup_tokens", "user_id"),
+    *_moves("telegram_links", "user_id"),
+    *_moves("client_identities", "user_id", "assigned_by"),
+    *_moves("client_sessions", "owner_user_id"),
+    *_moves("client_session_projections", "owner_user_id"),
+    *_moves("private_client_sessions", "user_id"),
+    *_moves("user_journey_state", "user_id"),
+    *_moves("user_memory_settings", "user_id"),
+    *_moves("user_observability_views", "user_id"),
+    *_moves("user_phone_pins", "user_id"),
+    *_moves("user_plugin_optouts", "user_id"),
+    *_moves("user_stack_subscriptions", "user_id"),
+    *_moves("user_store_installs", "user_id"),
+    *_moves("user_sync_settings", "user_id"),
+    *_not_refs("user_preferences", "artifact_comment_emails"),
+    *_email_keys("user_workdirs", "user_email"),
+    *_moves("idempotency_keys", "owner_user_id"),
+)
+
+_ACCESS_REFS: tuple[Ref, ...] = (
+    *_moves("user_groups", "created_by"),
+    *_moves("user_group_members", "user_id", "added_by"),
+    *_moves("resource_grants", "assigned_by"),
+    *_moves("access_credentials", "payer_user_id", "spent_by_user_id"),
+    *_moves("access_usage", "caller_user_id", "funding_user_id"),
+    *_moves("purchased_access", "manager_user_id", "revoked_by", "sharing_locked_by"),
+    *_moves("purchased_access_groups", "added_by"),
+    *_moves("connection_access_requests", "decided_by"),
+    *_moves("share_requests", "decided_by", "requested_by"),
+    *_moves("source_connections", "created_by"),
+    _handler("source_connections", "config", "source_connection_user_email"),
+    *_moves("sso_config", "updated_by"),
+    *_not_refs("sso_config", "allowed_email_domains"),
+    *_moves("mcp_oauth_flows", "user_id"),
+    *_moves("mcp_source_instructions", "approved_by"),
+    *_moves("mcp_source_member_access", "updated_by"),
+    *_moves("mcp_source_status", "funded_by_user_id"),
+    *_moves("mcp_user_oauth_tokens", "user_id"),
+    *_moves("mcp_user_secrets", "user_id"),
+    *_labels("access_policy_revisions", "saved_by"),
+    *_labels("table_registry", "access_policy_updated_by"),
+    *_moves("table_registry", "registered_by"),
+    *_not_refs("table_registry", "partition_by", "replaced_by"),
+    *_not_refs("bq_metadata_cache", "clustered_by", "partition_by"),
+)
+
+_CHAT_REFS: tuple[Ref, ...] = (
+    *_email_keys("chat_sessions", "user_email"),
+    *_not_refs("chat_sessions", "thread_created_by"),
+    *_email_keys("chat_session_participants", "user_email"),
+    *_moves("chat_session_participants", "user_id"),
+    *_email_keys("chat_messages", "sender_email"),
+    *_email_keys("chat_turns", "user_email"),
+    *_moves("chat_turns", "stop_requested_by"),
+    *_email_keys("chat_uploads", "owner_email"),
+    *_email_keys("chat_upload_conversions", "owner_email"),
+    *_email_keys("teams_threads", "user_email"),
+    *_moves("chat_message_feedback", "user_id"),
+    *_moves("chat_channels", "created_by_user_id"),
+    *_moves("chat_channel_artifact_grants", "user_id"),
+    *_moves("chat_channel_context_blocks", "blocked_by_user_id"),
+    *_moves("chat_channel_context_policy", "updated_by_user_id"),
+    *_moves("chat_channel_contribution_uses", "actor_user_id"),
+    *_moves("chat_channel_contributions", "contributed_by_user_id", "status_changed_by_user_id"),
+    *_moves("chat_channel_guard_rail_questions", "asker_user_id", "lender_user_id"),
+    *_moves("chat_channel_guard_rails", "user_id"),
+    *_moves("chat_channel_invitations", "invited_by_user_id", "user_id"),
+    *_moves("chat_channel_member_guard_rails", "user_id"),
+    *_moves("chat_channel_member_requests", "user_id"),
+    *_moves("chat_channel_members", "added_by_user_id", "user_id"),
+    *_moves("chat_channel_messages", "author_user_id", "on_behalf_of_user_id"),
+    *_moves("chat_channel_read_marks", "user_id"),
+    *_moves("chat_channel_threads", "closed_by_user_id", "member_session_user_id", "started_by_user_id"),
+    *_moves("chat_channel_tool_calls", "actor_user_id", "contributor_user_id"),
+    *_not_refs("chat_channel_tool_calls", "blocked_by"),
+    *_moves("chat_channel_turns", "actor_user_id"),
+)
+
+_AGENT_REFS: tuple[Ref, ...] = (
+    *_moves("agents", "owner_user_id"),
+    *_moves("agent_action_tools", "set_by"),
+    *_moves("agent_artifacts", "owner_user_id"),
+    *_moves("agent_connection_sign_ins", "set_by"),
+    *_moves("agent_contacts", "added_by_user_id"),
+    *_moves("agent_credentials", "created_by", "updated_by"),
+    *_moves("agent_exchange_policies", "owner_user_id", "updated_by"),
+    _handler("agent_exchange_policies", "allowed_emails", "agent_exchange_allowed_emails"),
+    *_moves("agent_exchanges", "answerer_user_id", "asker_user_id"),
+    *_moves("agent_execution_profiles", "updated_by"),
+    *_moves("agent_handoff_permissions", "owner_user_id"),
+    *_moves("agent_handoffs", "owner_user_id"),
+    *_moves("agent_instruction_artifacts", "bound_by"),
+    *_moves("agent_instruction_revisions", "created_by"),
+    *_moves("agent_memories", "owner_user_id", "written_by_user_id"),
+    *_moves("agent_pauses", "paused_by_user_id"),
+    *_moves(
+        "agent_runs",
+        "acknowledged_by",
+        "cancel_requested_by",
+        "owner_user_id",
+        "stuck_dismissed_by",
+        "triggered_by_user_id",
+    ),
+    *_moves("agent_schedule_proposals", "owner_user_id"),
+    *_moves("agent_scope", "granted_by"),
+    *_moves("agent_settings_changes", "decided_by_user_id", "owner_user_id"),
+    *_moves("agent_settings_versions", "replaced_by_user_id"),
+    *_moves("agent_thread_watches", "owner_user_id"),
+    *_moves("agent_tool_approvals", "created_by"),
+    *_moves("agent_triggers", "created_by"),
+    *_moves("agent_voice_settings", "updated_by"),
+    *_moves("agent_webhooks", "owner_user_id"),
+    *_moves("personal_agent_notices", "actor_user_id"),
+    *_moves("copilot_background_runs", "actor_user_id"),
+    *_moves("voice_calls", "caller_user_id"),
+    *_moves("voice_dtmf_failures", "user_id"),
+    *_moves("voice_outbound_calls", "owner_user_id"),
+    *_moves("standing_instruction_revisions", "created_by_user_id"),
+)
+
+_ARTIFACT_REFS: tuple[Ref, ...] = (
+    _handler("artifact_versions", "author_user_id", "artifact_authorship"),
+    _handler("artifact_versions", "code_review_reviewer", "artifact_authorship"),
+    _handler("artifact_page_versions", "author_user_id", "artifact_authorship"),
+    _handler("artifacts", "data_identity_user_id", "artifact_authorship"),
+    *_moves("artifact_access_requests", "decided_by"),
+    *_moves("artifact_assets", "created_by"),
+    *_moves("artifact_comment_mentions", "mentioned_by_user_id", "mentioned_user_id"),
+    *_not_refs("artifact_comment_mentions", "email_sent_at"),
+    *_moves("artifact_comment_replies", "author_user_id"),
+    *_moves("artifact_comment_threads", "author_user_id", "status_by"),
+    *_moves("artifact_data_snapshots", "refreshed_by"),
+    *_not_refs("artifact_events", "actor_agent_id"),
+    *_moves("artifact_grants", "assigned_by"),
+    *_moves("artifact_reads", "user_id"),
+    *_moves("artifact_user_grants", "assigned_by"),
+    *_moves("artifact_webhooks", "created_by"),
+    *_moves("design_system_versions", "author_user_id"),
+    *_moves("content_system_example_imports", "imported_by"),
+    *_moves("data_apps", "owner_user_id"),
+    *_moves("data_app_alert_settings", "updated_by"),
+    *_moves("data_app_alert_slack_channels", "created_by"),
+    *_moves("data_app_alert_webhooks", "created_by"),
+    _principal("data_app_collaborators", "principal_id", "principal_type", "user"),
+    *_moves("data_app_collaborators", "granted_by"),
+    *_moves("data_app_deployments", "triggered_by"),
+    *_moves("data_app_files", "uploaded_by"),
+    *_moves("data_app_path_usage_days", "user_id"),
+    *_moves("data_app_tables", "created_by"),
+    *_moves("data_app_usage_days", "user_id"),
+)
+
+_KNOWLEDGE_REFS: tuple[Ref, ...] = (
+    *_email_keys("authoring_suggestions", "created_by"),
+    *_labels("authoring_suggestions", "resolved_by"),
+    *_moves("certified_queries", "created_by"),
+    *_moves("certified_query_certifications", "certified_by", "reference_owner_user_id", "revoked_by"),
+    *_moves("company_decision_usage", "user_id"),
+    *_moves("company_decisions", "reaffirmed_by", "rejected_by", "retired_by"),
+    *_not_refs("company_decisions", "review_by"),
+    *_moves("corrections", "decided_by"),
+    *_moves("data_packages", "created_by"),
+    *_moves("data_package_tables", "added_by"),
+    *_moves("decision_request_votes", "user_id"),
+    *_moves("decision_requests", "closed_by", "linked_by"),
+    *_moves("file_corpora", "created_by"),
+    *_moves("graph_merge_log", "applied_by", "undone_by"),
+    *_moves("improvement_proposal_evidence", "user_id"),
+    *_not_refs("improvement_proposal_evidence", "confirmed_by_user"),
+    *_moves("improvement_proposals", "created_by", "decided_by"),
+    *_moves("knowledge_digests", "created_by"),
+    *_moves("knowledge_repositories", "user_id"),
+    *_moves("knowledge_repository_chunks", "user_id"),
+    *_moves("knowledge_repository_files", "user_id"),
+    *_moves("knowledge_repository_leases", "user_id"),
+    *_moves("knowledge_repository_links", "user_id"),
+    *_moves("marketplace_registry", "registered_by"),
+    *_labels("marketplace_registry", "curator_email"),
+    *_moves("memory_checks", "created_by"),
+    *_not_refs("memory_check_evaluations", "leased_by"),
+    *_moves("memory_domain_suggestions", "created_by", "resolved_by"),
+    *_moves("memory_domains", "created_by"),
+    *_moves("memory_item_dismissals", "user_id"),
+    *_moves("memory_item_revisions", "created_by"),
+    *_moves("memory_item_usage", "user_id"),
+    *_moves("memory_items", "retired_by", "scope_user_id"),
+    *_moves("memory_open_question_groups", "updated_by"),
+    *_moves("memory_open_questions", "decided_by"),
+    *_moves("memory_signals", "author_user_id", "owner_user_id", "user_id"),
+    *_not_refs("memory_signals", "confirmed_by_user"),
+    *_moves("metric_approvals", "approved_by", "owner_user_id", "revoked_by"),
+    *_moves("metric_execution_policies", "updated_by"),
+    *_moves("metric_owners", "assigned_by"),
+    *_moves("metric_reference_links", "set_by"),
+    *_moves("ontology_drafts", "created_by"),
+    *_moves("org_sources", "imported_by"),
+    *_moves("recipes", "created_by"),
+    *_moves("resource_source_tags", "tagged_by"),
+    *_moves("semantic_annotations", "created_by"),
+    *_moves("semantic_feedback", "created_by", "resolved_by"),
+    *_moves("semantic_feedback_occurrences", "created_by"),
+    *_moves("semantic_health_mutes", "muted_by"),
+    *_labels("semantic_models", "detached_by"),
+    *_moves("store_entities", "archived_by", "owner_user_id", "verified_by"),
+    *_moves("store_entity_votes", "user_id"),
+    *_moves("store_lint_dismissals", "dismissed_by"),
+    *_moves("store_submissions", "override_by"),
+    *_labels("store_submissions", "submitter_email"),
+)
+
+_ISSUE_REFS: tuple[Ref, ...] = (
+    *_moves("issue_reports", "created_by", "resolved_by"),
+    *_labels("issue_reports", "created_by_email"),
+    *_not_refs("issue_reports", "external_resolved_by"),
+    *_moves("issue_comments", "author_id", "issue_owner_id"),
+    *_labels("issue_comments", "author_email"),
+    *_moves("issue_participants", "added_by", "user_id"),
+    *_moves("issue_participant_events", "actor_id", "user_id"),
+    *_labels("issue_participant_events", "email"),
+    *_moves("issue_participant_sends", "user_id"),
+    *_labels("issue_participant_sends", "email"),
+    *_moves("issue_responder_moves", "actor_id"),
+    *_not_refs("issue_responder_moves", "actor_name"),
+    *_moves("issue_triage", "set_by"),
+    *_moves("issue_triage_rubric", "updated_by"),
+    *_moves("notifications", "resolved_by"),
+    *_moves("session_annotations", "updated_by"),
+    *_labels("session_annotations", "updated_by_email"),
+    *_moves("session_facets", "user_id"),
+    *_moves("session_saved_views", "user_id"),
+    *_moves("session_taxonomy_events", "actor_user_id"),
+    *_moves("session_topic_assignments", "assigned_by"),
+    *_moves("session_topic_findings", "dismissed_by"),
+)
+
+_WALLET_REFS: tuple[Ref, ...] = (
+    *_moves("wallets", "status_changed_by"),
+    *_moves("merchants", "status_changed_by"),
+    *_moves("wallet_allowances", "frozen_by", "set_by", "user_id"),
+    *_moves("wallet_notice_settings", "user_id"),
+    *_not_refs("wallet_notice_settings", "email_mode"),
+    *_moves("wallet_notices", "acknowledged_by", "resolved_by"),
+    Ref("wallet_notices", "emailed_to", "user_id", "keep", HISTORICAL_LABEL),
+    *_moves("wallet_purchases", "funding_user_id", "spent_by_user_id"),
+    *_moves("spending_mandates", "funding_user_id", "revoked_by"),
+    _principal("spending_mandate_spenders", "principal_id", "principal_type", "user"),
+    *_moves("spending_mandate_spenders", "added_by"),
+)
+
+_WORKFLOW_REFS: tuple[Ref, ...] = (
+    _handler("workflow_versions", "definition", "workflow_person_bindings"),
+    *_moves("workflow_activations", "activated_by", "owner_user_id"),
+    *_moves("workflow_approvals", "assignee_user_id", "decided_by_user_id"),
+    *_moves("workflow_consents", "revoked_by"),
+    *_moves("workflow_deputies", "granted_by"),
+    *_moves("workflow_deputy_events", "deputy_user_id"),
+    *_moves("workflow_human_tasks", "answered_by_user_id", "assignee_user_id"),
+    *_moves("workflow_invocations", "credential_subject_user_id"),
+    *_moves("workflow_receipt_events", "actor_user_id"),
+    *_moves("workflow_runs", "initiator_user_id", "owner_user_id"),
+    *_moves("workflow_triggers", "armed_by"),
+)
+
+_OPERATIONS_REFS: tuple[Ref, ...] = (
+    *_labels("claude_md_template", "updated_by"),
+    *_labels("welcome_template", "updated_by"),
+    *_labels("news_template", "created_by", "published_by"),
+    *_moves("instance_templates", "updated_by"),
+    *_moves("setup_banner", "updated_by"),
+    *_moves("process_restart_requests", "requested_by"),
+    *_not_refs("jobs", "leased_by"),
+    *_moves("llm_calls", "user_id"),
+    *_moves("llm_usage", "caller_user_id", "user_id"),
+    *_moves("otlp_inbox", "user_id"),
+    *_moves("otlp_rejected_token_minutes", "user_id"),
+    *_moves("telemetry_batches", "owner_user_id"),
+    *_moves("ui_preview_feedback", "user_id"),
+    *_moves("usage_events", "user_id"),
+    *_moves("usage_session_summary", "user_id"),
+    *_moves("usage_turn_days", "user_id"),
+    *_moves("usage_turns", "user_id"),
+    *_not_refs("product_events", "actor_kind", "email_domain"),
+)
+
+REFS: tuple[Ref, ...] = (
+    *_ACCOUNT_REFS,
+    *_ACCESS_REFS,
+    *_CHAT_REFS,
+    *_AGENT_REFS,
+    *_ARTIFACT_REFS,
+    *_KNOWLEDGE_REFS,
+    *_ISSUE_REFS,
+    *_WALLET_REFS,
+    *_WORKFLOW_REFS,
+    *_OPERATIONS_REFS,
+)
+
+
+def _replace_email(value: Any, old: str, new: str) -> Any:
+    return new if isinstance(value, str) and normalize_email(value) == old else value
+
+
+def _agent_exchange_allowed_emails(conn: Connection, old: str, new: str) -> int:
+    old_key, new_key = normalize_email(old), normalize_email(new)
+    rows = conn.execute(
+        sa.text(
+            "SELECT owner_user_id, allowed_emails FROM agent_exchange_policies "
+            "WHERE allowed_emails @> CAST(:needle AS jsonb)"
+        ),
+        {"needle": json.dumps([old_key])},
+    ).all()
+    for row in rows:
+        emails = sorted({_replace_email(str(e), old_key, new_key) for e in row.allowed_emails})
+        conn.execute(
+            sa.text("UPDATE agent_exchange_policies SET allowed_emails = CAST(:e AS jsonb) WHERE owner_user_id = :o"),
+            {"e": json.dumps(emails), "o": row.owner_user_id},
+        )
+    return len(rows)
+
+
+def _workflow_person_bindings(conn: Connection, old: str, new: str) -> int:
+    old_key, new_key = normalize_email(old), normalize_email(new)
+    rows = conn.execute(
+        sa.text(
+            "SELECT artifact_id, version_number, definition FROM workflow_versions "
+            "WHERE strpos(lower(CAST(definition AS text)), :needle) > 0"
+        ),
+        {"needle": old_key},
+    ).all()
+    changed = 0
+    for row in rows:
+        definition = row.definition
+        bindings = definition.get("bindings") if isinstance(definition, dict) else None
+        consents = definition.get("consents") if isinstance(definition, dict) else None
+        touched = False
+        for entry in (bindings or {}).values():
+            if isinstance(entry, dict) and "person" in entry:
+                replaced = _replace_email(entry["person"], old_key, new_key)
+                touched |= replaced != entry["person"]
+                entry["person"] = replaced
+        for consent in consents or []:
+            if isinstance(consent, dict) and "person" in consent:
+                replaced = _replace_email(consent["person"], old_key, new_key)
+                touched |= replaced != consent["person"]
+                consent["person"] = replaced
+        if touched:
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_versions SET definition = CAST(:d AS jsonb) "
+                    "WHERE artifact_id = :a AND version_number = :n"
+                ),
+                {"d": json.dumps(definition), "a": row.artifact_id, "n": row.version_number},
+            )
+            changed += 1
+    return changed
+
+
+def _source_connection_user_email(conn: Connection, old: str, new: str) -> int:
+    old_key, new_key = normalize_email(old), normalize_email(new)
+    rows = conn.execute(
+        sa.text("SELECT id, config FROM source_connections WHERE strpos(lower(config), :needle) > 0 FOR UPDATE"),
+        {"needle": old_key},
+    ).all()
+    changed = 0
+    for row in rows:
+        try:
+            config = json.loads(row.config)
+        except (TypeError, ValueError):
+            continue
+        owner = config.get("user_email") if isinstance(config, dict) else None
+        if not isinstance(owner, str) or normalize_email(owner) != old_key:
+            continue
+        config["user_email"] = new_key
+        conn.execute(
+            sa.text("UPDATE source_connections SET config = :c WHERE id = :id"),
+            {"c": json.dumps(config), "id": row.id},
+        )
+        changed += 1
+    return changed
+
+
+HANDLERS: dict[str, Callable[[Connection, str, str], int]] = {
+    "agent_exchange_allowed_emails": _agent_exchange_allowed_emails,
+    "workflow_person_bindings": _workflow_person_bindings,
+    "source_connection_user_email": _source_connection_user_email,
+}
+
+
+def _is_email_ref(ref: Ref) -> bool:
+    return ref.kind == "email" or ref.handler in EMAIL_HANDLERS
+
+
+def id_refs(conn: Connection) -> list[Ref]:
+    classified = {(ref.table, ref.column) for ref in REFS}
+    defaults = [
+        Ref(table, column, "user_id", "move")
+        for table, column in fk_user_id_columns(conn)
+        if (table, column) not in classified
+    ]
+    listed = [ref for ref in REFS if not _is_email_ref(ref) and ref.reason != NOT_A_USER_REFERENCE]
+    return sorted(defaults + listed, key=lambda ref: (ref.table, ref.column))
+
+
+def email_live_refs() -> list[Ref]:
+    return [ref for ref in REFS if _is_email_ref(ref) and ref.policy == "move"]
