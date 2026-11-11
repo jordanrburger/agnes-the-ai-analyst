@@ -79,7 +79,7 @@ def test_role_split_rolling_recreate_and_data_refresh_defer():
             [bash4, str(HARNESS)],
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=45,
             env=env,
             check=False,
         )
