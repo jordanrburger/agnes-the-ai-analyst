@@ -30,14 +30,15 @@ PR A, this plan, branch `claude/people-section-rnd`:
 - [ ] R&D instance: `directory` and `people` on, `/people`, a person's card with their agents, a Unit change through a Settings Change with Undo, a Help Record confirmed from the Inbox
 
 PR B, `claude/rnd-directory-sync` (plan `2026-11-07-directory-sync-rnd.md`):
-- [ ] switch `directory_sync`; manager, title and unit read from Entra (Graph), Okta and Google (Admin SDK) through the Group Source credentials the instance already holds, into `org_sources` / `user_org_attributes` with source `sync:<provider>` and precedence admin > import > sync
-- [ ] admin page and API show the last sync, its counts and the missing scope; CLI and MCP parity; audit posture; user docs on `admin-directory.md`; changelog; feature-flags; C4
-- [ ] merged, R&D instance: a sync run reported on Admin → Directory
+- [x] switch `directory_sync`; manager, title and unit read from Entra (Graph), Okta and Google (Admin SDK) through the Group Source credentials the instance already holds, into `org_sources` / `user_org_attributes` with source `sync:<provider>` and precedence admin > import > sync
+- [x] admin page and API show the last sync, its counts and the missing scope; CLI and MCP parity; audit posture; user docs on `admin-directory.md`; changelog; feature-flags; C4
+- [ ] merged (#6851, `bd7bce9e88`, migration `0518_directory_sync`); R&D instance: a sync run reported on Admin → Directory
 
 PR C, `claude/rnd-agent-led-units-capabilities` (plan `2026-11-07-agent-led-units-and-capabilities-rnd.md`):
-- [ ] agent-led unit: `agent_units`, Settings Change `leads_unit`, in the unit tree and on `/people/units`, dashed outline, lead agent and accountable person, parent-unit agent counts
-- [ ] Capabilities: model, declared capability with holder confirmation, receiver confirmation on Help Records and the automatic evidence kinds, confirmed vs declared on the person's page, "who can help with…" search ranking confirmed above declared, CLI and MCP tools, user docs, changelog, glossary, C4
-- [ ] merged, R&D instance: a capability declared and confirmed, found by "who can help with…"
+- [x] agent-led unit: `agent_units`, Settings Change `leads_unit`, in the unit tree and on `/people/units`, an Agent-led badge instead of a dashed outline (rozhodnuto 7. 11., Zdeněk delegoval: the badge reads in both themes and on the list, the outline did not), lead agent and accountable person, parent-unit agent counts
+- [x] Capabilities: model, declared capability with holder confirmation, receiver confirmation on Help Records and the automatic evidence kinds, confirmed vs declared on the person's page, "who can help with…" search ranking confirmed above declared, CLI and MCP tools, user docs, changelog, glossary, C4
+- [x] smoke rows for People, Job Descriptions, Help Records, Capabilities, the admin queues and Directory sync on both backends (`tests/db_pg/test_endpoints_smoke.py`, PR D)
+- [ ] merged (#6845, `ed9bdfbeab`, migration `0516_agent_units_capabilities`); R&D instance: a capability declared and confirmed, found by "who can help with…"
 
 ## Global Constraints
 

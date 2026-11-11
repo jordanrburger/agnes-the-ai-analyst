@@ -13,13 +13,13 @@
 ## Completion checklist (an item is done when merged into `rnd` and seen on the R&D instance)
 
 PR B, this plan, branch `claude/rnd-directory-sync` (cut from `origin/rnd` after PR A is merged):
-- [ ] T1 switch `directory_sync`, migration `0515_directory_sync`, models, Directory repository methods (merge, record, stale, error, state, due list), `replace_source` / `upsert_admin` re-merge, `sync:` names reserved; `docs/feature-flags.md`, server-config layout
-- [ ] T2 readers for Graph, Okta and the Admin SDK, the three `SourceSpec`s in `group_resync._sources()`, `run_now`
-- [ ] T3 `GET /api/admin/directory/sync`, `POST /api/admin/directory/sync/run`, `agnes admin directory sync status|run`, MCP `admin_directory_sync_status|run`, audit posture and catalog, `docs/api-reference.md`, parity lists, sweeps, `tests/db_pg/test_directory_sync_pg.py`
-- [ ] T4 web `SyncStatus` section and notice items on `/admin/directory`
-- [ ] T5a user docs (the admin directory page), `GLOSSARY.md` **Directory**, `changelog.d/directory-sync.md`, C4 then `python3 scripts/c4.py generate`
-- [ ] T5b merge `origin/rnd`, one Alembic head (renumber `0515_directory_sync` if taken), `make update-openapi-snapshot`, `pnpm --dir web gen:api`, whole-branch verification
-- [ ] T5c PR into `rnd` ready, merged with `gh pr merge --merge`, coordinator told (PR, merge commit, migration id, what remains)
+- [x] T1 switch `directory_sync`, migration `0515_directory_sync`, models, Directory repository methods (merge, record, stale, error, state, due list), `replace_source` / `upsert_admin` re-merge, `sync:` names reserved; `docs/feature-flags.md`, server-config layout
+- [x] T2 readers for Graph, Okta and the Admin SDK, the three `SourceSpec`s in `group_resync._sources()`, `run_now`
+- [x] T3 `GET /api/admin/directory/sync`, `POST /api/admin/directory/sync/run`, `agnes admin directory sync status|run`, MCP `admin_directory_sync_status|run`, audit posture and catalog, `docs/api-reference.md`, parity lists, sweeps, `tests/db_pg/test_directory_sync_pg.py`
+- [x] T4 web `SyncStatus` section and notice items on `/admin/directory`
+- [x] T5a user docs (the admin directory page), `GLOSSARY.md` **Directory**, `changelog.d/directory-sync.md`, C4 then `python3 scripts/c4.py generate`
+- [x] T5b merge `origin/rnd`, one Alembic head (renumber `0515_directory_sync` if taken), `make update-openapi-snapshot`, `pnpm --dir web gen:api`, whole-branch verification
+- [x] T5c PR into `rnd` ready, merged with `gh pr merge --merge`, coordinator told (PR, merge commit, migration id, what remains): #6851, `bd7bce9e88`, migration `0518_directory_sync` (renumbered after PR C's 0516 and #6838's 0517); the admin guide page came unchanged from #6748, still open on `main`
 - [ ] R&D instance: `directory` and `directory_sync` on, an Entra Group Source connected; a signed-in person's card shows the Entra title and manager without an import; Admin → Directory shows the Entra card with its last read and counts
 
 ## Decisions this plan takes (open questions, with the default chosen)

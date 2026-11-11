@@ -565,6 +565,74 @@ class TestApprovalLevelSmoke:
         assert missing.status_code == 404
 
 
+class TestPeopleAndCapabilitiesSmoke:
+    def test_round_trip(self, seeded_app_both):
+        c, admin, analyst = seeded_app_both["client"], _admin_headers(seeded_app_both), _analyst_headers(seeded_app_both)
+        switches = {"sections": {"features": {"directory": True, "people": True, "capabilities": True}}}
+        assert c.post("/api/admin/server-config", json=switches, headers=admin).status_code == 200
+        reads = {
+            "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
+            "units": c.get("/api/directory/units", headers=analyst),
+            "job": c.get("/api/directory/me/job-description", headers=analyst),
+            "help": c.get("/api/v1/help-records", headers=analyst),
+            "find": c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst),
+            "mine": c.get("/api/directory/me/capabilities", headers=analyst),
+            "evidence": c.get("/api/v1/capability-evidence/unknown", headers=analyst),
+            "corrections": c.get("/api/admin/directory/corrections", headers=admin),
+            "orphans": c.get("/api/admin/directory/orphans", headers=admin),
+        }
+        if seeded_app_both["backend"] == "duckdb":
+            for r in reads.values():
+                assert r.status_code == 501, r.text
+            return
+        for name in ("people", "units", "job", "help", "find", "mine", "corrections", "orphans"):
+            assert reads[name].status_code == 200, (name, reads[name].text)
+        assert isinstance(reads["people"].json()["items"], list)
+        assert isinstance(reads["units"].json()["units"], list)
+        assert reads["evidence"].status_code == 404
+        assert reads["evidence"].json()["detail"]["error"] == "capability_evidence_not_found"
+        job = {"text": "I answer for refunds.", "responsibilities": [{"text": "Refunds"}]}
+        assert c.put("/api/directory/me/job-description", json=job, headers=analyst).status_code == 200
+        declared = c.post("/api/directory/me/capabilities", json={"name": "Refund disputes"}, headers=analyst)
+        assert declared.status_code == 201, declared.text
+        assert declared.json()["state"] == "declared"
+        found = c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst).json()["items"]
+        assert [item["name"] for item in found] == ["Refund disputes"]
+        retired = c.delete(f"/api/directory/me/capabilities/{declared.json()['id']}", headers=analyst)
+        assert retired.status_code == 200 and retired.json()["state"] == "retired"
+        assert c.get("/api/v1/help-records", headers=analyst).json()["items"] == []
+
+    def test_switched_off_answers_disabled(self, seeded_app_both):
+        c, analyst = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        people = c.get("/api/directory/people", headers=analyst)
+        capabilities = c.get("/api/directory/capabilities", headers=analyst)
+        if seeded_app_both["backend"] == "duckdb":
+            assert (people.status_code, capabilities.status_code) == (501, 501)
+            return
+        assert people.status_code == 409 and people.json()["detail"]["error"] == "people_disabled"
+        assert capabilities.status_code == 409
+
+
+class TestDirectorySyncSmoke:
+    def test_status_and_run_without_a_provider(self, seeded_app_both):
+        c, admin = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        off = c.get("/api/admin/directory/sync", headers=admin)
+        switches = {"sections": {"features": {"directory": True, "directory_sync": True}}}
+        assert c.post("/api/admin/server-config", json=switches, headers=admin).status_code == 200
+        status = c.get("/api/admin/directory/sync", headers=admin)
+        run = c.post("/api/admin/directory/sync/run", json={"provider": "entra"}, headers=admin)
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (off, status, run):
+                assert r.status_code == 501, r.text
+            return
+        assert off.status_code == 409 and off.json()["detail"]["error"] == "directory_sync_disabled"
+        assert status.status_code == 200, status.text
+        assert [p["provider"] for p in status.json()["providers"]] == ["entra", "okta", "google"]
+        assert all(p["configured"] is False for p in status.json()["providers"])
+        assert run.status_code == 200, run.text
+        assert c.get("/api/admin/directory/sync", headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
 class TestPhonePinSmoke:
     def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)

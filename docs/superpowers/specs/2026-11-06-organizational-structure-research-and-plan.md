@@ -229,6 +229,14 @@ Each with the default the rest of this document assumes. **Decided 7 Nov 2026, Z
 - **D9.** Nothing built; recorded as the follow-up it names.
 - **D2, D4, D7, D10, D11.** As stated. The plans: [`2026-11-07-people-section-rnd.md`](../plans/2026-11-07-people-section-rnd.md) (PR A, with the completion checklist for all three), [`2026-11-07-directory-sync-rnd.md`](../plans/2026-11-07-directory-sync-rnd.md) (PR B), [`2026-11-07-agent-led-units-and-capabilities-rnd.md`](../plans/2026-11-07-agent-led-units-and-capabilities-rnd.md) (PR C).
 
+**Settled while building PR B and PR C (rozhodnuto 7. 11., Zdeněk delegoval):**
+
+- An agent-led unit is marked with an **Agent-led** badge in Units, the tree and `PlaceSection` instead of the dashed outline the prototype drew; the badge reads in both themes and on a plain list.
+- Directory sync merges **per field across providers**: each of unit, manager and title takes the best non-empty value (fresh before stale, then Entra, Okta, Google), so one provider's gap never hides another's value. An admin correction turns only the corrected field into an admin value; the other synced fields keep their provenance and keep updating.
+- `/documentation/admin-directory` came to `rnd` unchanged from #6748 (still open on `main`), because Admin → Directory links to it; the Directory sync section is appended to it, and `people.md` links there.
+- `DELETE /api/directory/me/capabilities/{id}` answers 200 with the Capability, since retiring a declared one and dismissing a proposed one differ and the CLI and web say which happened. In the Inbox, "Not sure" (an explicit `capability_id: null`) links no Capability; omitting the key keeps the suggestion.
+- Tracking for this build is on GitHub issues (#6806, #6825, #6826), not Linear.
+
 ## 5. Glossary decision
 
 Nothing in `GLOSSARY.md` changes in this PR: no term is introduced until a slice builds it. The terms the slices will add, so the discussion can use them now:
