@@ -235,6 +235,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     _handler("artifact_page_versions", "author_user_id", "artifact_authorship"),
     _handler("artifacts", "data_identity_user_id", "artifact_authorship"),
     *_moves("artifact_access_requests", "decided_by"),
+    *_moves("artifact_ownership_transfers", "decided_by"),
     *_moves("artifact_assets", "created_by"),
     *_moves("artifact_comment_mentions", "mentioned_by_user_id", "mentioned_user_id"),
     *_not_refs("artifact_comment_mentions", "email_sent_at"),
