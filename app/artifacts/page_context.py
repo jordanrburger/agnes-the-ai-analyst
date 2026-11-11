@@ -21,7 +21,12 @@ def _owner_label(pub: dict) -> str:
 def _people(svc: Any, artifact_id: str) -> list[dict]:
     try:
         return [
-            {"user_id": g["user_id"], "name": g.get("name") or g.get("email") or g["user_id"], "level": g["level"]}
+            {
+                "user_id": g["user_id"],
+                "name": g.get("name") or g.get("email") or g["user_id"],
+                "level": g["level"],
+                "ended": bool(g.get("ended")),
+            }
             for g in svc.repo.user_grants_for(artifact_id)
         ]
     except Exception:  # noqa: BLE001

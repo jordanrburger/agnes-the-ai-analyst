@@ -131,9 +131,22 @@ def _reaches_everyone(user_id: str) -> bool:
     return _reaches_everyone_scope(user_id)
 
 
-def _target_ended(artifact: dict, flag: str, kind: str) -> bool:
-    if flag in artifact:
-        return bool(artifact[flag])
+def _instant_passed(value: Any) -> bool:
+    from datetime import UTC, datetime
+
+    if value is None:
+        return False
+    moment = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment <= datetime.now(UTC)
+
+
+def _target_ended(artifact: dict, flag: str, at_key: str, kind: str) -> bool:
+    if at_key in artifact:
+        return _instant_passed(artifact[at_key])
+    if artifact.get(flag) is True:
+        return True
     from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
 
     if not artifact.get("id"):
@@ -145,11 +158,11 @@ def _target_ended(artifact: dict, flag: str, kind: str) -> bool:
 
 
 def public_link_ended(artifact: dict) -> bool:
-    return _target_ended(artifact, "public_link_ended", "public_link")
+    return _target_ended(artifact, "public_link_ended", "public_link_ends_at", "public_link")
 
 
 def everyone_ended(artifact: dict) -> bool:
-    return _target_ended(artifact, "everyone_ended", "everyone")
+    return _target_ended(artifact, "everyone_ended", "everyone_ends_at", "everyone")
 
 
 def public_link_active(artifact: dict) -> bool:

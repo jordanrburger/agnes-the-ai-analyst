@@ -103,12 +103,23 @@ def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | 
         names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
     except Exception:
         names = {}
+    try:
+        from src.repositories import artifact_access_ends_repo
+
+        ended = {
+            ("" if row["target_kind"] == "everyone" else row["target_id"]): bool(row["ended"])
+            for row in artifact_access_ends_repo().list_for(artifact_id)
+            if row["target_kind"] in ("everyone", "group")
+        }
+    except Exception:
+        ended = {}
     rows = [
         {
             "id": gid,
             "name": "Everyone" if gid == EVERYONE_TARGET_ID else names.get(gid, gid),
             "level": levels.get(gid, "read"),
             "is_everyone": gid == EVERYONE_TARGET_ID,
+            "ended": ended.get("" if gid == EVERYONE_TARGET_ID else gid, False),
         }
         for gid in all_group_ids
     ]

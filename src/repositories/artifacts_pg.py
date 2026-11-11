@@ -2982,6 +2982,17 @@ class ArtifactsPgRepository:
             ).first()
         return row is not None
 
+    def granted_ids_for_groups(self, group_ids: list[str], include_everyone: bool) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT resource_id FROM resource_grants WHERE resource_type = 'artifact' "
+                    f"AND {_resource_grant_reach('', include_everyone)}"
+                ),
+                {"groups": list(group_ids)},
+            )
+            return [r[0] for r in rows]
+
     def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         """The STRONGEST level these groups give, or ``None``.
 
@@ -3010,8 +3021,11 @@ class ArtifactsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT g.user_id, u.email, u.name, g.level, g.assigned_by, g.assigned_at, g.seen_at "
+                        "SELECT g.user_id, u.email, u.name, g.level, g.assigned_by, g.assigned_at, g.seen_at, "
+                        "e.ends_at, COALESCE(e.ends_at <= clock_timestamp(), FALSE) AS ended "
                         "FROM artifact_user_grants g JOIN users u ON u.id = g.user_id "
+                        "LEFT JOIN artifact_access_ends e ON e.artifact_id = g.artifact_id "
+                        "AND e.target_kind = 'user' AND e.target_id = g.user_id "
                         "WHERE g.artifact_id = :pid ORDER BY g.assigned_at"
                     ),
                     {"pid": artifact_id},

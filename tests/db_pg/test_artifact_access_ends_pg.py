@@ -430,3 +430,101 @@ def test_setting_the_same_end_twice_keeps_the_schedule_and_a_new_end_replaces_it
     assert repo.get(artifact["id"], "public_link")["schedule_id"] != schedule
     assert repo.delete(artifact["id"], "public_link") is True
     assert repo.get(artifact["id"], "public_link") is None
+
+
+@pytest.mark.parametrize("kind", ["group", "everyone"])
+def test_agents_and_co_sessions_lose_an_ended_grant_but_keep_a_live_one(world, kind):
+    from app.artifacts.access import effective_level
+    from app.artifacts.reader_auth import reader_level
+    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+    from src.agent_scope_intersection import identity_ids_for_type
+    from src.grant_intersection import compute_grant_intersection
+    from src.repositories import artifacts_repo
+
+    artifact = _make(world)
+    target = world.groups["g1"] if kind == "group" else "everyone"
+    _share(world, artifact, group_ids=[target])
+
+    def levels() -> list[str | None]:
+        row = artifacts_repo().get(artifact["id"])
+        agent = AgentPrincipal(
+            session_id="s",
+            agent_id="agt",
+            owner_user_id=BOB,
+            owner_email=EMAILS[BOB],
+            intersection={"artifact": identity_ids_for_type(BOB, "artifact")},
+        )
+        co_session = SessionPrincipal(
+            session_id="s",
+            participant_user_ids=[BOB],
+            participant_emails=[EMAILS[BOB]],
+            intersection=compute_grant_intersection([EMAILS[BOB]]),
+        )
+        return [fn(p, row) for p in (agent, co_session) for fn in (effective_level, reader_level)]
+
+    assert levels() == ["read"] * 4
+    _end(artifact, kind if kind == "group" else "everyone", target if kind == "group" else "")
+    assert levels() == [None] * 4
+
+
+def test_a_loaded_artifact_decides_from_its_instant_not_from_a_stale_flag(world):
+    from datetime import UTC, datetime, timedelta
+
+    from app.artifacts.access import everyone_column_active, public_link_active
+    from src.repositories import artifacts_repo
+
+    public = artifacts_repo().get(_make(world, visibility="public")["id"])
+    past = datetime.now(UTC) - timedelta(minutes=1)
+    assert public_link_active(public)
+    assert not public_link_active({**public, "public_link_ended": False, "public_link_ends_at": past})
+
+    column = _make(world, visibility="instance", instance_audience="everyone")
+    _end(column, "everyone")
+    loaded = artifacts_repo().get(column["id"])
+    loaded.pop("everyone_ends_at")
+    assert not everyone_column_active({**loaded, "everyone_ended": None})
+    assert not everyone_column_active({**loaded, "everyone_ended": False})
+
+
+def test_the_reach_summary_producers_mark_ended_targets_and_the_card_drops_them(world):
+    from app.artifacts.page_context import _people
+    from app.artifacts.reach_summary import reach_summary_for
+    from app.web.artifact_page_state import artifact_shared_with
+    from src.artifacts.service import service
+    from src.repositories import artifacts_repo
+
+    artifact = _make(world)
+    g1 = world.groups["g1"]
+    _share(world, artifact, group_ids=[g1], users=[{"email": EMAILS[CAROL], "level": "read"}])
+    svc = service()
+    assert [p["ended"] for p in _people(svc, artifact["id"])] == [False]
+    assert [g["ended"] for g in artifact_shared_with(artifacts_repo(), artifact["id"])] == [False]
+    _end(artifact, "group", g1)
+    _end(artifact, "user", CAROL)
+    people = _people(svc, artifact["id"])
+    groups = artifact_shared_with(artifacts_repo(), artifact["id"])
+    assert [p["ended"] for p in people] == [True] and [g["ended"] for g in groups] == [True]
+    summary = reach_summary_for(
+        artifacts_repo().get(artifact["id"]),
+        svc=svc,
+        viewer_id=OWNER,
+        level="owner",
+        owner_label="Owner",
+        shared_with=groups,
+        data_settings=None,
+        people=people,
+    )
+    assert summary["who"]["text"] == "Only you"
+
+
+def test_the_sharing_audience_follows_the_end(world):
+    from app.services.library_sharing import artifact_audience
+
+    column = _make(world, visibility="instance", instance_audience="everyone")
+    public = _make(world, visibility="public")
+    assert artifact_audience(column["id"]) == "everyone"
+    assert artifact_audience(public["id"]) == "public_link"
+    _end(column, "everyone")
+    _end(public, "public_link")
+    assert artifact_audience(column["id"]) is None
+    assert artifact_audience(public["id"]) is None

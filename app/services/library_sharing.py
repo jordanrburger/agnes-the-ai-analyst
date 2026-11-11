@@ -342,9 +342,11 @@ def artifact_audience(resource_id: str) -> str | None:
         return None
     if row.get("status") == "trashed":
         return None
-    if row.get("visibility") == "instance" and row.get("instance_audience") == "everyone":
+    from app.artifacts.access import everyone_column_active, public_link_active
+
+    if everyone_column_active(row):
         return "everyone"
-    if row.get("visibility") == "public":
+    if public_link_active(row):
         return "public_link"
     return None
 
