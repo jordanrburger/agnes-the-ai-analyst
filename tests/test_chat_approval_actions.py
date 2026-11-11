@@ -277,8 +277,11 @@ def test_live_data_settings_on_the_card_read_values_the_way_the_api_will(readabl
 
 
 def test_an_unknown_live_data_setting_on_create_is_named_as_a_refusal(readable):
-    known = _preview("artifact_create", {"data_settings": {"data_mode": "viewer"}})
-    typo = _preview("artifact_create", {"data_settings": {"data_mode": "viewer", "refresh_min_intervals_s": 7200}})
+    known = _preview("artifact_create", {"markdown": "# KPIs", "data_settings": {"data_mode": "viewer"}})
+    typo = _preview(
+        "artifact_create",
+        {"markdown": "# KPIs", "data_settings": {"data_mode": "viewer", "refresh_min_intervals_s": 7200}},
+    )
     assert known["refusals"] == []
     assert len(typo["refusals"]) == 1 and "refresh_min_intervals_s" in typo["refusals"][0]
 
