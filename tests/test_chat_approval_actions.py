@@ -258,7 +258,10 @@ def test_create_shows_the_title_the_audience_and_the_document(readable):
             "artifact_create",
             {
                 "title": "KPIs",
-                "data_settings": '{"data_mode": "shared", "public_snapshot_allowed": "true", "remote_allowed": "yes"}',
+                "data_settings": (
+                    '{"data_mode": "shared", "public_snapshot_allowed": "true", "remote_allowed": "yes", '
+                    '"refresh_min_interval_s": 3600.0}'
+                ),
             },
         ),
         (
@@ -273,6 +276,8 @@ def test_live_data_settings_on_the_card_read_values_the_way_the_api_will(readabl
     assert facts["People on the public link see the data"] == "Yes"
     assert facts["May query tables that aren't stored on this server"] == "Yes"
     assert any("public link" in w for w in p["warnings"])
+    if "refresh_min_interval_s" in str(args):
+        assert facts["Minimum time between refreshes"]
 
 
 def test_create_body_is_an_excerpt(readable):

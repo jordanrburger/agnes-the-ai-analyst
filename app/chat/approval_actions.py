@@ -128,6 +128,15 @@ def _as_bool(value: Any) -> bool | None:
         return None
 
 
+def _as_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return TypeAdapter(int).validate_python(value)
+    except ValidationError:
+        return None
+
+
 def _list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -650,7 +659,7 @@ def _data_settings_facts(ctx: _Ctx, get: Callable[[str], Any], mode_label: str) 
     if mode is not None:
         ctx.fact(mode_label, _pick(_DATA_MODE, mode) or _raw(mode))
     ctx.fact("Queries run as", _user_label(ctx, get("data_identity_user_id")))
-    interval = _int(get("refresh_min_interval_s"))
+    interval = _as_int(get("refresh_min_interval_s"))
     if interval is not None:
         ctx.fact("Minimum time between refreshes", _duration(interval))
     remote = _as_bool(get("remote_allowed"))
