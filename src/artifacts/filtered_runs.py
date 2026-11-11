@@ -11,7 +11,7 @@ from uuid import uuid4
 from src.artifacts import provenance, reader_filters, reader_params, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
-from src.artifacts.queries import Query
+from src.artifacts.queries import MAX_QUERIES, Query
 from src.semantic.metric_compiler import CompileError
 from src.semantic.metric_contract import COMPILER_VERSION
 from src.source_access import bq_references
@@ -78,6 +78,9 @@ class FilteredRuns:
 
     def _lease_ttl_s(self) -> int:
         return int(self.live.limits.get("query_timeout_s", 60)) + _LEASE_MARGIN_S
+
+    def _queued_ttl_s(self) -> int:
+        return MAX_QUERIES * int(self.live.limits.get("query_timeout_s", 60)) + _LEASE_MARGIN_S + self._lease_ttl_s()
 
     def _policy_parts(self, query: Query) -> tuple[dict[str, Any], frozenset[str], dict[str, Any]]:
         from src.repositories import metric_execution_policies_repo
@@ -420,23 +423,25 @@ class FilteredRuns:
         self._refuse_full_cache(artifact["id"])
         holder = uuid4().hex
         lease = _lease_name(plan.run_key)
+        ttl_s = self._queued_ttl_s() if shared else self._lease_ttl_s()
+        running = {"run_key": plan.run_key, "status": "running", "name": name, "max_wait_s": ttl_s}
         from app.coordination.base import CoordinationUnavailable
 
         try:
-            acquired = self.cache.lease_acquire(lease, holder, ttl_s=self._lease_ttl_s())
+            acquired = self.cache.lease_acquire(lease, holder, ttl_s=ttl_s)
         except CoordinationUnavailable as exc:
             raise ArtifactError(
                 "filtered_runs_unavailable", 503, "filtered runs need the coordination backend"
             ) from exc
         if not acquired:
-            return 202, {"run_key": plan.run_key, "status": "running", "name": name}, plan
+            return 202, running, plan
         handed_off = False
         try:
             hit = self._cached(artifact, plan, viewer)
             if hit is not None:
                 return 200, hit, plan
             self._reserve(artifact["id"], plan.budget_user_id)
-            self._save(plan.run_key, self._running(artifact, plan), self._lease_ttl_s())
+            self._save(plan.run_key, self._running(artifact, plan), ttl_s)
             if shared:
                 try:
                     job = live.jobs.enqueue(
@@ -460,9 +465,9 @@ class FilteredRuns:
                     raise
                 if isinstance(job, dict) and job.get("deduped"):
                     self._refund(artifact["id"], plan.budget_user_id)
-                    return 202, {"run_key": plan.run_key, "status": "running", "name": name}, plan
+                    return 202, running, plan
                 handed_off = True
-                return 202, {"run_key": plan.run_key, "status": "running", "name": name}, plan
+                return 202, running, plan
             entry = self._run_to_entry(artifact, plan, viewer, shared=False, http_request=http_request)
             return 200, self._body(artifact, plan.run_key, entry, viewer, viewer), plan
         finally:
@@ -759,10 +764,18 @@ class FilteredRuns:
                     _FAILURE_TTL_S,
                 )
                 return {"failed": "superseded"}
+            self._start(artifact, plan, lease, holder)
             entry = self._run_to_entry(artifact, plan, None, shared=True)
             return {"status": entry["status"]}
         finally:
             self.cache.lease_release(lease, holder)
+
+    def _start(self, artifact: dict, plan: Plan, lease: str, holder: str) -> None:
+        ttl_s = self._lease_ttl_s()
+        self.cache.lease_renew(lease, holder, ttl_s=ttl_s)
+        current = self._load(plan.run_key)
+        if current is None or current.get("status") == "running":
+            self._save(plan.run_key, self._running(artifact, plan), ttl_s)
 
     def viewer_numbers_item(self, artifact: dict, result_id: str, reader: dict | None) -> dict | None:
         from app.api.artifacts_reader import NUMBERS_COLUMN_LIMIT, NUMBERS_ROW_LIMIT

@@ -23,6 +23,7 @@
     refresh_quota_exhausted: true,
     filtered_cache_full: true
   };
+  var STILL_RUNNING_MS = 15000;
   var NUMERIC_STRING = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
 
   var registry = [];
@@ -227,6 +228,8 @@
         reason = "Selected period is outside this report's period";
       } else if (code === "parameter_out_of_range") {
         reason = "That period is outside the dates this report allows. Pick a shorter range.";
+      } else if (code === "run_timeout") {
+        reason = "These numbers are taking too long to compute. Pick the period again later.";
       } else {
         reason = "Filtered numbers are unavailable";
       }
@@ -455,13 +458,17 @@
     return card;
   }
 
-  function pendingCard(selection) {
+  function pendingCard(selection, still) {
     var card = node("div", "agnes-card");
     var parts = Object.keys(selection.filters).sort().map(function (dim) {
       return dim + ": " + selection.filters[dim].join(", ");
     });
     if (selection.range) { parts.push("period: " + rangeText(selection.range)); }
-    card.appendChild(node("div", "agnes-note", parts.length ? "Updating for " + parts.join("; ") : "Updating"));
+    var subject = parts.length ? " for " + parts.join("; ") : "";
+    card.appendChild(node("div", "agnes-note", (still ? "Still running" : "Updating") + subject));
+    if (still) {
+      card.appendChild(node("div", "agnes-note", "Large selections can take a few minutes. The numbers appear here when they are ready."));
+    }
     return card;
   }
 
@@ -541,6 +548,12 @@
           if (teardown) { teardown(this); }
           replace(this, pendingCard(requested || { filters: {}, range: null }));
           this.setAttribute("aria-busy", "true");
+          if (requested) {
+            window.setTimeout(function () {
+              if (self._ticket !== ticket || self._results || registry.indexOf(self) < 0) { return; }
+              replace(self, pendingCard(requested, true));
+            }, STILL_RUNNING_MS);
+          }
         } else if (!this._rendered) {
           this.setAttribute("aria-busy", "true");
         }

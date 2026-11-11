@@ -295,6 +295,45 @@ Object.assign(scenarios, {
       return Math.max(...at.slice(1).map((v, i) => v - at[i]));
     })()};
   },
+
+  async long_filtered_run_is_followed() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 3660}]],
+    };
+    routes['GET /a/runs/k1'] = {get length() { return 2; }, shift: () => {
+      const elapsed = clock - 1000000;
+      if (elapsed > 240000) { return [200, {run_key: 'k1', status: 'ready', columns: ['value'], rows: [[42]]}]; }
+      if (elapsed > 150000 && elapsed < 160000) { return [503, {error: 'unavailable'}]; }
+      return [202, {run_key: 'k1', status: 'running'}];
+    }};
+    const Agnes = load();
+    await settle();
+    let out = null;
+    Agnes.run('a', {params: {from: {days_ago: 90}}}).then(r => { out = {rows: r.rows}; }, e => { out = {error: e.code}; });
+    await settle();
+    let guard = 0;
+    while (!out && guard++ < 500 && await runNext()) { }
+    const at = calls.filter(c => c.key === 'GET /a/runs/k1').map(c => c.at);
+    return {out, landed_s: (clock - 1000000) / 1000, maxPollGap: Math.max(...at.slice(1).map((v, i) => v - at[i]))};
+  },
+
+  async filtered_run_past_its_ceiling_times_out() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 600}]],
+      'GET /a/runs/k1': [[202, {run_key: 'k1', status: 'running'}]],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    const Agnes = load();
+    await settle();
+    let out = null;
+    Agnes.run('a', {params: {from: {days_ago: 90}}}).then(r => { out = {rows: r.rows}; }, e => { out = {error: e.code}; });
+    await settle();
+    let guard = 0;
+    while (!out && guard++ < 500 && await runNext()) { }
+    return {out, ended_s: (clock - 1000000) / 1000};
+  },
 });
 
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
@@ -389,6 +428,19 @@ def test_a_pending_refresh_job_is_followed_until_its_snapshot_lands():
     assert result["landed_s"] > 300  # followed well past the 60 s wait
     assert result["seen"][-1] == "new"  # onData fired with the landed snapshot
     assert result["maxPollGap"] <= 30000
+
+
+def test_a_filtered_run_longer_than_two_minutes_is_followed_through_a_transient_error_until_it_lands():
+    result = _run("long_filtered_run_is_followed")
+    assert result["out"] == {"rows": [[42]]}
+    assert 240 < result["landed_s"] <= 260
+    assert result["maxPollGap"] <= 10000
+
+
+def test_a_filtered_run_still_running_at_the_server_ceiling_times_out():
+    result = _run("filtered_run_past_its_ceiling_times_out")
+    assert result["out"] == {"error": "run_timeout"}
+    assert 590 <= result["ended_s"] <= 600
 
 
 # -- the always-present chrome says so ----------------------------------------
@@ -491,3 +543,122 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
     # A rebind to another query without a key drops the earlier key.
     assert result["stale"] == {"data-agnes-query": "revenue_by_region"}
     assert result["nothing"] is True
+
+
+COMPONENTS = Path(__file__).parents[1] / "app/web/static/artifacts/agnes-components.js"
+
+_COMPONENTS_HARNESS = r"""
+const vm = require('node:vm');
+const HELPER = __HELPER__;
+const COMPONENTS = __COMPONENTS__;
+
+let clock = 1000000;
+const timers = [];
+const window = {
+  setTimeout: (fn, ms) => { timers.push({fn, due: clock + ms}); return timers.length; },
+  clearTimeout: id => { if (timers[id - 1]) { timers[id - 1].cleared = true; } },
+  setInterval: () => 0, clearInterval() {}, addEventListener() {},
+};
+async function runNext() {
+  const live = timers.filter(t => !t.cleared && !t.ran).sort((x, y) => x.due - y.due);
+  if (!live.length) { return false; }
+  live[0].ran = true;
+  clock = Math.max(clock, live[0].due);
+  live[0].fn();
+  await new Promise(r => setTimeout(r, 5));
+  return true;
+}
+
+class El {
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.className = ''; this.text = ''; this.style = {}; }
+  get firstChild() { return this.children[0] || null; }
+  appendChild(c) { this.children.push(c); return c; }
+  removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  hasAttribute(k) { return k in this.attrs; }
+  addEventListener() {}
+  set textContent(v) { this.text = String(v); this.children = []; }
+  get textContent() { return [this.text].concat(this.children.map(c => c.textContent)).filter(Boolean).join(' | '); }
+}
+class HTMLElement extends El { constructor() { super('custom'); } }
+const defined = {};
+window.customElements = {define: (name, cls) => { defined[name] = cls; }};
+const document = {
+  head: new El('head'), documentElement: new El('html'), readyState: 'complete', hidden: false,
+  createElement: tag => new El(tag), getElementById: () => null,
+  addEventListener() {}, dispatchEvent() {},
+};
+class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+
+const runAnswer = () => {
+  const elapsed = clock - 1000000;
+  return elapsed > 240000
+    ? [200, {run_key: 'k1', status: 'ready', columns: ['value'], rows: [[42]], filters: {params: {from: '2026-08-12', to: '2026-11-10'}}}]
+    : [202, {run_key: 'k1', status: 'running'}];
+};
+const routes = {
+  'GET /': () => [200, {mode: 'shared', reader_parameters: true, queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}],
+  'GET /a': () => [200, {columns: ['value'], rows: [[5]]}],
+  'POST /a/runs': () => [202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 3660}],
+  'GET /a/runs/k1': runAnswer,
+  'POST /token': () => [200, {token: 'tok1', expires_in: 900}],
+};
+const fetch = async (url, init) => {
+  await new Promise(r => setImmediate(r));
+  const route = routes[init.method + ' ' + (url.replace('/p/sh1/data', '') || '/')];
+  const [status, body] = route ? route() : [404, {error: 'no_route'}];
+  return {ok: status >= 200 && status < 300, status, json: async () => body};
+};
+
+window.window = window;
+window.document = document;
+window.location = {pathname: '/p/sh1'};
+const context = {window, document, fetch, CustomEvent, HTMLElement, Promise, Date: {now: () => clock}, Math, Number,
+  Object, Error, JSON, Map, Intl, isFinite, isNaN, String, Array, encodeURIComponent, decodeURIComponent, parseInt};
+const attrs = {'data-share': 'sh1', 'data-token': 'tok0', 'data-token-ttl': '900'};
+document.currentScript = {getAttribute: n => (n in attrs ? attrs[n] : null)};
+vm.runInNewContext(HELPER, context);
+document.currentScript = null;
+vm.runInNewContext(COMPONENTS, context);
+
+(async () => {
+  await new Promise(r => setTimeout(r, 20));
+  const kpi = new defined['agnes-kpi']();
+  kpi.setAttribute('query', 'a');
+  kpi.setAttribute('value', 'value');
+  kpi.connectedCallback();
+  await new Promise(r => setTimeout(r, 20));
+  const seen = [];
+  const look = () => { const text = kpi.textContent; if (seen[seen.length - 1] !== text) { seen.push(text); } };
+  look();
+  kpi.applyRange({last_days: 90});
+  await new Promise(r => setTimeout(r, 20));
+  look();
+  let at150 = null;
+  let guard = 0;
+  while (guard++ < 500 && await runNext()) {
+    look();
+    if (at150 === null && clock - 1000000 >= 150000) { at150 = kpi.textContent; }
+    if (clock - 1000000 > 300000) { break; }
+  }
+  console.log(JSON.stringify({seen, at150, final: kpi.textContent}));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def test_a_period_that_runs_for_minutes_shows_as_still_running_and_then_lands():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to execute the components")
+    script = _COMPONENTS_HARNESS.replace("__HELPER__", json.dumps(HELPER.read_text())).replace(
+        "__COMPONENTS__", json.dumps(COMPONENTS.read_text())
+    )
+    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    assert run.returncode == 0, run.stderr
+    result = json.loads(run.stdout.strip().splitlines()[-1])
+    assert not any("unavailable" in text for text in result["seen"]), result["seen"]
+    assert "Still running" in result["at150"]
+    assert result["final"].startswith("42")
+    assert "Filtered by period: 2026-08-12 to 2026-11-10" in result["final"]

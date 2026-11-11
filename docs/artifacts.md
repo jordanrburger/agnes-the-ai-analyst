@@ -870,8 +870,14 @@ intersection returns zero rows. A reader time range is resolved once, in UTC,
 half-open, and must lie within the entry's own `time_range`.
 
 `shared` mode queues an `artifacts-filtered-run` worker job under the
-artifact's data identity (`202 {run_key, result_url}`, poll `GET
-.../runs/{run_key}`); `viewer` mode runs inline as the reader and is verified like any other run
+artifact's data identity (`202 {run_key, result_url, max_wait_s}`, poll `GET
+.../runs/{run_key}`). The job shares the worker's light lane with bundle
+refreshes, so its running entry and its in-flight lease live for one full
+refresh at the configured query timeout (every query of a full bundle, plus
+margin) plus one run (`query_timeout_s` plus margin); that sum is `max_wait_s`.
+When the worker picks the job up it renews both to one run from that moment,
+so a long queue wait cannot expire the entry under a run that has started,
+and an entry whose job never starts expires after `max_wait_s`. `viewer` mode runs inline as the reader and is verified like any other run
 (`verified_narrowed` when the reader's access narrowed it); a remote table
 stays `remote_table`. The result
 is cached for the artifact's refresh interval under a key made of the
@@ -1300,7 +1306,13 @@ allowlist with no author callbacks.
   on the listed components; each re-requests through `Agnes.run(name,
   {filters, time_range})`, which admits a filtered run and follows it
   (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves
-  with `{rows, columns, verification, result_id, filters_echo}`. The
+  with `{rows, columns, verification, result_id, filters_echo}`. It follows a
+  queued run for up to the `max_wait_s` the 202 carries (polls growing to 5 s,
+  then to 10 s after two minutes); a network error, a 429 or a 5xx keeps it
+  following, another 4xx ends it, and past `max_wait_s` it rejects with
+  `code: "run_timeout"`. While a run is out a component shows "Updating for
+  ...", after 15 s "Still running for ..." with a note that large selections
+  can take a few minutes, and draws the numbers when they land. The
   contract stays version 1 (additive elements). A component keys its request
   by query plus canonical selection, ignores a response for an older
   selection, shows a pending card while the run is out (never new selection

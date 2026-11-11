@@ -15426,6 +15426,18 @@
             "description": "The effective filters and resolved time range, or the resolved parameters (`params`).",
             "title": "Filters"
           },
+          "max_wait_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a 202 from the POST: how long the run may stay in flight, queue wait included; poll until then.",
+            "title": "Max Wait S"
+          },
           "mode": {
             "anyOf": [
               {

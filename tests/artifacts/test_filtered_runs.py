@@ -60,6 +60,9 @@ class RichCache(FakeCache):
         if self.leases.get(name) == holder_id:
             del self.leases[name]
 
+    def lease_renew(self, name, holder_id, *, ttl_s):
+        return self.leases.get(name) == holder_id
+
     def incr(self, key, *, amount=1, ttl_s):
         self.counters[key] = self.counters.get(key, 0) + amount
         return self.counters[key]
@@ -482,3 +485,88 @@ def test_reader_parameters_are_off_with_the_switch_but_the_published_defaults_st
     with pytest.raises(ArtifactError) as publish:
         _param_artifact(svc, repos, mode="viewer")
     assert (publish.value.code, publish.value.status) == ("feature_disabled", 422)
+
+
+class ClockCache(RichCache):
+    def __init__(self) -> None:
+        super().__init__()
+        self.now = 0.0
+        self.expiry: dict[str, float] = {}
+
+    def _live(self, key):
+        if key in self.expiry and self.expiry[key] <= self.now:
+            self.values.pop(key, None)
+            self.leases.pop(key, None)
+            del self.expiry[key]
+
+    def kv_set(self, key, value, ttl_s=None):
+        super().kv_set(key, value, ttl_s=ttl_s)
+        self.expiry[key] = self.now + ttl_s
+
+    def kv_get(self, key):
+        self._live(key)
+        return super().kv_get(key)
+
+    def lease_acquire(self, name, holder_id, *, ttl_s):
+        self._live(name)
+        if not super().lease_acquire(name, holder_id, ttl_s=ttl_s):
+            return False
+        self.expiry[name] = self.now + ttl_s
+        return True
+
+    def lease_renew(self, name, holder_id, *, ttl_s):
+        self._live(name)
+        if not super().lease_renew(name, holder_id, ttl_s=ttl_s):
+            return False
+        self.expiry[name] = self.now + ttl_s
+        return True
+
+
+def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until_the_job_lands(
+    svc, repos, runs, jobs, params_on, monkeypatch
+):
+    from src.artifacts.queries import MAX_QUERIES
+
+    cache = ClockCache()
+    runs.live.cache = cache
+    timeout = int(runs.live.limits["query_timeout_s"])
+    pub = _param_artifact(svc, repos, mode="shared")
+    status, body, plan = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE
+    )
+    assert status == 202
+    one_refresh_s = MAX_QUERIES * timeout + 300
+    assert body["max_wait_s"] == one_refresh_s + timeout + 300
+
+    cache.now += one_refresh_s
+    assert runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"] == "running"
+
+    original = runs._run_to_entry
+    during: list[str] = []
+
+    def slow(*args, **kwargs):
+        cache.now += timeout + 200
+        during.append(runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runs, "_run_to_entry", slow)
+    runs.run_job(jobs.enqueued[0])
+    assert during == ["running"]
+    assert runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"] == "ready"
+    assert cache.leases == {}
+
+
+def test_a_shared_run_whose_job_never_starts_does_not_keep_a_running_entry_forever(
+    svc, repos, runs, jobs, params_on
+):
+    cache = ClockCache()
+    runs.live.cache = cache
+    pub = _param_artifact(svc, repos, mode="shared")
+    _status, body, plan = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE
+    )
+    cache.now += body["max_wait_s"]
+    with pytest.raises(ArtifactError) as gone:
+        runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)
+    assert gone.value.code == "run_not_found"
+    assert cache.kv_get(f"artfr-lock:{plan.run_key}") is None and cache.leases == {}

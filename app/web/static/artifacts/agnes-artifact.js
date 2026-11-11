@@ -348,7 +348,7 @@
     });
   }
 
-  var RUN_WAIT_MS = 120000;
+  var RUN_FAST_POLL_MS = 120000;
 
   function runResult(body) {
     return {
@@ -363,10 +363,17 @@
     };
   }
 
-  function followRun(name, runKey) {
+  function followRun(name, runKey, maxWaitS) {
     var started = Date.now();
+    var ceilingMs = (Number(maxWaitS) > 0 ? Number(maxWaitS) : JOB_FOLLOW_DEFAULT_S) * 1000;
     var delay = 500;
     return new Promise(function (resolve, reject) {
+      function next() {
+        var elapsed = Date.now() - started;
+        if (elapsed + delay > ceilingMs) { reject(helperError("run_timeout", "the filtered run took too long")); return; }
+        window.setTimeout(poll, delay);
+        delay = Math.min(Math.round(delay * 1.5), elapsed < RUN_FAST_POLL_MS ? 5000 : 10000);
+      }
       function poll() {
         call("/" + encodeURIComponent(name) + "/runs/" + encodeURIComponent(runKey), { method: "GET" }).then(function (body) {
           if (body.status === "ready") { resolve(runResult(body)); return; }
@@ -376,10 +383,14 @@
             reject(failed);
             return;
           }
-          if (Date.now() - started + delay > RUN_WAIT_MS) { reject(helperError("run_timeout", "the filtered run took too long")); return; }
-          window.setTimeout(poll, delay);
-          delay = Math.min(Math.round(delay * 1.5), 5000);
-        }, reject);
+          next();
+        }, function (error) {
+          if (disconnected || (error && error.status >= 400 && error.status < 500 && error.status !== 429)) {
+            reject(error);
+            return;
+          }
+          next();
+        });
       }
       window.setTimeout(poll, delay);
     });
@@ -496,7 +507,7 @@
           failed.detail = body;
           throw failed;
         }
-        return followRun(name, body.run_key);
+        return followRun(name, body.run_key, body.max_wait_s);
       });
     },
 
