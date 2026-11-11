@@ -466,6 +466,32 @@ versions (9999 by default); at the cap a publish is refused (`retention_full`)
 until an old version is deleted (documents) or an admin raises the limit in Server
 config; a page has no version delete, so only the raise applies.
 
+### Publishing on a schedule (service account)
+
+When the user wants a report that a nightly job or a CI pipeline republishes,
+do not publish it with their personal token: it stops when they leave or the
+token expires. Point them to the guide at
+`/documentation/artifact-scheduled-publishing` and keep to it:
+
+- An admin creates a service account and mints its token (365 days at most).
+  The token must not be read-only: leave **Only read data** unticked (CLI:
+  no `--scope`), or every publish is refused.
+- Publish the first version once with that token. The service account owns
+  the artifact, so it keeps working when the person who set it up leaves.
+- Each run publishes a new version of the same artifact against the newest
+  live version from `artifact_versions` (CLI: `agnes artifact update ID
+  --base-version N ...`). Never create a new artifact per run: only new
+  versions keep the reader link.
+- Before the token expires, admins get a reminder in Needs you and, in the
+  last 7 days, the CLI writes a renewal warning to the job's log. Renewal is a
+  new token in the job's secret; the artifact and its link stay.
+- A service account does not see artifacts shared with everyone. Share what
+  the job must read or edit with a group the service account belongs to.
+- The limits are admin settings in Server config, not fixed numbers:
+  **Largest page** (`artifacts.limits.max_html_bytes`) and **Versions per
+  artifact per day** (`artifacts.limits.max_versions_per_day`). Do not quote
+  a number as final; an admin can change both.
+
 ### Feedback form
 
 To collect answers from readers (a feedback form, a vote, a short survey),
