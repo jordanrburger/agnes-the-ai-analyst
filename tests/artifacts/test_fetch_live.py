@@ -745,16 +745,16 @@ def test_a_shorter_refresh_interval_never_strands_fresh_results_behind_an_old_fe
 ):
     from src.artifacts import fetch_live
 
-    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BUNDLE), refresh_min_interval_s=None)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BUNDLE), refresh_min_interval_s=60)
     store_clock = {"t": time.monotonic()}
     monkeypatch.setattr(cache, "_now", lambda: store_clock["t"])
     _due_now(live, monkeypatch)
-    limits["default_refresh_interval_s"] = 30 * 86400
+    limits["min_refresh_interval_s"] = 30 * 86400
     _refresh(live, pub)
     _refresh(live, pub)
     assert _payload(live, pub, cache)["fence"] == 2
 
-    limits["default_refresh_interval_s"] = 3600
+    limits["min_refresh_interval_s"] = 3600
     run_clock = {"t": time.monotonic()}
     monkeypatch.setattr(fetch_live, "_clock", lambda: run_clock["t"])
     upstream.on_call = lambda: run_clock.update(t=run_clock["t"] + 10_000)
