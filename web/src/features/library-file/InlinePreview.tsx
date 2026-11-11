@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { StateView } from '../../patterns'
 import { ResultTable } from '../../patterns/ResultTable'
@@ -30,7 +31,15 @@ export const InlinePreview = ({
   if (preview.isPending) return <StateView state="loading" message="Loading the file…" />
   if (preview.isError)
     return (
-      <StateView state="failed" message="This file can’t be shown here. Download it to read it." />
+      <StateView
+        state="failed"
+        message="This file can’t be shown here. Download it to read it."
+        action={
+          <Button variant="secondary" size="small" onClick={() => void preview.refetch()}>
+            Try again
+          </Button>
+        }
+      />
     )
   const data = preview.data
   const type = fileType.toLowerCase()

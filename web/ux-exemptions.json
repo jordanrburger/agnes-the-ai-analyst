@@ -192,10 +192,6 @@
       "kind": "not-a-draft",
       "reason": "A search box (role=search); a query is not a draft."
     },
-    "features/library-collection/FilesBody.tsx": {
-      "kind": "not-a-draft",
-      "reason": "A file search box (role=search); a query is not a draft."
-    },
     "features/login/LogoutPage.tsx": {
       "kind": "not-a-draft",
       "reason": "A single Log out button posting to the server; nothing is typed."
@@ -1696,11 +1692,6 @@
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/library-classic/LibraryDrawer.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "features/library-collection/FilesBody.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
