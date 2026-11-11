@@ -7701,7 +7701,7 @@ button.resource-chip:active {
 }
 
 @supports (animation-timeline: scroll()) {
-  .chat-transcript {
+  :root[data-look='next'] .chat-transcript {
     mask-image: linear-gradient(to bottom, transparent, black var(--chat-transcript-fade));
     animation: chat-transcript-fade linear both;
     animation-timeline: scroll(self);

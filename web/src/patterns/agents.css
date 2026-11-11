@@ -1551,7 +1551,7 @@
 }
 
 .agent-panel-field__value:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 
 .agent-panel-field__edit {
