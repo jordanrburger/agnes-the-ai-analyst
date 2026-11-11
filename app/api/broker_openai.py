@@ -95,7 +95,7 @@ def _reason(*values: Any) -> str | None:
     return next((value for value in values if isinstance(value, str) and _STOP_REASON.fullmatch(value)), None)
 
 
-def _read_response(response: Any, summary: _otel.CompletionSummary, *, streamed: bool) -> dict[str, Any] | None:
+def _read_response(response: Any, summary: _otel.CompletionSummary) -> dict[str, Any] | None:
     if not isinstance(response, dict):
         return None
     model = response.get("model")
@@ -104,7 +104,7 @@ def _read_response(response: Any, summary: _otel.CompletionSummary, *, streamed:
     status = response.get("status")
     details = response.get("incomplete_details")
     summary.stop_reason = _reason(details.get("reason") if isinstance(details, dict) else None, status)
-    if streamed and status == "failed":
+    if status == "failed":
         error = response.get("error")
         summary.stream_error_type = _reason(error.get("code") if isinstance(error, dict) else None) or "error"
     usage = response.get("usage")
@@ -124,7 +124,7 @@ def read_response(body: bytes, content_type: str) -> tuple[dict[str, Any] | None
         parsed = json.loads(body)
     except ValueError:
         parsed = None
-    return _read_response(parsed, summary, streamed=False), summary
+    return _read_response(parsed, summary), summary
 
 
 class CompletionStream:
@@ -202,7 +202,7 @@ class ResponseStream:
             self.summary.stream_error_type = _reason(event.get("code")) or "error"
         elif kind in _RESPONSE_ENDS:
             self.summary.stream_complete = True
-            self.usage = _read_response(event.get("response"), self.summary, streamed=True) or self.usage
+            self.usage = _read_response(event.get("response"), self.summary) or self.usage
 
     def finish(self) -> tuple[dict[str, Any] | None, _otel.CompletionSummary, bool]:
         self._close_line()
