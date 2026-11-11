@@ -65,13 +65,12 @@ from services.teams_bot.config import TEAMS_APP_TYPES
 from src.artifacts.transfer import MAX_HTML_BYTES_CEILING
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.disk_guard_config import (
+    CHECKS as DISK_GUARD_CHECKS,
     DEFAULT_ALERT_REMINDER_HOURS,
     DEFAULT_FLOOR_GIB,
     DEFAULT_FLOOR_PCT,
     DEFAULT_MAX_WAIT_MINUTES,
     DEFAULT_TRANSIENT_BACKOFF_MINUTES,
-    MAX_FLOOR_PCT,
-    parse_backoff_minutes,
 )
 from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
@@ -1742,25 +1741,13 @@ def _validate_disk_guard_section(sections: dict[str, dict[str, Any]]) -> None:
     disk_guard = sections.get("disk_guard")
     if not isinstance(disk_guard, dict):
         return
-    for key in ("floor_gib", "floor_pct"):
-        value = disk_guard.get(key)
-        if value is not None and (
-            isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value <= 0
-        ):
-            raise HTTPException(status_code=422, detail=f"disk_guard.{key} must be a number above 0")
-    floor_pct = disk_guard.get("floor_pct")
-    if floor_pct is not None and floor_pct > MAX_FLOOR_PCT:
-        raise HTTPException(status_code=422, detail=f"disk_guard.floor_pct must be at most {MAX_FLOOR_PCT:g}")
-    for key in ("max_wait_minutes", "alert_reminder_hours"):
-        value = disk_guard.get(key)
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value <= 0):
-            raise HTTPException(status_code=422, detail=f"disk_guard.{key} must be a whole number above 0")
-    backoff = disk_guard.get("transient_backoff_minutes")
-    if backoff is not None and parse_backoff_minutes(backoff) is None:
-        raise HTTPException(
-            status_code=422,
-            detail="disk_guard.transient_backoff_minutes must be a list of whole numbers above 0",
-        )
+    for key, check in DISK_GUARD_CHECKS.items():
+        if disk_guard.get(key) is None:
+            continue
+        try:
+            check(disk_guard[key])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"disk_guard.{key} must be {exc}") from None
 
 
 #: ``chat.concurrency_per_user`` is a live-resolved cap
