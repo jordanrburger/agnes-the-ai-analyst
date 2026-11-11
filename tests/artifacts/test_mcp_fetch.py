@@ -389,12 +389,14 @@ def test_an_exhausted_budget_stops_before_the_call_and_is_shared_across_runs():
 
 def test_concurrency_is_bounded_across_fetches():
     active = {"now": 0, "peak": 0}
+    both_running = asyncio.Event()
 
     async def tracked(tool_id, arguments, ctx, before_dispatch=None):
         active["now"] += 1
         active["peak"] = max(active["peak"], active["now"])
-        for _ in range(20):
-            await asyncio.sleep(0)
+        if active["now"] >= 2:
+            both_running.set()
+        await asyncio.wait_for(both_running.wait(), timeout=10)
         active["now"] -= 1
         return _ok({"items": []})
 
