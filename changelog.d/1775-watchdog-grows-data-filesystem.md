@@ -5,4 +5,5 @@
   tick the watchdog now runs `resize2fs` online when the device is more than
   64 MiB larger than the filesystem, reports it as an info line, and raises
   `DISK-GROW` (marker `disk-grow`) when the resize fails. It reaches an
-  instance with the next module version and a VM replacement.
+  instance with the next module version and a VM replacement; a running VM
+  created by an older version is not helped and still needs a manual `resize2fs`.

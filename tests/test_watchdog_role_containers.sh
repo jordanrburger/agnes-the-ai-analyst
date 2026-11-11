@@ -473,6 +473,10 @@ rm -rf "$tmp"
 run_grow_scenario() {
     TRANSCRIPT="$transcript" FAKE_LOGS_DIR="$fake_logs_dir" \
         FAKE_TOPOLOGY=single \
+        FAKE_MOUNT_SRC="${FAKE_MOUNT_SRC:-$tmp/google-data}" \
+        FAKE_BLKID_TYPE="${FAKE_BLKID_TYPE:-ext4}" \
+        FAKE_DEV_BYTES="${FAKE_DEV_BYTES:-$((50 * 1073741824))}" \
+        FAKE_FS_BLOCKS="${FAKE_FS_BLOCKS:-$((20 * 262144))}" \
         AGNES_WATCHDOG_COMPOSE_DIR="$tmp" \
         PATH="$fake_bin:$PATH" \
         bash "$sandboxed"
@@ -481,9 +485,7 @@ run_grow_scenario() {
 run_scenario I
 touch "$tmp/sdb"
 ln -s "$tmp/sdb" "$tmp/google-data"
-FAKE_MOUNT_SRC="$tmp/sdb" FAKE_BLKID_TYPE=ext4 \
-    FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
-    run_grow_scenario
+FAKE_MOUNT_SRC="$tmp/sdb" run_grow_scenario
 grep -qF "resize2fs $tmp/sdb" "$transcript" \
     || fail "I: a device larger than its filesystem must be grown, resolved through the by-id symlink"
 log_file | grep -qF "DISK: $tmp/data grew from 20480 MiB to 51200 MiB" \
@@ -492,18 +494,14 @@ echo "OK: I — a device larger than its filesystem is grown online and reported
 rm -rf "$tmp"
 
 run_scenario J
-FAKE_MOUNT_SRC="$tmp/google-data" FAKE_BLKID_TYPE=ext4 \
-    FAKE_DEV_BYTES=$((20 * 1073741824 + 1048576)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
-    run_grow_scenario
+FAKE_DEV_BYTES=$((20 * 1073741824 + 1048576)) run_grow_scenario
 grep -qF "resize2fs" "$transcript" \
     && fail "J: a filesystem within the slack of its device must not be touched"
 echo "OK: J — sizes that agree within the slack leave resize2fs alone"
 rm -rf "$tmp"
 
 run_scenario K
-FAKE_MOUNT_SRC="$tmp/google-data" FAKE_BLKID_TYPE=ext4 \
-    FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
-    FAKE_RESIZE_EXIT=1 run_grow_scenario
+FAKE_RESIZE_EXIT=1 run_grow_scenario
 log_file | grep -qF "DISK-GROW: resize2fs failed on $tmp/google-data" \
     || fail "K: a failing resize2fs must alert, naming the device"
 log_file | grep -qF "New size smaller than minimum" \
@@ -514,16 +512,12 @@ echo "OK: K — a failing resize2fs alerts with its message and writes the marke
 rm -rf "$tmp"
 
 run_scenario L
-FAKE_MOUNT_SRC="$tmp/other-device" FAKE_BLKID_TYPE=ext4 \
-    FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
-    run_grow_scenario
+FAKE_MOUNT_SRC="$tmp/other-device" run_grow_scenario
 grep -qF "resize2fs" "$transcript" \
     && fail "L: /data mounted from another device must never be resized"
 rm -rf "$tmp"
 run_scenario L2
-FAKE_MOUNT_SRC="$tmp/google-data" FAKE_BLKID_TYPE=xfs \
-    FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
-    run_grow_scenario
+FAKE_BLKID_TYPE=xfs run_grow_scenario
 grep -qF "resize2fs" "$transcript" \
     && fail "L: a device that is not ext4 must never be resized"
 echo "OK: L — a foreign mount source or a non-ext4 device is never resized"

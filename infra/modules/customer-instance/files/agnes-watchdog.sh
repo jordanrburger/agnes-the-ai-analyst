@@ -345,12 +345,11 @@ grow_data_fs() {
     [ "$(readlink -f "$(findmnt -n -o SOURCE "$DATA_MNT" 2>/dev/null)" 2>/dev/null)" = "$dev" ] || return 0
     [ "$(blkid -p -o value -s TYPE "$dev" 2>/dev/null)" = "ext4" ] || return 0
     size=$(blockdev --getsize64 "$dev" 2>/dev/null) || return 0
-    blocks=$(tune2fs -l "$dev" 2>/dev/null | awk -F: '/^Block count:/ {gsub(/[[:space:]]/, "", $2); print $2}')
-    bsize=$(tune2fs -l "$dev" 2>/dev/null | awk -F: '/^Block size:/ {gsub(/[[:space:]]/, "", $2); print $2}')
-    [ -n "$blocks" ] && [ -n "$bsize" ] || return 0
+    read -r blocks bsize < <(tune2fs -l "$dev" 2>/dev/null | awk -F: '/^Block count:/ {c=$2} /^Block size:/ {s=$2} END {print c + 0, s + 0}')
+    [ "$blocks" -gt 0 ] && [ "$bsize" -gt 0 ] || return 0
     fs_bytes=$((blocks * bsize))
     [ $((size - fs_bytes)) -gt "$GROW_SLACK_BYTES" ] || return 0
-    if out=$(LC_ALL=C timeout 120 resize2fs "$dev" 2>&1); then
+    if out=$(timeout 120 resize2fs "$dev" 2>&1); then
         info "DISK: $DATA_MNT grew from $((fs_bytes / 1048576)) MiB to $((size / 1048576)) MiB"
     else
         out=${out##*$'\n'}
