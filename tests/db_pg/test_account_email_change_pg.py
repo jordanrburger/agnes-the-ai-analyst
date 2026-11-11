@@ -77,16 +77,24 @@ def test_change_email_moves_chats_uploads_and_workdir(env):
     assert [p.read_text() for p in orphan_md.parent.glob(f"orphaned-*/{orphan_md.name}")] == ["a former account's"]
 
 
-def test_change_email_refuses_taken_address(env):
+@pytest.mark.parametrize(
+    ("held", "asked", "code"),
+    [
+        ("taken@example.com", "Taken@example.com", "email_taken"),
+        ("a_b@example.com", "a+b@example.com", "workdir_collision"),
+    ],
+    ids=["same-address", "same-workspace-folder"],
+)
+def test_change_email_refuses_an_address_another_account_holds(env, held, asked, code):
     from src.repositories import users_repo
 
     _switch_on(env)
-    users_repo().create(id="other1", email="taken@example.com", name="Other")
+    users_repo().create(id="other1", email=held, name="Other")
 
-    refused = _change(env, "Taken@example.com")
+    refused = _change(env, asked)
 
     assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"]["code"] == "email_taken"
+    assert refused.json()["detail"]["code"] == code
     assert _email_of("analyst1") == OLD
 
 
@@ -188,17 +196,4 @@ def test_change_email_refuses_malformed_address(env, address):
 
     assert refused.status_code == 422, refused.text
     assert refused.json()["detail"]["code"] == "invalid_email"
-    assert _email_of("analyst1") == OLD
-
-
-def test_change_email_refuses_an_address_sharing_another_accounts_workspace_folder(env):
-    from src.repositories import users_repo
-
-    _switch_on(env)
-    users_repo().create(id="other1", email="a_b@example.com", name="Other")
-
-    refused = _change(env, "a+b@example.com")
-
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"]["code"] == "workdir_collision"
     assert _email_of("analyst1") == OLD

@@ -122,7 +122,13 @@ def _merge_into(source: Path, target: Path, merged_id: str, *, source_wins: bool
 
 
 def merge_user_paths(
-    merged_id: str, survivor_id: str, merged_email: str, final_email: str, survivor_email: str
+    merged_id: str,
+    survivor_id: str,
+    merged_email: str,
+    final_email: str,
+    survivor_email: str,
+    *,
+    merged_side: tuple[str, ...] = (),
 ) -> dict[str, str]:
     from app.chat.session_export import _session_data_dir
     from app.chat.workdir import _safe_email_dir
@@ -138,7 +144,8 @@ def merge_user_paths(
         outcomes[_label(source, root)] = _merge_into(source, base / survivor_id, merged_id, source_wins=False)
     users = root / "users"
     local_md = uploaded_local_md_dir()
-    for former, survivor_side in ((merged_email, False), (survivor_email, True)):
+    formers = (*((email, False) for email in merged_side), (merged_email, False), (survivor_email, True))
+    for former, survivor_side in formers:
         pairs = (
             (users / _safe_email_dir(former), users / _safe_email_dir(final_email)),
             (local_md / local_md_filename(former), local_md / local_md_filename(final_email)),

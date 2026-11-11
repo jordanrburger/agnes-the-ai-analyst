@@ -319,6 +319,36 @@ def test_merge_moves_participant_rows_by_id_and_marks_kept_ones_left(env):
     assert (result.moved, result.kept) == (1, 1)
 
 
+def test_merge_losing_the_race_for_the_final_address_is_refused(env):
+    from src.repositories import account_merges_repo
+
+    _switch_on(env)
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION race_for_address() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                "IF NEW.email = 'new@example.com' THEN "
+                "INSERT INTO users (id, email, name) VALUES ('racer', NEW.email, 'Racer'); END IF; "
+                "RETURN NEW; END $$"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER race_for_address BEFORE UPDATE OF email ON users "
+                "FOR EACH ROW EXECUTE FUNCTION race_for_address()"
+            )
+        )
+
+    refused = _api_merge(env, keep_email="merged")
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "email_taken"
+    assert _account("analyst1") == (ORIGINAL, True)
+    assert _account("dup1") == (DUPLICATE, True)
+    assert account_merges_repo().get("dup1") is None
+    assert _scalar(env, "SELECT count(*) FROM users WHERE id = 'racer'") == 0
+
+
 def test_merge_rolls_back_on_mid_merge_failure(env, refuse_membership_updates):
     from app.chat.types import Surface
     from src.repositories import account_merges_repo, chat_session_repo, user_group_members_repo, user_groups_repo
@@ -369,6 +399,10 @@ def test_chained_merge_finishes_files_into_the_current_survivor(env):
     assert _merge(keep_email="survivor").files_status == "partial"
     blocker.unlink()
     merge_accounts("third", "analyst1", keep_email="survivor", actor_id="admin1")
+    users = env.data_dir / "users"
+    for folder, marker in ((ORIGINAL, "left over"), ("third@example.com", "third")):
+        (users / folder).mkdir(parents=True, exist_ok=True)
+        (users / folder / "notes.txt").write_text(marker)
 
     with pytest.raises(AccountChangeRefused) as refused:
         _merge(keep_email="survivor")
@@ -377,7 +411,10 @@ def test_chained_merge_finishes_files_into_the_current_survivor(env):
     assert (refused.value.code, refused.value.status) == ("account_merged", 409)
     assert "third" in refused.value.message
     assert (replay.replay, replay.survivor_id, replay.files_status) == (True, "third", "done")
+    assert replay.survivor_email == "third@example.com"
     assert replay.files["user_sessions/dup1"] == "merged"
+    assert (users / "third@example.com" / "notes.txt").read_text() == "third"
+    assert (users / "third@example.com" / "merged-dup1" / "notes.txt").read_text() == "left over"
     assert (sessions / "third" / "s1.jsonl").read_text() == "survivor"
     assert (sessions / "third" / "merged-dup1" / "s1.jsonl").read_text() == "duplicate"
     assert not (sessions / "dup1").exists()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import string
 from typing import Any
 
 import sqlalchemy as sa
@@ -42,6 +43,7 @@ def require_person(user: dict[str, Any] | None) -> dict[str, Any]:
 MAX_EMAIL_LENGTH = 320
 _UNIQUE_VIOLATION = "23505"
 USERS_EMAIL_CONSTRAINT = "users_email_key"
+_ASCII_FOLDER_CHARACTERS = frozenset(string.ascii_lowercase + string.digits + "._@-")
 
 
 def valid_address(email: str) -> str:
@@ -63,11 +65,21 @@ def valid_address(email: str) -> str:
     return address
 
 
+def _ascii_folder(folder: str) -> str:
+    return "".join(character if character in _ASCII_FOLDER_CHARACTERS else "_" for character in folder)
+
+
 def refuse_workdir_collision(conn: Connection, address: str, own_ids: tuple[str, ...]) -> None:
     from app.chat.workdir import _safe_email_dir
 
     folder = _safe_email_dir(address)
-    rows = conn.execute(sa.text("SELECT id, email FROM users WHERE id <> ALL(:ids)"), {"ids": list(own_ids)}).all()
+    rows = conn.execute(
+        sa.text(
+            "SELECT email FROM users WHERE id <> ALL(:ids) "
+            "AND regexp_replace(lower(email), '[^a-z0-9._@-]', '_', 'g') = :ascii_folder"
+        ),
+        {"ids": list(own_ids), "ascii_folder": _ascii_folder(folder)},
+    ).all()
     if any(_safe_email_dir(normalize_email(row.email)) == folder for row in rows):
         raise AccountChangeRefused(
             "workdir_collision",

@@ -1928,9 +1928,10 @@ def _echo_merge_report(body: dict) -> None:
         typer.echo(
             f"{verb} {body['merged_id']} into {body['survivor_id']}; the account ends with {body['final_email']}"
         )
+    origin = " (original merge)" if replay else ""
     for column, counts in sorted(body["moved"].items()):
         typer.echo(
-            f"  {column}{' (original merge)' if replay else ''}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}, "
+            f"  {column}{origin}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}, "
             f"invalid {counts.get('kept_invalid', 0)}"
         )
     for table, outcome in sorted(body["identity_swaps"].items()):

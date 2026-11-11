@@ -56,7 +56,7 @@ def workflow_versions_rebound(report: MergeReport) -> int:
     renamed = report.moved.get(f"email:renamed:{WORKFLOW_BINDINGS}")
     joined = report.moved.get(WORKFLOW_BINDINGS)
     count = renamed.moved if renamed else 0
-    if joined and normalize_email(report.final_email) != normalize_email(report.merged_email):
+    if joined and report.kept_email == "survivor":
         count += joined.moved
     return count
 
@@ -319,12 +319,17 @@ def _drop_membership_snapshots(user_ids: list[str]) -> None:
         logger.exception("account merge: could not drop the SharePoint membership snapshots of %s", user_ids)
 
 
-def _move_files(report: MergeReport) -> MergeReport:
+def _move_files(report: MergeReport, merged_side: tuple[str, ...] = ()) -> MergeReport:
     from src.repositories import account_merges_repo
 
     started = time.monotonic()
     files = merge_user_paths(
-        report.merged_id, report.survivor_id, report.merged_email, report.final_email, report.survivor_email
+        report.merged_id,
+        report.survivor_id,
+        report.merged_email,
+        report.final_email,
+        report.survivor_email,
+        merged_side=merged_side,
     )
     elapsed = _elapsed_ms(started)
     status = "partial" if any(outcome.startswith("error:") for outcome in files.values()) else "done"
@@ -339,10 +344,11 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
         survivor = account_row(conn, survivor_id, lock=False)
     if survivor is None:
         raise AccountChangeRefused("user_not_found", "no account has this id", 404)
+    chained = stored["survivor_id"] != survivor_id
     report = MergeReport(
         survivor_id=survivor_id,
         merged_id=record["merged_user_id"],
-        survivor_email=stored["survivor_email"],
+        survivor_email=survivor["email"] if chained else stored["survivor_email"],
         merged_email=stored["merged_email"],
         final_email=survivor["email"],
         kept_email=record["kept_email"],
@@ -359,7 +365,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
     )
     if dry_run or record["files_status"] == "done":
         return report
-    return _move_files(report)
+    return _move_files(report, (stored["survivor_email"],) if chained else ())
 
 
 def check_merge(
