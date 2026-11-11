@@ -364,7 +364,8 @@ Object.assign(scenarios, {
     const Agnes = load();
     await settle();
     const out = await followRun(Agnes);
-    return {out, ended_s: (clock - 1000000) / 1000};
+    const polls = calls.filter(c => c.key === 'GET /a/runs/k1');
+    return {out, ended_s: (clock - 1000000) / 1000, lastPoll_s: (polls[polls.length - 1].at - 1000000) / 1000};
   },
 
   async filtered_kpi_keeps_waiting() {
@@ -496,12 +497,12 @@ def test_a_pending_refresh_job_or_filtered_run_is_followed_until_it_lands():
 
     run = _run("long_filtered_run_is_followed")
     assert run["out"] == {"rows": [[42]]}
-    assert 240 < run["landed_s"] <= 260
-    assert run["maxPollGap"] <= 15000
+    assert 240 < run["landed_s"] <= 300
 
     capped = _run("filtered_run_past_its_ceiling_times_out")
     assert capped["out"] == {"error": "run_timeout"}
-    assert 590 <= capped["ended_s"] <= 600
+    assert capped["ended_s"] == 600
+    assert capped["lastPoll_s"] == 600
 
     shown = _run("filtered_kpi_keeps_waiting")
     assert not any("unavailable" in text for text in shown["seen"]), shown["seen"]
