@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any
 
+from src.request_memo import memoized
+
 SECTION = "group_sources"
 KEY = "google"
 VAULT_KEY = "group_sources/google_service_account_key"
@@ -109,8 +111,6 @@ def load() -> GoogleConfig:
 
 
 def active() -> GoogleConfig:
-    from src.request_memo import memoized
-
     return memoized(("google_config_active",), _active)
 
 

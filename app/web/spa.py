@@ -28,7 +28,6 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import cache
 from html.parser import HTMLParser
@@ -111,9 +110,8 @@ from app.web.router import _build_context
 from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
+from src.request_memo import ensure_request_memo, request_memo_scope
 from src.service_accounts import is_service_account, service_accounts_v2_enabled
-from src.request_memo import active as request_memo_active
-from src.request_memo import request_memo, request_memo_scope
 
 log = logging.getLogger(__name__)
 
@@ -2386,7 +2384,7 @@ def render_shell(
     error_page: Mapping[str, Any] | None = None,
     not_found: bool = False,
 ) -> Response:
-    with nullcontext() if request_memo_active() else request_memo():
+    with ensure_request_memo():
         token = get_or_mint_web_csrf(request)
         ctx = _build_context(request, user=user)
         dev_server = dev_server_from_env()

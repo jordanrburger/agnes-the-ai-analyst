@@ -507,11 +507,6 @@ class UserGroupMembersRepository:
         return [_group_meta_row(r) for r in rows]
 
     def list_groups_with_meta_for_users(self, user_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
-        """``list_groups_with_meta_for_user`` for many users in one query.
-
-        Maps every requested id to its rows, in the single-user method's
-        shape and order; a user with no groups maps to ``[]``.
-        """
         ids = list(dict.fromkeys(user_ids))
         out: dict[str, list[dict[str, Any]]] = {uid: [] for uid in ids}
         if not ids:

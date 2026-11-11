@@ -2,7 +2,6 @@
 
 import logging
 import uuid
-from contextlib import nullcontext
 from datetime import UTC, datetime
 
 import duckdb
@@ -37,8 +36,7 @@ from src.repositories import (
     user_groups_repo,
     users_repo,
 )
-from src.request_memo import active as memo_active
-from src.request_memo import memoized, prime, request_memo
+from src.request_memo import ensure_request_memo, memoized, prime, request_memo_scope
 from src.service_accounts import is_service_account
 from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
@@ -167,13 +165,13 @@ def _group_meta(user_id: str) -> list[dict]:
 def _prime_page(rows: list[dict]) -> None:
     memberships = user_group_members_repo().list_groups_with_meta_for_users([u["id"] for u in rows])
     for u in rows:
+        meta = memberships[u["id"]]
         prime(("user_row", u["id"]), u)
-        prime(("group_meta", u["id"]), memberships[u["id"]])
-        prime(("group_ids", u["id"]), {r["group_id"] for r in memberships[u["id"]]})
+        prime(("group_meta", u["id"]), meta)
+        prime(("group_ids", u["id"]), {r["group_id"] for r in meta})
 
 
 def _user_groups(account: dict, viewer_super: bool = False) -> list[GroupBrief]:
-    """Groups the user is a member of, sorted with system groups first."""
     from app.api.access import _derive_origin, _display_name, _hidden_from_viewer
 
     rows = with_listed_super_admin_membership(account, _group_meta(account["id"]))
@@ -334,7 +332,7 @@ def _super_admin_people(search: str | None, active: bool | None, limit: int) -> 
     return people[:limit]
 
 
-@router.get("", response_model=list[UserResponse])
+@router.get("", response_model=list[UserResponse], dependencies=[Depends(request_memo_scope)])
 def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
@@ -360,7 +358,7 @@ def list_users(
         rows = _super_admin_people(search=search, active=active, limit=limit)
     else:
         rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
-    with nullcontext() if memo_active() else request_memo():
+    with ensure_request_memo():
         _prime_page(rows)
         pkg_grants = _data_package_grants_by_group()
         return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]
