@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.directory.units import attributes_unit_path
+from src.directory.units import attributes_unit_path, placed_unit, unit_branches
 from src.people.hidden import hidden_people
 from src.people.place import accountability_for, effective_unit, nameable_agent_ids, person_ref, visible_agent_ids
 from src.people.switch import capabilities_enabled
@@ -38,35 +38,6 @@ def agent_status(agent: dict[str, Any]) -> str:
 
 def _starts_with(path: list[str] | None, prefix: list[str]) -> bool:
     return path is not None and len(path) >= len(prefix) and path[: len(prefix)] == prefix
-
-
-def unit_branches(attributes: dict[str, dict[str, Any]]) -> dict[str, set[tuple[str, ...]]]:
-    found: dict[str, set[tuple[str, ...]]] = {}
-    for attrs in attributes.values():
-        path = attrs.get("unit_path")
-        if path:
-            for depth in range(1, len(path) + 1):
-                found.setdefault(path[depth - 1], set()).add(tuple(path[:depth]))
-    return found
-
-
-def placed_unit(
-    attrs: dict[str, Any] | None, branches: dict[str, set[tuple[str, ...]]]
-) -> tuple[list[str] | None, list[tuple[str, ...]]]:
-    path = attributes_unit_path(attrs)
-    if not path or (attrs or {}).get("unit_path"):
-        return path, []
-    found = sorted(branches.get(path[0]) or ())
-    if len(found) == 1:
-        return list(found[0]), []
-    if not found:
-        return path, []
-    common: list[str] = []
-    for parts in zip(*found, strict=False):
-        if len(set(parts)) > 1:
-            break
-        common.append(parts[0])
-    return common or path, found
 
 
 def _in_scope(row: dict[str, Any], scopes: list[list[str]]) -> bool:
@@ -144,7 +115,7 @@ def search(
         "directory_empty": not directory.has_any_source(),
         "view_unavailable": None,
     }
-    branches = unit_branches(attributes)
+    branches = unit_branches(a.get("unit_path") for a in attributes.values())
     caller_path, caller_candidates = placed_unit(attributes.get(caller_email), branches)
     caller_scopes = [list(c) for c in caller_candidates] or ([caller_path] if caller_path else [])
     own_scopes: list[list[str]] = []
@@ -405,7 +376,7 @@ def unit_tree(caller_id: str, *, admin: bool) -> dict[str, Any]:
             level = node["_children"]
         return chain
 
-    branches = unit_branches(attributes)
+    branches = unit_branches(a.get("unit_path") for a in attributes.values())
     for attrs in attributes.values():
         path = placed_unit(attrs, branches)[0]
         if path:

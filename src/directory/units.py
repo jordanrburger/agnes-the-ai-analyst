@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from typing import Any
 
 
@@ -19,3 +20,32 @@ def attributes_unit_path(attrs: dict[str, Any] | None) -> list[str] | None:
     if not attrs:
         return None
     return unit_path_of(attrs.get("unit"), attrs.get("unit_path"))
+
+
+Branches = dict[str, set[tuple[str, ...]]]
+
+
+def unit_branches(paths: Iterable[list[str] | None]) -> Branches:
+    found: Branches = {}
+    for path in paths:
+        if path:
+            for depth in range(1, len(path) + 1):
+                found.setdefault(path[depth - 1], set()).add(tuple(path[:depth]))
+    return found
+
+
+def placed_unit(attrs: dict[str, Any] | None, branches: Branches) -> tuple[list[str] | None, list[tuple[str, ...]]]:
+    path = attributes_unit_path(attrs)
+    if not path or (attrs or {}).get("unit_path"):
+        return path, []
+    found = sorted(branches.get(path[0]) or ())
+    if not found:
+        return path, []
+    if len(found) == 1:
+        return list(found[0]), []
+    common: list[str] = []
+    for parts in zip(*found, strict=False):
+        if len(set(parts)) > 1:
+            break
+        common.append(parts[0])
+    return common or None, found

@@ -62,6 +62,12 @@ The import takes a JSON or CSV file with one row per person:
 | `manager_email` | no | The manager's email. |
 | `title` | no | The person's title. |
 
+A row with a `unit` and no `unit_path` sits where the directory's paths put
+that unit name. When the name sits in several branches, the person sits in the
+deepest unit those branches share; when they share none, the Units tree counts
+the person in no unit, and People still lists them. Give such a row its
+`unit_path`.
+
 In JSON the file is a list of rows, or an object that also names the source
 and when it produced the rows:
 
