@@ -2046,6 +2046,14 @@
       },
       "AccountMergeResponse": {
         "properties": {
+          "deactivated_credentials_revoked": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Per table, the credentials of a merged account that was already deactivated before the merge (personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and setup tokens), revoked so they do not come back as the survivor.",
+            "title": "Deactivated Credentials Revoked",
+            "type": "object"
+          },
           "dry_run": {
             "title": "Dry Run",
             "type": "boolean"
@@ -2153,6 +2161,7 @@
           "user_fields",
           "unhandled_json",
           "oauth_tokens_revoked",
+          "deactivated_credentials_revoked",
           "files_status",
           "files",
           "duration_ms",

@@ -1945,6 +1945,8 @@ def _echo_merge_report(body: dict) -> None:
             f"  MCP access tokens revoked{origin} (issued before the duplicate's sessions were last revoked): "
             f"{body['oauth_tokens_revoked']}"
         )
+    for table, count in sorted((body.get("deactivated_credentials_revoked") or {}).items()):
+        typer.echo(f"  revoked{origin} because the duplicate was already deactivated: {table}: {count}")
     if replay and body["files"]:
         typer.echo("Moved by this run:")
     for path, outcome in sorted(body["files"].items()):

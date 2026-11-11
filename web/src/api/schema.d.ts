@@ -40039,6 +40039,13 @@ export interface components {
         };
         /** AccountMergeResponse */
         AccountMergeResponse: {
+            /**
+             * Deactivated Credentials Revoked
+             * @description Per table, the credentials of a merged account that was already deactivated before the merge (personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and setup tokens), revoked so they do not come back as the survivor.
+             */
+            deactivated_credentials_revoked: {
+                [key: string]: number;
+            };
             /** Dry Run */
             dry_run: boolean;
             /**

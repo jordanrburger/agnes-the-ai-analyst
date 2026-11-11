@@ -76,9 +76,15 @@ def refuse_workdir_collision(conn: Connection, address: str, own_ids: tuple[str,
     rows = conn.execute(
         sa.text(
             "SELECT email FROM users WHERE id <> ALL(:ids) "
-            "AND regexp_replace(lower(email), '[^a-z0-9._@-]', '_', 'g') = :ascii_folder"
+            "AND (regexp_replace(translate(email, :upper, :lower), '[^a-z0-9._@-]', '_', 'g') = :ascii_folder "
+            "OR email ~ '[^!-~]')"
         ),
-        {"ids": list(own_ids), "ascii_folder": _ascii_folder(folder)},
+        {
+            "ids": list(own_ids),
+            "ascii_folder": _ascii_folder(folder),
+            "upper": string.ascii_uppercase,
+            "lower": string.ascii_lowercase,
+        },
     ).all()
     if any(_safe_email_dir(normalize_email(row.email)) == folder for row in rows):
         raise AccountChangeRefused(

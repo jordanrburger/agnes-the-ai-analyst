@@ -296,13 +296,17 @@ def test_merge_moves_participant_rows_by_id_and_marks_kept_ones_left(env):
 
     earlier = chat_session_repo().create_session(user_email="former@example.com", surface=Surface.WEB)
     shared = chat_session_repo().create_session(user_email=ORIGINAL, surface=Surface.WEB)
+    rejoined = chat_session_repo().create_session(user_email=ORIGINAL, surface=Surface.WEB)
     participants = chat_session_participants_repo()
     for session, user_id, email in (
         (earlier, "dup1", "former@example.com"),
         (shared, "analyst1", ORIGINAL),
         (shared, "dup1", DUPLICATE),
+        (rejoined, "analyst1", ORIGINAL),
+        (rejoined, "dup1", DUPLICATE),
     ):
         participants.add_session_participant(session_id=session.id, user_email=email, user_id=user_id, role="owner")
+    participants.remove_participant(rejoined.id, ORIGINAL)
 
     report = _merge()
 
@@ -314,9 +318,11 @@ def test_merge_moves_participant_rows_by_id_and_marks_kept_ones_left(env):
         (earlier.id, "analyst1", "former@example.com", True),
         (shared.id, "analyst1", DUPLICATE, True),
         (shared.id, "dup1", TOMBSTONE, False),
+        (rejoined.id, "analyst1", DUPLICATE, True),
+        (rejoined.id, "dup1", TOMBSTONE, False),
     }
     result = report.moved["chat_session_participants.user_id"]
-    assert (result.moved, result.kept) == (1, 1)
+    assert (result.moved, result.kept) == (1, 2)
 
 
 def test_merge_losing_the_race_for_the_final_address_is_refused(env):
@@ -656,6 +662,13 @@ def test_merge_does_not_bring_back_mcp_tokens_an_earlier_session_revocation_ende
     with env.engine.begin() as conn:
         conn.execute(sa.text("UPDATE oauth_access_tokens SET created_at = created_at - interval '30 minutes'"))
     assert env.client.post("/api/admin/users/dup1/revoke-sessions", headers=env.admin).status_code == 200
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE users SET session_revoked_before = session_revoked_before - interval '10 minutes' "
+                "WHERE id = 'dup1'"
+            )
+        )
     fresh = _mcp_oauth_token()
     assert env.client.get("/api/me", headers=_bearer(stale)).status_code == 401
 
@@ -669,6 +682,43 @@ def test_merge_does_not_bring_back_mcp_tokens_an_earlier_session_revocation_ende
     assert me.status_code == 200, me.text
     assert me.json()["account_id"] == "analyst1"
     assert _streamable_accepts(fresh)
+
+
+def test_merging_an_already_deactivated_duplicate_does_not_bring_back_its_credentials(env):
+    import asyncio
+    import time
+
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+    from src.repositories import oauth_clients_repo
+
+    _switch_on(env)
+    pat = _mint_pat(env, "dup1", DUPLICATE)["Authorization"].removeprefix("Bearer ")
+    agent_token = _agent_pat(env)
+    mcp_token = _mcp_oauth_token()
+    oauth_clients_repo().save_refresh_token(
+        token="refresh-1",
+        client_id="test-connector",
+        scopes=["mcp"],
+        subject="dup1",
+        expires_at=int(time.time()) + 3600,
+    )
+    assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
+
+    merged = _api_merge(env)
+
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["deactivated_credentials_revoked"] == {
+        "personal_access_tokens": 2,
+        "oauth_access_tokens": 1,
+        "oauth_refresh_tokens": 1,
+    }
+    for token in (pat, mcp_token):
+        assert env.client.get("/api/me", headers=_bearer(token)).status_code == 401
+        assert not _streamable_accepts(token)
+    assert _resolve_on_agent_surface(agent_token)[0] is None
+    assert not _streamable_accepts(agent_token)
+    connector = SimpleNamespace(client_id="test-connector")
+    assert asyncio.run(AgnesMCPOAuthProvider().load_refresh_token(connector, "refresh-1")) is None
 
 
 def test_streamable_mcp_caller_after_a_merge_is_the_survivor(env, monkeypatch):

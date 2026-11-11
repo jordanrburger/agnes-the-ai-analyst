@@ -507,14 +507,15 @@ def _source_connection_user_email(conn: Connection, old: str, new: str) -> tuple
     return changed, 0
 
 
-def _guarded_update(conn: Connection, sql: str, params: dict[str, Any]) -> int:
-    try:
-        with conn.begin_nested():
-            return int(conn.execute(sa.text(sql), params).rowcount or 0)
-    except IntegrityError as error:
-        if not is_conflict(error):
-            raise
-        return 0
+def _guarded_update(conn: Connection, sql: str, params: dict[str, Any], *, attempts: int = 1) -> int:
+    for _attempt in range(attempts):
+        try:
+            with conn.begin_nested():
+                return int(conn.execute(sa.text(sql), params).rowcount or 0)
+        except IntegrityError as error:
+            if not is_conflict(error):
+                raise
+    return 0
 
 
 def _chat_session_participants(conn: Connection, old: str, new: str) -> tuple[int, int]:
@@ -527,6 +528,7 @@ def _chat_session_participants(conn: Connection, old: str, new: str) -> tuple[in
         "WHERE q.session_id = p.session_id AND q.id <> p.id AND (q.user_email = :new "
         "OR (q.user_id = CAST(:owner AS varchar) AND p.user_id <> CAST(:owner AS varchar))))",
         {"old": old, "new": new, "owner": owner},
+        attempts=2,
     )
     kept = conn.execute(
         sa.text("SELECT count(*) FROM chat_session_participants WHERE user_email = :old"), {"old": old}
@@ -539,6 +541,14 @@ def _chat_session_participant_ids(conn: Connection, old: str, new: str) -> tuple
         conn,
         "UPDATE chat_session_participants p SET user_id = :new WHERE p.user_id = :old AND NOT EXISTS "
         "(SELECT 1 FROM chat_session_participants q WHERE q.session_id = p.session_id AND q.user_id = :new)",
+        {"old": old, "new": new},
+    )
+    conn.execute(
+        sa.text(
+            "UPDATE chat_session_participants s SET left_at = NULL WHERE s.user_id = :new AND s.left_at IS NOT NULL "
+            "AND EXISTS (SELECT 1 FROM chat_session_participants d WHERE d.session_id = s.session_id "
+            "AND d.user_id = :old AND d.left_at IS NULL)"
+        ),
         {"old": old, "new": new},
     )
     conn.execute(

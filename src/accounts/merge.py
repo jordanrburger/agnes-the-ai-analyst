@@ -26,6 +26,17 @@ MERGE_KILL_REASON = "account_merge"
 TOMBSTONE_DOMAIN = "merged.invalid"
 LINK_FIELDS = ("slack_user_id",)
 LINK_TIME_FALLBACK = {"user_external_identities": "linked_at", "group_sync_state": "linked_at"}
+INACTIVE_CREDENTIALS = {
+    "personal_access_tokens": "UPDATE personal_access_tokens SET revoked_at = :now WHERE user_id = :id "
+    "AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > :now)",
+    "oauth_access_tokens": "UPDATE oauth_access_tokens SET revoked_at = :now WHERE subject = :id "
+    "AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > :epoch)",
+    "oauth_refresh_tokens": "UPDATE oauth_refresh_tokens SET revoked_at = :now WHERE subject = :id "
+    "AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > :epoch)",
+    "oauth_auth_codes": "UPDATE oauth_auth_codes SET expires_at = 0 WHERE subject = :id AND expires_at > :epoch",
+    "setup_tokens": "UPDATE setup_tokens SET used_at = :now WHERE user_id = :id AND used_at IS NULL "
+    "AND expires_at > :now",
+}
 
 
 @dataclass
@@ -42,6 +53,7 @@ class MergeReport:
     user_fields: dict[str, str]
     unhandled_json: dict[str, int]
     oauth_tokens_revoked: int
+    deactivated_credentials_revoked: dict[str, int]
     files_status: str
     files: dict[str, str]
     duration_ms: dict[str, int]
@@ -99,11 +111,19 @@ def _revoke_stale_oauth_tokens(conn: Connection, merged: dict, now: datetime) ->
         sa.text(
             "UPDATE oauth_access_tokens SET revoked_at = :now WHERE subject = :id AND revoked_at IS NULL "
             "AND (expires_at IS NULL OR expires_at > :epoch) "
-            "AND date_trunc('second', created_at) < date_trunc('second', CAST(:floor AS timestamptz))"
+            "AND date_trunc('second', created_at) <= date_trunc('second', CAST(:floor AS timestamptz))"
         ),
         {"now": now, "id": merged["id"], "epoch": int(now.timestamp()), "floor": floor},
     ).rowcount
     return int(revoked or 0)
+
+
+def _revoke_inactive_credentials(conn: Connection, merged: dict, now: datetime) -> dict[str, int]:
+    if merged.get("active", True):
+        return {}
+    params = {"id": merged["id"], "now": now, "epoch": int(now.timestamp())}
+    revoked = {table: conn.execute(sa.text(sql), params).rowcount or 0 for table, sql in INACTIVE_CREDENTIALS.items()}
+    return {table: int(count) for table, count in revoked.items() if count}
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -255,6 +275,7 @@ def _merge_rows(
     final = survivor_email if keep_email == "survivor" else merged_email
     tombstone = tombstone_email(merged_id)
     now = datetime.now(UTC)
+    inactive_credentials = _revoke_inactive_credentials(conn, merged, now)
     stale_tokens = _revoke_stale_oauth_tokens(conn, merged, now)
     conn.execute(
         sa.text(
@@ -305,6 +326,7 @@ def _merge_rows(
         user_fields=fields,
         unhandled_json=unhandled,
         oauth_tokens_revoked=stale_tokens,
+        deactivated_credentials_revoked=inactive_credentials,
         files_status="pending",
         files={},
         duration_ms={"database": _elapsed_ms(started)},
@@ -355,6 +377,21 @@ def _move_files(report: MergeReport, merged_side: tuple[str, ...] = ()) -> Merge
     return replace(report, files_status=status, files=files, duration_ms={**report.duration_ms, "files": elapsed})
 
 
+def _former_survivor_addresses(record: dict[str, Any], survivor_id: str) -> tuple[str, ...]:
+    from src.repositories import account_merges_repo
+
+    addresses: list[str] = []
+    seen: set[str] = set()
+    current: dict[str, Any] | None = record
+    while current is not None and current["report"]["survivor_id"] != survivor_id:
+        if current["merged_user_id"] in seen:
+            break
+        seen.add(current["merged_user_id"])
+        addresses.append(current["report"]["survivor_email"])
+        current = account_merges_repo().get(current["report"]["survivor_id"])
+    return tuple(reversed(addresses))
+
+
 def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
     stored = record["report"]
     survivor_id = record["survivor_user_id"]
@@ -362,11 +399,11 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
         survivor = account_row(conn, survivor_id, lock=False)
     if survivor is None:
         raise AccountChangeRefused("user_not_found", "no account has this id", 404)
-    chained = stored["survivor_id"] != survivor_id
+    formers = _former_survivor_addresses(record, survivor_id)
     report = MergeReport(
         survivor_id=survivor_id,
         merged_id=record["merged_user_id"],
-        survivor_email=survivor["email"] if chained else stored["survivor_email"],
+        survivor_email=survivor["email"] if formers else stored["survivor_email"],
         merged_email=stored["merged_email"],
         final_email=survivor["email"],
         kept_email=record["kept_email"],
@@ -376,6 +413,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
         user_fields=stored["user_fields"],
         unhandled_json=stored["unhandled_json"],
         oauth_tokens_revoked=stored.get("oauth_tokens_revoked", 0),
+        deactivated_credentials_revoked=stored.get("deactivated_credentials_revoked", {}),
         files_status=record["files_status"],
         files={},
         duration_ms={},
@@ -384,7 +422,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
     )
     if dry_run or record["files_status"] == "done":
         return report
-    return _move_files(report, (stored["survivor_email"],) if chained else ())
+    return _move_files(report, formers)
 
 
 def check_merge(

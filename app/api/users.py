@@ -1139,6 +1139,11 @@ class AccountMergeResponse(BaseModel):
         description="MCP OAuth access tokens of the merged account issued before its sessions were last revoked "
         "(sign-out, password reset, admin revoke), revoked so the merge does not bring them back."
     )
+    deactivated_credentials_revoked: dict[str, int] = Field(
+        description="Per table, the credentials of a merged account that was already deactivated before the merge "
+        "(personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and "
+        "setup tokens), revoked so they do not come back as the survivor."
+    )
     files_status: str
     files: dict[str, str] = Field(description="What this call's files step did per path; empty when it ran none.")
     duration_ms: dict[str, int] = Field(description="How long each phase this call ran took: `database`, `files`.")
@@ -1227,6 +1232,7 @@ async def merge_user_accounts(
             "rows_invalid": sum(result.kept_invalid for result in report.moved.values()),
             "workflow_versions_rebound": workflow_versions_rebound(report),
             "oauth_tokens_revoked": report.oauth_tokens_revoked,
+            "deactivated_credentials_revoked": sum(report.deactivated_credentials_revoked.values()),
             "files_status": report.files_status,
         },
     )
