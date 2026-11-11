@@ -332,6 +332,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
 
     # Static base — strict validation lives in config.loader.
     base: dict = {}
+    missing_static: InstanceConfigNotFoundError | None = None
     try:
         from config.loader import load_instance_config as _load
 
@@ -340,19 +341,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
         logger.info("Loaded instance.yaml base from config/")
     except InstanceConfigNotFoundError as e:
         _static_config_error = str(e)
-        if overlay_path.exists():
-            logger.info(
-                "No static instance.yaml; configuration comes from the writable overlay at %s "
-                "and built-in defaults for every section it does not cover",
-                overlay_path,
-            )
-        else:
-            logger.error(
-                "Could not load static instance.yaml and there is no writable overlay at %s — "
-                "serving BUILT-IN DEFAULTS for every section: %s",
-                overlay_path,
-                e,
-            )
+        missing_static = e
     except Exception as e:
         # ERROR, not WARNING: the app keeps serving, but on built-in
         # defaults — wrong instance name, wrong data source, wrong auth
@@ -391,6 +380,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     # decide whether to prefer `_last_good_config` over the plain static
     # `base` this attempt produced — see there.
     overlay_degraded = False
+    overlay_applied = False
     if overlay_path.exists():
         try:
             raw = overlay_path.read_text()
@@ -506,6 +496,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
 
             overlay = normalize_renamed_feature_keys(resolve_overlay_env_refs(overlay))
             base = _deep_merge(base, overlay)
+            overlay_applied = bool(overlay)
             logger.info("Merged overlay from %s", overlay_path)
         except Exception:
             logger.exception(
@@ -515,6 +506,9 @@ def _load_instance_config(*, strict: bool = False) -> dict:
                 overlay_path,
             )
             overlay_degraded = True
+
+    if missing_static is not None:
+        _log_missing_static_config(missing_static, overlay_path, overlay_applied=overlay_applied)
 
     if overlay_degraded and _last_good_config is not None:
         # Same reasoning as the OSError-unreadable branch above, one failure
@@ -551,6 +545,22 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     _overlay_cache_fingerprint = current_fingerprint
     _last_built_instance_config_id = id(_instance_config)
     return _instance_config
+
+
+def _log_missing_static_config(error: Exception, overlay_path: Any, *, overlay_applied: bool) -> None:
+    if overlay_applied:
+        logger.info(
+            "No static instance.yaml; configuration comes from the writable overlay at %s "
+            "and built-in defaults for every section it does not cover",
+            overlay_path,
+        )
+        return
+    logger.error(
+        "Could not load static instance.yaml and the writable overlay at %s supplies no "
+        "settings — serving BUILT-IN DEFAULTS for every section: %s",
+        overlay_path,
+        error,
+    )
 
 
 def _apply_config_endpoint_locks(config: dict) -> dict:
