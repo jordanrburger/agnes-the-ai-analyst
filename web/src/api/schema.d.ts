@@ -14392,6 +14392,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifact-ownership-transfers/{transfer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ownership Transfer
+         * @description One offer, of any status. `404 not_found` for anyone but the owner who made it and the person it
+         *     is offered to.
+         */
+        get: operations["get_ownership_transfer_api_artifact_ownership_transfers__transfer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifact-ownership-transfers/{transfer_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Ownership Transfer
+         * @description Accept the offer and become the artifact's owner, as the artifact is at this moment.
+         *
+         *     Only the person it is offered to, with a person's credential. The previous
+         *     owner becomes an Editor and is told. Answering again after accepting
+         *     returns the accepted offer without doing anything twice. `404 not_found`
+         *     for anyone else, `409 transfer_closed` when the offer was cancelled,
+         *     declined or overtaken, `409 audience_exceeded` (no names) when the owner has
+         *     to change who the live data reaches first: the offer then stays open.
+         */
+        post: operations["accept_ownership_transfer_api_artifact_ownership_transfers__transfer_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifact-ownership-transfers/{transfer_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Ownership Transfer
+         * @description Withdraw the offer. Only the owner who made it, by the offer's id, so a stale screen cannot withdraw a
+         *     newer offer. `404 not_found` for anyone else, `409 transfer_closed` when it is no longer open; cancelling
+         *     again returns the cancelled offer.
+         */
+        post: operations["cancel_ownership_transfer_api_artifact_ownership_transfers__transfer_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifact-ownership-transfers/{transfer_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Ownership Transfer
+         * @description Decline the offer; the owner is told and stays the owner. Only the person it is offered to. `404
+         *     not_found` for anyone else, `409 transfer_closed` when it is no longer open; declining again returns
+         *     the declined offer.
+         */
+        post: operations["decline_ownership_transfer_api_artifact_ownership_transfers__transfer_id__decline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifact-starters/{kind}": {
         parameters: {
             query?: never;
@@ -15886,6 +15978,46 @@ export interface paths {
         get: operations["get_links_api_artifacts__artifact_id__links_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/ownership-transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artifact Ownership Transfer
+         * @description The artifact's pending ownership offer, or `null`. Only the owner who made it and the person it
+         *     is offered to see it; for anyone else the answer is `null`.
+         */
+        get: operations["get_artifact_ownership_transfer_api_artifacts__artifact_id__ownership_transfer_get"];
+        put?: never;
+        /**
+         * Offer Ownership
+         * @description Offer the artifact to another person; it changes hands only when they accept.
+         *
+         *     Owner only, with a person's credential: a session or a personal access
+         *     token. Name the person with `to_user_id` or `to_email` (exactly one); they
+         *     must be an active person on this instance and not you. Until they answer
+         *     nothing changes and you can cancel. On acceptance you stay an Editor. The
+         *     offered person is told by inbox, email and chat, and sees the title, your
+         *     name and your message.
+         *
+         *     `404 not_found` for anyone who cannot open the artifact, `403
+         *     insufficient_level` for a reader who is not its owner or a credential that
+         *     is not a person's, `409 artifact_trashed`, `409 use_workflow_handover` for
+         *     a workflow, `409 transfer_pending` while an offer is open, `409
+         *     audience_exceeded` when the live data would reach people the backing
+         *     account does not cover, `422 invalid_transfer_target`, `422
+         *     message_too_long`, `429 quota_exceeded` past 50 offers a day.
+         */
+        post: operations["offer_ownership_api_artifacts__artifact_id__ownership_transfer_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24511,6 +24643,26 @@ export interface paths {
          * @description Unfollow an artifact. Events not yet delivered for it are cancelled and automatic following stays off for it.
          */
         delete: operations["remove_follow_api_me_artifact_follows__artifact_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-ownership-transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Ownership Transfers
+         * @description Your pending ownership offers, newest first.
+         */
+        get: operations["list_my_ownership_transfers_api_me_artifact_ownership_transfers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -44278,6 +44430,8 @@ export interface components {
             original_updated_at?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
+            /** @description The pending ownership offer, present only for the owner who made it and the person it is offered to. */
+            ownership_transfer?: components["schemas"]["OwnershipTransfer"] | null;
             /** Password Active */
             password_active?: boolean | null;
             /** Password Epoch */
@@ -45110,6 +45264,8 @@ export interface components {
             owner_name?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
+            /** @description The pending ownership offer, present only for the owner who made it and the person it is offered to. */
+            ownership_transfer?: components["schemas"]["OwnershipTransfer"] | null;
             /** Password Active */
             password_active?: boolean | null;
             /** Password Epoch */
@@ -70172,6 +70328,93 @@ export interface components {
             lapsed_connections: components["schemas"]["ConnectionIssueOut"][];
             /** Runs Available */
             runs_available: boolean;
+        };
+        /**
+         * OwnershipTransfer
+         * @description One ownership offer: an owner handing an artifact to another person, effective only when that person accepts.
+         */
+        OwnershipTransfer: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Artifact Title
+             * @description The artifact's title as the offer discloses it.
+             */
+            artifact_title?: string | null;
+            /**
+             * Close Reason
+             * @description Why a cancelled or superseded offer closed: trashed, deactivated, workflow or owner_changed.
+             */
+            close_reason?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** @description The owner who made the offer. */
+            from_user: components["schemas"]["OwnershipTransferPerson"];
+            /** Id */
+            id: string;
+            /**
+             * Message
+             * @description The owner's optional note, at most 1000 characters; empty when none.
+             */
+            message: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "declined" | "cancelled" | "superseded";
+            /**
+             * Target Can Open
+             * @description Whether the offered person can already open the artifact; when false the offer is answered from the inbox, not from the artifact page.
+             */
+            target_can_open: boolean;
+            /** @description The person who would become the owner. */
+            to_user: components["schemas"]["OwnershipTransferPerson"];
+        };
+        /** OwnershipTransferCreate */
+        OwnershipTransferCreate: {
+            /**
+             * Message
+             * @description Optional note for them, at most 1000 characters.
+             * @default
+             */
+            message: string;
+            /**
+             * To Email
+             * @description The person to hand the artifact to, by email address.
+             */
+            to_email?: string | null;
+            /**
+             * To User Id
+             * @description The person to hand the artifact to, by user id.
+             */
+            to_user_id?: string | null;
+        };
+        /** OwnershipTransferList */
+        OwnershipTransferList: {
+            /** Data */
+            data: components["schemas"]["OwnershipTransfer"][];
+            /**
+             * Has More
+             * @description More offers exist past this page.
+             * @default false
+             */
+            has_more: boolean;
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` to read the next page; null when there is none.
+             */
+            next_cursor?: string | null;
+        };
+        /** OwnershipTransferPerson */
+        OwnershipTransferPerson: {
+            /** Email */
+            email?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
         };
         /**
          * PackageDraft
@@ -117501,6 +117744,194 @@ export interface operations {
             };
         };
     };
+    get_ownership_transfer_api_artifact_ownership_transfers__transfer_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_ownership_transfer_api_artifact_ownership_transfers__transfer_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_ownership_transfer_api_artifact_ownership_transfers__transfer_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_ownership_transfer_api_artifact_ownership_transfers__transfer_id__decline_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_artifact_starter_api_artifact_starters__kind__get: {
         parameters: {
             query?: never;
@@ -121422,6 +121853,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactLinksResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_ownership_transfer_api_artifacts__artifact_id__ownership_transfer_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"] | null;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    offer_ownership_api_artifacts__artifact_id__ownership_transfer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnershipTransferCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
                 };
             };
             /** @description Not authenticated */
@@ -139343,6 +139872,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_ownership_transfers_api_me_artifact_ownership_transfers_get: {
+        parameters: {
+            query?: {
+                /** @description incoming: offered to you; outgoing: offered by you. */
+                direction?: "incoming" | "outgoing";
+                limit?: number;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransferList"];
+                };
             };
             /** @description Not authenticated */
             401: {

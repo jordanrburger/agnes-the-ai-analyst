@@ -14844,6 +14844,17 @@
             ],
             "title": "Owner User Id"
           },
+          "ownership_transfer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnershipTransfer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pending ownership offer, present only for the owner who made it and the person it is offered to."
+          },
           "password_active": {
             "anyOf": [
               {
@@ -17893,6 +17904,17 @@
               }
             ],
             "title": "Owner User Id"
+          },
+          "ownership_transfer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnershipTransfer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pending ownership offer, present only for the owner who made it and the person it is offered to."
           },
           "password_active": {
             "anyOf": [
@@ -90828,6 +90850,219 @@
           "lapsed_connections"
         ],
         "title": "OwnerSchedulesOut",
+        "type": "object"
+      },
+      "OwnershipTransfer": {
+        "description": "One ownership offer: an owner handing an artifact to another person, effective only when that person accepts.",
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title as the offer discloses it.",
+            "title": "Artifact Title"
+          },
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a cancelled or superseded offer closed: trashed, deactivated, workflow or owner_changed.",
+            "title": "Close Reason"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "from_user": {
+            "$ref": "#/components/schemas/OwnershipTransferPerson",
+            "description": "The owner who made the offer."
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "The owner's optional note, at most 1000 characters; empty when none.",
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "accepted",
+              "declined",
+              "cancelled",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_can_open": {
+            "description": "Whether the offered person can already open the artifact; when false the offer is answered from the inbox, not from the artifact page.",
+            "title": "Target Can Open",
+            "type": "boolean"
+          },
+          "to_user": {
+            "$ref": "#/components/schemas/OwnershipTransferPerson",
+            "description": "The person who would become the owner."
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "from_user",
+          "to_user",
+          "message",
+          "status",
+          "created_at",
+          "target_can_open"
+        ],
+        "title": "OwnershipTransfer",
+        "type": "object"
+      },
+      "OwnershipTransferCreate": {
+        "properties": {
+          "message": {
+            "default": "",
+            "description": "Optional note for them, at most 1000 characters.",
+            "maxLength": 10000,
+            "title": "Message",
+            "type": "string"
+          },
+          "to_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person to hand the artifact to, by email address.",
+            "title": "To Email"
+          },
+          "to_user_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person to hand the artifact to, by user id.",
+            "title": "To User Id"
+          }
+        },
+        "title": "OwnershipTransferCreate",
+        "type": "object"
+      },
+      "OwnershipTransferList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OwnershipTransfer"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "description": "More offers exist past this page.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to read the next page; null when there is none.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "OwnershipTransferList",
+        "type": "object"
+      },
+      "OwnershipTransferPerson": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "OwnershipTransferPerson",
         "type": "object"
       },
       "PackageDraft": {
@@ -187404,6 +187639,266 @@
         ]
       }
     },
+    "/api/artifact-ownership-transfers/{transfer_id}": {
+      "get": {
+        "description": "One offer, of any status. `404 not_found` for anyone but the owner who made it and the person it\nis offered to.",
+        "operationId": "get_ownership_transfer_api_artifact_ownership_transfers__transfer_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifact-ownership-transfers/{transfer_id}/accept": {
+      "post": {
+        "description": "Accept the offer and become the artifact's owner, as the artifact is at this moment.\n\nOnly the person it is offered to, with a person's credential. The previous\nowner becomes an Editor and is told. Answering again after accepting\nreturns the accepted offer without doing anything twice. `404 not_found`\nfor anyone else, `409 transfer_closed` when the offer was cancelled,\ndeclined or overtaken, `409 audience_exceeded` (no names) when the owner has\nto change who the live data reaches first: the offer then stays open.",
+        "operationId": "accept_ownership_transfer_api_artifact_ownership_transfers__transfer_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifact-ownership-transfers/{transfer_id}/cancel": {
+      "post": {
+        "description": "Withdraw the offer. Only the owner who made it, by the offer's id, so a stale screen cannot withdraw a\nnewer offer. `404 not_found` for anyone else, `409 transfer_closed` when it is no longer open; cancelling\nagain returns the cancelled offer.",
+        "operationId": "cancel_ownership_transfer_api_artifact_ownership_transfers__transfer_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifact-ownership-transfers/{transfer_id}/decline": {
+      "post": {
+        "description": "Decline the offer; the owner is told and stays the owner. Only the person it is offered to. `404\nnot_found` for anyone else, `409 transfer_closed` when it is no longer open; declining again returns\nthe declined offer.",
+        "operationId": "decline_ownership_transfer_api_artifact_ownership_transfers__transfer_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifact-starters/{kind}": {
       "get": {
         "description": "The starting point for a new artifact of this kind: the design system and content system an instance recommends (only ones the caller can use), and a skeleton with no queries.\n\nToday the only kind is `report`. A starter fills `POST /api/artifacts` when `starter` is sent; whatever the caller sends explicitly wins.",
@@ -193752,6 +194247,152 @@
           }
         },
         "summary": "Get Links",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/ownership-transfer": {
+      "get": {
+        "description": "The artifact's pending ownership offer, or `null`. Only the owner who made it and the person it\nis offered to see it; for anyone else the answer is `null`.",
+        "operationId": "get_artifact_ownership_transfer_api_artifacts__artifact_id__ownership_transfer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OwnershipTransfer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Artifact Ownership Transfer Api Artifacts  Artifact Id  Ownership Transfer Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "Offer the artifact to another person; it changes hands only when they accept.\n\nOwner only, with a person's credential: a session or a personal access\ntoken. Name the person with `to_user_id` or `to_email` (exactly one); they\nmust be an active person on this instance and not you. Until they answer\nnothing changes and you can cancel. On acceptance you stay an Editor. The\noffered person is told by inbox, email and chat, and sees the title, your\nname and your message.\n\n`404 not_found` for anyone who cannot open the artifact, `403\ninsufficient_level` for a reader who is not its owner or a credential that\nis not a person's, `409 artifact_trashed`, `409 use_workflow_handover` for\na workflow, `409 transfer_pending` while an offer is open, `409\naudience_exceeded` when the live data would reach people the backing\naccount does not cover, `422 invalid_transfer_target`, `422\nmessage_too_long`, `429 quota_exceeded` past 50 offers a day.",
+        "operationId": "offer_ownership_api_artifacts__artifact_id__ownership_transfer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnershipTransferCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Offer Ownership",
         "tags": [
           "artifacts"
         ]
@@ -220500,6 +221141,108 @@
           }
         },
         "summary": "Remove Follow",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-ownership-transfers": {
+      "get": {
+        "description": "Your pending ownership offers, newest first.",
+        "operationId": "list_my_ownership_transfers_api_me_artifact_ownership_transfers_get",
+        "parameters": [
+          {
+            "description": "incoming: offered to you; outgoing: offered by you.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "incoming",
+              "description": "incoming: offered to you; outgoing: offered by you.",
+              "enum": [
+                "incoming",
+                "outgoing"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransferList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Ownership Transfers",
         "tags": [
           "artifacts"
         ]
