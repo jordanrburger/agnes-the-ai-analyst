@@ -3994,12 +3994,12 @@ async def trash_data_app(
                     await run_in_threadpool(_runner().stop, slug, "recreate")
                 except (RunnerUnavailable, RunnerError) as exc:
                     raise _runner_http_error(exc)
-            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
-                await _teardown_draft(repo, slug, draft, conn, user["id"])
             _revoke_service_token(current)
             await run_in_threadpool(repo.update, current["id"], service_token_id="")
             _rmtree_config_dir(slug)
             await run_in_threadpool(repo.set_state, current["id"], "stopped")
+            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
+                await _teardown_draft(repo, slug, draft, conn, user["id"])
         if not await run_in_threadpool(repo.trash, current["id"], user["id"]):
             raise HTTPException(status_code=409, detail="operation_in_progress")
         if current.get("repo_mode") != "linked":
