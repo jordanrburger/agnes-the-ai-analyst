@@ -447,9 +447,15 @@ def read_query(
         if http_request is not None:
             live.require_person_session(artifact, viewer, http_request)
         snapshot = live.snapshot(artifact, name, viewer=viewer)
-        fetched = live.manifest(artifact).get(name)
+        parsed = live.manifest(artifact)
+        fetched = parsed.get(name)
         if snapshot is None and compute and not getattr(fetched, "over_fetches", False):
-            refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
+            if getattr(parsed, "fetches", None):
+                refreshed = live.refresh_viewer(
+                    artifact, viewer=viewer, http_request=http_request, include_fetches=False
+                )
+            else:
+                refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
             snapshot = (refreshed.get("results") or {}).get(name)
     else:
         raise ArtifactError("data_disabled", 409, f"unsupported data mode {mode!r}")
@@ -494,6 +500,10 @@ def read_query(
         )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
+    if snapshot.get("over") == "fetches":
+        for key in ("complete", "completeness", "stale", "run_date", "refusal"):
+            if key in snapshot:
+                result[key] = snapshot[key]
     connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None
     if connection:
         result["error_connection"] = error_connection(connection)

@@ -19534,6 +19534,31 @@
             "title": "Columns",
             "type": "array"
           },
+          "complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over MCP tool fetches: false when the fetched data may be incomplete.",
+            "title": "Complete"
+          },
+          "completeness": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}.",
+            "title": "Completeness"
+          },
           "description": {
             "anyOf": [
               {
@@ -19586,6 +19611,19 @@
             ],
             "title": "Refreshed At"
           },
+          "refusal": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: why no numbers are shown (kind, source).",
+            "title": "Refusal"
+          },
           "row_count": {
             "title": "Row Count",
             "type": "integer"
@@ -19594,6 +19632,18 @@
             "items": {},
             "title": "Rows",
             "type": "array"
+          },
+          "run_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: the UTC date the run resolved.",
+            "title": "Run Date"
           },
           "share_id": {
             "anyOf": [
@@ -19605,6 +19655,18 @@
               }
             ],
             "title": "Share Id"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: an earlier result after a failed run.",
+            "title": "Stale"
           },
           "stale_seconds": {
             "anyOf": [

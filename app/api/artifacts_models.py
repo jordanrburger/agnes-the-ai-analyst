@@ -833,6 +833,17 @@ class ArtifactQueryResult(_Out):
         ),
     )
     stale_seconds: int | None = None
+    complete: bool | None = Field(
+        default=None, description="Queries over MCP tool fetches: false when the fetched data may be incomplete."
+    )
+    completeness: dict[str, Any] | None = Field(
+        default=None, description="Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}."
+    )
+    stale: bool | None = Field(default=None, description="Queries over fetches: an earlier result after a failed run.")
+    run_date: str | None = Field(default=None, description="Queries over fetches: the UTC date the run resolved.")
+    refusal: dict[str, Any] | None = Field(
+        default=None, description="Queries over fetches: why no numbers are shown (kind, source)."
+    )
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = Field(
         default=None,
