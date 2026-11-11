@@ -234,6 +234,30 @@ def test_group_mode_follows_the_bound_user_through_an_email_change(group_org, al
     assert len(_groups(alice["id"])) == 2
 
 
+@pytest.mark.parametrize("status", ["DEPROVISIONED", "SUSPENDED"])
+def test_group_mode_deactivated_member_loses_every_group(group_org, alice, pg_instance, fast_refresh, status):
+    from app.auth.group_sources import okta
+    from src.repositories import google_group_sync_state_repo, users_repo
+
+    _refresh(alice)
+    group_org.users["00u1"]["status"] = status
+    group_org.forbidden_groups = {"00gB"}
+    assert _refresh(alice) == "user_gone"
+    assert _groups(alice["id"]) == {}
+
+    users_repo().create(id="u-bob", email="bob@example.com", name="Bob")
+    google_group_sync_state_repo().mark_google_sign_in("u-bob")
+    group_org.add_user("00u2", "bob@example.com", status=status)
+    group_org.group_members["00gA"].append("00u2")
+    bob = {"id": "u-bob", "email": "bob@example.com", "kind": "human"}
+    assert _refresh(bob) == "applied"
+    assert _groups("u-bob") == {}
+    assert _state("u-bob").get("external_id") is None
+    report = okta.probe("bob@example.com")
+    assert [(r.id, r.member_count) for r in report.group_reports if r.id == "00gA"] == [("00gA", 0)]
+    assert report.groups == ()
+
+
 def test_group_mode_unbound_account_cannot_take_an_already_bound_okta_user(group_org, alice, pg_instance, fast_refresh):
     from src.repositories import google_group_sync_state_repo, users_repo
 

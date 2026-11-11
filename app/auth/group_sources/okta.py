@@ -34,6 +34,7 @@ class _GroupData:
     name: str = ""
     by_address: dict[str, str] = field(default_factory=dict)
     ids: frozenset[str] = frozenset()
+    gone: frozenset[str] = frozenset()
     loaded: bool = False
     attempted_at: float = 0.0
     error: str = ""
@@ -138,9 +139,11 @@ def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
         else:
             data.error = exc.code
         return data
-    data.by_address = {addr: m.id for m in members for addr in (m.login, m.email) if addr}
-    data.ids = frozenset(m.id for m in members)
-    data.member_count = len(members)
+    active = [m for m in members if m.status not in GONE_STATUSES]
+    data.by_address = {addr: m.id for m in active for addr in (m.login, m.email) if addr}
+    data.ids = frozenset(m.id for m in active)
+    data.gone = frozenset(m.id for m in members if m.status in GONE_STATUSES)
+    data.member_count = len(active)
     data.loaded = True
     data.error = ""
     if name:
@@ -157,6 +160,7 @@ def _refuse(data: _GroupData, code: str) -> None:
     data.loaded = False
     data.by_address = {}
     data.ids = frozenset()
+    data.gone = frozenset()
     data.member_count = 0
     data.error = code
 
@@ -239,6 +243,8 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
                 repo.link(user_id, SOURCE, external_id=okta_id, external_tenant=cfg.domain, login_at_link=address)
             except BindingConflictError:
                 return Unavailable("binding_conflict")
+    elif any(bound_id in data.gone for _, data in rows):
+        return UserGone()
     elif bound_id not in {i for _, data in rows for i in data.ids} and candidates - {bound_id}:
         return UserGone(conflict=True)
     held = _held_groups(user_id)
