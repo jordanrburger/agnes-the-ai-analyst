@@ -3,7 +3,7 @@ import { unwrap } from '../../api/errors'
 import type { CreatedToken, ServiceAccount } from '../admin-users/types'
 import type {
   AccountChange,
-  InstanceApp,
+  AccountBoundApp,
   MintRequest,
   NewServiceAccount,
   ServiceAccountDetail,
@@ -46,9 +46,12 @@ export function serviceAccountApi(api: ApiClient) {
           body: mintBody(request),
         }),
       ),
-    boundApps: (service_account_id: string): Promise<InstanceApp[]> =>
+    boundApps: (service_account_id: string): Promise<AccountBoundApp[]> =>
       unwrap(
-        api.GET('/api/data-apps', { params: { query: { service_account: service_account_id } } }),
+        api.GET(
+          '/api/admin/service-accounts/{service_account_id}/bound-apps',
+          path(service_account_id),
+        ),
       ),
     revokeToken: (token_id: string): Promise<unknown> =>
       unwrap(api.DELETE('/auth/admin/tokens/{token_id}', { params: { path: { token_id } } })),

@@ -61,7 +61,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import exc as sa_exc
@@ -2470,11 +2470,6 @@ async def list_data_apps(
     q: str | None = None,
     view: str | None = None,
     label: str | None = None,
-    service_account: str | None = Query(
-        None,
-        description="Admins only: just the apps bound to this service account id, every one of them, "
-        "whatever service accounts v2 is set to.",
-    ),
 ):
     _feature_gate()
     wanted_label: str | None = None
@@ -2507,14 +2502,7 @@ async def list_data_apps(
     collaborating_ids = _collaborating_app_ids(user)
     personal_scope = caller_is_admin and view in ("mine", "shared")
     granted_slugs = _granted_data_app_slugs(user["id"]) if caller_is_admin else set()
-    if service_account is not None:
-        if not caller_is_admin:
-            raise HTTPException(
-                status_code=403,
-                detail={"error": "admin_required", "message": "listing the apps of a service account is for admins"},
-            )
-        rows = repo.list_for_service_account(service_account) if use_pg() else []
-    elif kind == "linked":
+    if kind == "linked":
         # Filter in SQL, not post-fetch: linked rows are created per upstream
         # app by the ingest reconciler, so their count is data-driven and can
         # exceed list()'s page cap — post-filtering a capped page could return

@@ -28,7 +28,7 @@ import { accountName, activeTokens, boundAppHref, scopeWords } from './sections'
 import {
   READ_DATA_SCOPE,
   type AccountChange,
-  type InstanceApp,
+  type AccountBoundApp,
   type MintRequest,
   type NewServiceAccount,
   type ServiceAccountDetail,
@@ -505,12 +505,12 @@ function deactivateText(account: ServiceAccountDetail | undefined, now: number):
   return `${stop} Its groups and tokens stay, so you can activate it again.`
 }
 
-function dataAppsOff(error: unknown): boolean {
+function notAServiceAccount(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
 export function useBoundApps(
-  loadApps: (service_account_id: string) => Promise<InstanceApp[]>,
+  loadApps: (service_account_id: string) => Promise<AccountBoundApp[]>,
   accountId: string | null,
 ) {
   const query = useQuery({
@@ -518,10 +518,10 @@ export function useBoundApps(
     queryFn: () => loadApps(accountId ?? ''),
     enabled: accountId !== null,
     staleTime: 0,
-    retry: (count, error) => !dataAppsOff(error) && count < 1,
+    retry: (count, error) => !notAServiceAccount(error) && count < 1,
   })
   const apps = query.data ?? []
-  const unknown = query.isFetching || (query.isError && !dataAppsOff(query.error))
+  const unknown = query.isFetching || (query.isError && !notAServiceAccount(query.error))
   return { query, apps, blocked: accountId !== null && unknown }
 }
 
@@ -537,7 +537,7 @@ export function BoundAppsWarning({
   if (query.isPending)
     return <StateView state="loading" message="Checking which apps run as this account" />
   if (query.isError)
-    return dataAppsOff(query.error) ? null : (
+    return notAServiceAccount(query.error) ? null : (
       <StateView
         state="failed"
         message="Could not check which apps run as this account."
@@ -583,7 +583,7 @@ export function DeactivateAccountDialog({
 }: {
   account: { id: string; name?: string | null; email: string } | null
   detail?: ServiceAccountDetail
-  loadApps: (service_account_id: string) => Promise<InstanceApp[]>
+  loadApps: (service_account_id: string) => Promise<AccountBoundApp[]>
   busy: boolean
   onCancel: () => void
   onConfirm: () => void

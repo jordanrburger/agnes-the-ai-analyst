@@ -2453,6 +2453,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/service-accounts": "token.list",
     "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
+    "GET /api/admin/service-accounts/{service_account_id}/bound-apps": "exempt:ui_support",
     "GET /api/sync/groups": "exempt:self",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",

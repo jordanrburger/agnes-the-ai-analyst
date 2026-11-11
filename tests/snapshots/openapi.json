@@ -169549,6 +169549,75 @@
         ]
       }
     },
+    "/api/admin/service-accounts/{service_account_id}/bound-apps": {
+      "get": {
+        "description": "Every hosted app bound to this service account. Unlike the account\ndetail it answers while service accounts v2 is off, because an app can be\nbound with only Service apps on; the account's Deactivate and Delete\ndialogs read it. `404` when the id is not a service account, `[]` on the\nDuckDB backend, where no app can be bound.",
+        "operationId": "service_account_bound_apps_api_admin_service_accounts__service_account_id__bound_apps_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "service_account_id",
+            "required": true,
+            "schema": {
+              "title": "Service Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceAccountBoundApp"
+                  },
+                  "title": "Response Service Account Bound Apps Api Admin Service Accounts  Service Account Id  Bound Apps Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Service Account Bound Apps",
+        "tags": [
+          "service-accounts"
+        ]
+      }
+    },
     "/api/admin/service-accounts/{service_account_id}/tokens": {
       "post": {
         "description": "Mint a PAT FOR the service account.\n\nCRITICAL GATE: admin AND session-token-only (mirrors `POST /auth/tokens`\n\u2014 a PAT-authenticated admin gets a typed 403 here too via\n`require_session_token`, preserving the #1292 boundary: durable\ncredentials are only ever minted from an interactive session). Reuses\nthe exact PAT pipeline `POST /auth/tokens` uses (`app.api.tokens.mint_pat`)\n\u2014 the minted row's `user_id` is the SERVICE ACCOUNT's id, `typ` stays\n`\"pat\"` (nothing here needs a new token kind: pat_resolver's whole\nvalidity chain \u2014 revoked/expired/hash-mismatch/active-check \u2014 already\ntreats any `users` row as a first-class PAT holder regardless of `kind`).\n\nWith service accounts v2 on, `scopes` narrows the token to the routes\nthose token scopes admit (an unknown or malformed one answers `422\ntoken_scope_invalid` naming it; repeats are folded), and a token minted\nwithout `expires_in_days` or `ttl_seconds` expires after\n`service_accounts.default_token_ttl_days`. With it off, `scopes` answers\n`409 service_accounts_v2_disabled`.",
@@ -203654,24 +203723,6 @@
                 }
               ],
               "title": "Label"
-            }
-          },
-          {
-            "description": "Admins only: just the apps bound to this service account id, every one of them, whatever service accounts v2 is set to.",
-            "in": "query",
-            "name": "service_account",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Admins only: just the apps bound to this service account id, every one of them, whatever service accounts v2 is set to.",
-              "title": "Service Account"
             }
           },
           {

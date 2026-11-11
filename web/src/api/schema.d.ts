@@ -8219,6 +8219,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/service-accounts/{service_account_id}/bound-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Service Account Bound Apps
+         * @description Every hosted app bound to this service account. Unlike the account
+         *     detail it answers while service accounts v2 is off, because an app can be
+         *     bound with only Service apps on; the account's Deactivate and Delete
+         *     dialogs read it. `404` when the id is not a service account, `[]` on the
+         *     DuckDB backend, where no app can be bound.
+         */
+        get: operations["service_account_bound_apps_api_admin_service_accounts__service_account_id__bound_apps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/service-accounts/{service_account_id}/tokens": {
         parameters: {
             query?: never;
@@ -106385,6 +106409,53 @@ export interface operations {
             };
         };
     };
+    service_account_bound_apps_api_admin_service_accounts__service_account_id__bound_apps_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountBoundApp"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mint_service_account_token_api_admin_service_accounts__service_account_id__tokens_post: {
         parameters: {
             query?: never;
@@ -128342,8 +128413,6 @@ export interface operations {
                 q?: string | null;
                 view?: string | null;
                 label?: string | null;
-                /** @description Admins only: just the apps bound to this service account id, every one of them, whatever service accounts v2 is set to. */
-                service_account?: string | null;
             };
             header?: {
                 authorization?: string | null;
