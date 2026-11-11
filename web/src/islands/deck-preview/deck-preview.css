@@ -167,8 +167,8 @@
   background: var(--ds-state-hover);
 }
 [data-agnes-island='deck-preview'] .deck-pane__button--primary {
-  border-color: var(--ds-primary);
-  background: var(--ds-primary);
+  border-color: var(--ds-action);
+  background: var(--ds-action);
   color: var(--ds-text-inverse);
 }
 [data-agnes-island='deck-preview'] .deck-pane__button--primary:hover {
@@ -340,8 +340,8 @@
  * same blue line, so a focused slide and the current one both looked
  * selected. */
 [data-agnes-island='deck-preview'] .deck-pane__thumb[aria-current='true'] {
-  border-color: var(--ds-primary);
-  box-shadow: 0 0 0 2px var(--ds-primary);
+  border-color: var(--ds-accent);
+  box-shadow: 0 0 0 2px var(--ds-accent);
 }
 [data-agnes-island='deck-preview'] .deck-pane__thumb:focus-visible {
   outline: 2px solid var(--ds-text-primary);
@@ -369,8 +369,8 @@
   font-variant-numeric: tabular-nums;
 }
 [data-agnes-island='deck-preview'] .deck-pane__thumb[aria-current='true'] .deck-pane__thumb-n {
-  border-color: var(--ds-primary);
-  background: var(--ds-primary);
+  border-color: var(--ds-accent);
+  background: var(--ds-action);
   color: var(--ds-text-inverse);
 }
 /* The end of a capped deck: where the reader runs out of slides, say how
@@ -453,7 +453,7 @@
   height: 1.5rem;
   border-radius: 50%;
   border: 2px solid var(--ds-border);
-  border-top-color: var(--ds-primary);
+  border-top-color: var(--ds-accent);
   animation: deck-pane-spin 0.8s linear infinite;
 }
 @keyframes deck-pane-spin {

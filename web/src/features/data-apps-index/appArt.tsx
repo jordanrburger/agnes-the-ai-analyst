@@ -76,7 +76,7 @@ function shadeOf(text: string): number {
   return hash
 }
 
-const BRAND = 'var(--ds-primary)'
+const BRAND = 'var(--ds-accent)'
 
 function tint(percent: number, base = 'white'): string {
   return `color-mix(in srgb, ${BRAND} ${percent}%, ${base})`
