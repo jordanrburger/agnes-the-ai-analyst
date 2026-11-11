@@ -493,6 +493,10 @@
     }
   },
   "exceptions-carry-marks": {
+    "features/data-app-detail/jobs.tsx": {
+      "kind": "status-board",
+      "reason": "A job's run history compares the outcome of every run, so a succeeded run keeps its mark next to the failed ones."
+    },
     "features/admin-extraction/columns.tsx": {
       "kind": "debt",
       "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."

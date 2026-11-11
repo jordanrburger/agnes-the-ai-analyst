@@ -134,7 +134,15 @@ function RunDetailDialog({
       {detail.isPending ? (
         <StateView state="loading" message="Loading the run…" />
       ) : detail.isError || !detail.data ? (
-        <StateView state="failed" message={humanError(detail.error)} />
+        <StateView
+          state="failed"
+          message={humanError(detail.error)}
+          action={
+            <Button type="button" variant="secondary" onClick={() => void detail.refetch()}>
+              Try again
+            </Button>
+          }
+        />
       ) : (
         <RunDetailBody detail={detail.data} timeout={detail.data.timeout_s} />
       )}
