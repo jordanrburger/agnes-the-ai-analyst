@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -21,16 +22,19 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
         "(requests to the page's own host only) and renders the rows inside itself: text set with textContent, "
-        "a table, a select's options, or a Chart.js canvas. It never assigns location, opens a window, posts to "
+        "table cells (with a row's key value also in the row's data-agnes-key attribute when the key attribute "
+        "is set), a select's option labels, or a Chart.js canvas. It never assigns location, opens a window, posts to "
         "an opener, opens a WebRTC connection, or builds script, HTML or CSS from data. Its only links go to the "
         "reader host's own pages: <agnes-provenance> links to /p/<share>/numbers carrying a random server-issued "
-        "result id (in Agnes's chat dock a click posts that id to the Agnes parent frame instead), and "
+        "result id (in Agnes's chat dock, the ?ask=1 frame only the main Agnes origin may embed, a click posts "
+        "{type: 'open-numbers', result: <that id>} to window.parent with target origin '*' instead), and "
         "<agnes-action> links to /p/<share>/actions/<id> built from its action and results attributes. Every "
         "other attribute (value, label, format, unit, target, direction, at-risk, off-track, columns, labels, "
         "key, type, x, y, series, dimension, options, options-column, multiple, for, presets, scope) only "
         "chooses what is shown. On their own the components keep the data on the page. They do not make author "
-        "code safe: author script that reads rows back out of a component (its text, a table cell, its "
-        "_results or _chart property, a chart) is reading live data, and author script that sets a component's "
+        "code safe: author script that reads rows back out of a component (its text, a table cell, a "
+        "data-agnes-key attribute, an option label, its _results or _chart property, a chart) is reading live "
+        "data, and author script that sets a component's "
         "action or results attribute from data builds a link from data; judge both like any other code.",
     ),
     "/_static/chart.umd.min.js": TrustedScript(
@@ -56,6 +60,27 @@ def verified_scripts() -> frozenset[str]:
     return frozenset(verified)
 
 
+_SPACE = r"[\t\n\f\r ]"
+_TRUSTED_TAG = re.compile(
+    rf"<script{_SPACE}+src=(?P<q>[\"']?)(?P<src>/_static/[A-Za-z0-9._-]+)(?P=q){_SPACE}*>{_SPACE}*</script{_SPACE}*>",
+    re.IGNORECASE,
+)
+_SCRIPT_OPEN = re.compile(r"<script", re.IGNORECASE)
+_FOREIGN_CONTENT = re.compile(r"<(?:svg|math)", re.IGNORECASE)
+
+
+def only_trusted_scripts(html: str, verified: frozenset[str]) -> bool:
+    if not verified or _FOREIGN_CONTENT.search(html):
+        return False
+    found = False
+    for opening in _SCRIPT_OPEN.finditer(html):
+        tag = _TRUSTED_TAG.match(html, opening.start())
+        if tag is None or tag.group("src") not in verified:
+            return False
+        found = True
+    return found
+
+
 def system_section(loaded: list[str], verified: frozenset[str]) -> str:
     named = sorted({src for src in loaded if src in verified})
     if not named:
@@ -67,4 +92,11 @@ def system_section(loaded: list[str], verified: frozenset[str]) -> str:
     return "\n".join([head, *(f"- {src}: {TRUSTED_SCRIPTS[src].description}" for src in named)])
 
 
-__all__ = ["STATIC_ROOT", "TRUSTED_SCRIPTS", "TrustedScript", "system_section", "verified_scripts"]
+__all__ = [
+    "STATIC_ROOT",
+    "TRUSTED_SCRIPTS",
+    "TrustedScript",
+    "only_trusted_scripts",
+    "system_section",
+    "verified_scripts",
+]

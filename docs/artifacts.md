@@ -1403,12 +1403,16 @@ approved author (no model spend on data that could not be served anyway).
   `/_static/agnes-components.js` and `/_static/chart.umd.min.js`, each with
   the sha256 of the file `GET /_static/{name}` serves. A file whose bytes no
   longer match its pin is not trusted (a test fails first, so a change to
-  either file is re-audited and re-pinned in the same PR). A document whose
-  only active content is `<script src>` tags naming exactly those paths
-  (no inline script, handler, `javascript:` URL or other marker, no
-  `href`/`xlink:href` script reference, and as many `<script` tags in the raw
-  text as the parser saw), plus the components' custom elements, is approved
-  by the scan without a model call: the report starter's skeleton and a page
+  either file is re-audited and re-pinned in the same PR; a change that
+  alters what a pinned file does with rows also bumps `POLICY_VERSION`, so
+  approvals made under the old file are reviewed again). A document is
+  approved by the scan without a model call when its only active-content
+  marker is `<script`, and every `<script` in its raw text is exactly
+  `<script src="<trusted path>"></script>` (any quote style, ASCII
+  whitespace only, nothing between the tags), with no `<svg` or `<math`
+  anywhere: decided on the raw text, never on what the scan's parser made of
+  it, because the parser reads attribute separators and SVG scripts
+  differently from a browser. That covers the report starter's skeleton and a page
   of `<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>` and filters. The
   components render rows into their own elements only (text, a table, a
   Chart.js canvas) and link only to the reader host's own `/numbers` and

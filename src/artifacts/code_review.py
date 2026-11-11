@@ -54,7 +54,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts.code_review_scan import ScanResult, raw_script_tag_count, scan_html
-from src.artifacts.code_review_trusted import system_section, verified_scripts
+from src.artifacts.code_review_trusted import only_trusted_scripts, system_section, verified_scripts
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -643,9 +643,7 @@ def _only_trusted_scripts(html: str, scan: ScanResult, verified: frozenset[str])
     return (
         not scan.segments
         and set(scan.active_markers) == {"script_tag"}
-        and raw_script_tag_count(html) == scan.script_tags
-        and bool(scan.external_scripts)
-        and all(src in verified for src in scan.external_scripts)
+        and only_trusted_scripts(html, verified)
     )
 
 

