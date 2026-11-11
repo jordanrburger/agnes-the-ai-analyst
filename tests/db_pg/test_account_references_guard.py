@@ -46,8 +46,8 @@ def test_every_registry_entry_names_a_real_column(pg_engine_at_head):
             (ref.table, ref.principal_type_column) not in columns or not ref.principal_user_value
         ):
             problems.append(f"{ref.table}.{ref.column}: principal ref needs a real type column and user value")
-        if ref.kind in ("user_id", "email", "principal") and columns.get(key) not in ("character varying", "text"):
-            problems.append(f"{ref.table}.{ref.column}: a plain reference needs a varchar/text column")
+        if ref.countable and columns.get(key) not in ("character varying", "text"):
+            problems.append(f"{ref.table}.{ref.column}: a counted reference needs a varchar/text column")
         if ref.kind == "handler" and ref.handler not in HANDLERS:
             problems.append(f"{ref.table}.{ref.column}: handler {ref.handler!r} is not in HANDLERS")
     assert not problems, "\n".join(problems)

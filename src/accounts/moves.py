@@ -6,10 +6,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
+from src.accounts.errors import is_conflict
 from src.accounts.references import HANDLERS, Ref
-
-_ACTIVE_KINDS = ("user_id", "email", "principal")
-_CONFLICT_SQLSTATES = frozenset({"23505", "23P01"})
 
 
 @dataclass
@@ -49,10 +47,6 @@ def _move_handler(conn: Connection, ref: Ref, old: str, new: str) -> ColumnResul
     return ColumnResult(before=moved + kept, moved=moved, kept_conflict=kept)
 
 
-def _is_conflict(error: IntegrityError) -> bool:
-    return getattr(error.orig, "sqlstate", None) in _CONFLICT_SQLSTATES
-
-
 def _settle(
     conn: Connection,
     update: sa.TextClause,
@@ -67,7 +61,7 @@ def _settle(
         except IntegrityError as error:
             failed = error
     if len(ctids) == 1:
-        return (0, 1, 0) if _is_conflict(failed) else (0, 0, 1)
+        return (0, 1, 0) if is_conflict(failed) else (0, 0, 1)
     half = len(ctids) // 2
     first = _settle(conn, update, params, ctids[:half])
     second = _settle(conn, update, params, ctids[half:])
@@ -115,7 +109,7 @@ def move_all(conn: Connection, refs: list[Ref], old: str, new: str) -> dict[str,
 def remaining(conn: Connection, refs: list[Ref], value: str) -> dict[str, int]:
     counts: dict[str, int] = {}
     for ref in refs:
-        if ref.policy != "move" or ref.kind not in _ACTIVE_KINDS:
+        if ref.policy != "move" or not ref.countable:
             continue
         count = (
             conn.execute(

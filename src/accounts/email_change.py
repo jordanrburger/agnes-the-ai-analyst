@@ -158,13 +158,6 @@ def _json_handler_occurrences(conn: Connection, address: str) -> dict[str, int]:
         if isinstance(owner, str) and normalize_email(owner) == address:
             connections += 1
     add("source_connections.config", connections)
-    add(
-        "chat_session_participants.user_email",
-        conn.execute(
-            sa.text("SELECT count(*) FROM chat_session_participants WHERE user_email = :new"), {"new": address}
-        ).scalar()
-        or 0,
-    )
     return found
 
 

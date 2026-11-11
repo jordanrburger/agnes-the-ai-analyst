@@ -290,6 +290,35 @@ def test_merge_rolls_back_when_the_self_check_finds_a_reference_left_behind(env)
     assert _scalar(env, "SELECT string_agg(id || ':' || user_id, ',') FROM personal_access_tokens") == "pat1:dup1"
 
 
+def test_merge_moves_participant_rows_by_id_and_marks_kept_ones_left(env):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_participants_repo, chat_session_repo
+
+    earlier = chat_session_repo().create_session(user_email="former@example.com", surface=Surface.WEB)
+    shared = chat_session_repo().create_session(user_email=ORIGINAL, surface=Surface.WEB)
+    participants = chat_session_participants_repo()
+    for session, user_id, email in (
+        (earlier, "dup1", "former@example.com"),
+        (shared, "analyst1", ORIGINAL),
+        (shared, "dup1", DUPLICATE),
+    ):
+        participants.add_session_participant(session_id=session.id, user_email=email, user_id=user_id, role="owner")
+
+    report = _merge()
+
+    with env.engine.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT session_id, user_id, user_email, left_at IS NULL FROM chat_session_participants")
+        ).all()
+    assert set(map(tuple, rows)) == {
+        (earlier.id, "analyst1", "former@example.com", True),
+        (shared.id, "analyst1", DUPLICATE, True),
+        (shared.id, "dup1", TOMBSTONE, False),
+    }
+    result = report.moved["chat_session_participants.user_id"]
+    assert (result.moved, result.kept) == (1, 1)
+
+
 def test_merge_rolls_back_on_mid_merge_failure(env, refuse_membership_updates):
     from app.chat.types import Surface
     from src.repositories import account_merges_repo, chat_session_repo, user_group_members_repo, user_groups_repo

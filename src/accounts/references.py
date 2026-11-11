@@ -7,8 +7,10 @@ from typing import Any, Literal
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import IntegrityError
 
 from src.accounts.catalog import fk_user_id_columns
+from src.accounts.errors import is_conflict
 from src.corporate_memory.scope import KIND_AGENT_USER, KIND_USER, Scope
 from src.user_identity import normalize_email
 
@@ -37,6 +39,10 @@ class Ref:
     def is_user_reference(self) -> bool:
         return self.kind != "none"
 
+    @property
+    def countable(self) -> bool:
+        return self.kind in ("user_id", "email", "principal") or self.handler in COUNTED_HANDLERS
+
 
 IDENTITY_TABLES: dict[str, str] = {
     "user_external_identities": "last_login_at",
@@ -53,6 +59,8 @@ EMAIL_HANDLERS = frozenset(
         "chat_session_participants",
     }
 )
+
+COUNTED_HANDLERS = frozenset({"chat_session_participants", "chat_session_participant_ids"})
 
 
 def _moves(table: str, *columns: str) -> tuple[Ref, ...]:
@@ -155,7 +163,7 @@ _CHAT_REFS: tuple[Ref, ...] = (
     *_not_refs("chat_sessions", "thread_created_by"),
     _handler("chat_sessions", "shared_reads", "chat_shared_reads_owners"),
     _handler("chat_session_participants", "user_email", "chat_session_participants"),
-    _handler("chat_session_participants", "user_id", "chat_session_participants"),
+    _handler("chat_session_participants", "user_id", "chat_session_participant_ids"),
     *_email_keys("chat_messages", "sender_email"),
     *_email_keys("chat_turns", "user_email"),
     *_moves("chat_turns", "stop_requested_by"),
@@ -499,22 +507,50 @@ def _source_connection_user_email(conn: Connection, old: str, new: str) -> tuple
     return changed, 0
 
 
+def _guarded_update(conn: Connection, sql: str, params: dict[str, Any]) -> int:
+    try:
+        with conn.begin_nested():
+            return int(conn.execute(sa.text(sql), params).rowcount or 0)
+    except IntegrityError as error:
+        if not is_conflict(error):
+            raise
+        return 0
+
+
 def _chat_session_participants(conn: Connection, old: str, new: str) -> tuple[int, int]:
     owner = conn.execute(sa.text("SELECT id FROM users WHERE email = :new"), {"new": new}).scalar()
-    moved = conn.execute(
-        sa.text(
-            "UPDATE chat_session_participants p SET user_email = :new, "
-            "user_id = coalesce(CAST(:owner AS varchar), p.user_id) "
-            "WHERE p.user_email = :old AND NOT EXISTS (SELECT 1 FROM chat_session_participants q "
-            "WHERE q.session_id = p.session_id AND q.id <> p.id AND (q.user_email = :new "
-            "OR (q.user_id = CAST(:owner AS varchar) AND p.user_id <> CAST(:owner AS varchar))))"
-        ),
+    moved = _guarded_update(
+        conn,
+        "UPDATE chat_session_participants p SET user_email = :new, "
+        "user_id = coalesce(CAST(:owner AS varchar), p.user_id) "
+        "WHERE p.user_email = :old AND NOT EXISTS (SELECT 1 FROM chat_session_participants q "
+        "WHERE q.session_id = p.session_id AND q.id <> p.id AND (q.user_email = :new "
+        "OR (q.user_id = CAST(:owner AS varchar) AND p.user_id <> CAST(:owner AS varchar))))",
         {"old": old, "new": new, "owner": owner},
-    ).rowcount
+    )
     kept = conn.execute(
         sa.text("SELECT count(*) FROM chat_session_participants WHERE user_email = :old"), {"old": old}
     ).scalar()
-    return int(moved or 0), int(kept or 0)
+    return moved, int(kept or 0)
+
+
+def _chat_session_participant_ids(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    moved = _guarded_update(
+        conn,
+        "UPDATE chat_session_participants p SET user_id = :new WHERE p.user_id = :old AND NOT EXISTS "
+        "(SELECT 1 FROM chat_session_participants q WHERE q.session_id = p.session_id AND q.user_id = :new)",
+        {"old": old, "new": new},
+    )
+    conn.execute(
+        sa.text(
+            "UPDATE chat_session_participants SET left_at = CURRENT_TIMESTAMP WHERE user_id = :old AND left_at IS NULL"
+        ),
+        {"old": old},
+    )
+    kept = conn.execute(
+        sa.text("SELECT count(*) FROM chat_session_participants WHERE user_id = :old"), {"old": old}
+    ).scalar()
+    return moved, int(kept or 0)
 
 
 def _swap_ids(values: Any, old: str, new: str) -> Any:
@@ -571,13 +607,15 @@ def _chat_mentioned_user_ids(conn: Connection, old: str, new: str) -> tuple[int,
     return len(rows), 0
 
 
-def _wallet_dedupe_key(conn: Connection, kind: str, key: str, old: str, new: str) -> str:
+_WALLET_NOTICE_UPDATE = (
+    "UPDATE wallet_notices SET recipients = CAST(:r AS jsonb), delivered_to = CAST(:d AS jsonb), "
+    "emailed_to = CAST(:e AS jsonb), dedupe_key = :k WHERE id = :id"
+)
+
+
+def _wallet_dedupe_candidate(kind: str, key: str, old: str, new: str) -> str | None:
     prefix = f"{kind}:{old}:"
-    if not key.startswith(prefix):
-        return key
-    candidate = f"{kind}:{new}:{key[len(prefix) :]}"
-    taken = conn.execute(sa.text("SELECT 1 FROM wallet_notices WHERE dedupe_key = :k"), {"k": candidate}).first()
-    return key if taken is not None else candidate
+    return f"{kind}:{new}:{key[len(prefix) :]}" if key.startswith(prefix) else None
 
 
 def _wallet_notice_recipients(conn: Connection, old: str, new: str) -> tuple[int, int]:
@@ -596,19 +634,20 @@ def _wallet_notice_recipients(conn: Connection, old: str, new: str) -> tuple[int
             recipients = {**recipients, "user_id": new}
         elif isinstance(recipients, list):
             recipients = _swap_ids(recipients, old, new)
-        conn.execute(
-            sa.text(
-                "UPDATE wallet_notices SET recipients = CAST(:r AS jsonb), delivered_to = CAST(:d AS jsonb), "
-                "emailed_to = CAST(:e AS jsonb), dedupe_key = :k WHERE id = :id"
-            ),
-            {
-                "k": _wallet_dedupe_key(conn, row.kind, row.dedupe_key, old, new),
-                "r": json.dumps(recipients),
-                "d": json.dumps(_swap_ids(row.delivered_to, old, new)),
-                "e": json.dumps(_swap_ids(row.emailed_to, old, new)),
-                "id": row.id,
-            },
-        )
+        params = {
+            "r": json.dumps(recipients),
+            "d": json.dumps(_swap_ids(row.delivered_to, old, new)),
+            "e": json.dumps(_swap_ids(row.emailed_to, old, new)),
+            "id": row.id,
+        }
+        candidate = _wallet_dedupe_candidate(row.kind, row.dedupe_key, old, new)
+        if candidate and _guarded_update(
+            conn,
+            f"{_WALLET_NOTICE_UPDATE} AND NOT EXISTS (SELECT 1 FROM wallet_notices w WHERE w.dedupe_key = :k)",
+            {**params, "k": candidate},
+        ):
+            continue
+        conn.execute(sa.text(_WALLET_NOTICE_UPDATE), {**params, "k": row.dedupe_key})
     return len(rows), 0
 
 
@@ -704,6 +743,7 @@ HANDLERS: dict[str, Callable[[Connection, str, str], tuple[int, int]]] = {
     "workflow_person_bindings": _workflow_person_bindings,
     "source_connection_user_email": _source_connection_user_email,
     "chat_session_participants": _chat_session_participants,
+    "chat_session_participant_ids": _chat_session_participant_ids,
     "agent_channel_pairs": _agent_channel_pairs,
     "chat_mentioned_user_ids": _chat_mentioned_user_ids,
     "wallet_notice_recipients": _wallet_notice_recipients,

@@ -43,12 +43,18 @@ def test_move_ref_conflicting_row_stays_and_is_counted(pg_engine_at_head):
     ref = Ref("user_group_members", "user_id", "user_id", "move")
     with pg_engine_at_head.begin() as conn:
         _seed_users(conn, "old", "new")
-        _seed_groups(conn, "g1", "g2")
+        _seed_groups(conn, "g1", "g2", "g3")
         _member(conn, "old", "g1")
         _member(conn, "old", "g2")
+        _member(conn, "old", "g3")
         _member(conn, "new", "g1")
+        conn.execute(
+            sa.text(
+                "ALTER TABLE user_group_members ADD CONSTRAINT moves_probe CHECK (user_id <> 'new' OR group_id <> 'g3')"
+            )
+        )
         result = move_ref(conn, ref, "old", "new")
-        assert (result.before, result.moved, result.kept_conflict) == (2, 1, 1)
+        assert (result.before, result.moved, result.kept_conflict, result.kept_invalid) == (3, 1, 1, 1)
         stays = conn.execute(
             sa.text("SELECT count(*) FROM user_group_members WHERE user_id = 'old' AND group_id = 'g1'")
         ).scalar()
