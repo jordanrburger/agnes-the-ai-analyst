@@ -106,6 +106,7 @@ export interface ChatSessionOptions {
   memoryOff: () => boolean
   pickedAgent: () => string | null
   onAgentRefused: () => void
+  applyModel?: (chatId: string) => Promise<void>
   onRestoreContext: (taken: ComposerContext) => void
   onFrame?: (frame: ServerFrame) => void
   openSocket?: OpenSocket
@@ -241,6 +242,7 @@ export const useChatSession = ({
   memoryOff,
   pickedAgent,
   onAgentRefused,
+  applyModel,
   onRestoreContext,
   onFrame: onFrameOption,
   openSocket = browserSocket,
@@ -300,6 +302,7 @@ export const useChatSession = ({
     memoryOff,
     pickedAgent,
     onAgentRefused,
+    applyModel,
     onRestoreContext,
     onFrame: onFrameOption,
   })
@@ -363,6 +366,7 @@ export const useChatSession = ({
       memoryOff,
       pickedAgent,
       onAgentRefused,
+      applyModel,
       onRestoreContext,
       onFrame: onFrameOption,
     }
@@ -1158,6 +1162,7 @@ export const useChatSession = ({
     if (agent && agent === live.current.embeddedAgent && live.current.agentConversations) {
       const mainId = await openMainConversation(live.current.client, agent)
       if (mainId) {
+        await live.current.applyModel?.(mainId)
         created.current = mainId
         live.current.chatId = mainId
         live.current.journeys.end('chat_new')
@@ -1182,6 +1187,7 @@ export const useChatSession = ({
     const id = session.id
     if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)
     if (warm) preparationTarget.current = id
+    await live.current.applyModel?.(id)
     created.current = id
     live.current.chatId = id
     setToolsNotes((prev) => ({ ...prev, [session.id]: session }))

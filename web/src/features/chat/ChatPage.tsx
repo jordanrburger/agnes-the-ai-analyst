@@ -128,6 +128,8 @@ import { useDiscussSubject } from './useDiscussSubject'
 import { useSidePane } from './useSidePane'
 import { stackApi } from './stackApi'
 import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
+import { useModelChoice, type ModelChoice } from './useModelChoice'
+import { ModelPicker } from './ModelPicker'
 import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
 import { useComposerShortcuts } from './useComposerShortcuts'
@@ -313,6 +315,7 @@ export const ChatPage = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
   const memoryRef = useRef<MemoryChoice | null>(null)
+  const modelRef = useRef<ModelChoice | null>(null)
   const agentPickRef = useRef<AgentPick | null>(null)
   const composerContext = useComposerContext()
   const agentPick = useAgentPick(chatId)
@@ -453,6 +456,7 @@ export const ChatPage = ({
     memoryOff: () => memoryRef.current?.wantsOff() ?? false,
     pickedAgent: () => agentPickRef.current?.key ?? embeddedAgent,
     onAgentRefused: () => agentPickRef.current?.refuse(),
+    applyModel: (id) => modelRef.current?.apply(id) ?? Promise.resolve(),
     onRestoreContext: (taken) => contextRestore.current(taken),
     onFrame: (frame) => {
       appPreview.onFrame(frame)
@@ -692,6 +696,22 @@ export const ChatPage = ({
     </>
   ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
+  const modelChoice = useModelChoice({
+    client,
+    chatId,
+    row,
+    agentModel:
+      (
+        agents.data?.find((a) => a.id === agentPick.id) ??
+        embeddedProfile ??
+        agents.data?.find((a) => a.is_default === true)
+      )?.model ?? null,
+    streaming: session.state.turnInFlight,
+    off: readOnly || paused || agentsPending,
+  })
+  useEffect(() => {
+    modelRef.current = modelChoice
+  })
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -1331,6 +1351,7 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
+      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
       call={
         target ? (
           <CallButton

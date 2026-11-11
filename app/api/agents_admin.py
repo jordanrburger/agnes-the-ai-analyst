@@ -1504,6 +1504,7 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
                 "is_default": bool(r.get("is_default")),
                 "mine": mine,
                 "initials": agent_initials(r.get("name") or ""),
+                "model": r.get("model") or None,
                 "voice_enabled": str(r["id"]) in voice_enabled_ids,
             }
             if not mine:
