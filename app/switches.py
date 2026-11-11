@@ -5241,7 +5241,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="graph_write_time_resolution",
         purpose="rollout",
-        issue=7210,
+        issue=7212,
         introduced="2026-11-11",
         config_keys=("features", "graph_write_time_resolution"),
         env_var="",
@@ -5262,7 +5262,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="graph_auto_reconcile",
         purpose="rollout",
-        issue=7210,
+        issue=7212,
         introduced="2026-11-11",
         config_keys=("features", "graph_auto_reconcile"),
         env_var="",
