@@ -268,25 +268,58 @@ it('sets the Everyone end through settings and the public link end with the visi
   })
 })
 
-it('keeps the Everyone end when its representation moves from a grant to the audience', async () => {
-  const { client, artifact, state, writes } = server()
-  Object.assign(artifact, { instance_audience: 'shared', everyone_ends_at: FUTURE })
-  Object.assign(state, { group_ends: { everyone: { ends_at: FUTURE, ended: false } } })
+const PAST = '2000-01-01T00:00:00+01:00'
+
+it.each([
+  ['a future', FUTURE],
+  ['an elapsed', PAST],
+])('adds the Everyone audience before removing its grant under %s end', async (_, end) => {
+  const { client, artifact, state, writes } = server('instance', true)
+  Object.assign(artifact, { instance_audience: 'shared', everyone_ends_at: end })
+  Object.assign(state, { group_ends: { everyone: { ends_at: end, ended: end === PAST } } })
   const baseline = await readSharing(client, 'a')
   const draft = sharingDraft(baseline)
   draft.audience = 'everyone'
   draft.grants = draft.grants.map((g) => (g.id === 'everyone' ? { ...g, removed: true } : g))
-  await saveSharing(client, baseline, draft)
-  const settings = writes.find((w) => w.path === '/api/artifacts/a')
-  expect(settings?.body).toEqual({ instance_audience: 'everyone', everyone_ends_at: FUTURE })
+  const failure = await saveSharing(client, baseline, draft).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SharingSaveFailure)
+  expect(writes.map((w) => w.path)).toEqual(['/api/artifacts/a', '/api/sharing/artifact/a'])
+  expect(writes[0]?.body).toEqual({ instance_audience: 'everyone' })
+  const current = await readSharing(client, 'a')
+  const retry = reconcileSharing(sharingDraft(baseline), draft, sharingDraft(current))
+  expect(retry.everyoneEndsAt).toBe(end)
+  expect(retry.audience).toBe('everyone')
 })
 
-it('keeps the Everyone end when the audience moves to an Everyone grant', async () => {
+it('removes the Everyone grant on retry without touching the end', async () => {
+  const { client, artifact, state, writes, recover } = server('instance', true)
+  Object.assign(artifact, { instance_audience: 'shared', everyone_ends_at: PAST })
+  Object.assign(state, { group_ends: { everyone: { ends_at: PAST, ended: true } } })
+  const baseline = await readSharing(client, 'a')
+  const draft = sharingDraft(baseline)
+  draft.audience = 'everyone'
+  draft.grants = draft.grants.map((g) => (g.id === 'everyone' ? { ...g, removed: true } : g))
+  await saveSharing(client, baseline, draft).catch(() => undefined)
+  const current = await readSharing(client, 'a')
+  recover()
+  await saveSharing(
+    client,
+    current,
+    reconcileSharing(sharingDraft(baseline), draft, sharingDraft(current)),
+  )
+  expect(writes.slice(2).map((w) => w.path)).toEqual(['/api/sharing/artifact/a'])
+  expect(JSON.stringify(writes.slice(2))).not.toContain('ends_at')
+})
+
+it.each([
+  ['a future', FUTURE],
+  ['an elapsed', PAST],
+])('adds the Everyone grant before dropping the audience under %s end', async (_, end) => {
   const { client, artifact, state, writes } = server()
-  Object.assign(artifact, { instance_audience: 'everyone', everyone_ends_at: FUTURE })
+  Object.assign(artifact, { instance_audience: 'everyone', everyone_ends_at: end })
   Object.assign(state, {
     group_ids: ['finance'],
-    group_ends: { everyone: { ends_at: FUTURE, ended: false } },
+    group_ends: { everyone: { ends_at: end, ended: end === PAST } },
   })
   const baseline = await readSharing(client, 'a')
   const draft = sharingDraft(baseline)
@@ -303,8 +336,20 @@ it('keeps the Everyone end when the audience moves to an Everyone grant', async 
     removed: false,
   })
   await saveSharing(client, baseline, draft)
-  const sharing = writes.find((w) => w.path === '/api/sharing/artifact/a')
-  expect((sharing?.body as { group_ends_at: unknown }).group_ends_at).toEqual({ everyone: FUTURE })
+  expect(writes.map((w) => w.path)).toEqual(['/api/sharing/artifact/a', '/api/artifacts/a'])
+  expect(writes[1]?.body).toEqual({ instance_audience: 'shared' })
+  expect(JSON.stringify(writes)).not.toContain('ends_at')
+})
+
+it('sends null when the Everyone audience end is cleared', async () => {
+  const { client, artifact, state, writes } = server()
+  Object.assign(artifact, { instance_audience: 'everyone', everyone_ends_at: FUTURE })
+  Object.assign(state, { group_ends: { everyone: { ends_at: FUTURE, ended: false } } })
+  const baseline = await readSharing(client, 'a')
+  const draft = sharingDraft(baseline)
+  draft.everyoneEndsAt = null
+  await saveSharing(client, baseline, draft)
+  expect(writes.at(-1)).toEqual({ path: '/api/artifacts/a', body: { everyone_ends_at: null } })
 })
 
 it('adopts an end another editor set while a save failed, and flags a divergent one', async () => {

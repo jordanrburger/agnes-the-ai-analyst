@@ -259,14 +259,26 @@ export async function saveSharing(
     }
   const publicEnd = publicEndChange(draft, previous)
   const everyoneEnd = everyoneEndChange(draft, previous)
-  const liveEveryoneEnd =
-    draft.everyoneEndsAt && Date.parse(draft.everyoneEndsAt) > Date.now()
-      ? draft.everyoneEndsAt
-      : undefined
-  if (draft.audience !== 'everyone' && hasEveryoneGrant(draft)) {
-    if (everyoneEnd !== undefined) groupEnds.everyone = everyoneEnd
-    else if (previous.audience === 'everyone' && liveEveryoneEnd)
-      groupEnds.everyone = liveEveryoneEnd
+  if (draft.audience !== 'everyone' && everyoneEnd !== undefined && hasEveryoneGrant(draft))
+    groupEnds.everyone = everyoneEnd
+  const grantToAudience =
+    draft.audience === 'everyone' &&
+    previous.audience !== 'everyone' &&
+    hasEveryoneGrant(previous) &&
+    !hasEveryoneGrant(draft)
+  const audienceToGrant =
+    draft.audience === 'private' && previous.audience === 'everyone' && hasEveryoneGrant(draft)
+  let everyoneDone = false
+  const setEveryoneAudience = async () => {
+    stage = 'everyone'
+    const audienceChanged =
+      fresh.artifact.instance_audience !== 'everyone' || committedAudience === 'private'
+    if (audienceChanged || everyoneEnd !== undefined)
+      await client.updateSettings(id, {
+        ...(audienceChanged ? { instance_audience: 'everyone' as const } : {}),
+        ...(everyoneEnd !== undefined ? { everyone_ends_at: everyoneEnd } : {}),
+      })
+    everyoneDone = true
   }
   const sharingKeys = [
     ...[...personEnds].filter(([, change]) => change !== undefined).map(([key]) => key),
@@ -290,9 +302,9 @@ export async function saveSharing(
       'An existing account cannot be resolved. People access cannot safely be replaced.',
     )
   let committedAudience: Reach | undefined
-  let stage: EndStage = 'audience'
+  let stage = 'audience' as EndStage
   try {
-    if (draft.audience !== 'public' && previous.audience !== draft.audience) {
+    if (draft.audience !== 'public' && previous.audience !== draft.audience && !audienceToGrant) {
       stage = 'audience'
       if (draft.audience === 'private' || fresh.artifact.visibility === 'public') {
         await client.updateSettings(id, { instance_audience: 'shared' })
@@ -309,6 +321,7 @@ export async function saveSharing(
       fresh.artifact.visibility === 'public'
     )
       await client.setPassword(id, draft.password)
+    if (grantToAudience) await setEveryoneAudience()
     if (grantsChanged || sharingKeys.length > 0) {
       stage = 'sharing'
       const active = draft.grants.filter((g) => !g.removed)
@@ -337,17 +350,12 @@ export async function saveSharing(
         confirm_broad_share: false,
       })
     }
-    if (draft.audience === 'everyone') {
-      stage = 'everyone'
-      const audienceChanged =
-        fresh.artifact.instance_audience !== 'everyone' || committedAudience === 'private'
-      const carried = everyoneEnd ?? (audienceChanged ? liveEveryoneEnd : undefined)
-      if (audienceChanged || carried !== undefined)
-        await client.updateSettings(id, {
-          ...(audienceChanged ? { instance_audience: 'everyone' as const } : {}),
-          ...(carried !== undefined ? { everyone_ends_at: carried } : {}),
-        })
+    if (audienceToGrant) {
+      stage = 'audience'
+      await client.updateSettings(id, { instance_audience: 'shared' })
+      committedAudience = 'private'
     }
+    if (draft.audience === 'everyone' && !everyoneDone) await setEveryoneAudience()
     if (
       draft.audience === 'public' &&
       (fresh.artifact.visibility !== 'public' || publicEnd !== undefined)
