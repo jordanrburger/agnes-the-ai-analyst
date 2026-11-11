@@ -78,9 +78,8 @@ def _run(fetches, upstream, *, limits=None, budget=None, deadline_s: float = 30.
 
 
 def _cursor_fetch(**overrides):
-    return _fetch(
-        paging={"cursor_arg": "after", "next_cursor_path": "next", "has_more_path": "more"}, max_pages=5, **overrides
-    )
+    fields = {"paging": {"cursor_arg": "after", "next_cursor_path": "next", "has_more_path": "more"}, "max_pages": 5}
+    return _fetch(**{**fields, **overrides})
 
 
 def test_cursor_pages_are_followed_until_upstream_says_done():
