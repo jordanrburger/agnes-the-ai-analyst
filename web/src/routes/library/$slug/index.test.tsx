@@ -283,6 +283,28 @@ describe('/library/{slug}', () => {
     expect(await screen.findByText('Replaced 1 file in 2026')).toBeInTheDocument()
   })
 
+  it('adds a file dropped during a search to the folder the search started from', async () => {
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': (req) =>
+          json(
+            new URL(req.url).searchParams.get('q')
+              ? pageBody({ q: 'plan', folder: null })
+              : pageBody({ folder: 'Reports/2026', folder_root: 'Reports', files: [] }),
+          ),
+        'GET /api/collections/search': () => json({ results: [], hint: '' }),
+        'POST /api/collections/col_1/files': () => json({ uploaded: [] }, 201),
+      },
+      `${PAGE}?q=plan&folder=Reports%2F2026`,
+    )
+    const search = await screen.findByRole('searchbox', { name: 'Search files' })
+    const file = new File(['a,b'], 'budget.csv', { type: 'text/csv' })
+    fireEvent.drop(search, { dataTransfer: { types: ['Files'], files: [file] } })
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST')?.body).toMatch(/Reports\/2026\/budget\.csv/),
+    )
+  })
+
   it('refuses a drop that holds two files with the same name', async () => {
     mount({}, PAGE)
     const search = await screen.findByRole('searchbox', { name: 'Search files' })
@@ -312,7 +334,9 @@ describe('/library/{slug}', () => {
     const box = await screen.findByRole('searchbox', { name: 'Search files' })
     await user.type(box, 'plan')
     await screen.findByRole('heading', { name: /File names/ })
-    expect(screen.getByRole('note')).toHaveTextContent('Searching all of Q3 reports, not only 2026.')
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'Searching all of Q3 reports, not only 2026.',
+    )
     await user.clear(box)
     const trail = await screen.findByRole('navigation', { name: 'Folder' })
     expect(within(trail).getByText('2026')).toHaveAttribute('aria-current', 'page')

@@ -74,6 +74,7 @@ class CollectionPageResponse(BaseModel):
     folder: str | None = None
     folder_root: str = ""
     subfolders: list[CollectionSubfolder] = []
+    subfolders_more: bool = False
     status_counts: list[CollectionStatusCount]
     folder_link_refused: bool
     folder_reindex: CollectionFolderReindex | None = None
@@ -192,6 +193,7 @@ def _page_out(state: dict[str, Any]) -> CollectionPageResponse:
         folder=state.get("folder"),
         folder_root=state.get("folder_root") or "",
         subfolders=[CollectionSubfolder(**f) for f in state.get("subfolders") or []],
+        subfolders_more=bool(state.get("subfolders_more")),
         status_counts=[CollectionStatusCount(status=s, count=n) for s, n in state["files_status_counts"].items()],
         folder_link_refused=state["folder_link_refused"],
         folder_reindex=(

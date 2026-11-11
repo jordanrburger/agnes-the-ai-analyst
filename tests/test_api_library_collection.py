@@ -128,3 +128,25 @@ def test_a_reader_of_a_collection_shared_with_everyone_is_not_told_a_group(seede
     reader = client.get("/api/library/collections/api-shared-everyone", headers=_auth(seeded_app["analyst_token"]))
     assert reader.status_code == 200
     assert reader.json()["shared_with"] == []
+
+
+def test_the_page_says_when_a_folder_level_holds_more_folders_than_it_lists(seeded_app, monkeypatch):
+    from app.web import library_state
+    from src.repositories import corpus_files_repo
+
+    monkeypatch.setattr(library_state, "SUBFOLDER_LIMIT", 2)
+    client = seeded_app["client"]
+    corpus_id = _collection("api-many-folders")
+    for name in ("a", "b", "c"):
+        corpus_files_repo().add(
+            corpus_id=corpus_id,
+            filename=f"{name}.md",
+            sha256=f"sha_many_{name}",
+            file_type="md",
+            size_bytes=1,
+            storage_path=None,
+            path=f"{name}/{name}.md",
+        )
+    page = client.get("/api/library/collections/api-many-folders", headers=_auth(seeded_app["admin_token"])).json()
+    assert len(page["subfolders"]) == 2
+    assert page["subfolders_more"] is True

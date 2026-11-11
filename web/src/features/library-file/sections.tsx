@@ -102,6 +102,20 @@ const access = (file: FilePage, ctx: AsideContext): ReactNode => {
             {sharedWithLine(file.collection_shared_with, file.can_share)}
           </p>
         )}
+        {own !== 'private' && (
+          <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+            <span className="tw:text-sm">The file is also shared on its own</span>
+            <AccessCell
+              level={own}
+              label={SHARING_LABEL[own]}
+              size="panel"
+              actionLabel={
+                file.can_share ? sharingActionLabel(file, SHARING_LABEL[own]) : undefined
+              }
+              onChange={file.can_share ? ctx.onShareFile : undefined}
+            />
+          </div>
+        )}
       </div>
     )
   }

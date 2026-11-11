@@ -11,7 +11,8 @@
   it through its collection as well as on its own. A collection with one file
   opens straight to that file. Files added or dropped while a folder is open
   land in that folder; a file with the same name there is replaced only after
-  you confirm. Searching from a folder says it covers the whole collection,
+  you confirm, and a search keeps the folder it started from as the place new
+  files go. Searching from a folder says it covers the whole collection,
   and clearing it returns to the folder it started
   from. Back from a collection or a file returns to Brain → Documents with that
   collection open. "Who can see it" names the groups to people who can share,

@@ -145,9 +145,10 @@ export const sharedWithLine = (names: readonly string[], canShare: boolean): str
 export interface UploadTarget {
   id: string
   files: File[]
-  folder?: string
+  folder: string
   place: string
   replaced: string[]
+  copies: string[]
 }
 
 export const sameNameTwice = (files: readonly File[]): string | undefined => {
@@ -159,24 +160,53 @@ export const sameNameTwice = (files: readonly File[]): string | undefined => {
   return undefined
 }
 
-export const namesAlreadyHere = (
+export const uploadPath = (folder: string, name: string): string =>
+  folder ? `${folder}/${name}` : name
+
+const storedPath = (file: CollectionFile): string => (file.path ?? '').replace(/^\/+/, '')
+
+export const clashes = (
   files: readonly File[],
+  folder: string,
   here: readonly CollectionFile[],
-): string[] => {
-  const existing = new Set(here.map((file) => file.filename))
-  return files.map((file) => file.name).filter((name) => existing.has(name))
+): { replaced: string[]; copies: string[] } => {
+  const paths = new Set(here.map(storedPath))
+  const names = new Set(here.map((file) => file.filename))
+  const replaced = files.filter((f) => paths.has(uploadPath(folder, f.name))).map((f) => f.name)
+  const copies = files
+    .filter((f) => !paths.has(uploadPath(folder, f.name)) && names.has(f.name))
+    .map((f) => f.name)
+  return { replaced, copies }
 }
 
-export const replaceTitle = (names: readonly string[]): string =>
-  names.length === 1 ? `Replace “${names[0]}”?` : `Replace ${filesCount(names.length)}?`
-
-export const replaceMessage = (target: UploadTarget): string => {
-  const which =
-    target.replaced.length === 1
-      ? `A file with this name is already in ${target.place}.`
-      : `${target.replaced.join(', ')} are already in ${target.place}.`
-  return `${which} Replacing keeps the same link and updates the contents your agents search.`
+export const clashTitle = (target: UploadTarget): string => {
+  const names = [...target.replaced, ...target.copies]
+  if (target.replaced.length === 0)
+    return names.length === 1
+      ? `Add another “${names[0]}”?`
+      : `Add ${filesCount(names.length)} again?`
+  return names.length === 1 ? `Replace “${names[0]}”?` : `Replace ${filesCount(names.length)}?`
 }
+
+export const clashMessage = (target: UploadTarget): string => {
+  const parts: string[] = []
+  if (target.replaced.length === 1)
+    parts.push(
+      `A file with this name is already in ${target.place}. Replacing keeps the same link and updates the contents your agents search.`,
+    )
+  else if (target.replaced.length > 1)
+    parts.push(
+      `${target.replaced.join(', ')} are already in ${target.place}. Replacing keeps the same links and updates the contents your agents search.`,
+    )
+  if (target.copies.length)
+    parts.push(
+      `${target.copies.join(', ')} ${pluralWord(target.copies.length, 'is', 'are')} already here from an earlier upload, so ${pluralWord(target.copies.length, 'it', 'they')} will be added as a second copy.`,
+    )
+  return parts.join(' ')
+}
+
+export const clashConfirm = (target: UploadTarget): string =>
+  target.replaced.length ? 'Replace' : 'Add anyway'
 
 export const uploadedMessage = (target: UploadTarget, rejected: boolean): string => {
   if (rejected) return `Added to ${target.place}, but some files were rejected`

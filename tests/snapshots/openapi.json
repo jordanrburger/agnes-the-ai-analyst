@@ -34853,6 +34853,11 @@
             "title": "Subfolders",
             "type": "array"
           },
+          "subfolders_more": {
+            "default": false,
+            "title": "Subfolders More",
+            "type": "boolean"
+          },
           "visibility": {
             "title": "Visibility",
             "type": "string"

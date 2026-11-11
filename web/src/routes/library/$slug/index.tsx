@@ -24,13 +24,14 @@ import {
   deleteCollectionMessage,
   deleteFileMessage,
   filesCount,
+  clashConfirm,
+  clashes,
+  clashMessage,
+  clashTitle,
   folderName,
-  namesAlreadyHere,
   noun,
   pageTitle,
   reopenIn,
-  replaceMessage,
-  replaceTitle,
   sameNameTwice,
   uploadedMessage,
   type UploadTarget,
@@ -124,13 +125,13 @@ function CollectionRoute() {
     })
 
   const single = query.data?.single_file
-  const sawMany = useRef(false)
+  const sawMany = useRef<string | null>(null)
   if (query.data && !query.isPlaceholderData && query.data.files_total_all > 1)
-    sawMany.current = true
+    sawMany.current = slug
   const opensAsFile =
     query.data?.opens_as_file === true &&
     !query.isPlaceholderData &&
-    !sawMany.current &&
+    sawMany.current !== slug &&
     single != null &&
     !search.q &&
     !search.status
@@ -192,21 +193,26 @@ function CollectionRoute() {
   const page = query.data
   const canUpload = (p: CollectionPage) => p.can_edit && !p.source_managed_by
   const [replacing, setReplacing] = useState<UploadTarget | null>(null)
-  const startUpload = (p: CollectionPage, files: File[]): Promise<void> => {
-    const folder = search.q || search.status ? undefined : p.folder || undefined
+  const uploadFolder = (p: CollectionPage): string =>
+    search.q || search.status ? (search.folder ?? '') : (p.folder ?? '')
+  const startUpload = async (p: CollectionPage, files: File[]): Promise<void> => {
+    const folder = uploadFolder(p)
     const place = folder ? folderName(folder) : pageTitle(p)
     const twice = sameNameTwice(files)
     if (twice) {
       toast(`Two files are named “${twice}”. Add them one at a time.`, 'error')
-      return Promise.resolve()
+      return
     }
-    const replaced = folder ? namesAlreadyHere(files, p.files) : []
-    const target: UploadTarget = { id: p.id, files, folder, place, replaced }
-    if (replaced.length) {
+    const here = await client.filesIn(p.slug, folder).catch(() => p.files)
+    const target: UploadTarget = { id: p.id, files, folder, place, ...clashes(files, folder, here) }
+    if (target.replaced.length || target.copies.length) {
       setReplacing(target)
-      return Promise.resolve()
+      return
     }
-    return upload.mutateAsync(target).then(() => undefined)
+    await upload.mutateAsync(target).then(
+      () => undefined,
+      () => undefined,
+    )
   }
 
   const menu = (p: CollectionPage): OverflowMenuItem[] => [
@@ -241,10 +247,7 @@ function CollectionRoute() {
           <AskButton href={chatHref(askPrompt(p))} brand={brand} />
         ) : undefined,
         primaryAction: canUpload(p) ? (
-          <AddFilesButton
-            busy={upload.isPending}
-            onFiles={(files) => void startUpload(p, files)}
-          />
+          <AddFilesButton busy={upload.isPending} onFiles={(files) => void startUpload(p, files)} />
         ) : undefined,
         menu: menu(p),
       })}
@@ -255,6 +258,7 @@ function CollectionRoute() {
               page={p}
               q={search.q}
               searchedFrom={search.q && search.folder ? folderName(search.folder) : undefined}
+              dropTarget={uploadFolder(p) ? folderName(uploadFolder(p)) : pageTitle(p)}
               client={client}
               queryKey={queryKey}
               busyFileId={busyFileId}
@@ -329,13 +333,13 @@ function CollectionRoute() {
       {replacing && (
         <ConfirmAction
           open
-          title={replaceTitle(replacing.replaced)}
-          body={replaceMessage(replacing)}
-          confirmLabel="Replace"
-          busyLabel="Replacing…"
+          title={clashTitle(replacing)}
+          body={clashMessage(replacing)}
+          confirmLabel={clashConfirm(replacing)}
+          busyLabel="Uploading…"
           busy={upload.isPending}
           onCancel={() => setReplacing(null)}
-          onConfirm={() => void upload.mutateAsync(replacing).finally(() => setReplacing(null))}
+          onConfirm={() => upload.mutate(replacing, { onSettled: () => setReplacing(null) })}
         />
       )}
       {page && (

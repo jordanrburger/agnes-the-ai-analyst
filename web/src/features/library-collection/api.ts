@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import { libraryApi } from '../library/api'
 import type {
   CollectionFacts,
+  CollectionFile,
   CollectionPage,
   CollectionSearch,
   ContentHit,
@@ -37,6 +38,8 @@ export const toContentResults = (raw: unknown): ContentResults => {
   }
 }
 
+const FOLDER_SCAN_PAGES = 40
+
 export const collectionApi = (api: ApiClient) => ({
   page: (slug: string, search: CollectionSearch): Promise<CollectionPage> =>
     unwrap(
@@ -52,6 +55,19 @@ export const collectionApi = (api: ApiClient) => ({
         },
       }),
     ),
+  filesIn: async (slug: string, folder: string): Promise<CollectionFile[]> => {
+    const found: CollectionFile[] = []
+    for (let page = 1; page <= FOLDER_SCAN_PAGES; page += 1) {
+      const result = await unwrap(
+        api.GET('/api/library/collections/{slug}', {
+          params: { path: { slug }, query: { folder: folder || undefined, files_page: page } },
+        }),
+      )
+      found.push(...result.files)
+      if (page >= result.files_total_pages) break
+    }
+    return found
+  },
   facts: (slug: string, factsPage: number | undefined): Promise<CollectionFacts> =>
     unwrap(
       api.GET('/api/library/collections/{slug}/facts', {

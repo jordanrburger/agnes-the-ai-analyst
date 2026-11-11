@@ -18,12 +18,13 @@ import { FileRow } from './FileRow'
 import { FolderReindex } from './FolderReindex'
 import { FolderRow } from './FolderRow'
 import type { CollectionFile, CollectionPage, CollectionSearch } from './types'
-import { filesNotReady, folderName, isFileStatus, STATUS_LABEL } from './words'
+import { filesNotReady, isFileStatus, STATUS_LABEL } from './words'
 
 export interface FilesBodyProps {
   page: CollectionPage
   q: string | undefined
   searchedFrom?: string
+  dropTarget: string
   client: CollectionClient
   queryKey: readonly unknown[]
   busyFileId: string | null
@@ -45,6 +46,7 @@ export const FilesBody = ({
   page,
   q,
   searchedFrom,
+  dropTarget,
   client,
   queryKey,
   busyFileId,
@@ -253,6 +255,11 @@ export const FilesBody = ({
               </li>
             ))}
           </ul>
+          {page.subfolders_more && (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground" role="note">
+              Showing the first 500 folders here. Search by file name to reach the rest.
+            </p>
+          )}
           {page.files_total > page.files_page_size && (
             <Pager
               label="Files pages"
@@ -278,10 +285,7 @@ export const FilesBody = ({
           className="tw:pointer-events-none tw:absolute tw:inset-0 tw:z-10 tw:flex tw:flex-col tw:items-center tw:justify-center tw:gap-2 tw:rounded-xl tw:bg-muted tw:text-sm"
         >
           <Upload size={24} />
-          <span>
-            Drop to add files to{' '}
-            {browsing && page.folder ? folderName(page.folder) : page.name || 'this collection'}
-          </span>
+          <span>Drop to add files to {dropTarget}</span>
         </div>
       )}
     </div>

@@ -166,7 +166,11 @@ class CorpusFilesPgRepository:
     def _filter_clause(
         self, corpus_id: str, q: str | None, status: str | None, folder: str | None = None
     ) -> tuple[str, dict[str, Any]]:
-        """Mirrors the DuckDB sibling — see its docstring."""
+        """Shared WHERE-clause builder for ``list_for_corpus``/``count_for_corpus``.
+
+        Blank (``None``/empty/whitespace-only) ``q``/``status`` means "no
+        filter" — never "match nothing".
+        """
         where = ["corpus_id = :corpus_id"]
         params: dict[str, Any] = {"corpus_id": corpus_id}
         if folder is not None:
@@ -235,8 +239,8 @@ class CorpusFilesPgRepository:
         scope: ReadScope | None = None,
         folder: str | None = None,
     ) -> int:
-        """Row count for ``list_for_corpus`` under the same ``q``/``status``/
-        ``folder`` filters (and nothing else — no limit/offset applies to a count)."""
+        """Row count for ``list_for_corpus`` under the same ``q``/``status``
+        filters (and nothing else — no limit/offset applies to a count)."""
         source_sql, source_params = self._source(scope)
         where_sql, params = self._filter_clause(corpus_id, q, status, folder)
         params.update(source_params)
@@ -251,7 +255,6 @@ class CorpusFilesPgRepository:
     def subfolders(
         self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: ReadScope | None = None
     ) -> list[dict[str, Any]]:
-        """Mirrors the DuckDB sibling — see its docstring."""
         source_sql, source_params = self._source(scope)
         folder_norm = folder.strip("/")
         prefix = f"{folder_norm}/" if folder_norm else ""

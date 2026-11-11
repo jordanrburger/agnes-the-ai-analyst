@@ -218,12 +218,10 @@ def readable_collection_by_slug(
 
 
 FOLDER_DESCENT_LIMIT = 8
+SUBFOLDER_LIMIT = 500
 
 
 def _folder_start(cf_repo, corpus_id: str, scope: ReadScope) -> tuple[str, list[dict[str, Any]]]:
-    """Where browsing a collection starts, and the folders there: a collection
-    whose files all sit under one folder chain opens at the first level that
-    holds files or more than one folder."""
     start = ""
     subs = cf_repo.subfolders(corpus_id, start, scope=scope)
     for _ in range(FOLDER_DESCENT_LIMIT):
@@ -286,6 +284,10 @@ def collection_page_state(
         folder_norm = (folder or "").strip("/") or folder_root
         if folder_norm != folder_root:
             subfolders = cf_repo.subfolders(col["id"], folder_norm, scope=scope)
+        if len(subfolders) >= SUBFOLDER_LIMIT:
+            subfolders = cf_repo.subfolders(col["id"], folder_norm, limit=SUBFOLDER_LIMIT + 1, scope=scope)
+    subfolders_more = len(subfolders) > SUBFOLDER_LIMIT
+    subfolders = subfolders[:SUBFOLDER_LIMIT]
 
     files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm, scope=scope, folder=folder_norm)
     files_last_page = max(1, -(-files_total // FILES_SECTION_PAGE_SIZE)) if files_total else 1
@@ -361,6 +363,7 @@ def collection_page_state(
         folder=folder_norm,
         folder_root=folder_root,
         subfolders=subfolders,
+        subfolders_more=subfolders_more,
         folder_link_refused=folder_link is not None and folder_link.path is None,
         files=files,
         opens_as_file=files_total_all == 1 and cf_repo.count_for_corpus(col["id"]) == 1,

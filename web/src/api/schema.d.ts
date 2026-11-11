@@ -50520,6 +50520,11 @@ export interface components {
              * @default []
              */
             subfolders: components["schemas"]["CollectionSubfolder"][];
+            /**
+             * Subfolders More
+             * @default false
+             */
+            subfolders_more: boolean;
             /** Visibility */
             visibility: string;
         };

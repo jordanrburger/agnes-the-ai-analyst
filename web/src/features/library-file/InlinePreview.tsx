@@ -36,7 +36,9 @@ export const InlinePreview = ({
   const type = fileType.toLowerCase()
   const markdown = data.kind === 'text' && MARKDOWN_TYPES.has(type)
   const separator = data.kind === 'text' && data.source === 'file' ? SEPARATORS[type] : undefined
-  const table = separator ? parseDelimited(data.text ?? '', separator, TABLE_PREVIEW_ROWS) : null
+  const table = separator
+    ? parseDelimited(data.text ?? '', separator, TABLE_PREVIEW_ROWS + 1)
+    : null
   const [head, ...body] = table ?? []
   const tableNote =
     body.length > TABLE_PREVIEW_ROWS || data.truncated

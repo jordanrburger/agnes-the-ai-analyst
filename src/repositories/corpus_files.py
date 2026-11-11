@@ -146,18 +146,14 @@ class CorpusFilesRepository:
         """Shared WHERE-clause builder for ``list_for_corpus``/``count_for_corpus``.
 
         Blank (``None``/empty/whitespace-only) ``q``/``status`` means "no
-        filter" — never "match nothing". ``folder`` keeps only the files
-        directly inside that folder of ``path``; ``""`` is the collection's
-        root and ``None`` applies no folder filter.
+        filter" — never "match nothing".
         """
         where = ["corpus_id = ?"]
         params: list[Any] = [corpus_id]
         if folder is not None:
             folder_norm = folder.strip("/")
             if folder_norm:
-                where.append(
-                    f"{self._PATH_SQL} LIKE ? ESCAPE '\\' AND {self._PATH_SQL} NOT LIKE ? ESCAPE '\\'"
-                )
+                where.append(f"{self._PATH_SQL} LIKE ? ESCAPE '\\' AND {self._PATH_SQL} NOT LIKE ? ESCAPE '\\'")
                 prefix = self._escape_like(folder_norm) + "/"
                 params.extend([f"{prefix}%", f"{prefix}%/%"])
             else:
@@ -216,8 +212,8 @@ class CorpusFilesRepository:
         scope: ReadScope | None = None,
         folder: str | None = None,
     ) -> int:
-        """Row count for ``list_for_corpus`` under the same ``q``/``status``/
-        ``folder`` filters (and nothing else — no limit/offset applies to a count)."""
+        """Row count for ``list_for_corpus`` under the same ``q``/``status``
+        filters (and nothing else — no limit/offset applies to a count)."""
         readable = _readable_ids(scope)
         if readable is not None and corpus_id not in readable:
             return 0
@@ -228,10 +224,6 @@ class CorpusFilesRepository:
     def subfolders(
         self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: ReadScope | None = None
     ) -> list[dict[str, Any]]:
-        """The folders directly inside ``folder`` of this corpus's ``path``
-        tree (``""`` is the root), by name: ``{name, path, files, updated_at}``
-        where ``files`` counts every file under it, nested ones included, and
-        ``updated_at`` is the newest of their ``created_at``."""
         readable = _readable_ids(scope)
         if readable is not None and corpus_id not in readable:
             return []

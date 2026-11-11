@@ -98,7 +98,10 @@ export function libraryApi(api: ApiClient) {
       files: File[],
       folder?: string,
     ): Promise<{ rejected: boolean }> => {
-      const paths = folder ? files.map((file) => `${folder}/${file.name}`) : []
+      const paths =
+        folder === undefined
+          ? []
+          : files.map((file) => (folder ? `${folder}/${file.name}` : file.name))
       const result = await api.POST('/api/collections/{collection_id}/files', {
         params: { path: { collection_id: collectionId } },
         body: { files: files as unknown as string[] },
