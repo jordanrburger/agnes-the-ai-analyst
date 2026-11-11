@@ -1038,6 +1038,9 @@ class ColumnRewrite(BaseModel):
     before: int
     moved: int
     kept_conflict: int
+    kept_invalid: int = Field(
+        description="Rows that stayed because moving them would break a check, foreign key or not-null rule."
+    )
 
 
 class EmailChangeResponse(BaseModel):
@@ -1125,7 +1128,12 @@ class AccountMergeResponse(BaseModel):
     user_fields: dict[str, str]
     unhandled_json: dict[str, int]
     files_status: str
-    files: dict[str, str]
+    files: dict[str, str] = Field(description="What this call's files step did per path; empty when it ran none.")
+    duration_ms: dict[str, int] = Field(description="How long each phase this call ran took: `database`, `files`.")
+    replay: bool = Field(
+        description="The pair was already merged: this call only finished the files step, `files` is what it moved "
+        "now, and the row counts in `moved` are those the original merge recorded."
+    )
     dry_run: bool
 
 
@@ -1205,6 +1213,7 @@ async def merge_user_accounts(
             "dry_run": report.dry_run,
             "rows_moved": sum(result.moved for result in report.moved.values()),
             "rows_kept": sum(result.kept_conflict for result in report.moved.values()),
+            "rows_invalid": sum(result.kept_invalid for result in report.moved.values()),
             "workflow_versions_rebound": workflow_versions_rebound(report),
             "files_status": report.files_status,
         },

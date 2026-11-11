@@ -40041,7 +40041,17 @@ export interface components {
         AccountMergeResponse: {
             /** Dry Run */
             dry_run: boolean;
-            /** Files */
+            /**
+             * Duration Ms
+             * @description How long each phase this call ran took: `database`, `files`.
+             */
+            duration_ms: {
+                [key: string]: number;
+            };
+            /**
+             * Files
+             * @description What this call's files step did per path; empty when it ran none.
+             */
             files: {
                 [key: string]: string;
             };
@@ -40067,6 +40077,11 @@ export interface components {
             moved: {
                 [key: string]: components["schemas"]["ColumnRewrite"];
             };
+            /**
+             * Replay
+             * @description The pair was already merged: this call only finished the files step, `files` is what it moved now, and the row counts in `moved` are those the original merge recorded.
+             */
+            replay: boolean;
             /** Survivor Email */
             survivor_email: string;
             /** Survivor Id */
@@ -50625,6 +50640,11 @@ export interface components {
             before: number;
             /** Kept Conflict */
             kept_conflict: number;
+            /**
+             * Kept Invalid
+             * @description Rows that stayed because moving them would break a check, foreign key or not-null rule.
+             */
+            kept_invalid: number;
             /** Moved */
             moved: number;
         };

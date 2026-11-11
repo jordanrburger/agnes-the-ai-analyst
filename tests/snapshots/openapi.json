@@ -2050,10 +2050,19 @@
             "title": "Dry Run",
             "type": "boolean"
           },
+          "duration_ms": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How long each phase this call ran took: `database`, `files`.",
+            "title": "Duration Ms",
+            "type": "object"
+          },
           "files": {
             "additionalProperties": {
               "type": "string"
             },
+            "description": "What this call's files step did per path; empty when it ran none.",
             "title": "Files",
             "type": "object"
           },
@@ -2098,6 +2107,11 @@
             "title": "Moved",
             "type": "object"
           },
+          "replay": {
+            "description": "The pair was already merged: this call only finished the files step, `files` is what it moved now, and the row counts in `moved` are those the original merge recorded.",
+            "title": "Replay",
+            "type": "boolean"
+          },
           "survivor_email": {
             "title": "Survivor Email",
             "type": "string"
@@ -2135,6 +2149,8 @@
           "unhandled_json",
           "files_status",
           "files",
+          "duration_ms",
+          "replay",
           "dry_run"
         ],
         "title": "AccountMergeResponse",
@@ -35007,6 +35023,11 @@
             "title": "Kept Conflict",
             "type": "integer"
           },
+          "kept_invalid": {
+            "description": "Rows that stayed because moving them would break a check, foreign key or not-null rule.",
+            "title": "Kept Invalid",
+            "type": "integer"
+          },
           "moved": {
             "title": "Moved",
             "type": "integer"
@@ -35015,7 +35036,8 @@
         "required": [
           "before",
           "moved",
-          "kept_conflict"
+          "kept_conflict",
+          "kept_invalid"
         ],
         "title": "ColumnRewrite",
         "type": "object"

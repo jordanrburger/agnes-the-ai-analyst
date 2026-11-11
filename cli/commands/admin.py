@@ -1895,7 +1895,10 @@ def change_email(
     typer.echo(f"{verb} {body['old_email']} -> {body['new_email']}")
     for column, counts in sorted(body["rewritten"].items()):
         if counts["before"] or counts["moved"] or counts["kept_conflict"]:
-            typer.echo(f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}")
+            typer.echo(
+                f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}, "
+                f"invalid {counts.get('kept_invalid', 0)}"
+            )
     if body["orphans_replaced"]:
         typer.echo(f"  replaced {body['orphans_replaced']} orphaned row(s) already under the new address")
     for column, count in sorted(body["orphans_adopted"].items()):
@@ -1916,7 +1919,10 @@ def _echo_merge_report(body: dict) -> None:
     verb = "Would merge" if body["dry_run"] else "Merged"
     typer.echo(f"{verb} {body['merged_id']} into {body['survivor_id']}; the account ends with {body['final_email']}")
     for column, counts in sorted(body["moved"].items()):
-        typer.echo(f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}")
+        typer.echo(
+            f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}, "
+            f"invalid {counts.get('kept_invalid', 0)}"
+        )
     for table, outcome in sorted(body["identity_swaps"].items()):
         typer.echo(f"  identity {table}: {outcome}")
     for field, outcome in sorted(body["user_fields"].items()):
