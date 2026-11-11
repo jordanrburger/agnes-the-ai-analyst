@@ -79,7 +79,7 @@ def provider_models(ai_config: dict | None) -> dict[str, ChatProviderModel]:
             continue
         effort = provider_effort(provider.settings.get(EFFORT_FIELD))
         for model in provider.models:
-            claude_on_vertex = provider.kind == "vertex" and model.lower().startswith("claude")
+            claude_on_vertex = provider.kind == "vertex" and model.lower().rsplit("/", 1)[-1].startswith("claude")
             if listed[model] == 1 and model not in SUPPORTED_MODELS and not claude_on_vertex:
                 models[model] = ChatProviderModel(provider.name, wire, effort)
     return models
