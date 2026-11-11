@@ -1,6 +1,6 @@
 ---
 title: Chatting with {{ brand }} in Microsoft Teams
-summary: Find the {{ brand }} bot in Teams, link your Teams account once, then ask questions in a 1:1 chat or by mentioning it in a channel. Send new to start over.
+summary: Find the {{ brand }} bot in Teams, link your Teams account once, then ask questions in a 1:1 chat or by mentioning it in a channel. Send new to start over and stop to stop an answer.
 section: Using Agnes in your tools
 order: 22
 requires: teams_bot
@@ -44,9 +44,13 @@ give your group access to chat.
 ## Chat
 
 Write to the bot as you would write in [New chat](/chat). While {{ brand }}
-works, Teams shows that it is typing; in a channel thread, where Teams shows no
-typing, a "working on it" note appears and the answer replaces it. The first answer in a new conversation
+works, Teams shows that it is typing. In a channel, where Teams shows no
+typing, a "working on it" note appears as soon as {{ brand }} takes your
+question, and the answer replaces it. The first answer in a new conversation
 can take several seconds; later ones come faster.
+
+To stop an answer while {{ brand }} is still working on it, send `stop` (in a
+channel or a group chat, mention the bot with `stop`).
 
 All your messages to the bot belong to one conversation, so {{ brand }}
 remembers what you asked before. To start over on a new topic, send `new`
@@ -57,9 +61,16 @@ Answers arrive as formatted text. An answer with a table or a chart arrives
 as a card: the table keeps its columns (up to 30 rows, with a note for the
 rest) and the chart is a picture. When {{ brand }} suggests follow-up
 questions, they show as buttons under the answer; click one to ask it. The
-**Open in web chat** button opens the conversation in {{ brand }} on the web,
-where it is listed with your other chats and marked **Teams DM**, and shows
-the full answer.
+buttons work only for the person who asked and only in the current
+conversation: after `new`, or for someone else, the bot says so instead of
+asking. Each answer links to **Open in web chat**, which opens the
+conversation in {{ brand }} on the web, where it is listed with your other
+chats and marked **Teams DM**, and shows the full answer.
+
+When {{ brand }} creates files during an answer, the bot sends download
+links for them in your 1:1 chat. The links expire after a while; the files
+stay in the conversation on the web. In a channel or a group chat, the bot
+only says how many files there are and links to the conversation on the web.
 
 ## In a channel or a group chat
 
@@ -77,16 +88,24 @@ a place is not enabled, the bot tells you so in your 1:1 chat with it.
   sign-ins that act as you personally there. Ask those questions in your 1:1
   chat.
 - Notices meant only for you (a link to connect your account, that you have
-  no access) arrive in your 1:1 chat, never in the channel.
+  no access, that you sent too many messages) arrive in your 1:1 chat. If the
+  bot cannot reach your 1:1 chat, it posts a short generic note in the
+  channel instead and never includes the private part.
 
 In {{ brand }} on the web, these conversations are marked **Teams**.
 
 ## Approvals and questions
 
 Sometimes {{ brand }} needs your approval before it does something, or asks
-you a question. Teams does not show these. Instead, the bot sends a message
-with a **Continue on the web** link. Open it to allow, deny or answer. If
-nobody answers, the request expires on its own.
+you a question. You answer these on the web: the bot sends a message that
+says what needs your approval (the command, the plan or the change) or what
+{{ brand }} is asking, with a **Continue on the web** link. Open it to allow,
+deny or answer. Once it is decided, the bot says how. If nobody answers, the
+request expires on its own.
+
+When a long task reaches the number of tool calls one answer may use, the
+bot asks you to send `continue` (in a channel or a group chat, mention the
+bot with `continue`).
 
 ## Privacy
 
