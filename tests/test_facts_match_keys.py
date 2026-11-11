@@ -68,6 +68,12 @@ def test_middle_names_and_holding_companies_never_share_an_automatic_key():
         "person:john-b-smith", {"name": "John B Smith"}, kind=PERSON
     )
     assert _values("person:smith-john-a", {"name": "Smith, John A"}, kind=PERSON) == {"john-a-smith"}
+    assert not _values("person:j-a-smith", {"name": "J. A. Smith"}, kind=INITIAL_FORM) & _values(
+        "person:john-b-smith", {"name": "John B Smith"}, kind=INITIAL_INDEX
+    )
+    assert _values("person:j-b-smith", {"name": "J. B. Smith"}, kind=INITIAL_FORM) == _values(
+        "person:john-b-smith", {"name": "John B Smith"}, kind=INITIAL_INDEX
+    )
     assert not _values("client:acme-group") & _values("client:acme")
     assert not _values("client:acme-holdings") & _values("client:acme")
 

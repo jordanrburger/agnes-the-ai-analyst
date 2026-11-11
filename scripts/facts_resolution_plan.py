@@ -48,22 +48,34 @@ from src.facts.match_keys import (
 from src.facts.merge_plan import build_resolution_plan, plan_to_csv, redact_plan
 
 
-def _identity(dsn: str, overrides: list[str]) -> dict[str, TypeIdentity]:
-    from src.repositories.graph_resolution_pg import _load_ontology_models
+def _effective_ontology_rows(conn) -> list[dict]:
+    from src.semantic.effective import annotations_enabled, apply_annotations
 
-    previous = os.environ.get("DATABASE_URL")
-    os.environ["DATABASE_URL"] = dsn
-    try:
-        found = identity_from_models(_load_ontology_models())
-    except Exception as exc:  # noqa: BLE001 — a graph without a stored ontology still gets a plan
-        print(f"warning: could not read the ontology's identity flags: {exc}", file=sys.stderr)
-        found = {}
-    finally:
-        if previous is None:
-            os.environ.pop("DATABASE_URL", None)
-        else:
-            os.environ["DATABASE_URL"] = previous
-    return merge_overrides(found, overrides)
+    rows = [dict(r) for r in conn.execute(sa.text("SELECT id, document_json FROM semantic_models")).mappings()]
+    if not rows or not annotations_enabled():
+        return rows
+    by_model: dict[str, list[dict]] = {}
+    for annotation in conn.execute(
+        sa.text(
+            "SELECT * FROM semantic_annotations WHERE model_id = ANY(:ids) AND status = 'active' "
+            "ORDER BY created_at, id"
+        ),
+        {"ids": [str(r["id"]) for r in rows]},
+    ).mappings():
+        by_model.setdefault(str(annotation["model_id"]), []).append(dict(annotation))
+    out = []
+    for row in rows:
+        document = row.get("document_json")
+        if isinstance(document, dict) and by_model.get(str(row["id"])):
+            document, _ = apply_annotations(document, by_model[str(row["id"])])
+        out.append({**row, "document_json": document})
+    return out
+
+
+def _identity(conn, overrides: list[str]) -> dict[str, TypeIdentity]:
+    from src.repositories.graph_resolution_pg import ontology_models_from_rows
+
+    return merge_overrides(identity_from_models(ontology_models_from_rows(_effective_ontology_rows(conn))), overrides)
 
 
 def merge_overrides(found: dict[str, TypeIdentity], overrides: list[str]) -> dict[str, TypeIdentity]:
@@ -119,11 +131,11 @@ def main(argv: list[str] | None = None) -> int:
         print("error: no DSN — pass --dsn or set DATABASE_URL", file=sys.stderr)
         return 2
     try:
-        identity = _identity(args.dsn, args.identity)
         engine = read_only_engine(args.dsn)
         with engine.connect() as conn:
+            identity = _identity(conn, args.identity)
             plan = build_resolution_plan(conn, identity=identity)
-    except Exception as exc:  # noqa: BLE001 — operator-facing: a clean message, never a traceback
+    except Exception as exc:  # noqa: BLE001
         print(f"error: could not build the plan: {exc}", file=sys.stderr)
         return 2
 
@@ -149,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.write_keys:
         try:
             print(f"{_write_keys(args.dsn, keys)} key(s) written")
-        except Exception as exc:  # noqa: BLE001 — operator-facing: a clean message, never a traceback
+        except Exception as exc:  # noqa: BLE001
             print(f"error: could not write keys: {exc}", file=sys.stderr)
             return 2
     return 0

@@ -98,12 +98,13 @@ def _person_keys(raw: Any) -> list[MatchKey]:
     words = _person_tokens(raw)
     if len(words) < 2:
         return []
-    first, last = words[0], words[-1]
-    if len(first) == 1:
-        return [MatchKey(INITIAL_FORM, f"{first}-{last}", RULE_PERSON_INITIAL)]
+    given, last = words[:-1], words[-1]
+    initials = "-".join([*(t[0] for t in given), last])
+    if len(given[0]) == 1:
+        return [MatchKey(INITIAL_FORM, initials, RULE_PERSON_INITIAL)]
     return [
         MatchKey(PERSON, "-".join(words), RULE_PERSON_ORDER),
-        MatchKey(INITIAL_INDEX, f"{first[0]}-{last}", RULE_PERSON_INITIAL),
+        MatchKey(INITIAL_INDEX, initials, RULE_PERSON_INITIAL),
     ]
 
 
