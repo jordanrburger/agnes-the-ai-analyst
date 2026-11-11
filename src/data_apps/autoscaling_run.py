@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -166,6 +167,33 @@ def _stored_size(slug: str) -> str | None:
         return None
 
 
+_SERVING_SETTLE_S = 90.0
+_SERVING_POLL_S = 3.0
+
+
+def _is_serving(status: dict[str, Any]) -> bool:
+    if status.get("container") in ("stopped", "absent", "paused"):
+        return False
+    return bool(status.get("serving", True))
+
+
+def _serving_after_resize(slug: str) -> bool:
+    from app.api.data_apps import _runner
+
+    deadline = time.monotonic() + _SERVING_SETTLE_S
+    verdict = True
+    while True:
+        try:
+            if _is_serving(_runner().status(slug, serving=True)):
+                return True
+            verdict = False
+        except (RunnerUnavailable, RunnerError):
+            logger.warning("autoscaling: could not probe %s after the resize", slug)
+        if time.monotonic() >= deadline:
+            return verdict
+        time.sleep(_SERVING_POLL_S)
+
+
 def _apply(row: dict, target: str, expected_size: str, expected_criticality: int) -> tuple[bool, str]:
     from app.api.data_apps import (
         _await_container_ready,
@@ -204,6 +232,10 @@ def _apply(row: dict, target: str, expected_size: str, expected_criticality: int
             _restore(repo, fresh, previous)
             return False, "app_failed_to_start"
         if readiness == "ready":
+            if not _serving_after_resize(row["slug"]):
+                logger.warning("autoscaling: %s is not serving at %s", row["slug"], target)
+                _restore(repo, fresh, previous)
+                return False, "app_not_serving"
             repo.set_state(fresh["id"], "running")
         return True, "applied"
     finally:

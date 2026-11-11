@@ -398,6 +398,16 @@ _READY_PROBE = [
 ]
 
 
+_SERVING_PROBE = [
+    "python3",
+    "-c",
+    (
+        "import http.client,sys;c=http.client.HTTPConnection('127.0.0.1',8888,timeout=3);"
+        "c.request('HEAD','/');sys.exit(0 if c.getresponse().status<502 else 1)"
+    ),
+]
+
+
 #: Ceiling on one readiness exec, comfortably under the 60s the caller
 #: (`src.data_apps.runner_client`) waits and far under the Docker client's own.
 _READY_PROBE_DEADLINE_S = 10
@@ -501,9 +511,17 @@ def _ready(container) -> bool:
         return False
 
 
+def _serving(container) -> bool:
+    try:
+        rc = _exec_with_deadline(container, _SERVING_PROBE, _READY_PROBE_DEADLINE_S)
+        return int(getattr(rc, "exit_code", rc[0] if isinstance(rc, tuple) else 1)) == 0
+    except Exception:
+        return False
+
+
 @app.get("/apps/{slug}/status")
 @_docker_errors
-def status(slug: str, x_runner_token: str | None = Header(default=None)):
+def status(slug: str, serving: bool = False, x_runner_token: str | None = Header(default=None)):
     """Container status contract — exactly one of:
 
     ``"running" | "paused" | "stopped" | "absent"``
@@ -522,7 +540,10 @@ def status(slug: str, x_runner_token: str | None = Header(default=None)):
         state = "running"
     else:
         state = "stopped"
-    return {"container": state, "ready": _ready(c) if state == "running" else False}
+    result = {"container": state, "ready": _ready(c) if state == "running" else False}
+    if serving and state == "running":
+        result["serving"] = _serving(c)
+    return result
 
 
 @app.get("/apps/{slug}/logs")
