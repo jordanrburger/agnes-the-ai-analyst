@@ -6,6 +6,7 @@ import { humanError } from '../../api/errorMessages'
 import { DialogShell } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
+import { PEOPLE_KEY } from '../people/api'
 import { ADMIN_DIRECTORY_KEY, importSource } from './api'
 import { ImportFileError, importBody } from './importFile'
 
@@ -31,6 +32,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
         `Imported ${pluralize(result.row_count, 'person', 'people')} into ${result.source}; ${pluralize(result.unmatched_count, 'person', 'people')} without an account.`,
       )
       void queryClient.invalidateQueries({ queryKey: ADMIN_DIRECTORY_KEY })
+      void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
       onClose()
     },
     onError: (failure) =>

@@ -230,6 +230,8 @@ export interface CorrectionOut {
   current: string | null
   current_source: string | null
   proposed: string
+  current_manager?: PersonRef | null
+  proposed_manager?: PersonRef | null
   note: string | null
   state: CorrectionState
   decided_by: PersonRef | null
@@ -511,39 +513,81 @@ export function foldName(value: string): string {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 }
 
+function linesKey(node: LinesNode): string {
+  return foldName(node.name?.trim() || node.email || node.id)
+}
+
 function linesOrder(a: LinesNode, b: LinesNode): number {
   if (a.kind !== b.kind) return a.kind === 'person' ? -1 : 1
-  const left = foldName(a.name)
-  const right = foldName(b.name)
+  const left = linesKey(a)
+  const right = linesKey(b)
   if (left !== right) return left < right ? -1 : 1
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
-export function mergeLines(answers: readonly (LinesAnswer | undefined)[]): LinesTree {
+function topOrder(a: LinesNode, b: LinesNode): number {
+  if (a.descendants_count !== b.descendants_count) return b.descendants_count - a.descendants_count
+  return linesOrder(a, b)
+}
+
+export function linesName(node: Pick<LinesNode, 'name' | 'email' | 'id'>): string {
+  return node.name?.trim() || node.email || node.id.replace(/^(person|agent):/, '')
+}
+
+export interface LinesPart {
+  answer: LinesAnswer | undefined
+  at: number
+}
+
+export function mergeLines(parts: readonly LinesPart[]): LinesTree {
   const nodes = new Map<string, LinesNode>()
-  for (const answer of answers) {
+  const seenAt = new Map<string, number>()
+  const ordered = [...parts].sort((a, b) => a.at - b.at)
+  for (const { answer, at } of ordered) {
     for (const node of answer?.nodes ?? []) {
       const known = nodes.get(node.id)
+      const same = known && known.parent_id === node.parent_id
       nodes.set(
         node.id,
-        known
+        same
           ? { ...node, children_included: known.children_included || node.children_included }
           : node,
       )
+      seenAt.set(node.id, at)
+    }
+  }
+  const parentOf = (node: LinesNode) => (node.parent_id ? nodes.get(node.parent_id) : undefined)
+  const cut = new Set<string>()
+  for (const start of nodes.values()) {
+    const trail: LinesNode[] = []
+    const onTrail = new Set<string>()
+    let at: LinesNode | undefined = start
+    while (at && !cut.has(at.id) && !onTrail.has(at.id)) {
+      trail.push(at)
+      onTrail.add(at.id)
+      at = parentOf(at)
+    }
+    if (at && onTrail.has(at.id)) {
+      const loop = trail.slice(trail.indexOf(at))
+      const oldest = loop.reduce((a, b) =>
+        (seenAt.get(b.id) ?? 0) < (seenAt.get(a.id) ?? 0) ? b : a,
+      )
+      cut.add(oldest.id)
     }
   }
   const children = new Map<string, LinesNode[]>()
   const roots: LinesNode[] = []
   for (const node of nodes.values()) {
-    const parent = node.parent_id ? nodes.get(node.parent_id) : undefined
+    const parent = cut.has(node.id) ? undefined : parentOf(node)
     if (!parent) roots.push(node)
     else children.set(parent.id, [...(children.get(parent.id) ?? []), node])
   }
-  const ids = (list: LinesNode[]) => [...list].sort(linesOrder).map((node) => node.id)
+  const ids = (list: LinesNode[], order = linesOrder) =>
+    [...list].sort(order).map((node) => node.id)
   return {
     nodes,
     children: new Map([...children].map(([id, list]) => [id, ids(list)])),
-    roots: ids(roots),
+    roots: ids(roots, topOrder),
   }
 }
 

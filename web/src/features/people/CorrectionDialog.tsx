@@ -15,8 +15,13 @@ const FIELDS: { value: CorrectionField; label: string }[] = [
   { value: 'other', label: 'Something else' },
 ]
 
+function namedByAccount(person: DirectoryPerson): boolean {
+  if (!person.user_id) return false
+  return person.in_directory ? person.field_sources?.name === 'account' : Boolean(person.name)
+}
+
 function fieldsFor(person: DirectoryPerson): { value: CorrectionField; label: string }[] {
-  return person.user_id ? FIELDS.filter((item) => item.value !== 'name') : FIELDS
+  return namedByAccount(person) ? FIELDS.filter((item) => item.value !== 'name') : FIELDS
 }
 
 const PROPOSED_MAX = 200

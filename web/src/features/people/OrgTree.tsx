@@ -1,5 +1,4 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { Card } from '@keboola/design'
 import { ChevronDown, ChevronRight } from '@keboola/design/icons'
 import { useMemo, useState, type MouseEvent } from 'react'
 import { BranchItem, BranchList, IconButton, ListRow, StatusMark } from '../../patterns'
@@ -70,13 +69,11 @@ function Branch({
   state,
   onToggle,
   opener,
-  cards = false,
 }: {
   node: OrgNode
   state: ExpandState
   onToggle: (node: OrgNode) => void
   opener?: OrgTreeOpen
-  cards?: boolean
 }) {
   const email = personEmail(node)
   const name = orgName(node)
@@ -142,24 +139,12 @@ function Branch({
   )
   return (
     <>
-      {cards ? (
-        <Card bordered padding="none">
-          {row}
-        </Card>
-      ) : (
-        row
-      )}
+      {row}
       {hasChildren && open && (
         <BranchList label={`Under ${name}`}>
           {node.children.map((child) => (
             <BranchItem key={child.key}>
-              <Branch
-                node={child}
-                state={state}
-                onToggle={onToggle}
-                opener={opener}
-                cards={cards}
-              />
+              <Branch node={child} state={state} onToggle={onToggle} opener={opener} />
             </BranchItem>
           ))}
         </BranchList>

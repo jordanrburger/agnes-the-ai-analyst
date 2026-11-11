@@ -189,10 +189,14 @@ function line(
 const answer = (nodes: LinesNode[]): LinesAnswer => ({
   nodes,
   root_ids: [],
+  roots_total: 0,
   focus_id: null,
   total: nodes.length,
+  outside_directory_count: 0,
   directory_empty: false,
 })
+
+const at = (...answers: LinesAnswer[]) => answers.map((a, index) => ({ answer: a, at: index + 1 }))
 
 describe('mergeLines', () => {
   const chain = answer([
@@ -208,9 +212,9 @@ describe('mergeLines', () => {
   ])
 
   it('opens a branch on top of a chain and keeps what each answer knew', () => {
-    const before = mergeLines([chain])
+    const before = mergeLines(at(chain))
     expect(linesMissing(before.nodes.get('person:ceo')!, before)).toBe(2)
-    const tree = mergeLines([chain, branch])
+    const tree = mergeLines(at(chain, branch))
     expect(tree.roots).toEqual(['person:ceo'])
     expect(tree.children.get('person:ceo')).toEqual(['person:ann', 'person:zed', 'agent:bot'])
     expect(tree.nodes.get('person:zed')?.children_included).toBe(true)
@@ -219,7 +223,7 @@ describe('mergeLines', () => {
   })
 
   it('lists only the rows under open nodes, and a node whose parent is not loaded is a root', () => {
-    const tree = mergeLines([chain, branch])
+    const tree = mergeLines(at(chain, branch))
     const open = new Set(['person:ceo'])
     expect(linesVisible(tree, (id) => open.has(id))).toEqual([
       'person:ceo',
@@ -227,7 +231,24 @@ describe('mergeLines', () => {
       'person:zed',
       'agent:bot',
     ])
-    const alone = mergeLines([answer([line('person:zed', 'Žofie', 'person:ceo', 1, true)])])
+    const alone = mergeLines(at(answer([line('person:zed', 'Žofie', 'person:ceo', 1, true)])))
     expect(alone.roots).toEqual(['person:zed'])
+  })
+
+  it('takes the newest answer for a node and keeps both sides of a manager swap', () => {
+    const older = answer([
+      line('person:ceo', 'Ceo', null, 1, true),
+      line('person:b', 'B', 'person:ceo', 1, true),
+      line('person:a', 'A', 'person:b', 0, true),
+    ])
+    const newer = answer([line('person:b', 'B', 'person:a', 0, true)])
+    const tree = mergeLines([
+      { answer: newer, at: 2 },
+      { answer: older, at: 1 },
+    ])
+    expect(tree.nodes.get('person:b')?.parent_id).toBe('person:a')
+    expect(new Set(linesVisible(tree, () => true))).toEqual(
+      new Set(['person:ceo', 'person:a', 'person:b']),
+    )
   })
 })

@@ -1,14 +1,22 @@
-import { Card } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { ChevronDown, ChevronRight } from '@keboola/design/icons'
-import { useRef, type KeyboardEvent } from 'react'
-import { BranchItem, BranchList, IconButton, ListRow, StateView, StatusMark } from '../../patterns'
+import {
+  BranchItem,
+  BranchList,
+  IconButton,
+  ListRow,
+  StateView,
+  StatusMark,
+  useBranchTabIndex,
+} from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { formatNumber } from '../../patterns/numberFormat'
-import { pluralize } from '../../patterns/pluralize'
+import { pluralize, pluralWord } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 import {
   agentHref,
   linesMissing,
-  linesVisible,
+  linesName,
   needsWord,
   personHref,
   personName,
@@ -20,9 +28,9 @@ import { AgentBadge, PersonFace } from './PeopleTable'
 import { AgentLedBadge } from './UnitTreePane'
 
 const ROOT_NOTES: Record<string, string> = {
-  manager_not_listed: 'Their manager is not listed in People',
-  manager_cycle: 'Their manager reports to them, directly or further up',
-  accountable_not_listed: 'The person who answers for it is not listed in People',
+  manager_not_listed: 'Their manager is not listed',
+  manager_cycle: 'Their reporting line loops back to them',
+  accountable_not_listed: 'Who answers for it is not in the directory',
 }
 
 export interface LinesTreeProps {
@@ -31,9 +39,15 @@ export interface LinesTreeProps {
   onToggle: (node: LinesNode, open: boolean) => void
   onLoadAll: (node: LinesNode) => void
   loading: ReadonlySet<string>
-  failed: ReadonlySet<string>
-  highlighted: ReadonlySet<string>
+  failed: ReadonlyMap<string, unknown>
+  path: ReadonlySet<string>
   you?: string
+  active?: string
+  rootsTotal: number
+  rootsMissing: number
+  rootsLoading: boolean
+  rootsError: unknown
+  onMoreRoots: () => void
 }
 
 function accountable(node: LinesNode): PersonRef | null {
@@ -47,13 +61,16 @@ function nodeHref(node: LinesNode): string {
     : personHref(node.email ?? node.id.slice('person:'.length))
 }
 
+function under(node: LinesNode): [string, string] {
+  return node.kind === 'agent'
+    ? ['agent under it', 'agents under it']
+    : ['direct report', 'direct reports']
+}
+
 function counts(node: LinesNode): string | null {
   if (node.children_count === 0) return null
-  const direct = pluralize(
-    node.children_count,
-    node.kind === 'agent' ? 'agent under it' : 'direct report',
-    node.kind === 'agent' ? 'agents under it' : 'direct reports',
-  )
+  const [one, other] = under(node)
+  const direct = pluralize(node.children_count, one, other)
   return node.descendants_count > node.children_count
     ? `${direct} · ${formatNumber(node.descendants_count)} in all`
     : direct
@@ -79,15 +96,16 @@ function Mark({ node }: { node: LinesNode }) {
         outline={node.agent?.status === 'draft'}
       />
     )
-  return <PersonFace person={{ name: node.name, email: node.email }} />
+  return <PersonFace person={{ name: node.name ?? null, email: node.email ?? '' }} />
 }
 
-function Title({ node }: { node: LinesNode }) {
-  if (node.kind !== 'agent') return <>{node.name}</>
+function Title({ node, you }: { node: LinesNode; you: boolean }) {
+  const name = linesName(node)
+  if (node.kind !== 'agent') return <>{you ? `${name} (you)` : name}</>
   const word = needsWord(node.agent?.needs ?? null, accountable(node))
   return (
     <>
-      {node.name} <AgentBadge />
+      {name} <AgentBadge />
       {node.agent?.leads_unit && (
         <>
           {' '}
@@ -104,116 +122,212 @@ function Title({ node }: { node: LinesNode }) {
   )
 }
 
-function Branch({ id, props }: { id: string; props: LinesTreeProps }) {
-  const { tree, isOpen, onToggle, onLoadAll, loading, failed, highlighted, you } = props
+function Card({ node, props }: { node: LinesNode; props: LinesTreeProps }) {
+  const tabIndex = useBranchTabIndex()
+  const { isOpen, onToggle, you } = props
+  const open = node.children_count > 0 && isOpen(node.id)
+  const name = linesName(node)
+  return (
+    <ListRow
+      card
+      size="large"
+      href={nodeHref(node)}
+      tabIndex={tabIndex}
+      data-lines-id={node.id}
+      mark={<Mark node={node} />}
+      title={<Title node={node} you={node.id === you} />}
+      sub={subLine(node)}
+      note={node.root_reason ? ROOT_NOTES[node.root_reason] : undefined}
+      action={
+        node.children_count > 0 ? (
+          <IconButton
+            variant="invisible"
+            size="icon"
+            tabIndex={-1}
+            label={`Who is under ${name}`}
+            aria-expanded={open}
+            onClick={() => onToggle(node, !open)}
+          >
+            {open ? <ChevronDown aria-hidden size={16} /> : <ChevronRight aria-hidden size={16} />}
+          </IconButton>
+        ) : undefined
+      }
+    />
+  )
+}
+
+function MoreRow({ label, onClick }: { label: string; onClick: () => void }) {
+  const tabIndex = useBranchTabIndex()
+  return <ListRow muted title={label} tabIndex={tabIndex} onClick={onClick} />
+}
+
+function Failed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <StateView
+      state="failed"
+      message={`These people could not be loaded. ${humanError(error)}`}
+      action={
+        <Button variant="secondary" size="small" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    />
+  )
+}
+
+function Rest({
+  node,
+  shown,
+  missing,
+  level,
+  props,
+}: {
+  node: LinesNode
+  shown: number
+  missing: number
+  level: number
+  props: LinesTreeProps
+}) {
+  const { loading, failed, onLoadAll } = props
+  if (loading.has(node.id))
+    return (
+      <BranchItem>
+        <StateView state="loading" message={`Loading who is under ${linesName(node)}`} />
+      </BranchItem>
+    )
+  if (failed.has(node.id))
+    return (
+      <BranchItem>
+        <Failed error={failed.get(node.id)} onRetry={() => onLoadAll(node)} />
+      </BranchItem>
+    )
+  const [one, other] = under(node)
+  const label =
+    shown > 0
+      ? `Show ${formatNumber(missing)} more ${pluralWord(missing, one, other)}`
+      : `Show ${pluralize(missing, one, other)}`
+  return (
+    <BranchItem
+      tree={{
+        key: `more:${node.id}`,
+        label,
+        level,
+        setSize: node.children_count,
+        posInSet: shown + 1,
+      }}
+    >
+      <MoreRow label={label} onClick={() => onLoadAll(node)} />
+    </BranchItem>
+  )
+}
+
+function Branch({
+  id,
+  level,
+  setSize,
+  posInSet,
+  props,
+}: {
+  id: string
+  level: number
+  setSize: number
+  posInSet: number
+  props: LinesTreeProps
+}) {
+  const { tree, isOpen, path, you } = props
   const node = tree.nodes.get(id)
   if (!node) return null
   const open = node.children_count > 0 && isOpen(id)
   const shown = tree.children.get(id) ?? []
   const missing = linesMissing(node, tree)
+  const name = linesName(node)
   return (
-    <>
-      <Card bordered padding="none">
-        <ListRow
-          size="large"
-          href={nodeHref(node)}
-          data-lines-id={node.id}
-          strong={highlighted.has(node.id)}
-          mark={<Mark node={node} />}
-          title={<Title node={node} />}
-          sub={subLine(node)}
-          note={
-            node.id === you ? 'You' : node.root_reason ? ROOT_NOTES[node.root_reason] : undefined
-          }
-          action={
-            node.children_count > 0 ? (
-              <IconButton
-                variant="invisible"
-                size="icon"
-                label={open ? `Hide who is under ${node.name}` : `Show who is under ${node.name}`}
-                aria-expanded={open}
-                onClick={() => onToggle(node, !open)}
-              >
-                {open ? (
-                  <ChevronDown aria-hidden size={16} />
-                ) : (
-                  <ChevronRight aria-hidden size={16} />
-                )}
-              </IconButton>
-            ) : undefined
-          }
-        />
-      </Card>
+    <BranchItem
+      current={path.has(id)}
+      tree={{
+        key: id,
+        label: id === you ? `${name} (you)` : name,
+        level,
+        setSize,
+        posInSet,
+        expanded: node.children_count > 0 ? open : undefined,
+      }}
+    >
+      <Card node={node} props={props} />
       {open && (
-        <BranchList label={`Under ${node.name}`}>
-          {shown.map((child) => (
-            <BranchItem key={child}>
-              <Branch id={child} props={props} />
-            </BranchItem>
+        <BranchList label={`Under ${name}`} tree="group">
+          {shown.map((child, index) => (
+            <Branch
+              key={child}
+              id={child}
+              level={level + 1}
+              setSize={node.children_count}
+              posInSet={index + 1}
+              props={props}
+            />
           ))}
           {missing > 0 && (
-            <BranchItem>
-              {loading.has(id) ? (
-                <StateView state="loading" message={`Loading who is under ${node.name}`} />
-              ) : (
-                <ListRow
-                  muted
-                  title={
-                    failed.has(id)
-                      ? `The rest of ${node.name}’s branch did not load. Try again`
-                      : shown.length > 0
-                        ? `Show ${formatNumber(missing)} more under ${node.name}`
-                        : `Show the ${formatNumber(missing)} under ${node.name}`
-                  }
-                  onClick={() => onLoadAll(node)}
-                />
-              )}
-            </BranchItem>
+            <Rest
+              node={node}
+              shown={shown.length}
+              missing={missing}
+              level={level + 1}
+              props={props}
+            />
           )}
         </BranchList>
       )}
-    </>
+    </BranchItem>
   )
 }
 
-function rowOf(target: EventTarget | null): HTMLElement | null {
-  return target instanceof HTMLElement ? target.closest<HTMLElement>('[data-lines-id]') : null
-}
-
 export function LinesTree(props: LinesTreeProps) {
-  const box = useRef<HTMLDivElement>(null)
-  const { tree, isOpen, onToggle } = props
-  const focusRow = (id: string | undefined) => {
-    if (!id) return
-    box.current?.querySelector<HTMLElement>(`[data-lines-id="${CSS.escape(id)}"]`)?.focus()
-  }
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const row = rowOf(event.target)
-    const id = row?.dataset.linesId
-    const node = id ? tree.nodes.get(id) : undefined
-    if (!row || !id || !node || event.altKey || event.ctrlKey || event.metaKey) return
-    const visible = linesVisible(tree, (key) => isOpen(key))
-    const at = visible.indexOf(id)
-    const open = node.children_count > 0 && isOpen(id)
-    let handled = true
-    if (event.key === 'ArrowDown') focusRow(visible[at + 1])
-    else if (event.key === 'ArrowUp') focusRow(visible[at - 1])
-    else if (event.key === 'Home') focusRow(visible[0])
-    else if (event.key === 'End') focusRow(visible[visible.length - 1])
-    else if (event.key === 'ArrowRight') {
-      if (node.children_count > 0 && !open) onToggle(node, true)
-      else focusRow(tree.children.get(id)?.[0])
-    } else if (event.key === 'ArrowLeft') {
-      if (open) onToggle(node, false)
-      else focusRow(node.parent_id ?? undefined)
-    } else handled = false
-    if (handled) event.preventDefault()
-  }
+  const { tree, onToggle, active, rootsTotal, rootsMissing, rootsLoading, rootsError } = props
+  const more = Math.min(rootsMissing, 50)
   return (
-    <div ref={box} onKeyDown={onKeyDown}>
-      {tree.roots.map((id) => (
-        <Branch key={id} id={id} props={props} />
+    <BranchList
+      tree="root"
+      label="Reporting lines"
+      active={active}
+      onExpand={(key, open) => {
+        const node = tree.nodes.get(key)
+        if (node) onToggle(node, open)
+      }}
+    >
+      {tree.roots.map((id, index) => (
+        <Branch
+          key={id}
+          id={id}
+          level={1}
+          setSize={Math.max(rootsTotal, tree.roots.length)}
+          posInSet={index + 1}
+          props={props}
+        />
       ))}
-    </div>
+      {rootsLoading ? (
+        <BranchItem>
+          <StateView state="loading" message="Loading more people at the top" />
+        </BranchItem>
+      ) : rootsError ? (
+        <BranchItem>
+          <Failed error={rootsError} onRetry={props.onMoreRoots} />
+        </BranchItem>
+      ) : more > 0 ? (
+        <BranchItem
+          tree={{
+            key: 'more:top',
+            label: `Show ${formatNumber(more)} more at the top`,
+            level: 1,
+            setSize: rootsTotal,
+            posInSet: tree.roots.length + 1,
+          }}
+        >
+          <MoreRow
+            label={`Show ${formatNumber(more)} more at the top`}
+            onClick={props.onMoreRoots}
+          />
+        </BranchItem>
+      ) : null}
+    </BranchList>
   )
 }

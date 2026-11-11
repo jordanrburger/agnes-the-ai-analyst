@@ -16,7 +16,14 @@ import {
   type Fact,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { personHref, personName, type CorrectionList, type CorrectionOut } from '../people/model'
+import {
+  personHref,
+  personName,
+  type CorrectionList,
+  type CorrectionOut,
+  type PersonRef,
+} from '../people/model'
+import { PEOPLE_KEY } from '../people/api'
 import {
   correctionsKey,
   decideFailure,
@@ -42,17 +49,37 @@ function sourceWords(source: string | null): string | null {
   return source === 'admin' ? 'an admin edit' : `the ${source} import`
 }
 
+function Person({ person }: { person: PersonRef }) {
+  const name = personName(person)
+  return (
+    <>
+      <AppLink href={personHref(person.email)}>{name}</AppLink>
+      {name !== person.email && ` (${person.email})`}
+    </>
+  )
+}
+
 function currentValue(row: CorrectionOut) {
   if (!row.current) return 'Nothing in the directory'
   const from = sourceWords(row.current_source)
-  return from ? `${row.current}, from ${from}` : row.current
+  const now = row.current_manager ? <Person person={row.current_manager} /> : row.current
+  return from ? (
+    <>
+      {now}, from {from}
+    </>
+  ) : (
+    now
+  )
 }
 
 function facts(row: CorrectionOut): Fact[] {
   const list: Fact[] = [
     { label: 'Field', value: fieldWord(row.field) },
     { label: 'Now', value: currentValue(row) },
-    { label: 'Proposed', value: row.proposed },
+    {
+      label: 'Proposed',
+      value: row.proposed_manager ? <Person person={row.proposed_manager} /> : row.proposed,
+    },
     {
       label: 'Reported by',
       value: (
@@ -76,7 +103,7 @@ function outcome({ row, decision }: Decision): string {
     return `Declined the report about ${who}. The reporter gets an Inbox update.`
   const applied =
     row.field === 'manager'
-      ? `${who} now reports to ${row.proposed}`
+      ? `${who} now reports to ${row.proposed_manager ? personName(row.proposed_manager) : row.proposed}`
       : `${who}’s ${fieldWord(row.field).toLowerCase()} is now ${row.proposed}`
   return `Applied: ${applied}. A later import does not overwrite it.`
 }
@@ -109,8 +136,10 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
       drop(variables.row.id)
       toast.success(outcome(variables))
       void queryClient.invalidateQueries({ queryKey: correctionsKey })
-      if (variables.decision === 'apply')
+      if (variables.decision === 'apply') {
         void queryClient.invalidateQueries({ queryKey: sourcesKey })
+        void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
+      }
     },
     onError: (error, { row }) => {
       if (decideSettled(error)) {

@@ -53,10 +53,10 @@ function PeopleRoute() {
   const { bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const set = (next: Partial<ReportingLinesSearch>) =>
+  const set = (next: Partial<ReportingLinesSearch>, push = false) =>
     void navigate({
       search: (prev) => ({ ...prev, ...next }),
-      replace: true,
+      replace: !push,
       resetScroll: false,
     })
   return (
@@ -88,8 +88,10 @@ function PeopleRoute() {
           from={search.from}
           focus={search.focus}
           viewer={bootstrap.user.email ?? undefined}
+          isAdmin={Boolean(bootstrap.user.is_admin)}
           onFrom={(from) => set({ from })}
           onFocus={(focus) => set({ focus })}
+          onFind={(focus) => set({ from: undefined, focus }, true)}
         />
       }
     />
