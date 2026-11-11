@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Table,
   Terminal,
+  Timer,
   Users,
 } from '@keboola/design/icons'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -50,6 +51,7 @@ import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
+import { JobsSection } from './jobs'
 import {
   FILES_CACHE_CUSTOM,
   FILES_CACHE_OPTIONS,
@@ -1430,6 +1432,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <DeploymentsSection api={ctx.api} app={app} canChat={ctx.canChat} />,
     })
+    if (!app.is_draft && app.repo_mode === 'internal') {
+      sections.push({
+        id: 'jobs',
+        icon: <Timer aria-hidden size={16} />,
+        title: 'Jobs',
+        meta: 'Commands the app runs on a schedule',
+        collapsible: 'closed',
+        body: <JobsSection api={ctx.api} app={app} />,
+      })
+    }
     if (!app.is_draft) {
       sections.push({
         id: 'data-tables',

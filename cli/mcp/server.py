@@ -2529,6 +2529,81 @@ def data_app_deployment_unapprove(slug: str, deployment_id: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_deployment_unapprove({slug}, {deployment_id})", exc)) from exc
 
 
+@tool(read_only=True)
+def data_app_jobs_list(slug: str) -> dict:
+    """List a hosted app's jobs, the commands its deployed jobs file runs on a schedule, each with its last run.
+
+    Owner, Collaborator or Admin. The jobs come from the deployed ``agnes-config/jobs.json``, so a deploy or a
+    rollback replaces them; ``enabled`` is false while the App jobs switch is off and nothing runs.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"data": [{"name", "command", "schedule", "schedule_words", "timeout_s", "deployment_id",
+    "defined_at", "next_run_at", "last_run"}], "has_more", "next_cursor", "enabled"}``; ``last_run`` carries the
+    fields of ``data_app_job_runs``. Mirrors ``GET /api/data-apps/{slug}/jobs`` and ``agnes app jobs list``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_jobs_list({slug})", exc)) from exc
+
+
+@tool(read_only=False, open_world=True)
+def data_app_job_run(slug: str, job: str) -> dict:
+    """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
+
+    Owner, Collaborator or Admin. The run starts outside the job's schedule and runs whatever the job's command
+    does, as the app's data identity. Refused with ``409 data_app_job_running`` while a run of the job is
+    running and ``409 data_app_jobs_disabled`` while the App jobs switch is off.
+
+    Args:
+        slug: The app's slug.
+        job:  The job's name from ``data_app_jobs_list``.
+
+    Returns the run, ``{"id", "job", "status": "running", "started_at", ...}``; read it back with
+    ``data_app_job_runs`` and its ``run_id``, which shows it finished within about a minute of its container
+    exiting. Mirrors ``POST /api/data-apps/{slug}/jobs/{name}/runs`` and ``agnes app jobs run``.
+    """
+    try:
+        return api_post_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs",
+            {},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_job_run({slug}, {job})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_job_runs(slug: str, job: str, run_id: str | None = None, limit: int | None = None) -> dict:
+    """List a hosted app job's recent runs, or read one run with the end of what it printed.
+
+    Owner, Collaborator or Admin. The last 50 runs of each job are kept.
+
+    Args:
+        slug:   The app's slug.
+        job:    The job's name from ``data_app_jobs_list``.
+        run_id: One run's id; returns that run with ``log_tail`` (the last 64 KiB it printed) and
+                ``container_name`` instead of the list.
+        limit:  Max runs listed, newest first (default 20, max 50).
+
+    Returns ``{"data": [{"id", "job", "status", "started_at", "finished_at", "exit_code", "summary",
+    "triggered_by", "triggered_by_email", "deployment_id", "timeout_s"}], "has_more", "next_cursor"}``; status
+    is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``. Mirrors
+    ``GET /api/data-apps/{slug}/jobs/{name}/runs[/{run_id}]`` and ``agnes app jobs runs`` / ``show``.
+    """
+    base = f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs"
+    params: dict = {}
+    if limit is not None:
+        params["limit"] = limit
+    try:
+        if run_id is not None:
+            return api_get_json(f"{base}/{_app_segment(run_id, 'run_id')}")
+        return api_get_json(base, **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_job_runs({slug}, {job})", exc)) from exc
+
+
 @tool(read_only=False, idempotent=True)
 def data_app_deployment_note(slug: str, deployment_id: str, note: str) -> dict:
     """Set or clear the note on one deployment of a hosted app - owner/Admin only.

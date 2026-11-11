@@ -194,7 +194,12 @@ was cut), each chart as an inline PNG (`app/chat/chart_image.py` at zoom 1,
 quantised to 32 colours, sent as a `data:` URL of at most 18,000 bytes, else
 the chart's text rendering), code in a `CodeBlock` with a monospace fallback for
 mobile, the suggested questions as `messageBack` buttons that send the question
-back as an ordinary message, and an "Open in web chat" button. One card stays
+back as an ordinary message, and an "Open in web chat" button. A button's data carries
+`agnes_prompt` with the session ID, so a click counts as addressed to the bot (in a
+channel it has no mention) and is refused privately when the clicker's current session
+in that conversation is a different one (someone else's thread, or a session `new`
+replaced), as the Slack bot refuses a foreign or stale prompt. A text answer links to
+the web chat once per turn. One card stays
 under 26,000 bytes of UTF-8 JSON including the image and 38,000 bytes of UTF-16
 without it, below the 28 KB webhook limit and the 40 KB bot figure Microsoft
 gives; a longer answer is split across several cards by element, and the
@@ -207,10 +212,24 @@ channel, so a mention in a channel is acknowledged the way the Slack bot's :eyes
 message of the answer, and the note is deleted if no answer follows. A redelivered activity posts no
 second note (a `teams:ack:` lease on its ID). When the session is owned by another gateway, the
 message is forwarded and the note deleted, so that answer arrives without one. A message that waits for its
-session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) before the bot asks for a resend.
+session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) for the bot's own sink to be
+seated on the session, and gives up early when `attach()` ends without seating it; the question
+is sent only once the sink is seated, so an early answer cannot miss it. Sink setup is
+serialized per chat, and a sink that never seated is closed so a late seat posts nothing.
 It sends one
 nudge with a link to the chat on the web when a tool approval, a question or the
-tool-call budget needs an answer (the sink takes no part in approvals). When the
+tool-call budget needs an answer (the sink takes no part in approvals): the nudge
+names the command, the plan or the change preview and the questions, as the Slack
+bot's does, and the outcome is reported in words once decided. In a channel or a
+group chat the budget nudge asks for a mention with `continue`, since a plain reply
+does not reach the bot. A sender-limit refusal of a message the bot is sending is
+explained by the handler in a private note, so the sink drops that error frame while the
+send runs (`explaining_limits`); a refusal outside it still reaches the conversation. `stop` (or `/stop`) cancels the
+running turn through `ChatManager.cancel`, which forwards to the owning gateway.
+On `done`, files the run produced are posted as signed download links in a personal
+chat (`app/chat/session_file_delivery.py`, surface `teams`), and only counted with a
+link to the web chat in a shared one; a `teams:file:` lease per conversation and file
+keeps a re-attached sink from announcing them again. When the
 webhook lands on a gateway that does not own the session, the message is
 forwarded with a `reply_origin` (`{"kind": "teams", "service_url", "conversation_id"}`);
 the owner builds the sink through `app/chat/reply_origins.py`, which maps a
@@ -2458,6 +2477,12 @@ ai:
     openai:
       provider: openai         # needs features.inprocess_llm_runtime_enabled
       models: [gpt-5-mini]
+    gcp:
+      provider: vertex         # no key: the server's Google credentials
+      vertex:
+        project_id: my-project
+        region: global
+      models: [gemini-3-flash-preview]
 chat:
   copilot:
     conversation:
@@ -2467,8 +2492,10 @@ chat:
 ```
 
 - **Which conversations.** An agent whose pinned model (`agents.model`) a
-  named provider of kind `openai_compat` or `openai` lists. The agent's
-  conversations and its agent API runs then go to that provider.
+  named provider of kind `openai_compat`, `openai` or `vertex` lists. The
+  agent's conversations and its agent API runs then go to that provider. A
+  `vertex` provider serves chat its models that are not Claude; Claude stays
+  on `chat.llm.provider`.
 - **A model for every conversation with no pinned model.** Set
   `chat.copilot.conversation.model` to such a model and every interactive
   conversation whose agent pins no model runs on it; `chat.copilot.work.model`
@@ -2496,13 +2523,24 @@ chat:
   sends `POST /responses` to the same prefix and the broker route
   `POST /api/broker/openai/responses` forwards the call to OpenAI's own
   address, `https://api.openai.com/v1/responses`; such a provider has no
-  `base_url`. Each route serves only the models of its own kind of provider
-  (`403 model_not_allowed` for the other kind's), and no other path exists
-  under that prefix.
+  `base_url`. A `vertex` provider is spoken to with Chat Completions as well,
+  at Vertex AI's OpenAI-compatible endpoint of the provider's project and
+  region
+  (`/v1/projects/<project_id>/locations/<region>/endpoints/openapi/chat/completions`
+  on the region's Vertex host). That endpoint wants `<publisher>/<model>`, so
+  the broker sends a listed id with no publisher as `google/<id>` and leaves
+  an id that names one (`meta/...`) as it is; the conversation and the ledger
+  keep the listed id. Each route serves only the models of its own wire
+  (`403 model_not_allowed` for the other's), and no other path exists under
+  that prefix.
 - **The key.** The provider's own vault row, `ai/providers/<name>/api_key`
   (`agnes admin ai-key set --provider <name>` or the provider's card), read by
   the broker on every call and sent as a bearer token. The sandbox holds a
   placeholder key only. Only `Content-Type`, `Accept` and the key go upstream.
+  A `vertex` provider has no key: the broker signs each call with a Google
+  access token from the server's Application Default Credentials, the ones
+  `chat.llm.provider: vertex` uses, so they need access to Vertex AI in the
+  provider's project.
 - **What the broker checks.** The ticket is the session's `main` ticket of a
   Copilot session; the request's model is exactly the agent's pinned model or,
   for an agent with no pinned model, the model the instance names for that
@@ -2514,7 +2552,10 @@ chat:
   call, so the tokens are always reported. On the Responses route it sets
   `store: false` on every call, so OpenAI keeps no copy of the response for
   later retrieval; the Copilot runtime sends the whole conversation with each
-  call and needs none.
+  call and needs none. For a Gemini model on a `vertex` provider it adds a
+  placeholder thought signature to a tool call in the history that carries
+  none, as in a conversation that moved there from another model; Vertex AI
+  refuses such a call otherwise (`400`).
 - **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
   `high`) is sent with every call for its models. Leave it out for a model
   that takes no reasoning effort; the call then carries a temperature instead.
@@ -2527,17 +2568,22 @@ chat:
   reasoning models.
 - **No fallback.** With either switch off, no key, a `base_url` whose host is
   not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, `verify_ssl: false` on the
-  provider, or an `openai` provider while `inprocess_llm_runtime` is off, the
+  provider, an `openai` provider while `inprocess_llm_runtime` is off, or a
+  `vertex` provider while the server has no usable Google credentials, the
   broker answers `503` with a code naming the cause
   (`copilot_model_providers_disabled`, `chat_provider_key_missing`,
   `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`,
-  `chat_provider_runtime_off`) and nothing goes to another provider.
+  `chat_provider_runtime_off`, `chat_provider_credentials_unavailable`) and
+  nothing goes to another provider. What Vertex AI itself refuses comes back
+  with its own status: `403` when the credentials may not use Vertex AI in
+  that project, `404` for a model the project or region does not serve.
 - **What is recorded.** One `llm_calls` row per call with the provider's kind
-  in `provider` (`openai_compat` or `openai`) and the provider's name in
-  `upstream`, priced with `ai.prices` or the bundled price snapshot; a model
-  neither knows is priced at the most expensive tier. Cached input the
-  provider reports is recorded as cache reads. The call counts in the turn's
-  usage and the agent's budgets.
+  in `provider` (`openai_compat`, `openai` or `vertex`) and the provider's
+  name in `upstream`, priced with `ai.prices` or the bundled price snapshot; a
+  model neither knows is priced at the most expensive tier. Cached input the
+  provider reports is recorded as cache reads, and reasoning tokens a provider
+  reports apart from its completion tokens, as Vertex AI does, are counted as
+  output. The call counts in the turn's usage and the agent's budgets.
 - **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
   model it does not know and compacts the conversation before that.
 - **Rollout.** The sandbox image must be of the same release as the server: an

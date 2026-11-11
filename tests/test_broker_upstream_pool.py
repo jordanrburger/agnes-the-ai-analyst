@@ -183,7 +183,7 @@ def test_a_429_cancelled_mid_drain_still_releases_its_connection(broker_app, mon
         return httpx.Response(429, headers={"retry-after": "1"}, stream=_StallingBody())
 
     _Upstream(monkeypatch, handler)
-    with pytest.raises(BaseException):
+    with pytest.raises((asyncio.CancelledError, RuntimeError)):
         _forward_n(broker_app, 1)
 
     assert closed, "the 429 response must be closed even when its drain is cancelled"

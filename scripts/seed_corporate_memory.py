@@ -10,7 +10,6 @@ contradictions, and multiple contributors for a realistic demo environment.
 import argparse
 import random
 import sys
-import uuid
 
 import httpx
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -48,7 +48,11 @@ def list_groups(owner_id: str) -> list[dict[str, Any]]:
 
 
 def remove_members(
-    owner_id: str, read_at: datetime, identity: str, groups: Sequence[GroupMembers]
+    owner_id: str,
+    read_at: datetime,
+    identity: str,
+    groups: Sequence[GroupMembers],
+    context: Mapping[str, str] | None = None,
 ) -> list[GroupOutcome]:
     repo = powerbi_sync_groups_repo()
     with repo.transaction() as conn:
@@ -64,11 +68,17 @@ def remove_members(
                 outcome.removed = sorted(repo.member_ids(conn, row["id"]) - keep)
                 repo.remove_members(conn, row["id"], outcome.removed)
             outcomes.append(outcome)
-    _audit(owner_id, read_at, outcomes)
+    _audit(owner_id, read_at, outcomes, context)
     return outcomes
 
 
-def add_members(owner_id: str, read_at: datetime, identity: str, groups: Sequence[GroupMembers]) -> list[GroupOutcome]:
+def add_members(
+    owner_id: str,
+    read_at: datetime,
+    identity: str,
+    groups: Sequence[GroupMembers],
+    context: Mapping[str, str] | None = None,
+) -> list[GroupOutcome]:
     repo = powerbi_sync_groups_repo()
     with repo.transaction() as conn:
         existing = _open_write(conn, owner_id, read_at, [g.name for g in groups])
@@ -88,11 +98,13 @@ def add_members(owner_id: str, read_at: datetime, identity: str, groups: Sequenc
             outcome.added = sorted(wanted - current)
             repo.add_members(conn, outcome.group_id, outcome.added, owner_id)
             outcomes.append(outcome)
-    _audit(owner_id, read_at, outcomes)
+    _audit(owner_id, read_at, outcomes, context)
     return outcomes
 
 
-def delete_groups(owner_id: str, read_at: datetime, names: Sequence[str]) -> list[GroupOutcome]:
+def delete_groups(
+    owner_id: str, read_at: datetime, names: Sequence[str], context: Mapping[str, str] | None = None
+) -> list[GroupOutcome]:
     repo = powerbi_sync_groups_repo()
     with repo.transaction() as conn:
         existing = _open_write(conn, owner_id, read_at, names)
@@ -105,7 +117,7 @@ def delete_groups(owner_id: str, read_at: datetime, names: Sequence[str]) -> lis
                 repo.delete_group(conn, row["id"])
                 outcome.deleted = True
             outcomes.append(outcome)
-    _audit(owner_id, read_at, outcomes)
+    _audit(owner_id, read_at, outcomes, context)
     return outcomes
 
 
@@ -182,10 +194,12 @@ def _unmatched(group: GroupMembers, people: dict[str, str]) -> int:
     return len(_subjects(group) - people.keys())
 
 
-def _audit(owner_id: str, read_at: datetime, outcomes: Sequence[GroupOutcome]) -> None:
+def _audit(
+    owner_id: str, read_at: datetime, outcomes: Sequence[GroupOutcome], context: Mapping[str, str] | None = None
+) -> None:
     for outcome in outcomes:
         resource = f"group:{outcome.group_id}"
-        base = {"name": outcome.name, "source": MEMBER_SOURCE, "read_at": read_at.isoformat()}
+        base = {"name": outcome.name, "source": MEMBER_SOURCE, "read_at": read_at.isoformat(), **(context or {})}
         if outcome.created:
             log_safe(user_id=owner_id, action="user_group.created", resource=resource, params=base)
         if outcome.deleted:

@@ -96,6 +96,7 @@ class User(Base):
     own_group_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("user_groups.id", ondelete="SET NULL"), nullable=True
     )
+    job_scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
 
 
 class UserGroup(Base):

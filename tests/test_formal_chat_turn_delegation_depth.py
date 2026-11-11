@@ -228,8 +228,8 @@ def test_only_a_depth_the_fallback_would_get_wrong_is_kept_in_process(tmp_path):
     mgr = _mgr(repo, workdir_mgr, provider)
 
     async def _run():
-        web = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        child = await mgr.create_session(user_email="u@x", surface=Surface.API, agent_id="a", delegation_depth=1)
+        await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        await mgr.create_session(user_email="u@x", surface=Surface.API, agent_id="a", delegation_depth=1)
         agent_api = await mgr.create_session(user_email="u@x", surface=Surface.API, agent_id="a")
         return agent_api.id
 

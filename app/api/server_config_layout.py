@@ -4612,8 +4612,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI or "
-        "OpenAI-compatible named provider lists runs them all on that provider as one fixed model, while Copilot on named "
+        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI, "
+        "OpenAI-compatible or Google Cloud (Vertex) named provider lists runs them all on that provider as one fixed model, while Copilot on named "
         "providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each turn; "
         "an agent's pinned model wins.",
     },
@@ -4630,8 +4630,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an OpenAI or "
-        "OpenAI-compatible named provider lists runs it all on that provider as one fixed model, while Copilot on "
+        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an OpenAI, "
+        "OpenAI-compatible or Google Cloud (Vertex) named provider lists runs it all on that provider as one fixed model, while Copilot on "
         "named providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each "
         "turn; an agent's pinned model wins.",
     },
@@ -5487,6 +5487,16 @@ FIELDS: dict[str, _Field] = {
         "queries in one call, limited to what the person it works for may see.",
         "control": "toggle",
     },
+    "features.data_app_jobs": {
+        "label": "App jobs",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Commands an app's agnes-config/jobs.json declares run on their schedule in one-off containers "
+        "started from the app's deployed code; the app's owner, Collaborators and admins can start one by hand and "
+        "read each run's state and output. Off stops new runs; running ones are still finished and cleaned up.",
+        "control": "toggle",
+    },
     "features.data_app_service_identity": {
         "label": "Service apps",
         "area": "integrations",
@@ -5968,8 +5978,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI or OpenAI-compatible named "
-        "provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI, OpenAI-compatible or Google "
+        "Cloud (Vertex) named provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
         "provider's key and, for a compatible service, an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
         "default.",
     },

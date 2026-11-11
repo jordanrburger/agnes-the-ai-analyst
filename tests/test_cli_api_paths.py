@@ -60,7 +60,7 @@ def test_library_membership_encodes_the_id():
     for verb in ("add", "remove"):
         seen: list[str] = []
 
-        def _capture(path, *a, **k):
+        def _capture(path, *a, seen=seen, **k):
             seen.append(path)
             return {"row": {"kind": "files", "id": "x", "name": "n", "access": {}}}
 
@@ -84,7 +84,7 @@ def test_chat_session_subcommands_encode_the_conversation_id():
     ]
     for argv, expected in cases:
         seen: list[str] = []
-        with patch("cli.commands.chat.api_put_json", side_effect=lambda p, payload: seen.append(p) or {}):
+        with patch("cli.commands.chat.api_put_json", side_effect=lambda p, payload, seen=seen: seen.append(p) or {}):
             result = runner.invoke(app, [*argv, "--json"])
         assert result.exit_code == 0, result.stdout
         assert seen == [expected], f"{argv} -> {seen}"

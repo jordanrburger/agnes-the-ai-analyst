@@ -26,6 +26,7 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
@@ -155,7 +156,7 @@ def test_tool_call_dispatch_wrapper_times_and_marks_a_failing_tool(seeded_app, m
         raise ValueError("no")
 
     wrapped = install_tool_call_audit(mcp, caller_id_fn=lambda: "audit-gap-u-err")
-    with pytest.raises(Exception):
+    with pytest.raises(ToolError):
         asyncio.run(wrapped("boom", {"x": 1}))
 
     rows, _ = audit_repo().query(action="mcp.tool_call", user_id="audit-gap-u-err", limit=5)

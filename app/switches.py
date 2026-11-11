@@ -1436,7 +1436,9 @@ SWITCHES: tuple[Switch, ...] = (
             "on the Copilot chat engine that pins a model an `openai_compat` or `openai` named provider lists in "
             "`ai.providers` runs its conversations on that provider: the broker sends each call to the "
             "provider's `base_url`, or to OpenAI for an `openai` provider (which also needs "
-            "`inprocess_llm_runtime`), with the provider's own key from the vault, checks the agent's budgets and "
+            "`inprocess_llm_runtime`), with the provider's own key from the vault, or to Vertex AI with the "
+            "server's Google credentials for a `vertex` provider's models that are not Claude, checks the agent's "
+            "budgets and "
             "records the call in `llm_calls` under the provider's name. A provider's optional `reasoning_effort` "
             "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
             "The same holds for every conversation with no pinned model once `chat.copilot.conversation.model` "
@@ -5644,6 +5646,32 @@ SWITCHES: tuple[Switch, ...] = (
             "Loop health counts what is still open the "
             "same way Review does and shows what waits on a person and what is stuck, with the oldest age. Off: "
             "as before. Postgres only. Live, read on every check run and request."
+        ),
+    ),
+    Switch(
+        name="data_app_jobs",
+        purpose="rollout",
+        issue=7140,
+        introduced="2026-11-11",
+        config_keys=("features", "data_app_jobs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "App jobs: a hosted app's `agnes-config/jobs.json` declares commands that run on a schedule (an "
+            "interval of at least 5 minutes, daily times, a cron expression, or `manual` for a job run only by "
+            "hand), each in a one-off container started from the app's deployed code with the app's secrets and "
+            "network limits and a token minted for that run only. An app bound to a service account runs its jobs "
+            "as the account; any other app runs them as its owner. Every minute the `data-app-jobs-due` job starts the jobs that are due, records each "
+            "run's state, exit code, last line and the end of its output, and stops a run past its `timeout_s`. The "
+            "app's owner, Collaborators and admins list the jobs and their runs and start one by hand (`agnes app "
+            "jobs`, MCP `data_app_job_run`). Off: no new run starts and starting one answers `409 "
+            "data_app_jobs_disabled`, but runs already running are still recorded, stopped at their time limit and "
+            "their containers and tokens removed; a deploy still reads and stores the file. Postgres only. Read on "
+            "every request."
         ),
     ),
 )

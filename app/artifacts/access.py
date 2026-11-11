@@ -125,9 +125,17 @@ def _group_ids(user_id: str) -> list[str]:
     return sorted(_user_group_ids(user_id))
 
 
-def _read_grant_matches(artifact_id: str, group_ids: list[str]) -> bool:
-    from src.repositories import resource_grants_repo
+def _reaches_everyone(user_id: str) -> bool:
+    from app.auth.access import _reaches_everyone_scope
 
+    return _reaches_everyone_scope(user_id)
+
+
+def _read_grant_matches(artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
+    from src.repositories import artifacts_repo, resource_grants_repo
+
+    if not include_everyone:
+        return artifacts_repo().has_read_grant(artifact_id, group_ids, include_everyone=False)
     return resource_grants_repo().has_grant(group_ids, "artifact", artifact_id, include_everyone=True)
 
 
@@ -207,7 +215,8 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
 
         repo = artifacts_repo()
     uid = human_id(user)
-    grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid))
+    reach = _reaches_everyone(uid)
+    grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid), include_everyone=reach)
     levels: dict[str, str | None] = {}
     for key, artifact in artifacts.items():
         if artifact.get("import_state"):
@@ -218,7 +227,9 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
             levels[key] = None
         else:
             levels[key] = grants.get(key) or (
-                "read" if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone" else None
+                "read"
+                if reach and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone"
+                else None
             )
     return levels
 
@@ -235,7 +246,9 @@ def readable_artifact_ids(user: Any) -> frozenset[str] | None:
     if admin_sees_every_artifact(user) and admin_reach(user, rolling_out=True):
         return None
     uid = human_id(user)
-    return frozenset(artifacts_repo().reachable_ids_for_user(uid, _group_ids(uid)))
+    return frozenset(
+        artifacts_repo().reachable_ids_for_user(uid, _group_ids(uid), include_everyone=_reaches_everyone(uid))
+    )
 
 
 def admin_sees_every_artifact(user: Any) -> bool:
@@ -287,10 +300,11 @@ def _person_level(user: Any, artifact: dict) -> str | None:
     if artifact["owner_user_id"] == uid:
         return "owner"
     groups = _group_ids(uid)
+    reach = _reaches_everyone(uid)
     granted = _level_for_groups(artifact["id"], groups)
-    if not granted and _read_grant_matches(artifact["id"], groups):
+    if not granted and _read_grant_matches(artifact["id"], groups, include_everyone=reach):
         granted = "read"
-    if not granted and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
+    if not granted and reach and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
         granted = "read"
     if granted == "manage":
         # A direct grant is capped at GRANTABLE_LEVELS (read/contribute/

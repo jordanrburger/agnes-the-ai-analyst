@@ -1,7 +1,8 @@
 {
   "apply": [
     "0521_data_app_path_usage_days",
-    "0522_data_app_owner_alerts"
+    "0522_data_app_owner_alerts",
+    "0523_data_app_jobs"
   ],
-  "stamp": "0523_data_app_trash"
+  "stamp": "0524_data_app_trash"
 }

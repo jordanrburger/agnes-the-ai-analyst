@@ -140,7 +140,6 @@ def test_concurrent_refresh_returns_409_already_running(seeded_app):
     """Issue #256: second concurrent POST receives 409 instead of doing
     duplicate BQ work. Implemented via module-level asyncio.Lock."""
     import asyncio
-    import httpx
 
     from app.api import bq_metadata_refresh as mod
 

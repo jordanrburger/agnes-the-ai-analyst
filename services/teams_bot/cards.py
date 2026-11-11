@@ -15,6 +15,7 @@ from app.chat.table_columns import delta_columns, numeric_columns
 logger = logging.getLogger(__name__)
 
 CARD_CONTENT_TYPE = "application/vnd.microsoft.card.adaptive"
+PROMPT_MARKER = "agnes_prompt"
 CARD_SCHEMA = "http://adaptivecards.io/schemas/adaptive-card.json"
 CARD_VERSION = "1.5"
 ACTIVITY_MAX_BYTES = 26_000
@@ -303,12 +304,15 @@ def _fit_piece(element: Element, piece: list[dict[str, Any]], summary: str) -> l
     return piece if fits(_activity(piece, [], summary)) else [_note(TOO_LARGE_NOTE)]
 
 
-def prompt_actions(card: ReplyCard, web_link: str | None) -> list[dict[str, Any]]:
+def prompt_actions(card: ReplyCard, web_link: str | None, chat_id: str = "") -> list[dict[str, Any]]:
     actions: list[dict[str, Any]] = [
         {
             "type": "Action.Submit",
             "title": prompt.label,
-            "data": {"msteams": {"type": "messageBack", "text": prompt.label, "displayText": prompt.label}},
+            "data": {
+                PROMPT_MARKER: chat_id,
+                "msteams": {"type": "messageBack", "text": prompt.label, "displayText": prompt.label},
+            },
         }
         for prompt in card.prompts[:PROMPTS_MAX]
     ]
@@ -355,8 +359,9 @@ def card_messages(
     summary: str,
     web_link: str | None = None,
     images: dict[int, str] | None = None,
+    chat_id: str = "",
 ) -> list[CardMessage]:
-    actions = prompt_actions(card, web_link)
+    actions = prompt_actions(card, web_link, chat_id)
     messages: list[CardMessage] = []
     body: list[dict[str, Any]] = []
     first = (0, 0)

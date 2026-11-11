@@ -2,8 +2,6 @@
 bigquery_query('<billing>', '<admin>') so the COPY uses BQ jobs API,
 which works for base tables AND views — Storage Read API does not."""
 from __future__ import annotations
-from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 

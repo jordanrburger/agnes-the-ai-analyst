@@ -7,7 +7,6 @@ were removed in v19 along with `is_public`.
 """
 
 import pytest
-from tests.conftest import create_mock_extract
 
 
 def _auth(token: str) -> dict:

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import quote, urlparse
 
 from src.data_apps import sizes
@@ -71,6 +73,21 @@ _DEFAULT_PIDS_LIMIT = 512
 #: ``/var/run/supervisor.sock``. Whoever turns the knob on has to boot the
 #: image and extend this list from what actually fails.
 _READ_ONLY_TMPFS = {"/tmp": "", "/app": ""}
+
+JOB_BOOTSTRAP = (
+    "set -Eeuo pipefail\n"
+    "source /usr/local/keboola/functions.sh\n"
+    "export_secrets /data/config.json\n"
+    "/usr/local/keboola/hooks/bootstrap-app.sh\n"
+    "if [ -f /app/keboola-config/setup.sh ]; then\n"
+    "  chmod +x /app/keboola-config/setup.sh\n"
+    "  (cd /app && /app/keboola-config/setup.sh)\n"
+    "fi\n"
+    "cd /app\n"
+    'exec /bin/sh -c "$AGNES_JOB_COMMAND"\n'
+)
+JOB_KILL_AFTER_S = 30
+JOBS_CONFIG_SUBDIR = ".jobs"
 
 
 def _embed_credentials(url: str, username: str, password: str) -> str:
@@ -181,6 +198,48 @@ def egress_env(defaults: dict) -> dict[str, str]:
         # honour them, so a Node app would try a direct connection and find no
         # route. pip, npm, curl and the Python HTTP clients need nothing extra.
         "NODE_USE_ENV_PROXY": "1",
+    }
+
+
+def job_container_name(slug: str, run_id: str) -> str:
+    return f"agnes-dataapp-{slug}_job-{run_id}"
+
+
+def job_config_dir(data_dir: str, run_id: str) -> str:
+    return f"{data_dir}/apps/{JOBS_CONFIG_SUBDIR}/{run_id}"
+
+
+def build_job_spec(app_row: dict, job: Mapping[str, Any], *, run_id: str, defaults: dict, data_dir: str) -> dict:
+    web = build_container_spec(app_row, defaults=defaults, data_dir=data_dir)
+    slug = app_row["slug"]
+    shared = ("image", "network", "internal_network", "cache_volume", "mem_limit", "cpus", "pids_limit")
+    return {
+        **{key: web[key] for key in shared},
+        "name": job_container_name(slug, run_id),
+        "labels": {
+            **web["labels"],
+            "agnes.data-app-slug": slug,
+            "agnes.data-app-job": str(job["name"]),
+            "agnes.data-app-job-run": run_id,
+        },
+        "config_dir": job_config_dir(data_dir, run_id),
+        "env": {
+            "PYTHONUNBUFFERED": "1",
+            **web["env"],
+            "AGNES_JOB_NAME": str(job["name"]),
+            "AGNES_JOB_RUN_ID": run_id,
+            "AGNES_JOB_COMMAND": str(job["command"]),
+        },
+        "entrypoint": [
+            "/usr/bin/timeout",
+            f"--kill-after={JOB_KILL_AFTER_S}",
+            str(int(job["timeout_s"])),
+            "/usr/bin/bash",
+            "-c",
+            JOB_BOOTSTRAP,
+        ],
+        "read_only": web["read_only"],
+        "tmpfs": web["tmpfs"],
     }
 
 

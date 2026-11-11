@@ -508,6 +508,8 @@ styles, scripts, SVG and images. Supply the HTML together with its Markdown
 companion. Pages use the same sandbox as an artifact's authored content.
 They do not inherit the homepage's live-query or form-response helper.
 
+To link one page to another, in Markdown or in HTML, see [Page links and backlinks](/documentation/artifact-page-links#writing-a-link-to-another-page).
+
 ## Spaces
 
 When your instance enables Spaces, an artifact can serve as a
@@ -670,6 +672,9 @@ is not workspace-wide access: it stays behind its password and your admins'
 external-access setting, so sharing reports it as a public link instead. An
 artifact in the bin can be opened only by its owner and admins, whatever its
 settings say.
+
+An artifact shared with everyone does not reach service accounts: share it
+with the service account's own group or with the account directly.
 
 People outside {{ brand }} can read a public link but cannot comment.
 Only the owner can share, make the link public, set a password or
@@ -1186,7 +1191,10 @@ with. A report starts with live data off, so its numbers appear once its
 queries are published and a mode is chosen. Per-reader numbers are computed
 when a reader first opens the report: nothing runs when you publish. If the
 version's security check is still running, the page shows the data as held and
-loads the numbers by itself when the check passes. For shared data, the first
+loads the numbers by itself when the check passes. A report built only from
+Agnes's report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
+filters) passes the check at once; a report with scripts of its own waits for
+the check to read them. For shared data, the first
 run is queued as soon as the queries and settings are valid. A new version
 with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
@@ -1279,7 +1287,9 @@ container; a design system can restyle the grid and card sizes.
 
 A report can also offer filters, such as a region or a period. Choosing one
 re-runs the numbers it covers and shows what was applied; while it runs the
-cards say so instead of showing old numbers. A card the filter does not
+cards say so instead of showing old numbers. A long period can take a few
+minutes: the cards then say it is still running and fill in when the numbers
+are ready, so there is no need to pick it again. A card the filter does not
 apply to says which restriction stops it: the metric's owner has switched that
 filter off, the number does not support that dimension, or the report does not
 offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*

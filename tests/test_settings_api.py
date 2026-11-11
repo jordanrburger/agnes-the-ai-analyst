@@ -7,7 +7,6 @@ access, but the gate goes through ``app.auth.access.can_access`` against
 ``ResourceType.TABLE`` instead of dataset_permissions.
 """
 
-import pytest
 
 
 def _auth(token):

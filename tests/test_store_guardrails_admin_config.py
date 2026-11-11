@@ -17,12 +17,10 @@ decisions on the `min_*=0` semantics + POST-time integer validation).
 
 from __future__ import annotations
 
-import json
 import shutil
 import tempfile
 from pathlib import Path
 
-import pytest
 
 
 def _auth(token: str) -> dict:

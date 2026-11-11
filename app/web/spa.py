@@ -299,6 +299,12 @@ def _teams_bot_enabled() -> bool:
     return teams_enabled()
 
 
+def _data_app_jobs_enabled() -> bool:
+    from src.data_apps.jobs import jobs_enabled
+
+    return jobs_enabled()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
@@ -332,6 +338,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
     "service_accounts_v2": service_accounts_v2_enabled,
+    "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
     "teams_bot": _teams_bot_enabled,

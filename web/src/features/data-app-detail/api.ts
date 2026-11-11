@@ -10,6 +10,10 @@ import type {
   DataAppDetail,
   DataAppFilePutResult,
   DataAppFilesList,
+  DataAppJobRun,
+  DataAppJobRunDetail,
+  DataAppJobRunsList,
+  DataAppJobsList,
   DataAppLogs,
   DataAppPatchPayload,
   DataAppPatchResult,
@@ -245,6 +249,24 @@ export function dataAppDetailApi(api: ApiClient) {
       ),
     files: (slug: string): Promise<DataAppFilesList> =>
       unwrap(api.GET('/api/data-apps/{slug}/files', { params: { path: { slug } } })),
+    jobs: (slug: string): Promise<DataAppJobsList> =>
+      unwrap(api.GET('/api/data-apps/{slug}/jobs', { params: { path: { slug } } })),
+    runJob: (slug: string, name: string): Promise<DataAppJobRun> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/jobs/{name}/runs', { params: { path: { slug, name } } }),
+      ),
+    jobRuns: (slug: string, name: string): Promise<DataAppJobRunsList> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/jobs/{name}/runs', {
+          params: { path: { slug, name }, query: { limit: 50 } },
+        }),
+      ),
+    jobRun: (slug: string, name: string, runId: string): Promise<DataAppJobRunDetail> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/jobs/{name}/runs/{run_id}', {
+          params: { path: { slug, name, run_id: runId } },
+        }),
+      ),
     putFile: (slug: string, path: string, file: File): Promise<DataAppFilePutResult> =>
       putRawFile(slug, path, file),
     deleteFile: (slug: string, path: string): Promise<void> =>

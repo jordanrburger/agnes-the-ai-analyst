@@ -152,7 +152,7 @@ def test_materialize_atomic_on_failure(tmp_path):
 
     bq = _make_stub_bq({"bq.test.orders": "SELECT 1 AS n"})
 
-    with pytest.raises(Exception):
+    with pytest.raises(duckdb.CatalogException):
         materialize_query(
             table_id="broken",
             sql="SELECT * FROM bq.test.does_not_exist",

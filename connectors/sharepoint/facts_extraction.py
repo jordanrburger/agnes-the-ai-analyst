@@ -139,7 +139,7 @@ from connectors.sharepoint.document_dates import document_date
 from connectors.sharepoint.document_dates import now_iso as _now_iso
 from connectors.sharepoint.facts_counts import count_pending_documents, facts_document_counts  # noqa: F401
 from connectors.sharepoint.facts_ledger import is_up_to_date
-from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
+from connectors.sharepoint.facts_exclusions import collection_ids_for, included_files
 from connectors.sharepoint.facts_model import model as _model
 from connectors.sharepoint import facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for

@@ -7,8 +7,6 @@ query side independently.
 """
 
 import pytest
-from unittest.mock import patch, MagicMock
-from tests.conftest import create_mock_extract
 
 
 def _auth(token: str) -> dict:

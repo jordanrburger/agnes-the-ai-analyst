@@ -114,6 +114,7 @@ from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
+from src.models.data_app_jobs import DataAppJob, DataAppJobRun
 from src.models.data_app_tables import DataAppTable
 from src.models.data_app_path_usage_days import DataAppPathUsageDay
 from src.models.data_app_usage_days import DataAppUsageDay
@@ -344,6 +345,8 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AgentActionTool",
+    "AgentConnectionSignIn",
     "AgentSettingsChange",
     "GraphMergeLog",
     "GraphMergeRetainedClaim",
@@ -398,6 +401,7 @@ __all__ = [
     "AgentAvatar",
     "AgentPause",
     "AgentRunShadow",
+    "AgentPriorities",
     "AgentSettingsVersion",
     "AgentQuestion",
     "CantAnswerReport",
@@ -496,6 +500,8 @@ __all__ = [
     "KnowledgeRepositoryLease",
     "DataAppDeployment",
     "DataAppFile",
+    "DataAppJob",
+    "DataAppJobRun",
     "DataAppTable",
     "DataAppPathUsageDay",
     "DataAppUsageDay",

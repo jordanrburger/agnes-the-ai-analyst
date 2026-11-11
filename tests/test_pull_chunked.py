@@ -350,10 +350,10 @@ def test_chunked_download_failure_cleans_up_part_files(tmp_path, monkeypatch):
     fake = _ChronicFail(body=body, accept_ranges=True)
     _inject_fake_client(monkeypatch, fake)
 
-    from cli.client import stream_download
+    from cli.client import AgnesTransportError, stream_download
 
     target = tmp_path / "out.bin"
-    with pytest.raises(Exception):
+    with pytest.raises(AgnesTransportError):
         stream_download("/api/data/x/download", str(target))
 
     assert not target.exists(), "no destination file after total failure"

@@ -33,6 +33,7 @@ _EVENT_BYTES = 16 * 1024 * 1024
 _STOP_REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _RESPONSE_ENDS = frozenset({"response.completed", "response.incomplete", "response.failed"})
 _RESPONSE_EVENTS = frozenset(name.encode() for name in _RESPONSE_ENDS | {"error"})
+_UNSIGNED_THOUGHT = "skip_thought_signature_validator"
 
 
 def _stream_events(text: str) -> Iterator[dict[str, Any] | None]:
@@ -238,6 +239,24 @@ def prepare_response_body(raw: bytes) -> tuple[bytes, str]:
     return raw, model
 
 
+def vertex_body(raw: bytes, model: str) -> bytes:
+    body = json.loads(raw)
+    body["model"] = model
+    messages = body.get("messages")
+    for message in messages if isinstance(messages, list) and model.startswith("google/") else []:
+        calls = message.get("tool_calls") if isinstance(message, dict) else None
+        first = calls[0] if isinstance(calls, list) and calls else None
+        if not isinstance(first, dict):
+            continue
+        extra = first.get("extra_content")
+        extra = extra if isinstance(extra, dict) else {}
+        google = extra.get("google")
+        google = google if isinstance(google, dict) else {}
+        if not google.get("thought_signature"):
+            first["extra_content"] = {**extra, "google": {**google, "thought_signature": _UNSIGNED_THOUGHT}}
+    return json.dumps(body).encode()
+
+
 @dataclass(frozen=True)
 class _Wire:
     path: str
@@ -301,6 +320,14 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         ) from exc
     if target.wire != wire:
         raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
+    if target.kind == "vertex":
+        body = vertex_body(body, target.model)
+
+    def listed(usage: dict[str, Any] | None, summary: _otel.CompletionSummary | None = None) -> None:
+        if usage and usage.get("model") == target.model:
+            usage["model"] = model
+        if summary is not None and summary.model == target.model:
+            summary.model = model
 
     turn = broker._turn_for_row(row, started_at=datetime.now(UTC))
     context = broker._completion_context(row, agent_row=agent_row, caller_user_id=caller_user_id, turn=turn)
@@ -308,6 +335,7 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     forward_started = time.perf_counter()
 
     def record(usage: dict[str, Any] | None, summary: _otel.CompletionSummary, **outcome: Any) -> None:
+        listed(usage, summary)
         broker._record_completion(
             context=context,
             span=None,
@@ -324,6 +352,7 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     def account(usage: dict[str, Any] | None) -> None:
         if not usage:
             return
+        listed(usage)
         try:
             if session_id:
                 add_turn_usage(session_id, usage, turn_id=context.turn_id)
@@ -400,6 +429,10 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     account(usage)
     if resp.status_code == 200:
         timing(None)
+    if target.kind == "vertex" and resp.status_code == 401:
+        from app.auth.vertex_gcp import clear_token_cache
+
+        clear_token_cache()
     refusal = broker._upstream_error_type(resp.content) if resp.status_code >= 400 else None
     if resp.status_code >= 400:
         logger.warning(

@@ -25,6 +25,8 @@ import {
 import type { Membership, UserToken } from '../../features/admin-user-detail/types'
 import { LibraryPreviewBody, libraryPreviewMeta } from '../../features/admin-user-detail/library'
 import { humanError } from '../../api/errorMessages'
+import { serviceAccountApi } from '../../features/admin-service-account/api'
+import { BoundAppsWarning, useBoundApps } from '../../features/admin-service-account/dialogs'
 
 export const Route = createFileRoute('/admin/users_/$user_id')({
   remountDeps: ({ params }) => params.user_id,
@@ -49,6 +51,13 @@ function AdminUserDetailRoute() {
   const now = Date.now()
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const accounts = useMemo(() => serviceAccountApi(api), [api])
+  const endsAccount = confirm?.kind === 'deactivate' || confirm?.kind === 'delete'
+  const boundApps = useBoundApps(
+    accounts.get,
+    endsAccount ? user_id : null,
+    bootstrap.flags?.guards.service_accounts_v2 === true,
+  )
   const [renaming, setRenaming] = useState(false)
   const [link, setLink] = useState<LinkResult | null>(null)
   const [sessionsOffset, setSessionsOffset] = useState(0)
@@ -364,6 +373,7 @@ function AdminUserDetailRoute() {
         }
         busyLabel="Working…"
         busy={confirmBusy}
+        confirmDisabled={boundApps.blocked}
         tone={confirm?.kind === 'reset' ? 'primary' : 'danger'}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
@@ -373,7 +383,14 @@ function AdminUserDetailRoute() {
           else if (confirm?.kind === 'remove-group') removeGroup.mutate(confirm.membership)
           else if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
         }}
-      />
+      >
+        {endsAccount && (
+          <BoundAppsWarning
+            query={boundApps.query}
+            action={confirm?.kind === 'delete' ? 'Deleting' : 'Deactivating'}
+          />
+        )}
+      </ConfirmAction>
       <ConfirmAction
         open={syncGroupsMessage !== null}
         title="Delete its Power BI sync groups too?"

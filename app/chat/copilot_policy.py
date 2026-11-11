@@ -161,8 +161,7 @@ def select_model_policy(
         return CopilotModelPolicy(model, served.reasoning_effort, served.wire)
     if not isinstance(model, str) or model not in SUPPORTED_MODELS:
         raise ValueError(
-            "Unsupported Copilot model; use an enabled Claude 5.5 model or a model an openai or openai_compat named "
-            "provider lists"
+            "Unsupported Copilot model; use an enabled Claude 5.5 model or a model a named provider serves to chat"
         )
     if not isinstance(effort, str) or effort not in SUPPORTED_EFFORTS:
         raise ValueError("Unsupported Copilot reasoning effort")

@@ -75,6 +75,7 @@ export const errorCode = (error: unknown): string => {
   if (isRecord(detail)) {
     if (typeof detail.kind === 'string') return detail.kind
     if (typeof detail.code === 'string') return detail.code
+    if (typeof detail.error === 'string') return detail.error
   }
   if (typeof body.error === 'string') return body.error
   return typeof detail === 'string' && !/\s/.test(detail) ? detail : ''

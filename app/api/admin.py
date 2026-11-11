@@ -856,7 +856,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_invalid",
                 f"{path}.reasoning_effort",
-                "reasoning_effort applies to an openai or openai_compat provider only",
+                "reasoning_effort applies to an openai, openai_compat or vertex provider only",
             )
         if not isinstance(effort, str) or effort not in PROVIDER_EFFORTS:
             raise _ai_routing_refusal(
