@@ -478,7 +478,7 @@ def _client(monkeypatch, user_id: str):
     from app.api.workflow_approvals import router
     from app.auth.dependencies import get_current_user
 
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: True)
+    monkeypatch.setattr("src.workflows.exposure.mode", lambda: "full")
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: {"id": user_id, "email": f"{user_id}@example.com"}
