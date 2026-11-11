@@ -381,7 +381,7 @@ async def call_passthrough(
         shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
     _audit_call(ctx, tool_id, tool, source, plan, result)
     text, data, error_detail = shaped
-    if ctx.reader_only and pii_fields and result.data is None:
+    if ctx.reader_only and pii_fields and result.data is None and not result.is_error:
         return PassthroughOutcome(
             UPSTREAM_ERROR,
             "pii_unredactable",
