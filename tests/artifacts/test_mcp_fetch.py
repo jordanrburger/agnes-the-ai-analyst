@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import math
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 from datetime import date, datetime
 
@@ -12,6 +15,7 @@ from app.services.passthrough_call import Attribution, PassthroughContext, Passt
 from src.artifacts.mcp_fetch import (
     FetchLimits,
     fetch_digest,
+    release_fetch_call,
     reserve_fetch_call,
     resolve_arguments,
     resolved_args_digest,
@@ -44,6 +48,8 @@ class Upstream:
     async def __call__(self, tool_id, arguments, ctx, before_dispatch=None):
         if before_dispatch is not None:
             held = before_dispatch()
+            if inspect.isawaitable(held):
+                held = await held
             if held is not None:
                 return held
         self.calls.append((tool_id, dict(arguments), ctx))
@@ -406,6 +412,9 @@ def test_the_daily_budget_counter_is_atomic_and_per_artifact(pg_engine):
     assert [reserve_fetch_call("art-budget", 2, repo=repo) for _ in range(3)] == [True, True, False]
     assert reserve_fetch_call("art-other", 2, repo=repo) is True
     assert reserve_fetch_call("art-budget", 0, repo=repo) is True
+    release_fetch_call("art-budget", repo=repo)
+    release_fetch_call("art-budget", repo=repo)
+    assert reserve_fetch_call("art-budget", 2, repo=repo, timeout_ms=5000) is True
 
 
 def test_admission_is_checked_before_every_page():
@@ -592,3 +601,123 @@ def test_outcome_kinds_have_one_definition():
     for kind in ("OK", "FORBIDDEN", "UNAVAILABLE", "UPSTREAM_ERROR", "TOO_LARGE"):
         assert getattr(executor, kind) is getattr(service, kind)
     assert {executor.BUDGET_EXHAUSTED, executor.DEADLINE, executor.INVALID}.isdisjoint(service.OUTCOME_KINDS)
+
+
+def _wait_for(predicate, seconds: float = 2.0) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return predicate()
+
+
+def test_a_reservation_that_finishes_after_the_deadline_is_released_and_never_dispatched():
+    from src.artifacts.mcp_fetch import _RunState, reserve_before_dispatch
+
+    released = []
+
+    def slow_budget(artifact_id, cap):
+        time.sleep(0.3)
+        return True
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    state = _RunState(limits=FetchLimits(), deadline=time.monotonic() + 0.1, pool=pool)
+    held = asyncio.run(reserve_before_dispatch(state, slow_budget, released.append, "art1"))
+    assert held is not None and held.kind == "deadline"
+    assert released == ["art1"]
+    pool.shutdown()
+
+
+def test_a_run_cut_off_while_reserving_never_dispatches_and_releases_the_reservation():
+    reserved, released = [], []
+
+    def slow_budget(artifact_id, cap):
+        time.sleep(0.3)
+        reserved.append(artifact_id)
+        return True
+
+    upstream = Upstream(_ok({"items": []}))
+    started = time.monotonic()
+    run = asyncio.run(
+        run_fetches(
+            [_fetch()],
+            {"id": "u1"},
+            run_date=RUN_DATE,
+            deadline=time.monotonic() + 0.1,
+            attribution=Attribution("art1", 2, "run1"),
+            admit=_admit_all,
+            call=upstream,
+            budget=slow_budget,
+            release=released.append,
+            resolve_tool=lambda source, tool: f"{source}.{tool}",
+            context_factory=_ctx,
+            workers=ThreadPoolExecutor(max_workers=2),
+        )
+    )
+    assert time.monotonic() - started < 0.3
+    assert run.fetches["issues"].kind == "deadline"
+    assert upstream.calls == []
+    assert _wait_for(lambda: released == ["art1"])
+    assert reserved == ["art1"]
+
+
+def test_an_expired_run_keeps_its_worker_slot_until_the_worker_returns():
+    pool = ThreadPoolExecutor(max_workers=1)
+    gate = threading.Event()
+    resolved = []
+
+    def blocked_admit(fetch):
+        gate.wait(5)
+
+    def resolve(source, tool):
+        resolved.append(tool)
+        return f"{source}.{tool}"
+
+    def runner(admit, deadline_s):
+        return run_fetches(
+            [_fetch()],
+            {"id": "u1"},
+            run_date=RUN_DATE,
+            deadline=time.monotonic() + deadline_s,
+            attribution=Attribution("art1", 2, "run1"),
+            admit=admit,
+            call=Upstream(_ok({"items": [{"id": 1}]})),
+            budget=lambda artifact_id, cap: True,
+            resolve_tool=resolve,
+            context_factory=_ctx,
+            workers=pool,
+        )
+
+    async def scenario():
+        started = time.monotonic()
+        first = await runner(blocked_admit, 0.2)
+        first_took = time.monotonic() - started
+        second = asyncio.create_task(runner(_admit_all, 10))
+        await asyncio.sleep(0.3)
+        waiting = list(resolved)
+        gate.set()
+        return first, first_took, waiting, await second
+
+    first, first_took, waiting, second = asyncio.run(scenario())
+    assert first.fetches["issues"].kind == "deadline"
+    assert first_took < 1
+    assert waiting == ["search_issues"]
+    assert second.fetches["issues"].ok
+    pool.shutdown()
+
+
+def test_response_sizing_stops_once_the_cap_is_passed():
+    from connectors.mcp.client import response_size
+
+    rendered = []
+
+    class Cell:
+        def __str__(self):
+            rendered.append(1)
+            return "x" * 50
+
+    size = response_size("", [Cell() for _ in range(10000)], limit=200)
+    assert size > 200
+    assert len(rendered) < 20
+    assert response_size("ok", {"a": "xxxxxx"}, limit=None) == 15

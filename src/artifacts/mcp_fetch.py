@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
 import hashlib
 import json
 import logging
 import math
 import re
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Awaitable, Callable, Iterable
 
+from src.request_memo import without_request_memo
 from app.services.passthrough_call import (
     FORBIDDEN,
     OK,
@@ -472,25 +477,69 @@ class _BudgetSpent(Exception):
     pass
 
 
-def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None) -> bool:
+def _budget_day() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
+def _bounded_statement(conn: Any, timeout_ms: int | None) -> None:
+    if timeout_ms is not None:
+        import sqlalchemy as sa
+
+        conn.execute(sa.text("SELECT set_config('statement_timeout', :v, true)"), {"v": f"{max(1, timeout_ms)}ms"})
+
+
+def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None, timeout_ms: int | None = None) -> bool:
     if cap <= 0:
         return True
     if repo is None:
         from src.repositories import artifacts_repo
 
         repo = artifacts_repo()
-    day = datetime.now(UTC).strftime("%Y-%m-%d")
     try:
         with repo.engine.begin() as conn:
-            if repo.bump_counter(conn, BUDGET_SCOPE, artifact_id, day) > cap:
+            _bounded_statement(conn, timeout_ms)
+            if repo.bump_counter(conn, BUDGET_SCOPE, artifact_id, _budget_day()) > cap:
                 raise _BudgetSpent
     except _BudgetSpent:
         return False
     return True
 
 
+def release_fetch_call(artifact_id: str, *, repo: Any = None) -> None:
+    if repo is None:
+        from src.repositories import artifacts_repo
+
+        repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.bump_counter(conn, BUDGET_SCOPE, artifact_id, _budget_day(), amount=-1)
+
+
+_POOLS: dict[int, ThreadPoolExecutor] = {}
+_POOLS_LOCK = threading.Lock()
+
+
+def fetch_workers(size: int) -> ThreadPoolExecutor:
+    with _POOLS_LOCK:
+        pool = _POOLS.get(size)
+        if pool is None:
+            pool = ThreadPoolExecutor(max_workers=size, thread_name_prefix="mcp-fetch")
+            _POOLS[size] = pool
+        return pool
+
+
+def _without_memo(fn: Callable[..., Any], *args: Any) -> Any:
+    with without_request_memo():
+        return fn(*args)
+
+
+def _submit(pool: ThreadPoolExecutor, fn: Callable[..., Any], *args: Any) -> Future:
+    context = contextvars.copy_context()
+    return pool.submit(functools.partial(context.run, _without_memo, fn, *args))
+
+
 CallFn = Callable[..., Awaitable[Any]]
 BudgetFn = Callable[[str, int], bool]
+ReleaseFn = Callable[[str], Any]
 AdmitFn = Callable[[dict[str, Any]], Any]
 
 
@@ -498,7 +547,51 @@ AdmitFn = Callable[[dict[str, Any]], Any]
 class _RunState:
     limits: FetchLimits
     deadline: float
+    pool: ThreadPoolExecutor
     run_bytes: int = 0
+
+
+async def _sync(state: _RunState, fn: Callable[..., Any], *args: Any) -> Any:
+    return await asyncio.wrap_future(_submit(state.pool, fn, *args))
+
+
+def _remaining_ms(state: _RunState) -> int:
+    return max(1, int((state.deadline - time.monotonic()) * 1000))
+
+
+def _release_when_granted(
+    pool: ThreadPoolExecutor, release: ReleaseFn | None, artifact_id: str
+) -> Callable[[Future], None]:
+    def done(future: Future) -> None:
+        if release is None or future.cancelled() or future.exception() is not None or not future.result():
+            return
+        try:
+            _submit(pool, release, artifact_id)
+        except RuntimeError:
+            logger.warning("could not release a reserved fetch call for artifact %s", artifact_id)
+
+    return done
+
+
+async def reserve_before_dispatch(
+    state: _RunState, budget: BudgetFn, release: ReleaseFn | None, artifact_id: str
+) -> PassthroughOutcome | None:
+    cap = state.limits.max_calls_per_day
+    future = _submit(state.pool, budget, artifact_id, cap)
+    try:
+        granted = await asyncio.shield(asyncio.wrap_future(future))
+    except asyncio.CancelledError:
+        future.add_done_callback(_release_when_granted(state.pool, release, artifact_id))
+        raise
+    if not granted:
+        return PassthroughOutcome(
+            BUDGET_EXHAUSTED, "budget_exhausted", f"this artifact reached its daily limit of {cap} tool calls"
+        )
+    if time.monotonic() >= state.deadline:
+        if release is not None:
+            await _sync(state, release, artifact_id)
+        return PassthroughOutcome(DEADLINE, "deadline", "the run reached its time limit")
+    return None
 
 
 async def _default_call(
@@ -506,7 +599,7 @@ async def _default_call(
     arguments: dict[str, Any],
     ctx: Any,
     *,
-    before_dispatch: Callable[[], PassthroughOutcome | None] | None = None,
+    before_dispatch: Callable[[], Any] | None = None,
 ) -> Any:
     from app.services.passthrough_call import call_passthrough
 
@@ -534,9 +627,9 @@ def _admission_failure(exc: BaseException) -> _Failure:
     return _Failure(kind, code or "not_admitted", str(exc) or code or "this fetch is not admitted")
 
 
-async def _admit(admit: AdmitFn, fetch: dict[str, Any]) -> None:
+async def _admit(state: _RunState, admit: AdmitFn, fetch: dict[str, Any]) -> None:
     try:
-        await asyncio.to_thread(admit, fetch)
+        await _sync(state, admit, fetch)
     except Exception as exc:
         if isinstance(exc, AdmissionRefused) or getattr(exc, "code", None) or getattr(exc, "kind", None):
             raise _admission_failure(exc) from None
@@ -555,26 +648,27 @@ async def _page(
     artifact_id: str,
     call: CallFn,
     budget: BudgetFn,
+    release: ReleaseFn | None,
     admit: AdmitFn,
 ) -> tuple[Any, int]:
     _check_deadline(state)
-    await _admit(admit, fetch)
+    await _admit(state, admit, fetch)
     _check_deadline(state)
-    cap = state.limits.max_calls_per_day
 
-    def reserve() -> PassthroughOutcome | None:
-        if budget(artifact_id, cap):
-            return None
-        return PassthroughOutcome(
-            BUDGET_EXHAUSTED, "budget_exhausted", f"this artifact reached its daily limit of {cap} tool calls"
-        )
+    def reserve() -> Awaitable[PassthroughOutcome | None]:
+        return reserve_before_dispatch(state, budget, release, artifact_id)
 
     page_cap = min(
         state.limits.max_fetch_bytes,
         max(0, state.limits.max_fetch_bytes - fetch_bytes),
         max(0, state.limits.max_run_bytes - state.run_bytes),
     )
-    outcome = await call(tool_id, arguments, replace(ctx, max_response_bytes=page_cap), before_dispatch=reserve)
+    outcome = await call(
+        tool_id,
+        arguments,
+        replace(ctx, max_response_bytes=page_cap, executor=state.pool),
+        before_dispatch=reserve,
+    )
     _check_deadline(state)
     if outcome.kind != OK:
         raise _Failure(
@@ -620,6 +714,7 @@ async def _fetch_one(
     attribution: Any,
     call: CallFn,
     budget: BudgetFn,
+    release: ReleaseFn | None,
     admit: AdmitFn,
     resolve_tool: Callable[[str, str], str | None],
     context_factory: Callable[[Any, Any], Any],
@@ -636,10 +731,10 @@ async def _fetch_one(
     fetch_bytes = 0
     try:
         async with semaphore:
-            tool_id = await asyncio.to_thread(resolve_tool, spec.source, spec.tool)
+            tool_id = await _sync(state, resolve_tool, spec.source, spec.tool)
             if tool_id is None:
                 raise _Failure(UNAVAILABLE, "tool_not_found", f"tool {spec.source}/{spec.tool} is not registered")
-            ctx = await asyncio.to_thread(context_factory, principal, attribution)
+            ctx = await _sync(state, context_factory, principal, attribution)
             rows: list[tuple[Any, ...]] = []
             seen_keys: set[Any] = set()
             seen_cursors: set[Any] = set()
@@ -667,6 +762,7 @@ async def _fetch_one(
                     artifact_id=_artifact_id(attribution),
                     call=call,
                     budget=budget,
+                    release=release,
                     admit=admit,
                 )
                 pages += 1
@@ -676,7 +772,7 @@ async def _fetch_one(
                     raise FetchSpecError(
                         "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not a list in the answer"
                     )
-                extracted = await asyncio.to_thread(_extract, spec, page_rows, raw_count)
+                extracted = await _sync(state, _extract, spec, page_rows, raw_count)
                 _check_deadline(state)
                 for row in extracted:
                     if spec.dedupe_index is not None:
@@ -783,6 +879,10 @@ def _artifact_id(attribution: Any) -> str:
     return str(getattr(attribution, "artifact_id", None) or "")
 
 
+def _spawn(fetches: list[dict[str, Any]], principal: Any, **kwargs: Any) -> list[asyncio.Task]:
+    return [asyncio.create_task(_fetch_one(fetch, principal, **kwargs)) for fetch in fetches]
+
+
 async def run_fetches(
     fetches: list[dict[str, Any]],
     principal: Any,
@@ -794,33 +894,38 @@ async def run_fetches(
     limits: dict[str, Any] | FetchLimits | None = None,
     call: CallFn | None = None,
     budget: BudgetFn | None = None,
+    release: ReleaseFn | None = None,
+    workers: ThreadPoolExecutor | None = None,
     resolve_tool: Callable[[str, str], str | None] | None = None,
     context_factory: Callable[[Any, Any], Any] | None = None,
 ) -> FetchRun:
     if admit is None:
         raise AdmissionRequired("run_fetches needs an admission check; it never runs fetches unchecked")
     bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
-    state = _RunState(limits=bounds, deadline=deadline)
+    state = _RunState(limits=bounds, deadline=deadline, pool=workers or fetch_workers(bounds.concurrency))
     semaphore = asyncio.Semaphore(bounds.concurrency)
     names = [str(f.get("name") or "") for f in fetches]
-    tasks = [
-        asyncio.create_task(
-            _fetch_one(
-                fetch,
-                principal,
-                run_date=run_date,
-                state=state,
-                semaphore=semaphore,
-                attribution=attribution,
-                call=call or _default_call,
-                budget=budget or reserve_fetch_call,
-                admit=admit,
-                resolve_tool=resolve_tool or resolve_tool_id,
-                context_factory=context_factory or _default_context,
-            )
+    if budget is None:
+
+        def budget(artifact_id: str, cap: int) -> bool:
+            return reserve_fetch_call(artifact_id, cap, timeout_ms=_remaining_ms(state))
+
+        release = release or release_fetch_call
+    with without_request_memo():
+        tasks = _spawn(
+            fetches,
+            principal,
+            run_date=run_date,
+            state=state,
+            semaphore=semaphore,
+            attribution=attribution,
+            call=call or _default_call,
+            budget=budget,
+            release=release,
+            admit=admit,
+            resolve_tool=resolve_tool or resolve_tool_id,
+            context_factory=context_factory or _default_context,
         )
-        for fetch in fetches
-    ]
     deadline_hit = False
     try:
         if tasks:

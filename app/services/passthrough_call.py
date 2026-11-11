@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
+import inspect
 import json
 import logging
 from dataclasses import dataclass, field, replace
@@ -37,12 +40,14 @@ from connectors.mcp.client import (
     ToolCallResult,
     call_tool_async,
     credential_origin,
+    response_size,
 )
 from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
+from src.request_memo import without_request_memo
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +61,7 @@ TOO_LARGE = "too_large"
 OUTCOME_KINDS = frozenset({OK, NEEDS_CONNECTION, FORBIDDEN, THROTTLED, UNAVAILABLE, UPSTREAM_ERROR, TOO_LARGE})
 
 CallTool = Callable[..., Awaitable[ToolCallResult]]
-BeforeDispatch = Callable[[], "PassthroughOutcome | None"]
+BeforeDispatch = Callable[[], Any]
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,7 @@ class PassthroughContext:
     reader_credential_only: bool = False
     attribution: Attribution | None = None
     max_response_bytes: int | None = None
+    executor: Any = None
 
     @property
     def reader_only(self) -> bool:
@@ -262,21 +268,33 @@ def _gate(
     return _Plan(tool=tool, source=source, sign_in_user=sign_in_user, forwarded_agent_id=forwarded_agent_id)
 
 
+def _without_memo(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    with without_request_memo():
+        return fn(*args, **kwargs)
+
+
+async def _off_loop(ctx: PassthroughContext, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    context = contextvars.copy_context()
+    call = functools.partial(context.run, _without_memo, fn, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(ctx.executor, call)
+
+
 def check_passthrough(tool_id: str, arguments: dict[str, Any], ctx: PassthroughContext) -> PassthroughOutcome:
-    plan = _gate(tool_id, arguments, ctx, consume_rate_limit=False)
+    if ctx.reader_only:
+        plan = _without_memo(_gate, tool_id, arguments, ctx, consume_rate_limit=False)
+    else:
+        plan = _gate(tool_id, arguments, ctx, consume_rate_limit=False)
     if isinstance(plan, PassthroughOutcome):
         return plan
     return PassthroughOutcome(OK, "admitted", source_id=plan.source["id"], tool=plan.tool)
 
 
-def _response_bytes(result: ToolCallResult) -> int:
+def _response_bytes(result: ToolCallResult, limit: int | None) -> int:
     measured = getattr(result, "response_bytes", None)
     if isinstance(measured, int):
         return measured
-    size = len((result.text or "").encode("utf-8"))
-    if getattr(result, "structured_present", False) and result.data is not None:
-        size = max(size, len(json.dumps(result.data, default=str).encode("utf-8")))
-    return size
+    structured = result.data if getattr(result, "structured_present", False) else None
+    return response_size(result.text or "", structured, limit)
 
 
 def _failure(exc: BaseException) -> tuple[str, str]:
@@ -298,7 +316,7 @@ async def call_passthrough(
 ) -> PassthroughOutcome:
     forward = call or call_tool_async
     if ctx.reader_only:
-        plan = await asyncio.to_thread(_gate, tool_id, arguments, ctx, consume_rate_limit=True)
+        plan = await _off_loop(ctx, _gate, tool_id, arguments, ctx, consume_rate_limit=True)
     else:
         plan = _gate(tool_id, arguments, ctx, consume_rate_limit=True)
     if isinstance(plan, PassthroughOutcome):
@@ -315,6 +333,8 @@ async def call_passthrough(
     forwarded_arguments = guard.arguments if guard is not None else arguments
     if before_dispatch is not None:
         held = before_dispatch()
+        if inspect.isawaitable(held):
+            held = await held
         if held is not None:
             return replace(held, source_id=held.source_id or source_id, tool=tool)
 
@@ -363,7 +383,7 @@ async def call_passthrough(
         )
 
     pii_fields = tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None
-    size = _response_bytes(result) if ctx.max_response_bytes is not None else 0
+    size = _response_bytes(result, ctx.max_response_bytes) if ctx.max_response_bytes is not None else 0
     if ctx.max_response_bytes is not None and (getattr(result, "too_large", False) or size > ctx.max_response_bytes):
         _audit_call(ctx, tool_id, tool, source, plan, result)
         return PassthroughOutcome(
@@ -376,7 +396,7 @@ async def call_passthrough(
         )
 
     if ctx.reader_only:
-        shaped = await asyncio.to_thread(_shape, result, pii_fields, source, tool, authority.is_admin)
+        shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
     else:
         shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
     _audit_call(ctx, tool_id, tool, source, plan, result)
