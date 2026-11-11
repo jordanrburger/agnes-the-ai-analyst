@@ -181,6 +181,7 @@ __all__ = [
     # External SSO login (design 2026-08-28)
     "sso_config_repo",
     "user_external_identities_repo",
+    "account_merges_repo",
     # Agent registry (v103) — the Library's agent items
     "agents_repo",
     "agent_instruction_revisions_repo",
@@ -824,6 +825,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_external_identities": {
         PG: ("src.repositories.user_external_identities_pg", "UserExternalIdentitiesPgRepository"),
+    },
+    "account_merges": {
+        PG: ("src.repositories.account_merges_pg", "AccountMergesPgRepository"),
     },
     "connection_access_requests": {
         PG: ("src.repositories.connection_access_requests_pg", "ConnectionAccessRequestsPgRepository"),
@@ -1976,6 +1980,10 @@ def user_external_identities_repo() -> Any:
     (design 2026-08-28). PG-only — raises ``RequiresPostgresBackend`` on a
     DuckDB-backed instance."""
     return _build("user_external_identities")
+
+
+def account_merges_repo() -> Any:
+    return _build("account_merges")
 
 
 def connection_access_requests_repo() -> Any:

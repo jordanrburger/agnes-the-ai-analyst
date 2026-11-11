@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+
+class AccountMergesPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def insert(
+        self,
+        conn: Connection,
+        *,
+        merged_user_id: str,
+        survivor_user_id: str,
+        merged_by: str,
+        kept_email: str,
+        report: dict[str, Any],
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO account_merges "
+                "(merged_user_id, survivor_user_id, merged_by, kept_email, report, files_status) "
+                "VALUES (:merged, :survivor, :by, :kept, CAST(:report AS JSONB), 'pending')"
+            ),
+            {
+                "merged": merged_user_id,
+                "survivor": survivor_user_id,
+                "by": merged_by,
+                "kept": kept_email,
+                "report": json.dumps(report),
+            },
+        )
+
+    def get(self, merged_user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM account_merges WHERE merged_user_id = :id"),
+                    {"id": merged_user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def merged_into(self, user_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT survivor_user_id FROM account_merges WHERE merged_user_id = :id"),
+                {"id": user_id},
+            ).scalar()
+
+    def set_files(self, merged_user_id: str, status: str, files_report: dict[str, Any]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE account_merges SET files_status = :status, files_report = CAST(:report AS JSONB) "
+                    "WHERE merged_user_id = :id"
+                ),
+                {"status": status, "report": json.dumps(files_report), "id": merged_user_id},
+            )
