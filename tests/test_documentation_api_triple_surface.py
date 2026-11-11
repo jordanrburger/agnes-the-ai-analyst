@@ -2158,8 +2158,7 @@ _EXEMPT: dict[str, str] = {
         "call, so an agent must not hold that lever"
     ),
     "/api/admin/session-analysis/facets/chat/{thread_id}/capture": (
-        "admin operator action behind the session_analysis_manual_capture "
-        "switch: sends ONE chat conversation's stored signals to corporate "
+        "admin operator action: sends ONE chat conversation's stored signals to corporate "
         "memory, for a conversation re-extracted after it was captured. Same "
         "reasoning as /reextract above -- a single-row repair, not a "
         "scriptable task; and it SPENDS MONEY per call and rewrites stored "

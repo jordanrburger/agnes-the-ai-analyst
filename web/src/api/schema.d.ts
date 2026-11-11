@@ -8322,7 +8322,7 @@ export interface paths {
         put?: never;
         /**
          * Run Correct Refusals
-         * @description Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.
+         * @description Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks. `409 session_analysis_disabled` while session analysis is off.
          */
         post: operations["run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post"];
         delete?: never;
@@ -8373,7 +8373,7 @@ export interface paths {
          *     such as after a re-extraction. Returns the capture status and how many memory signals the stored row
          *     held, never content. `unchanged` means nothing was written: the capture failed or ran out of time
          *     and the stored set was kept, or a newer capture of the conversation came first. It is not queued
-         *     for the job; calling again is safe, and a conversation that has continued is refused. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+         *     for the job; calling again is safe, and a conversation that has continued is refused.
          *     `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
          *     comes from a prompt without memory signals, or when the conversation has continued since the
          *     row was written; `404` when there is no stored row or the conversation can no longer be read.
@@ -76678,19 +76678,8 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
-            /**
-             * Needs Attention
-             * @description The `session_analysis_needs_attention` switch: the page shows Needs attention.
-             * @default false
-             */
-            needs_attention: boolean;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
-            /**
-             * Started By
-             * @default false
-             */
-            started_by: boolean;
             /** Telemetry Sessions */
             telemetry_sessions: boolean;
             /** Waiting Count */
@@ -106011,9 +106000,9 @@ export interface operations {
                 thread_id?: string | null;
                 /** @description Only conversations driven by this agent profile (`agents.id`). */
                 agent_id?: string | null;
-                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). */
                 started_by?: ("person" | "automated" | "api") | null;
-                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                /** @description Only one person's conversations (`users.id`). */
                 user_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
@@ -106360,11 +106349,11 @@ export interface operations {
             query?: {
                 days?: number;
                 source?: string | null;
-                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). */
                 started_by?: ("person" | "automated" | "api") | null;
-                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                /** @description Only one person's conversations (`users.id`). */
                 user_id?: string | null;
-                /** @description Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch. */
+                /** @description Only conversations with this agent (`agents.id`). */
                 agent_id?: string | null;
             };
             header?: {

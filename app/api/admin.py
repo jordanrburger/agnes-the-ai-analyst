@@ -7890,48 +7890,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
-        "needs_attention": {
-            "kind": "object",
-            "hint": (
-                "A Needs attention section at the top of the Overview tab on /admin/session-analysis, "
-                "with open Topic Findings and the worst problems in the selected window."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "needs_attention", "enabled"), False),
-                    "hint": "Off by default. Applies on the next page load, no restart.",
-                },
-            },
-        },
-        "run_end": {
-            "kind": "object",
-            "hint": (
-                "A verdict rule that files a conversation whose latest agent run was recorded as "
-                "stopped as a technical failure. It can turn a success into a failure."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "run_end", "enabled"), False),
-                    "hint": "Off by default. Applies to conversations extracted from now on, no restart.",
-                },
-            },
-        },
-        "started_by": {
-            "kind": "object",
-            "hint": (
-                "Started by, Person and Agent filters on /admin/session-analysis, so success rates "
-                "can be read without automated conversations."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "started_by", "enabled"), False),
-                    "hint": "Off by default. Applies on the next page load, no restart.",
-                },
-            },
-        },
         "correct_refusal": {
             "kind": "object",
             "hint": (
@@ -7939,29 +7897,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "withheld leaves failure rates and stays visible. One small AI call per failed conversation."
             ),
             "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "correct_refusal", "enabled"), False),
-                    "hint": "Off by default. Spends a small amount per failed conversation.",
-                },
                 "model": {
                     "kind": "string",
                     "default": "",
                     "hint": "The model for this check. Use the cheapest one this instance can call.",
-                },
-            },
-        },
-        "manual_capture": {
-            "kind": "object",
-            "hint": (
-                "An admin route that sends one chat conversation's stored signals to corporate memory "
-                "now, for a conversation re-extracted after it was captured."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "manual_capture", "enabled"), False),
-                    "hint": "Off by default. Each call spends one capture's AI calls.",
                 },
             },
         },

@@ -304,6 +304,9 @@ def run_facets_tick(
     started = time.monotonic()
     store_stats = _empty_stats()
     if use_pg():
+        from app.worker.kinds_session_facets import note_correct_refusal_cutover
+
+        note_correct_refusal_cutover()
         store_cap, store_budget = _shares(max_sessions_per_run, time_budget_seconds)
         deadline = None if store_budget is None else started + store_budget
         try:

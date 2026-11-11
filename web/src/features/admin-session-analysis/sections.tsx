@@ -110,7 +110,6 @@ export interface PageContext {
   onPrompt: () => void
   filters: ConversationFilters
   audience: ConversationFilters
-  startedBy: boolean
   conversations: ReturnType<typeof useConversations>
   audit: ReturnType<typeof useAudit>
   topics: ReturnType<typeof useTopics>
@@ -297,12 +296,12 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
             })
           }
         />
-        {ctx.startedBy && <AudienceFilter filters={ctx.audience} />}
+        <AudienceFilter filters={ctx.audience} />
       </>
     ),
     body: (
       <>
-        {ctx.startedBy && <AudienceChips filters={ctx.audience} />}
+        <AudienceChips filters={ctx.audience} />
         <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={4} />
         <ViewTabs
           views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
@@ -532,16 +531,12 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       ),
     },
     { id: 'corpus', title: 'By source', body: <SourceTable rows={summary.by_source} /> },
-    ...(ctx.startedBy
-      ? [
-          {
-            id: 'started-by',
-            title: 'Started by',
-            meta: 'People asked in chat or a signed-in session. Automated means a schedule, webhook, delegation, workflow or task started it. API means a call with an access token, from a person or a script.',
-            body: <StartedByTable rows={summary.by_started_by ?? []} />,
-          },
-        ]
-      : []),
+    {
+      id: 'started-by',
+      title: 'Started by',
+      meta: 'People asked in chat or a signed-in session. Automated means a schedule, webhook, delegation, workflow or task started it. API means a call with an access token, from a person or a script.',
+      body: <StartedByTable rows={summary.by_started_by ?? []} />,
+    },
     {
       id: 'tools',
       title: 'Most-used tools',

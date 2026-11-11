@@ -569,24 +569,6 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
-    "session_analysis_run_end": SweptFlag(("session_analysis", "run_end", "enabled")),
-    "session_analysis_needs_attention": SweptFlag(
-        ("session_analysis", "needs_attention", "enabled"), inert_while_off=("session_analysis",)
-    ),
-    "session_analysis_started_by": SweptFlag(
-        ("session_analysis", "started_by", "enabled"),
-        (
-            StatusProbe(
-                "admin",
-                "/api/admin/session-analysis/facets?started_by=automated",
-                (404,),
-                (200,),
-                off_code="session_analysis_started_by_disabled",
-            ),
-        ),
-    ),
-    "session_analysis_correct_refusal": SweptFlag(("session_analysis", "correct_refusal", "enabled")),
-    "session_analysis_manual_capture": SweptFlag(("session_analysis", "manual_capture", "enabled")),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
