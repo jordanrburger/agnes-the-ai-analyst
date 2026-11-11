@@ -113,9 +113,14 @@ def apply_ends(
     *,
     actor_id: str | None,
 ) -> EndsOutcome:
-    from src.repositories import artifact_access_ends_repo
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
 
-    repo = artifact_access_ends_repo()
+    try:
+        repo = artifact_access_ends_repo()
+    except RequiresPostgresBackend:
+        if instructions:
+            raise
+        return EndsOutcome()
     now = repo.db_now(conn)
     rows: dict[Key, dict[str, Any]] = {
         (r["target_kind"], r["target_id"]): r for r in repo.list_for(artifact_id, conn=conn)
