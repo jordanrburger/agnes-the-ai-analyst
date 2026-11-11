@@ -126,6 +126,10 @@ def test_arguments_are_checked_against_the_tool_inputs_after_dates_resolve_and_p
         (False, "fetch_arguments_invalid"),
         (True, None),
         ({}, None),
+        ({"$schema": "https://invalid.example/schema", "type": "object"}, "fetch_tool_schema_unavailable"),
+        ({"$schema": 5, "type": "object"}, "fetch_tool_schema_unavailable"),
+        ({**SCHEMA, "$schema": "http://json-schema.org/draft-07/schema#"}, None),
+        ({**SCHEMA, "$schema": "https://json-schema.org/draft/2020-12/schema"}, None),
     ],
 )
 def test_the_schema_check_fails_closed_and_honours_boolean_schemas(schema, code):

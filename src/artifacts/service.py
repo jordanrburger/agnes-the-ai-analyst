@@ -2549,8 +2549,10 @@ class ArtifactsService:
 
         def guard(conn: Connection) -> None:
             locked = self.repo.get_in(conn, artifact_id, for_update=True)
-            if locked is not None:
-                require_viewer_mode("shared", self._head_manifest(locked))
+            head = (locked or {}).get("head_version")
+            version = self.repo.get_version_in(conn, artifact_id, int(head)) if head is not None else None
+            if version is not None:
+                require_viewer_mode("shared", self._inherited_queries(version))
 
         return guard
 

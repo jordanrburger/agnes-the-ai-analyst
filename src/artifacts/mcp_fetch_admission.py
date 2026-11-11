@@ -195,7 +195,14 @@ def _schema_refusal(fetch: Fetch, schema: Any) -> tuple[str | None, str | None]:
     import jsonschema
 
     try:
-        validator_class = jsonschema.validators.validator_for(schema)
+        validator_class = jsonschema.validators.validator_for(schema, default=None)
+        if validator_class is None and isinstance(schema, dict) and "$schema" in schema:
+            return (
+                unavailable,
+                f"the stored input schema of {fetch.tool_ref} names a JSON Schema dialect Agnes does not know",
+            )
+        if validator_class is None:
+            validator_class = jsonschema.validators.validator_for(schema)
         validator_class.check_schema(schema)
         errors = sorted(validator_class(schema).iter_errors(arguments), key=lambda e: [str(p) for p in e.absolute_path])
     except Exception:  # noqa: BLE001

@@ -2485,6 +2485,45 @@ def test_a_publish_racing_a_switch_to_shared_is_refused_and_leaves_nothing_behin
     assert not [key for key in store.objects if f"/{pub['id']}/v2/" in key]
 
 
+def test_the_shared_switch_reads_the_head_on_its_own_write_connection(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
+):
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    _shared_backing(monkeypatch)
+    state: dict[str, object] = {"guard_conn": None, "head_reads": []}
+    real_set, real_get_version, real_get_version_in = (
+        svc.repo.set_data_settings,
+        svc.repo.get_version,
+        svc.repo.get_version_in,
+    )
+
+    def watched_set(artifact_id, *, guard=None, **fields):
+        def watched(conn):
+            state["guard_conn"] = conn
+            try:
+                guard(conn)
+            finally:
+                state["guard_conn"] = None
+
+        return real_set(artifact_id, guard=watched, **fields)
+
+    def no_new_connection(*args, **kwargs):
+        assert state["guard_conn"] is None, "the guard opened a new connection for the head"
+        return real_get_version(*args, **kwargs)
+
+    def on_conn(conn, *args, **kwargs):
+        if state["guard_conn"] is not None:
+            state["head_reads"].append(conn is state["guard_conn"])
+        return real_get_version_in(conn, *args, **kwargs)
+
+    monkeypatch.setattr(svc.repo, "set_data_settings", watched_set)
+    monkeypatch.setattr(svc.repo, "get_version", no_new_connection)
+    monkeypatch.setattr(svc.repo, "get_version_in", on_conn)
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
+    assert state["head_reads"] == [True]
+    assert svc.data_settings(pub["id"])["data_mode"] == "shared"
+
+
 def test_a_switch_to_shared_racing_a_publish_with_fetches_sees_the_new_head(
     svc, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
 ):
