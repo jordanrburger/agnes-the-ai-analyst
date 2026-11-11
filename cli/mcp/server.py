@@ -1811,7 +1811,7 @@ def data_app_alert_slack_channel_add(slug: str, channel: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_alert_slack_channel_add({slug})", exc)) from exc
 
 
-@tool(read_only=False, title="Remove App Alert Slack Channel")
+@tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Slack Channel")
 def data_app_alert_slack_channel_remove(slug: str, channel: str) -> dict:
     """Remove a Slack channel from a data app's alerts — app owner or Admin only.
 
@@ -1848,7 +1848,7 @@ def data_app_alert_webhook_add(slug: str, url: str, events: list[str] | None = N
         raise ValueError(_mcp_error(f"data_app_alert_webhook_add({slug})", exc)) from exc
 
 
-@tool(read_only=False, title="Remove App Alert Webhook")
+@tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Webhook")
 def data_app_alert_webhook_remove(slug: str, webhook_id: str) -> dict:
     """Remove a webhook from a data app's alerts — app owner or Admin only.
 

@@ -12685,7 +12685,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, title="Remove App Alert Slack Channel")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Slack Channel")
     async def data_app_alert_slack_channel_remove(slug: str, channel: str) -> dict:
         """Remove a Slack channel from a data app's alerts — app owner or Admin only.
 
@@ -12728,7 +12728,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, title="Remove App Alert Webhook")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Webhook")
     async def data_app_alert_webhook_remove(slug: str, webhook_id: str) -> dict:
         """Remove a webhook from a data app's alerts — app owner or Admin only.
 
