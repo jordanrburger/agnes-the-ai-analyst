@@ -5,6 +5,7 @@ import { LongList, Note, QUICK_FILTER_THRESHOLD, StateView, matchesAllTerms } fr
 import { toast } from '../../patterns/toast'
 import type { ApiClient } from '../../api/client'
 import { ShareDialog } from '../share-dialog/ShareDialog'
+import { AccessEndNote } from './AccessEndField'
 import { AccessExtras } from './AccessExtras'
 import { CommentRules } from './CommentRules'
 import {
@@ -175,6 +176,15 @@ export function AccessSection({
         <p className="tw:m-0">
           {reach?.title} — <span className="tw:text-muted-foreground">{reach?.description}</span>
         </p>
+        <AccessEndNote
+          endsAt={
+            reachOf(artifact, publicLinks) === 'public'
+              ? artifact.public_link_ends_at
+              : reachOf(artifact, publicLinks) === 'everyone'
+                ? artifact.everyone_ends_at
+                : null
+          }
+        />
       </div>
       {canEditRules && !canShare ? (
         <CommentRules client={client} artifact={artifact} />

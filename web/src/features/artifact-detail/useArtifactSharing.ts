@@ -9,6 +9,7 @@ import {
   type ShareTarget,
 } from './api'
 import type { Reach } from './access'
+import { sameEnd } from './accessEnds'
 import {
   SharingConflict,
   SharingSaveFailure,
@@ -19,6 +20,7 @@ import {
   sharingDirty,
   sharingDraft,
   sharingSummary,
+  endSummary,
   type PasswordMode,
   type SharingDraft,
   type SharingRole,
@@ -57,6 +59,7 @@ export function useArtifactSharing({
   const saving = useRef(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [endProblems, setEndProblems] = useState<Record<string, string>>({})
   const [query, setQuery] = useState('')
   const [term, setTerm] = useState('')
   useEffect(() => {
@@ -73,6 +76,7 @@ export function useArtifactSharing({
     setPending(null)
     setProblem(null)
     setFeedback(null)
+    setEndProblems({})
     setQuery('')
   }, [id, enabled])
   const actual = state.data?.artifact.id === id ? state.data : null
@@ -85,6 +89,7 @@ export function useArtifactSharing({
     setPending(change(draft))
     setProblem(null)
     setFeedback(null)
+    setEndProblems({})
   }
   const addPerson = (person: PersonMatch) =>
     edit((value) => {
@@ -168,6 +173,15 @@ export function useArtifactSharing({
       ...value,
       grants: value.grants.map((g) => (g.key === key ? { ...g, removed: false } : g)),
     }))
+  const setEnds = (key: string, endsAt: string | null) =>
+    edit((value) => ({
+      ...value,
+      ...(key === 'public' ? { publicEndsAt: endsAt } : {}),
+      ...(key === 'everyone' ? { everyoneEndsAt: endsAt } : {}),
+      grants: value.grants.map((g) =>
+        g.key === key && !g.removed && !g.locked && !g.isEveryone ? { ...g, endsAt } : g,
+      ),
+    }))
   const setAudience = (audience: Reach) =>
     edit((value) =>
       audience === 'public' && !context?.public_links ? value : { ...value, audience },
@@ -186,6 +200,7 @@ export function useArtifactSharing({
     saving.current = true
     setBusy(true)
     setProblem(null)
+    setEndProblems({})
     try {
       const next = await saveSharing(client, baseline ?? actual, draft)
       publish(next)
@@ -195,7 +210,11 @@ export function useArtifactSharing({
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(id) })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save sharing.'
-      setProblem(message)
+      const endField = error instanceof SharingSaveFailure ? error.endField : undefined
+      if (endField?.key) {
+        setProblem(null)
+        setEndProblems({ [endField.key]: endField.message })
+      } else setProblem(message)
       try {
         const current = await readSharing(client, id)
         publish(current)
@@ -231,6 +250,7 @@ export function useArtifactSharing({
     setBaseline(null)
     setProblem(null)
     setFeedback(null)
+    setEndProblems({})
     void state.refetch()
   }
   const retry = async () => {
@@ -267,6 +287,8 @@ export function useArtifactSharing({
         (level) => roleRank(level) <= roleRank(cap),
       )
     },
+    setEnds,
+    endProblems,
     setAudience,
     setPasswordMode,
     setPassword,
@@ -282,12 +304,21 @@ export function useArtifactSharing({
             .filter(
               (g) =>
                 !g.removed &&
-                !saved?.grants.some((held) => held.key === g.key && held.level === g.level),
+                !saved?.grants.some(
+                  (held) =>
+                    held.key === g.key &&
+                    held.level === g.level &&
+                    (g.isEveryone
+                      ? sameEnd(saved?.everyoneEndsAt, draft.everyoneEndsAt)
+                      : sameEnd(held.endsAt, g.endsAt)),
+                ),
             )
-            .map(
-              (g) =>
-                `${g.name}: ${g.level === 'manage' ? 'Editor' : g.level === 'contribute' ? 'Commenter' : 'Reader'}`,
-            ),
+            .map((g) => {
+              const role =
+                g.level === 'manage' ? 'Editor' : g.level === 'contribute' ? 'Commenter' : 'Reader'
+              const ends = g.isEveryone ? draft.everyoneEndsAt : g.endsAt
+              return `${g.name}: ${role}${ends ? ` · ${endSummary(ends)}` : ''}`
+            }),
           ...(draft.audience === 'public' && draft.passwordMode !== 'keep'
             ? [
                 draft.passwordMode === 'remove'

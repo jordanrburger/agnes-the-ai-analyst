@@ -16,6 +16,7 @@ import type { PersonMatch, ShareTarget } from './api'
 import type { UseArtifactSharing } from './useArtifactSharing'
 import { useChoiceOrientation } from './useChoiceOrientation'
 import { SharingSummary } from './SharingSummary'
+import { AccessEndField, endedAccess } from './AccessEndField'
 
 const ROLES = [
   { value: 'read', label: 'Reader', hint: 'Opens and reads the artifact' },
@@ -63,6 +64,8 @@ export function SharingEditor({
       />
     )
   const disabled = sharing.busy || !sharing.canShare
+  const grantEnds = (grant: (typeof draft.grants)[number]) =>
+    grant.isEveryone ? draft.everyoneEndsAt : grant.endsAt
   const targets: Target[] = [
     ...sharing.groups
       .filter(
@@ -133,8 +136,24 @@ export function SharingEditor({
           </RadioGroup.Item>
         </RadioGroup>
       </div>
+      {draft.audience === 'everyone' && (
+        <AccessEndField
+          target="Everyone"
+          endsAt={draft.everyoneEndsAt}
+          disabled={disabled}
+          problem={sharing.endProblems.everyone}
+          onChange={(endsAt) => sharing.setEnds('everyone', endsAt)}
+        />
+      )}
       {draft.audience === 'public' && (
         <div className="tw:flex tw:flex-col tw:gap-2">
+          <AccessEndField
+            target="the public link"
+            endsAt={draft.publicEndsAt}
+            disabled={disabled}
+            problem={sharing.endProblems.public}
+            onChange={(endsAt) => sharing.setEnds('public', endsAt)}
+          />
           <Select
             aria-label="Public link password"
             disabled={disabled}
@@ -243,7 +262,7 @@ export function SharingEditor({
               )
             }
             sub={grant.kind === 'group' ? 'Group' : grant.email}
-            muted={grant.removed}
+            muted={grant.removed || endedAccess(grantEnds(grant))}
             note={
               grant.removed
                 ? draft.audience !== 'private'
@@ -268,6 +287,17 @@ export function SharingEditor({
                 </Button>
               ) : (
                 <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                  {!grant.locked && (!grant.isEveryone || draft.audience !== 'everyone') && (
+                    <AccessEndField
+                      target={grant.name}
+                      endsAt={grantEnds(grant)}
+                      disabled={disabled}
+                      problem={sharing.endProblems[grant.isEveryone ? 'everyone' : grant.key]}
+                      onChange={(endsAt) =>
+                        sharing.setEnds(grant.isEveryone ? 'everyone' : grant.key, endsAt)
+                      }
+                    />
+                  )}
                   <Select
                     aria-label={`Role for ${grant.name}`}
                     items={[

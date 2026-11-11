@@ -205,3 +205,65 @@ it.each([true, false])(
     )
   },
 )
+
+const FUTURE = '2099-01-01T00:00:00+01:00'
+
+it('sends only the ends the person changed and null for a cleared one', async () => {
+  const { client, state, writes } = server()
+  Object.assign(state, {
+    users: [
+      { user_id: 'u1', email: 'u1@example.test', name: 'U One', level: 'read', ends_at: FUTURE },
+      { user_id: 'u2', email: 'u2@example.test', name: 'U Two', level: 'read', ends_at: FUTURE },
+    ],
+    group_ends: { finance: { ends_at: FUTURE, ended: false } },
+  })
+  const baseline = await readSharing(client, 'a')
+  const draft = sharingDraft(baseline)
+  draft.grants = draft.grants.map((g) =>
+    g.id === 'u1'
+      ? { ...g, endsAt: null }
+      : g.id === 'u2'
+        ? { ...g, endsAt: '2099-02-01T00:00:00+01:00' }
+        : g,
+  )
+  await saveSharing(client, baseline, draft)
+  expect(writes).toHaveLength(1)
+  const body = writes[0]?.body as { users: unknown[]; group_ends_at?: unknown }
+  expect(body.users).toEqual([
+    { email: 'u1@example.test', level: 'read', ends_at: null },
+    { email: 'u2@example.test', level: 'read', ends_at: '2099-02-01T00:00:00+01:00' },
+  ])
+  expect(body.group_ends_at).toBeUndefined()
+})
+
+it('sends a changed group end by group id', async () => {
+  const { client, state, writes } = server()
+  Object.assign(state, { group_ends: { finance: { ends_at: FUTURE, ended: false } } })
+  const baseline = await readSharing(client, 'a')
+  const draft = sharingDraft(baseline)
+  draft.grants = draft.grants.map((g) =>
+    g.id === 'finance' ? { ...g, endsAt: '2099-03-01T00:00:00+01:00' } : g,
+  )
+  await saveSharing(client, baseline, draft)
+  expect((writes[0]?.body as { group_ends_at: unknown }).group_ends_at).toEqual({
+    finance: '2099-03-01T00:00:00+01:00',
+  })
+})
+
+it('sets the Everyone end through settings and the public link end with the visibility', async () => {
+  const { client, writes } = server()
+  const baseline = await readSharing(client, 'a')
+  const everyone = sharingDraft(baseline)
+  everyone.everyoneEndsAt = FUTURE
+  await saveSharing(client, baseline, everyone)
+  expect(writes.at(-1)).toEqual({ path: '/api/artifacts/a', body: { everyone_ends_at: FUTURE } })
+  const next = await readSharing(client, 'a')
+  const link = sharingDraft(next)
+  link.audience = 'public'
+  link.publicEndsAt = FUTURE
+  await saveSharing(client, next, link)
+  expect(writes.at(-1)).toEqual({
+    path: '/api/artifacts/a/visibility',
+    body: { visibility: 'public', ends_at: FUTURE },
+  })
+})
