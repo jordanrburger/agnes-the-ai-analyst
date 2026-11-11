@@ -4956,13 +4956,18 @@ mapping from a customer's own export to these fields is done before the import, 
 - /api/admin/directory/sources/{source}
 
 Correction reports and orphaned agents (rollout switch `people`, which needs `directory`; while it is
-off these answer `409 people_disabled`). `GET /corrections?state=open|all` lists the reports people
-made (`POST /api/directory/corrections`), open first then newest, each with `current` and
-`current_source` (what the directory has now and from which source) beside `proposed`, plus
-`open_count`. `POST /corrections/{correction_id}/decide` with `{"decision": "apply"|"decline"}`:
-`apply` writes the proposal as that one person's row from source `admin` (their other fields kept; a
-manager must be an email, a unit may be a path with ` / `), which a later import of any source neither
-overwrites nor deletes; a report about `other` answers `409 correction_not_applicable`;
+off these answer `409 people_disabled`). `GET /corrections?state=open|all&limit=&offset=` lists the
+reports people made (`POST /api/directory/corrections`), open first then newest, a page of `limit`
+(1–200, default 100) from `offset`, each with `current` and `current_source` (what the directory has
+now and which source that field came from) beside `proposed`, plus `open_count`, `total` (every report
+matching `state`, across pages), `limit` and `offset`. `POST /corrections/{correction_id}/decide` with
+`{"decision": "apply"|"decline"}`: `apply` writes the proposal into that one person's row and pins only
+the corrected field to source `admin` (recorded per field; a manager must be an email, a unit may be a
+path with ` / `). The row keeps the source that supplied the person: later imports and sync keep the
+pinned field and update the others, and a full import that no longer lists the person removes the row.
+A row an admin created for someone no source knew stays source `admin` and survives imports. The report
+and the directory change are written together. A report about `other` answers
+`409 correction_not_applicable`;
 `404 directory_correction_not_found`, `409 directory_correction_decided`. The reporter gets an Inbox
 update (`directory_correction_decided`) either way. `GET /orphans` lists agents whose owner was
 deactivated (not a person's own Chief of Staff), oldest first, each with candidates: the agent's
