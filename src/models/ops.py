@@ -121,6 +121,9 @@ class SyncState(Base):
     # "Extending an EXISTING (frozen pre-A3) pair"); the frozen DuckDB
     # sibling has no such column and keeps the legacy resolution.
     key_kind: Mapped[str] = mapped_column(String, server_default=text("'unknown'"), nullable=False)
+    wait_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    wait_state: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    scratch_peak_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class SyncHistory(Base):

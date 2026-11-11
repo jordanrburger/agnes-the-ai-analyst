@@ -169,6 +169,7 @@ flowchart TB
     e_telegramBot["Telegram bot<br/>[Container: Python]"]
     e_sandbox["Chat sandbox<br/>[Container: Docker]"]
     e_sandboxMetadataGuard["Sandbox metadata guard<br/>[Container: Python]"]
+    e_fetchSqlRunner["Artifact fetch SQL runner<br/>[Container: Python, DuckDB]"]
     e_kaiAgent["kai-agent engine<br/>[Container: Node.js, external image]"]
     e_dataApp["Hosted data app<br/>[Container: Docker]"]
     e_coordination["Coordination backend<br/>[Container: Redis #124; in-process]"]
@@ -282,7 +283,7 @@ flowchart TB
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
-  class e_computer,e_sandbox,e_sandboxMetadataGuard,e_dataApp ephemeral
+  class e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_dataApp ephemeral
   class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
@@ -1725,6 +1726,7 @@ flowchart LR
   e_wkMirror["Object store and distribution mirror<br/>[Component in role: worker: Python, S3]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component in role: worker: Python]"]
+  e_fetchSqlRunner["Artifact fetch SQL runner<br/>[Container in Agnes: Python, DuckDB]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: Redis #124; in-process]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_stateDisk[("Instance data disk<br/>[Container in Agnes: Filesystem]")]
@@ -1809,6 +1811,7 @@ flowchart LR
   e_apiArtifactsLiveData -->|"run_catalog_query with RBAC, policies and engine caps [in-process]"| e_apiQuery
   e_apiArtifactsLiveData -->|"Validates remote references in a manifest [in-process]"| e_apiRemoteEngines
   e_apiArtifactsLiveData -->|"One JSON object per query for shared snapshots [in-process]"| e_apiArtifactsBlobStore
+  e_apiArtifactsLiveData -->|"Starts it per run over MCP fetches; typed rows and queries in on stdin…"| e_fetchSqlRunner
   e_apiArtifactsLiveData -->|"Queues artifacts-refresh [job queue]"| e_wkRuntime
   e_apiArtifactsLiveData -->|"Viewer-mode per-reader cache [Redis]"| e_coordination
   e_apiArtifactsLiveData -->|"artifact_data snapshot rows [SQL]"| e_appState
@@ -1854,10 +1857,12 @@ flowchart LR
   e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
+  classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
+  class e_fetchSqlRunner ephemeral
   class e_gcp,e_jira,e_searchModels,e_objectStore,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp external
   class e_coordination infra
 ```

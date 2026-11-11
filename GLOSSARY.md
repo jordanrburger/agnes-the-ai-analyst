@@ -2028,6 +2028,14 @@ _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it),
 How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
 _Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)
 
+**Disk floor**:
+The least free space the data disk must keep, as a size and as a share of the disk. A sync that would leave less than that is not started, so the disk is never filled by a sync.
+_Avoid_: Disk quota (a quota limits what one user or table may use), low-disk threshold, watermark
+
+**Waiting for disk**:
+The state of a table whose sync was held back because the data disk is at or below the Disk floor. It is not a failure: the table keeps its last good data, retries on its own and shows when it will next try, and no single wait is longer than an admin allows.
+_Avoid_: Disk full (the disk need not be full), disk error, blocked, paused
+
 ## Agnes Features
 
 The in-product pages that explain what Agnes can do and what is new, written for business users and reached from the Help menu.

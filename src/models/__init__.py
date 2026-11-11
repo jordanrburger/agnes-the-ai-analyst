@@ -43,6 +43,7 @@ from src.models.agents import (
     LlmUsage,
 )
 from src.models.artifact_access_requests import ArtifactAccessRequest
+from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
@@ -428,6 +429,7 @@ __all__ = [
     "Artifact",
     "ArtifactBlobDeletion",
     "ArtifactAccessRequest",
+    "ArtifactOwnershipTransfer",
     "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",

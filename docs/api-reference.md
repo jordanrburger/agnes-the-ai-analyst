@@ -6407,7 +6407,9 @@ with a non-empty `users` on any other resource type is `422 users_not_supported_
 **Live data** (wave 2 Task 4, spec §2.1/§2.3/§6). `GET`/`PUT
 …/data-settings` (manage) read/write `data_mode` (`none`/`shared`/`viewer`),
 `data_identity_user_id`, `refresh_min_interval_s`, `remote_allowed` and
-`public_snapshot_allowed`; switching to `shared` (or widening the artifact's
+`public_snapshot_allowed`; `POST /api/artifacts` takes the same five fields as
+`data_settings` and applies them through the same gate before the first
+version is written (omitted, `null` or `{}` changes nothing); switching to `shared` (or widening the artifact's
 sharing while already `shared`) needs the backing account's
 `artifact_audience` to cover every group the artifact is shared with —
 `409 audience_exceeded` otherwise (`app.artifacts.access.audience_ok`, also
@@ -6514,7 +6516,8 @@ list|show|versions|diff|comments|comment|resolve|share|visibility|
 password|rotate-link|trash|restore|purge|invite|invitation-update|
 invitations|revoke-invite|data|data-settings|reads|webhook`. `create`/
 `update`/`propose` take `--html FILE | --markdown FILE` (+
-`--markdown-source FILE`, `--queries FILE.json` for the live-data bundle)
+`--markdown-source FILE`, `--queries FILE.json` for the live-data bundle; `create` also takes
+`--mode/--identity/--cadence/--remote/--public-snapshot` for the live-data settings)
 and print the reader `url` on success; `purge` needs `--yes`; `password`
 prompts hidden; `share` reads the current `/api/sharing/artifact/{id}`
 state and reapplies it with the one group added/removed (`--group ID

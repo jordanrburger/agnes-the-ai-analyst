@@ -13,7 +13,7 @@ have not made before.
 
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
-| `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F` | `POST /api/artifacts` | any signed-in user |
+| `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F [--mode M --remote]` | `POST /api/artifacts` | any signed-in user |
 | `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors, or permitted agent content grant plus current read |
 | `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
 | `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
