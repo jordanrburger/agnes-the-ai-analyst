@@ -318,7 +318,8 @@ level up. Without the page tree the tool is not listed and the call answers
 Link to another Page of the same Artifact by its id, never by its reader URL:
 a hard-coded `/p/<share>/pages/<id>` breaks when the share link is rotated,
 while an `agnes-page:` link is resolved to the current URL on every read.
-`agnes-page:home` links to the Home Page.
+`agnes-page:home` links to the Home Page. A link to another Page resolves only
+while `artifact_space_reader` is on; otherwise it is shown as plain text.
 
 To publish a set of Pages that link to each other, publish each Page once:
 
@@ -330,16 +331,20 @@ To publish a set of Pages that link to each other, publish each Page once:
    (CLI `--page-id`).
 
 Do not create empty Pages to learn their ids and then publish the links as a
-second version: every version counts toward the daily publication limit of one
-person per Artifact, and readers see the empty Pages in between.
+second version: every new version, of the Home Page or of any Page, counts
+toward the publisher's daily version limit for that Artifact
+(`artifacts.limits.max_versions_per_day`, 200 by default, reset at midnight
+UTC), and readers see the empty Pages in between.
 
 In Markdown, write `[label](agnes-page:ap_<32 hex>)`. In an HTML Page or HTML
-Home Page, put `<meta name="agnes-page-links" content="NONCE">` in `<head>`,
-where NONCE is 16 characters 0-9 and a-f, and write each link exactly as
+Home Page, put `<meta name="agnes-page-links" content="NONCE">` near the start
+of `<head>`, within the first 16 KiB of the document, where NONCE is 16
+characters 0-9 and a-f, and write each link exactly as
 `<a href="agnes-page:TARGET" data-agnes-page="TARGET" data-agnes-n="NONCE">label</a><!--/agnes-page:NONCE-->`:
-one line, attributes in this order, single spaces, an optional
-` title="..."` of at most 200 characters after `data-agnes-n`. A link written
-any other way is left as written. Put the same `agnes-page:` links in the
+the opening tag on one line, attributes in this order, single spaces, and an
+optional HTML-escaped ` title="..."` of at most 200 characters after
+`data-agnes-n`; the label may span lines. A link written any other way is left
+as written. Put the same `agnes-page:` links in the
 Markdown companion, because backlinks are read from it. A link to a deleted or
 unpublished Page is shown as plain text.
 
