@@ -2023,8 +2023,9 @@ from `ok` alone overstates failures. `needs_attention` does not mean the run fai
 it produced an answer, and an unattended tool approval was automatically denied
 (`app/agnes_features/pages/technical.md`, *When an unattended run needs a person*). The
 fix for a denied tool call is the agent owner's tool pre-approvals, not a retry; a plan
-approval is never auto-approved, so a run that asks for one ends `needs_attention`
-whatever the pre-approvals say.
+approval is never auto-approved, so a run that would otherwise succeed and asks for
+one ends `needs_attention` whatever the pre-approvals say, while a run that already
+failed stays `failed`.
 
 A table that was filled by an earlier hand-made load as well as by the event
 backfill can hold the same action twice under different event ids. A people metric
