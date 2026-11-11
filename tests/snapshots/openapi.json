@@ -3958,6 +3958,25 @@
             "title": "Agent Id",
             "type": "string"
           },
+          "detached_agents": {
+            "description": "The agents that sat under this one; they stay with their owner and no longer sit under it.",
+            "items": {
+              "$ref": "#/components/schemas/AgentRefOut"
+            },
+            "title": "Detached Agents",
+            "type": "array"
+          },
+          "detached_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent this one sat under before the transfer; it no longer sits under it and keeps its own unit."
+          },
           "owner_id": {
             "title": "Owner Id",
             "type": "string"
@@ -5439,6 +5458,105 @@
         "title": "AdoptionUserTopToolsResponse",
         "type": "object"
       },
+      "AgentAccountability": {
+        "properties": {
+          "backup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRefOut"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "escalation": {
+            "items": {
+              "$ref": "#/components/schemas/EscalationStepOut"
+            },
+            "title": "Escalation",
+            "type": "array"
+          },
+          "leads_unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentLedUnitRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Agent-led Unit this agent leads."
+          },
+          "owner": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trust": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trust"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          },
+          "unit_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "parent",
+                  "owner",
+                  "agent_led"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Source"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "title": "AgentAccountability",
+        "type": "object"
+      },
       "AgentApprovalLevel": {
         "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies.",
         "properties": {
@@ -6092,6 +6210,17 @@
       },
       "AgentIndexRow": {
         "properties": {
+          "accountability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAccountability"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the agent sits and whom to ask about it. Present only while the People section is on."
+          },
           "asking": {
             "default": 0,
             "description": "How many of the agent's schedules have a question or approval waiting for the owner.",
@@ -6296,6 +6425,39 @@
           "visibility"
         ],
         "title": "AgentIndexSharing",
+        "type": "object"
+      },
+      "AgentLedUnitRef": {
+        "properties": {
+          "agent_count": {
+            "description": "Ready agents under the lead agent, at any depth.",
+            "title": "Agent Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unit_path": {
+            "description": "The units from the top of the company down to this one.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit_path",
+          "agent_count"
+        ],
+        "title": "AgentLedUnitRef",
         "type": "object"
       },
       "AgentOut": {
@@ -6907,6 +7069,24 @@
           "deleted"
         ],
         "title": "AgentRef",
+        "type": "object"
+      },
+      "AgentRefOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AgentRefOut",
         "type": "object"
       },
       "AgentResponseFailureDetail": {
@@ -8943,6 +9123,17 @@
             ],
             "title": "Action Policy"
           },
+          "backup_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup User Id"
+          },
           "channels_allowed": {
             "anyOf": [
               {
@@ -9044,6 +9235,17 @@
             ],
             "title": "Knowledge"
           },
+          "leads_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leads Unit"
+          },
           "lifecycle": {
             "anyOf": [
               {
@@ -9081,6 +9283,17 @@
               }
             ],
             "title": "Name"
+          },
+          "parent_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Agent Id"
           },
           "paused": {
             "anyOf": [
@@ -9316,6 +9529,23 @@
               }
             ],
             "title": "Unattended Tools"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
           },
           "voice": {
             "anyOf": [
@@ -10332,6 +10562,45 @@
           "timezone"
         ],
         "title": "AllowanceView",
+        "type": "object"
+      },
+      "AlsoOwnsItem": {
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "metric",
+              "decision_domain",
+              "curated_domain"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "title": "AlsoOwnsItem",
         "type": "object"
       },
       "AmbiguousOrganisation": {
@@ -26139,6 +26408,391 @@
         "title": "CantHelp",
         "type": "object"
       },
+      "CapabilityEvidenceAsk": {
+        "properties": {
+          "choices": {
+            "description": "The holder's declared, confirmed and stale Capabilities.",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityOut"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "evidence_key": {
+            "title": "Evidence Key",
+            "type": "string"
+          },
+          "holder": {
+            "$ref": "#/components/schemas/CapabilityHolder"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The work itself, when you may open it.",
+            "title": "Href"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "confirmed",
+              "declined"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "suggested_capability_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Capability Id"
+          },
+          "summary": {
+            "description": "What happened, built from the kind and the holder, never from its content.",
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evidence_key",
+          "kind",
+          "holder",
+          "occurred_at",
+          "summary",
+          "state"
+        ],
+        "title": "CapabilityEvidenceAsk",
+        "type": "object"
+      },
+      "CapabilityEvidenceDecision": {
+        "properties": {
+          "capability_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capability Id"
+          }
+        },
+        "title": "CapabilityEvidenceDecision",
+        "type": "object"
+      },
+      "CapabilityHolder": {
+        "properties": {
+          "accountable": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut",
+            "description": "The person themself, or the agent's owner."
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "accountable"
+        ],
+        "title": "CapabilityHolder",
+        "type": "object"
+      },
+      "CapabilityIn": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Declare it for one of your agents instead of yourself.",
+            "title": "Agent Id"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CapabilityIn",
+        "type": "object"
+      },
+      "CapabilityList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "CapabilityList",
+        "type": "object"
+      },
+      "CapabilityOut": {
+        "properties": {
+          "confirmations": {
+            "default": 0,
+            "description": "Distinct people who confirmed work behind it in the last 180 days.",
+            "title": "Confirmations",
+            "type": "integer"
+          },
+          "confirmed_by_holder_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By Holder At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "holder": {
+            "$ref": "#/components/schemas/CapabilityHolder"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kinds": {
+            "description": "The evidence kinds behind the confirmations; only its holder sees them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "last_evidence_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Evidence At"
+          },
+          "mine": {
+            "default": false,
+            "description": "You hold it, or you own the agent that does.",
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "proposed",
+              "declared",
+              "confirmed",
+              "stale",
+              "retired",
+              "dismissed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CapabilityTopic"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Conversation Topic it was proposed from; only its holder sees it."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "holder"
+        ],
+        "title": "CapabilityOut",
+        "type": "object"
+      },
+      "CapabilityTopic": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "CapabilityTopic",
+        "type": "object"
+      },
+      "CapabilityUpdate": {
+        "properties": {
+          "accept": {
+            "default": false,
+            "description": "Accept a proposed Capability as your own.",
+            "title": "Accept",
+            "type": "boolean"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "title": "CapabilityUpdate",
+        "type": "object"
+      },
       "CaptureBody": {
         "properties": {
           "message_id": {
@@ -28575,7 +29229,7 @@
             ]
           },
           "member": {
-            "$ref": "#/components/schemas/PersonRefOut"
+            "$ref": "#/components/schemas/app__api__collaborative_seat__PersonRefOut"
           },
           "member_session_thread_id": {
             "anyOf": [
@@ -38941,6 +39595,196 @@
           "results"
         ],
         "title": "CorrectRefusalRun",
+        "type": "object"
+      },
+      "CorrectionDecision": {
+        "description": "`apply` stores the proposal as an admin edit of that one person; `decline` closes the report without a change.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "apply",
+              "decline"
+            ],
+            "title": "Decision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "CorrectionDecision",
+        "type": "object"
+      },
+      "CorrectionIn": {
+        "description": "What the directory has wrong about one person. `field` is `manager` (propose their manager's email), `unit` (the unit, or its path from the top with ` / ` between the levels), `title`, or `other` (say what in `proposed`).",
+        "properties": {
+          "about_email": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "About Email",
+            "type": "string"
+          },
+          "field": {
+            "enum": [
+              "manager",
+              "unit",
+              "title",
+              "other"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "proposed": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Proposed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "about_email",
+          "field",
+          "proposed"
+        ],
+        "title": "CorrectionIn",
+        "type": "object"
+      },
+      "CorrectionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CorrectionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "open_count": {
+            "description": "How many reports wait for a decision.",
+            "title": "Open Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "open_count"
+        ],
+        "title": "CorrectionList",
+        "type": "object"
+      },
+      "CorrectionOut": {
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the directory has for this field now.",
+            "title": "Current"
+          },
+          "current_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source the directory row came from.",
+            "title": "Current Source"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "proposed": {
+            "title": "Proposed",
+            "type": "string"
+          },
+          "reporter": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "applied",
+              "declined"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reporter",
+          "about",
+          "field",
+          "proposed",
+          "state",
+          "created_at"
+        ],
+        "title": "CorrectionOut",
         "type": "object"
       },
       "CostRowOut": {
@@ -49756,6 +50600,11 @@
             ],
             "title": "Imported By"
           },
+          "kind": {
+            "default": "import",
+            "title": "Kind",
+            "type": "string"
+          },
           "matched_count": {
             "title": "Matched Count",
             "type": "integer"
@@ -49795,14 +50644,128 @@
       },
       "DirectoryPerson": {
         "properties": {
+          "agents": {
+            "description": "Their agents you may run or own; drafts only on your own card.",
+            "items": {
+              "$ref": "#/components/schemas/PersonAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "also_owns": {
+            "items": {
+              "$ref": "#/components/schemas/AlsoOwnsItem"
+            },
+            "title": "Also Owns",
+            "type": "array"
+          },
+          "ask_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A ready agent of theirs you may run through a group grant."
+          },
+          "backup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The backup of most of their agents."
+          },
+          "capabilities": {
+            "description": "Their Capabilities you may see; on your own card also the proposed ones.",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityOut"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "email": {
             "title": "Email",
             "type": "string"
+          },
+          "escalation": {
+            "items": {
+              "$ref": "#/components/schemas/EscalationStepOut"
+            },
+            "title": "Escalation",
+            "type": "array"
+          },
+          "field_sources": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider.",
+            "title": "Field Sources"
+          },
+          "helped_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many people confirmed their help in the last 90 days; null when hidden.",
+            "title": "Helped Count"
+          },
+          "hidden_from_listing": {
+            "default": false,
+            "description": "On your own card: an admin keeps your group out of the People listing and other people's search.",
+            "title": "Hidden From Listing",
+            "type": "boolean"
           },
           "in_directory": {
             "description": "Whether an imported source knows this person.",
             "title": "In Directory",
             "type": "boolean"
+          },
+          "is_self": {
+            "default": false,
+            "title": "Is Self",
+            "type": "boolean"
+          },
+          "job_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Their Job Description, in Markdown.",
+            "title": "Job Description"
+          },
+          "job_description_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Description Updated At"
           },
           "manager": {
             "anyOf": [
@@ -49836,12 +50799,25 @@
             ],
             "title": "Name"
           },
+          "private_agent_count": {
+            "default": 0,
+            "description": "Their ready agents you cannot see.",
+            "title": "Private Agent Count",
+            "type": "integer"
+          },
           "reports": {
             "description": "The people whose manager this person is.",
             "items": {
               "$ref": "#/components/schemas/DirectoryPersonCard"
             },
             "title": "Reports",
+            "type": "array"
+          },
+          "responsibilities": {
+            "items": {
+              "$ref": "#/components/schemas/Responsibility"
+            },
+            "title": "Responsibilities",
             "type": "array"
           },
           "source": {
@@ -49928,6 +50904,21 @@
           "email": {
             "title": "Email",
             "type": "string"
+          },
+          "field_sources": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider.",
+            "title": "Field Sources"
           },
           "in_directory": {
             "description": "Whether an imported source knows this person.",
@@ -50127,6 +51118,11 @@
             ],
             "title": "Imported By"
           },
+          "kind": {
+            "default": "import",
+            "title": "Kind",
+            "type": "string"
+          },
           "matched_count": {
             "title": "Matched Count",
             "type": "integer"
@@ -50170,6 +51166,300 @@
           "sources"
         ],
         "title": "DirectorySources",
+        "type": "object"
+      },
+      "DirectorySyncCounts": {
+        "properties": {
+          "filled": {
+            "description": "People of another source with at least one field filled from this provider.",
+            "title": "Filled",
+            "type": "integer"
+          },
+          "owned": {
+            "description": "People only this provider knows: no admin edit or import names them.",
+            "title": "Owned",
+            "type": "integer"
+          },
+          "people": {
+            "description": "People this provider reported on its last read of them.",
+            "title": "People",
+            "type": "integer"
+          },
+          "shadowed": {
+            "description": "People whose provider value differs from what an admin edit or import holds.",
+            "title": "Shadowed",
+            "type": "integer"
+          },
+          "stale": {
+            "description": "People this provider stopped reporting; their values stay.",
+            "title": "Stale",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "people",
+          "stale",
+          "owned",
+          "filled",
+          "shadowed"
+        ],
+        "title": "DirectorySyncCounts",
+        "type": "object"
+      },
+      "DirectorySyncProvider": {
+        "properties": {
+          "configured": {
+            "description": "Whether the provider's Group Source is set up so a read can run.",
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/DirectorySyncCounts"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error At"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "missing_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The permission to grant, while `scope` is `missing`.",
+            "title": "Missing Scope"
+          },
+          "provider": {
+            "enum": [
+              "entra",
+              "okta",
+              "google"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "scope": {
+            "description": "`missing` when the provider refused the read permission, `ok` after a good read, else `unknown`.",
+            "enum": [
+              "ok",
+              "missing",
+              "unknown"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "sync:entra",
+              "sync:okta",
+              "sync:google"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "source",
+          "label",
+          "configured",
+          "scope",
+          "counts"
+        ],
+        "title": "DirectorySyncProvider",
+        "type": "object"
+      },
+      "DirectorySyncRunIn": {
+        "properties": {
+          "limit": {
+            "default": 100,
+            "description": "How many people to read per provider at most.",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "enum": [
+                  "entra",
+                  "okta",
+                  "google"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One provider, or every one when empty.",
+            "title": "Provider"
+          }
+        },
+        "title": "DirectorySyncRunIn",
+        "type": "object"
+      },
+      "DirectorySyncRunProvider": {
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "gone": {
+            "title": "Gone",
+            "type": "integer"
+          },
+          "missing_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Scope"
+          },
+          "not_eligible": {
+            "title": "Not Eligible",
+            "type": "integer"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "read": {
+            "title": "Read",
+            "type": "integer"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "boolean"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider",
+          "skipped",
+          "read",
+          "updated",
+          "unchanged",
+          "gone",
+          "failed",
+          "not_eligible",
+          "remaining"
+        ],
+        "title": "DirectorySyncRunProvider",
+        "type": "object"
+      },
+      "DirectorySyncRunResult": {
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/DirectorySyncRunProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "timed_out": {
+            "title": "Timed Out",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "providers",
+          "timed_out"
+        ],
+        "title": "DirectorySyncRunResult",
+        "type": "object"
+      },
+      "DirectorySyncStatus": {
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/DirectorySyncProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "providers"
+        ],
+        "title": "DirectorySyncStatus",
         "type": "object"
       },
       "DirectoryUnit": {
@@ -52493,6 +53783,28 @@
           "debug"
         ],
         "title": "ErrorPage",
+        "type": "object"
+      },
+      "EscalationStepOut": {
+        "properties": {
+          "person": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "backup",
+              "manager"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "person"
+        ],
+        "title": "EscalationStepOut",
         "type": "object"
       },
       "EventWebhookOut": {
@@ -63570,6 +64882,234 @@
         "title": "HealthVerdict",
         "type": "object"
       },
+      "HelpRecordDecision": {
+        "properties": {
+          "capability_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With confirm: the agent's or its owner's Capability this help was about.",
+            "title": "Capability Id"
+          },
+          "decision": {
+            "enum": [
+              "confirm",
+              "decline",
+              "hide"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "new_capability": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With confirm: something else, as a name of 1 to 80 characters; the owner is asked to accept it.",
+            "title": "New Capability"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "HelpRecordDecision",
+        "type": "object"
+      },
+      "HelpRecordIn": {
+        "properties": {
+          "capability": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One of your own or your owner's Capabilities this help belongs to, by name; an unknown name is ignored.",
+            "title": "Capability"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "what": {
+            "description": "One line, in the agent's own words, of what it did for the person it works for.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "what"
+        ],
+        "title": "HelpRecordIn",
+        "type": "object"
+      },
+      "HelpRecordList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HelpRecordOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "HelpRecordList",
+        "type": "object"
+      },
+      "HelpRecordOut": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentRefOut"
+          },
+          "capability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CapabilityOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Capability this help belongs to."
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "helped": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "helper": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "state": {
+            "enum": [
+              "recorded",
+              "confirmed",
+              "declined",
+              "hidden"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          },
+          "you_are": {
+            "enum": [
+              "helper",
+              "helped"
+            ],
+            "title": "You Are",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "helper",
+          "helped",
+          "agent",
+          "what",
+          "state",
+          "recorded_at",
+          "you_are"
+        ],
+        "title": "HelpRecordOut",
+        "type": "object"
+      },
       "HistoryChange": {
         "description": "One line of an entry: the sentence, its area, and the setting it changed (to link to).",
         "properties": {
@@ -68207,6 +69747,74 @@
           "source"
         ],
         "title": "JiraSettingStatus",
+        "type": "object"
+      },
+      "JobDescriptionIn": {
+        "properties": {
+          "help_counts_hidden": {
+            "default": false,
+            "title": "Help Counts Hidden",
+            "type": "boolean"
+          },
+          "responsibilities": {
+            "items": {
+              "$ref": "#/components/schemas/Responsibility"
+            },
+            "maxItems": 20,
+            "title": "Responsibilities",
+            "type": "array"
+          },
+          "text": {
+            "default": "",
+            "description": "Markdown.",
+            "maxLength": 20000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "title": "JobDescriptionIn",
+        "type": "object"
+      },
+      "JobDescriptionOut": {
+        "properties": {
+          "help_counts_hidden": {
+            "default": false,
+            "title": "Help Counts Hidden",
+            "type": "boolean"
+          },
+          "responsibilities": {
+            "items": {
+              "$ref": "#/components/schemas/Responsibility"
+            },
+            "title": "Responsibilities",
+            "type": "array"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "JobDescriptionOut",
         "type": "object"
       },
       "JobEnvelope": {
@@ -88630,6 +90238,83 @@
         "title": "OriginSourceOut",
         "type": "object"
       },
+      "OrphanAgent": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentRefOut"
+          },
+          "candidates": {
+            "description": "Who could take the agent over: its backup, then the former owner's manager, each only while they have an active account.",
+            "items": {
+              "$ref": "#/components/schemas/OrphanCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "owner_deactivated_at": {
+            "format": "date-time",
+            "title": "Owner Deactivated At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "ready"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "status",
+          "owner",
+          "owner_deactivated_at",
+          "candidates"
+        ],
+        "title": "OrphanAgent",
+        "type": "object"
+      },
+      "OrphanCandidate": {
+        "properties": {
+          "person": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "role": {
+            "enum": [
+              "backup",
+              "manager"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "person"
+        ],
+        "title": "OrphanCandidate",
+        "type": "object"
+      },
+      "OrphanList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OrphanAgent"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "OrphanList",
+        "type": "object"
+      },
       "OtlpExportStatus": {
         "properties": {
           "content_export": {
@@ -91887,6 +93572,346 @@
         "title": "PendingRestart",
         "type": "object"
       },
+      "PeopleAgentFacts": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "needs": {
+            "anyOf": [
+              {
+                "enum": [
+                  "you",
+                  "owner"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "ready"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trust": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trust"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "PeopleAgentFacts",
+        "type": "object"
+      },
+      "PeopleSearchResponse": {
+        "properties": {
+          "directory_empty": {
+            "description": "No directory source has been imported yet.",
+            "title": "Directory Empty",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PeopleSearchRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "view_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeopleViewCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many match the search in each view: people for `everyone`, `my_unit` (null when the directory does not know you) and `leads`, agents you may run or own for `agents`."
+          },
+          "view_unavailable": {
+            "anyOf": [
+              {
+                "const": "not_in_directory",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Unavailable"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "directory_empty"
+        ],
+        "title": "PeopleSearchResponse",
+        "type": "object"
+      },
+      "PeopleSearchRow": {
+        "properties": {
+          "accountable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeopleAgentFacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_count": {
+            "default": 0,
+            "title": "Agent Count",
+            "type": "integer"
+          },
+          "capabilities": {
+            "description": "Their confirmed, declared and stale Capabilities you may see, confirmed first, at most five.",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityOut"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "in_directory": {
+            "title": "In Directory",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "A person's normalized email, or an agent's id.",
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "manager": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "matched_capability": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The index into capabilities of the one the query matched, when one did.",
+            "title": "Matched Capability"
+          },
+          "matched_responsibility": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The index of the Responsibility the query matched, when one did.",
+            "title": "Matched Responsibility"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "responsibilities": {
+            "items": {
+              "$ref": "#/components/schemas/Responsibility"
+            },
+            "title": "Responsibilities",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "under": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "kind",
+          "key",
+          "in_directory"
+        ],
+        "title": "PeopleSearchRow",
+        "type": "object"
+      },
+      "PeopleViewCounts": {
+        "properties": {
+          "agents": {
+            "title": "Agents",
+            "type": "integer"
+          },
+          "everyone": {
+            "title": "Everyone",
+            "type": "integer"
+          },
+          "leads": {
+            "title": "Leads",
+            "type": "integer"
+          },
+          "my_unit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Unit"
+          }
+        },
+        "required": [
+          "everyone",
+          "leads",
+          "agents"
+        ],
+        "title": "PeopleViewCounts",
+        "type": "object"
+      },
       "PerUserSecretCoverage": {
         "description": "One analyst who connected their own credential \u2014 identity and time only.",
         "properties": {
@@ -92050,6 +94075,117 @@
         "title": "PermissionWalkStarted",
         "type": "object"
       },
+      "PersonAgent": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mine": {
+            "default": false,
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needs": {
+            "anyOf": [
+              {
+                "enum": [
+                  "you",
+                  "owner"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "shared_group_count": {
+            "default": 0,
+            "title": "Shared Group Count",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "ready"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trust": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trust"
+          },
+          "under": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id of the agent this one sits under.",
+            "title": "Under"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "title": "PersonAgent",
+        "type": "object"
+      },
       "PersonOut": {
         "properties": {
           "email": {
@@ -92125,24 +94261,6 @@
           "deleted"
         ],
         "title": "PersonRef",
-        "type": "object"
-      },
-      "PersonRefOut": {
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "user_id": {
-            "title": "User Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "user_id",
-          "name"
-        ],
-        "title": "PersonRefOut",
         "type": "object"
       },
       "PersonRow": {
@@ -101547,6 +103665,45 @@
           "resolved"
         ],
         "title": "ResponderHistorySummary",
+        "type": "object"
+      },
+      "Responsibility": {
+        "properties": {
+          "cadence": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cadence"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "text": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "Responsibility",
         "type": "object"
       },
       "RestartAck": {
@@ -132205,6 +134362,106 @@
         "title": "UnfreezeBody",
         "type": "object"
       },
+      "UnitNode": {
+        "properties": {
+          "accountable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person who answers for an Agent-led Unit: its lead agent's owner."
+          },
+          "agent_count": {
+            "description": "Ready agents whose unit is this one or one below it.",
+            "title": "Agent Count",
+            "type": "integer"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/UnitNode"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "kind": {
+            "default": "people",
+            "description": "An Agent-led Unit's members are the agents under its lead agent.",
+            "enum": [
+              "people",
+              "agent_led"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lead": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An Agent-led Unit's lead agent."
+          },
+          "member_count": {
+            "description": "Everyone in this unit or below it.",
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Agent-led Unit's id; null for a people unit.",
+            "title": "Unit Id"
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "unit_path",
+          "member_count",
+          "agent_count"
+        ],
+        "title": "UnitNode",
+        "type": "object"
+      },
+      "UnitTree": {
+        "properties": {
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/UnitNode"
+            },
+            "title": "Units",
+            "type": "array"
+          }
+        },
+        "required": [
+          "units"
+        ],
+        "title": "UnitTree",
+        "type": "object"
+      },
       "UnreadCount": {
         "properties": {
           "admin_signals": {
@@ -132326,6 +134583,17 @@
             ],
             "title": "Action Policy"
           },
+          "backup_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup User Id"
+          },
           "connections": {
             "anyOf": [
               {
@@ -132409,6 +134677,17 @@
             ],
             "title": "Knowledge"
           },
+          "leads_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leads Unit"
+          },
           "memory_mode": {
             "anyOf": [
               {
@@ -132452,6 +134731,17 @@
               }
             ],
             "title": "Name"
+          },
+          "parent_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Agent Id"
           },
           "plugins": {
             "anyOf": [
@@ -132606,6 +134896,23 @@
               }
             ],
             "title": "Tone"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
           }
         },
         "title": "UpdateAgentRequest",
@@ -142624,6 +144931,24 @@
         "title": "ExchangeResponse",
         "type": "object"
       },
+      "app__api__collaborative_seat__PersonRefOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "title": "PersonRefOut",
+        "type": "object"
+      },
       "app__api__cowork_bundle__ExchangeRequest": {
         "properties": {
           "setup_token": {
@@ -142692,6 +145017,41 @@
           "body"
         ],
         "title": "CommentCreate",
+        "type": "object"
+      },
+      "app__api__people_models__PersonRefOut": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "PersonRefOut",
         "type": "object"
       },
       "app__api__prompts__PreviewResponse": {
@@ -145836,7 +148196,7 @@
     },
     "/api/admin/agents/{agent_id}/transfer-ownership": {
       "post": {
-        "description": "Hand an agent to another active person.\n\nThe agent keeps its configuration, schedules, memories and the groups it\nis shared with, and its run history moves to the new owner. Its address (slug) is kept unless the new owner already\nuses it, in which case it gets the next free one. Its webhooks are removed,\nsince they post to addresses the old owner chose. Every scope row the old\nowner authorised is re-attributed to the new owner, so the agent reaches\nonly what the new owner can; rows an admin granted it directly stay. Its\nlive agent PATs are revoked, since they were issued by the old owner. The\nnew owner gets an Inbox notice. Audited as ``agent.admin_transfer``.\nRefuses the seeded default agent, platform agents, an unknown or\ndeactivated person, and the current owner.",
+        "description": "Hand an agent to another active person.\n\nThe agent keeps its configuration, schedules, memories and the groups it\nis shared with, and its run history moves to the new owner. Its address (slug) is kept unless the new owner already\nuses it, in which case it gets the next free one. Its webhooks are removed,\nsince they post to addresses the old owner chose. Every scope row the old\nowner authorised is re-attributed to the new owner, so the agent reaches\nonly what the new owner can; rows an admin granted it directly stay. Its\nlive agent PATs are revoked, since they were issued by the old owner. The\nnew owner gets an Inbox notice. Audited as ``agent.admin_transfer``.\nRefuses the seeded default agent, platform agents, an unknown or\ndeactivated person, and the current owner. The agents that sat under it\nstay with their owner and no longer sit under it (each keeps its own\nunit); they are listed in ``detached_agents``. The agent itself no longer\nsits under the agent it sat under (it keeps its own unit), named in\n``detached_from``.",
         "operationId": "admin_transfer_agent_api_admin_agents__agent_id__transfer_ownership_post",
         "parameters": [
           {
@@ -151589,6 +153949,210 @@
         ]
       }
     },
+    "/api/admin/directory/corrections": {
+      "get": {
+        "description": "The reports people made about a wrong manager, unit or title in the directory, open ones first, then newest first. Each shows what the directory has now (`current`) and which source it came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "list_directory_corrections_api_admin_directory_corrections_get",
+        "parameters": [
+          {
+            "description": "`open` for the reports that wait, `all` for every report.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "description": "`open` for the reports that wait, `all` for every report.",
+              "enum": [
+                "open",
+                "all"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Directory Corrections",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/corrections/{correction_id}/decide": {
+      "post": {
+        "description": "Apply or decline one correction report. `apply` writes the proposal as the person's directory row from source `admin`, keeping their other fields: a manager must be an email address, a unit may be a path with ` / ` between the levels. A later import of any source does not overwrite or delete an `admin` row. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "decide_directory_correction_api_admin_directory_corrections__correction_id__decide_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "correction_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Correction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Directory Correction",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/orphans": {
+      "get": {
+        "description": "Agents whose owner was deactivated, oldest deactivation first, each with who could take it over: the agent's backup, then the former owner's manager from the directory, each only while they have an active account. A person's own Chief of Staff is not listed. Transfer each agent with `POST /api/admin/agents/{agent_id}/transfer-ownership` (`agnes admin agents transfer`). While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "list_orphaned_agents_api_admin_directory_orphans_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrphanList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Orphaned Agents",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/sources": {
       "get": {
         "description": "The sources the directory was imported from, one row each: when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). While the directory is switched off on the instance it answers `409 directory_disabled`.",
@@ -151647,7 +154211,7 @@
     },
     "/api/admin/directory/sources/{source}": {
       "put": {
-        "description": "Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins. Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "replace_directory_source_api_admin_directory_sources__source__put",
         "parameters": [
           {
@@ -151717,6 +154281,135 @@
           }
         },
         "summary": "Replace Directory Source",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sync": {
+      "get": {
+        "description": "The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and last read successfully (`last_success_at`), the last error code, and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), and people whose provider value differs from what an admin edit or an import holds (shadowed). Sync fills only what an admin edit or an import leaves empty. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.",
+        "operationId": "directory_sync_status_api_admin_directory_sync_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Directory Sync Status",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sync/run": {
+      "post": {
+        "description": "Read signed-in people's manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due; run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.",
+        "operationId": "run_directory_sync_api_admin_directory_sync_run_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DirectorySyncRunIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySyncRunResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Directory Sync",
         "tags": [
           "admin-directory"
         ]
@@ -209758,9 +212451,771 @@
         ]
       }
     },
+    "/api/directory/capabilities": {
+      "get": {
+        "description": "Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`.",
+        "operationId": "find_capabilities_api_directory_capabilities_get",
+        "parameters": [
+          {
+            "description": "Words to find in a Capability's name or description.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Words to find in a Capability's name or description.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this person's Capabilities, by email.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Only this person's Capabilities, by email.",
+              "maxLength": 320,
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this agent's Capabilities.",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Only this agent's Capabilities.",
+              "maxLength": 64,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Find Capabilities",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/corrections": {
+      "post": {
+        "description": "Report that the directory has someone's manager, unit or title wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "report_directory_correction_api_directory_corrections_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Directory Correction",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/me/capabilities": {
+      "get": {
+        "description": "Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's. While Capabilities are switched off it answers `409 capabilities_disabled`.",
+        "operationId": "list_my_capabilities_api_directory_me_capabilities_get",
+        "parameters": [
+          {
+            "description": "Only this agent of yours.",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Only this agent of yours.",
+              "maxLength": 64,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only Capabilities in this state.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "proposed",
+                    "declared",
+                    "confirmed",
+                    "stale",
+                    "retired",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only Capabilities in this state.",
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Capabilities",
+        "tags": [
+          "directory"
+        ]
+      },
+      "post": {
+        "description": "Declare a Capability: one kind of work you, or one of your agents (`agent_id`), can be asked for. A name of 1 to 80 characters, an optional description up to 500 and an optional Conversation Topic. It shows as declared, not yet confirmed by anyone, until people who received the work confirm it. Refusals: `400 capability_name_invalid`, `400 capability_topic_unknown`, `403 capability_holder_forbidden` (not your agent), `409 capability_name_taken` (you already hold one by that name), `409 capability_limit` (50 active per holder). Only a person declares, in the web UI, with their own token or through their own connector; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`.",
+        "operationId": "declare_capability_api_directory_me_capabilities_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapabilityIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Declare Capability",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/me/capabilities/{capability_id}": {
+      "delete": {
+        "description": "Retire one of your Capabilities (or your agent's), or dismiss a proposed one. A retired Capability keeps its evidence and leaves every list but your own; a dismissed proposal is proposed again only when the work behind it doubles. Refusals: `404 capability_not_found` (not yours), `409 capability_state_invalid` with `reason` `retired` or `dismissed`. Only a person retires; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`.",
+        "operationId": "retire_capability_api_directory_me_capabilities__capability_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capability_id",
+            "required": true,
+            "schema": {
+              "title": "Capability Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retire Capability",
+        "tags": [
+          "directory"
+        ]
+      },
+      "put": {
+        "description": "Edit one of your Capabilities (or your agent's): its name, description or Conversation Topic, and with `accept: true` take a proposed Capability as your own, which links the confirmed work behind its topic to it. A field left out keeps its value; an empty `topic_id` clears it. Refusals: `404 capability_not_found` (not yours), `400 capability_name_invalid`, `400 capability_topic_unknown`, `409 capability_name_taken`, `409 capability_state_invalid` with `reason` `not_proposed` (accept of a Capability that is not a proposal), `retired` or `dismissed`. Only a person edits; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`.",
+        "operationId": "update_capability_api_directory_me_capabilities__capability_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capability_id",
+            "required": true,
+            "schema": {
+              "title": "Capability Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapabilityUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Capability",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/me/job-description": {
+      "get": {
+        "description": "Your own Job Description: the Markdown text, your Responsibilities and whether your help counts are hidden from your card. Empty when you have not written one. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "get_my_job_description_api_directory_me_job_description_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDescriptionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Job Description",
+        "tags": [
+          "directory"
+        ]
+      },
+      "put": {
+        "description": "Replace your own Job Description: Markdown text (up to 20,000 characters), up to 20 Responsibilities (a line of up to 120 characters, an optional note and cadence) and `help_counts_hidden` to keep how many people you helped off your card. Everyone signed in reads it on your card and finds you by its Responsibilities. Only a person can write it, in the web UI, with their own token or through their own connector; an agent run answers 403. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "put_my_job_description_api_directory_me_job_description_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobDescriptionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDescriptionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put My Job Description",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/people": {
+      "get": {
+        "description": "Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: \"not_in_directory\"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "search_people_api_directory_people_get",
+        "parameters": [
+          {
+            "description": "Words to find in a name, title, unit or Responsibility.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Words to find in a name, title, unit or Responsibility.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "everyone",
+              "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own.",
+              "enum": [
+                "everyone",
+                "my_unit",
+                "leads",
+                "agents"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A unit path with ` / ` between the levels.",
+            "in": "query",
+            "name": "unit",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A unit path with ` / ` between the levels.",
+              "maxLength": 4000,
+              "title": "Unit",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also list the agents you may run or own.",
+            "in": "query",
+            "name": "include_agents",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also list the agents you may run or own.",
+              "title": "Include Agents",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search People",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
     "/api/directory/person": {
       "get": {
-        "description": "Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents only as `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "get_directory_person_api_directory_person_get",
         "parameters": [
           {
@@ -209835,7 +213290,7 @@
     },
     "/api/directory/unit": {
       "get": {
-        "description": "One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. People imported with the unit but no path are listed under the name's only branch; a path lookup lists only the people whose path matches. A name no imported row carries answers 404. It describes the organization; it grants nothing. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. People imported with the unit but no path are listed under the name's only branch; a path lookup lists only the people whose path matches. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `members`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "get_directory_unit_api_directory_unit_get",
         "parameters": [
           {
@@ -209897,6 +213352,62 @@
           }
         },
         "summary": "Get Directory Unit",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/units": {
+      "get": {
+        "description": "The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers every agent and names none. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "get_units_api_directory_units_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitTree"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Units",
         "tags": [
           "directory"
         ]
@@ -239792,7 +243303,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "post": {
-        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent, `409 agent_unit_name_taken`). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
         "parameters": [
           {
@@ -247569,6 +251080,211 @@
         ]
       }
     },
+    "/api/v1/capability-evidence/{evidence_key}": {
+      "get": {
+        "description": "Read one piece of work someone did for you that Agnes asks you about: its kind, who did it, when, a summary built from the kind and the holder (never from the conversation), whether you answered (`open`, `confirmed`, `declined`), and the holder's declared, confirmed and stale Capabilities you may pick from (`choices`, with `suggested_capability_id`). Only the person the work was done for can read it; anyone else gets `404 capability_evidence_not_found`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.",
+        "operationId": "get_capability_evidence_api_v1_capability_evidence__evidence_key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evidence_key",
+            "required": true,
+            "schema": {
+              "title": "Evidence Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityEvidenceAsk"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Capability Evidence",
+        "tags": [
+          "capabilities"
+        ]
+      }
+    },
+    "/api/v1/capability-evidence/{evidence_key}/confirm": {
+      "post": {
+        "description": "Say that a piece of work someone did for you helped. It counts on the holder's card as one confirmation from you; nobody else sees which piece of work it was. `capability_id` picks which of the holder's Capabilities it belongs to (one of `choices`, else `400 capability_evidence_choice_invalid`); without it the suggested one is used, or none; an explicit `null` links none. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.",
+        "operationId": "confirm_capability_evidence_api_v1_capability_evidence__evidence_key__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evidence_key",
+            "required": true,
+            "schema": {
+              "title": "Evidence Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapabilityEvidenceDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityEvidenceAsk"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Capability Evidence",
+        "tags": [
+          "capabilities"
+        ]
+      }
+    },
+    "/api/v1/capability-evidence/{evidence_key}/decline": {
+      "post": {
+        "description": "Say that a piece of work someone did for you did not really help. It counts nothing, and Agnes never asks about it again. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.",
+        "operationId": "decline_capability_evidence_api_v1_capability_evidence__evidence_key__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evidence_key",
+            "required": true,
+            "schema": {
+              "title": "Evidence Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityEvidenceAsk"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Capability Evidence",
+        "tags": [
+          "capabilities"
+        ]
+      }
+    },
     "/api/v1/channel-seat/collab/artifact": {
       "get": {
         "description": "For the session's agent only (a seat token): the Collaborative Session's artifact as the member whose message started this turn may read it: its id, title, head version, link, the head version's summary and the first 4000 characters of its text (the author's Markdown, else a conversion), fenced as untrusted author content. `404 collaborative_session_has_no_artifact`, `403 artifact_access_denied` when that member cannot read it, `409 channel_not_collaborative`.",
@@ -252545,6 +256261,262 @@
         "summary": "Download Shared Agent File",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/help-records": {
+      "get": {
+        "description": "Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`). Nobody else's records are listed; an admin sees only the counts on a person's card. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.",
+        "operationId": "list_help_records_api_v1_help_records_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "as",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "helper",
+                "helped"
+              ],
+              "title": "As",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "recorded",
+                    "confirmed",
+                    "declined",
+                    "hidden"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpRecordList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Help Records",
+        "tags": [
+          "help-records"
+        ]
+      },
+      "post": {
+        "description": "Record that an agent helped the person it runs for, in one line. Only an agent session can record (`403 help_agent_required` from a person's own credential); the helper is the agent's owner and the helped person is whoever drives the session, never the owner themself (`409 help_self`). At most 20 records reach one person an hour and 3 come from one session (`429 help_rate_limited` with `scope` `hour` or `session`; the record is NOT kept). The helped person gets a Needs-you item in their Inbox to confirm, decline or hide it; once confirmed it counts on the owner's card. Only the two of them ever see `what` and `ref`. `capability` names one of the agent's or its owner's Capabilities by name; an unknown name is ignored and none is ever created. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.",
+        "operationId": "record_help_api_v1_help_records_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HelpRecordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpRecordOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Help",
+        "tags": [
+          "help-records"
+        ]
+      }
+    },
+    "/api/v1/help-records/{record_id}/decide": {
+      "post": {
+        "description": "Confirm, decline or hide a Help Record. Only the helped person confirms (`confirm`) or declines (`decline`), and only a record still `recorded` (`403 help_decide_forbidden`, `409 help_record_decided`); either of the two hides it (`hide`) from any state but `hidden`. A confirmed record counts on the owner's card for 90 days. With `confirm`, `capability_id` says which of the agent's or its owner's Capabilities it was about (else `400 capability_evidence_choice_invalid`), or `new_capability` names something else, which becomes a proposed Capability of the owner that they accept or dismiss (`400 capability_name_invalid`, `409 capability_name_taken`, `409 capability_limit`); without either, the Capability the agent named when recording stays. Someone who is not one of the two gets `404 help_record_not_found`. An agent run cannot decide (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.",
+        "operationId": "decide_help_record_api_v1_help_records__record_id__decide_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HelpRecordDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpRecordOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Help Record",
+        "tags": [
+          "help-records"
         ]
       }
     },

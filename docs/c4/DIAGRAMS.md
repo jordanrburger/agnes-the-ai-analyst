@@ -1033,7 +1033,7 @@ flowchart LR
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
   e_apiOnboarding["Onboarding and self-service API<br/>[Component in role: api: FastAPI]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
-  e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
+  e_apiWeb["Web pages<br/>[Component in role: api: FastAPI, Jinja2]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_cliKnowledge["Knowledge, semantics and sources commands<br/>[Component in agnes CLI: Python]"]
