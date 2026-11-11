@@ -385,6 +385,8 @@ class TestAgentPlace:
 
         led = world.client.put(f"/api/v1/agents/{ids['A']}", json={"leads_unit": "Bots"}, headers=_auth(world.owner))
         assert led.status_code == 200, led.text
+        echo = world.client.put(f"/api/v1/agents/{ids['A']}", json={"leads_unit": "audit"}, headers=_auth(world.owner))
+        self._refused(echo, "agent_unit_name_invalid", "same_as_parent_unit")
 
         def lead_seen_by(token):
             pending = list(world.client.get("/api/directory/units", headers=_auth(token)).json()["units"])
