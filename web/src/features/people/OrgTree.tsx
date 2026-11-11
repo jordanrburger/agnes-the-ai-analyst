@@ -168,24 +168,6 @@ function Branch({
   )
 }
 
-export function OrgChart({
-  roots,
-  state,
-  onToggle,
-}: {
-  roots: readonly OrgNode[]
-  state: ExpandState
-  onToggle: (node: OrgNode) => void
-}) {
-  return (
-    <>
-      {roots.map((node) => (
-        <Branch key={node.key} node={node} state={state} onToggle={onToggle} cards />
-      ))}
-    </>
-  )
-}
-
 export function OrgTree({
   rows,
   agentLed,

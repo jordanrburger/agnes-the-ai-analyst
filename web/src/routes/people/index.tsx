@@ -9,12 +9,14 @@ import {
 import { ReportingTree } from '../../features/people/ReportingTree'
 import { personHref } from '../../features/people/model'
 
-type ReportingLinesSearch = { from?: string; show?: 'agents' }
+type ReportingLinesSearch = { from?: string; focus?: string; show?: 'agents' }
 
 function validateSearch(raw: Record<string, unknown>): ReportingLinesSearch {
   const from = typeof raw.from === 'string' && raw.from.trim() !== '' ? raw.from : undefined
+  const focus = typeof raw.focus === 'string' && raw.focus.trim() !== '' ? raw.focus : undefined
   return {
     ...(from && { from }),
+    ...(focus && { focus }),
     ...(raw.show === 'agents' && { show: 'agents' as const }),
   }
 }
@@ -84,7 +86,10 @@ function PeopleRoute() {
         <ReportingTree
           show={search.show ?? 'people'}
           from={search.from}
+          focus={search.focus}
+          viewer={bootstrap.user.email ?? undefined}
           onFrom={(from) => set({ from })}
+          onFocus={(focus) => set({ focus })}
         />
       }
     />

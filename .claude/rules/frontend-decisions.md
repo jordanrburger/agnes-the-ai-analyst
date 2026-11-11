@@ -539,3 +539,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** The approved People design draws both rows and opens People on the organization's tree; folding the views into the Filter hid the four sets people pick most, and opening on the list hid the tree (R&D browser tests, 2026-11-08; decided under the product owner's delegation).
 **Source:** Design artifact "People" (board 8, Prototype v2), `web/src/routes/people/index.tsx`, `web/src/routes/people/list.tsx`
 
+
+### D73: How does Reporting lines show a company of any size? (supersedes the Expand all part of D72)
+
+**Answer:** From the server, a branch at a time (`GET /api/directory/reporting-lines`). The page opens on the top of the company and the viewer's own line (the chain above them, their peers and their reports, their card marked **You**); a closed card says how many report to it directly and how many sit under it in all, opening it loads its people, and **Show N more** under a card loads the rest of a branch shown only in part. **Find someone in the reporting lines** (`PersonPicker`) opens that person's line through `focus`. Arrow keys move between cards, Right opens and Left closes or goes to the card above. There is no Expand all: **Collapse all** closes everything but the open line. The cards, `BranchList` and `ListRow` of D72 stay.
+**Why:** Paging the whole people search to draw the tree took nine requests and two and a half seconds at 1,663 people, drew 16,000 elements, and cut the tree off above 2,000 people; Expand all on a large company could not finish (R&D audit B11).
+**Source:** `web/src/features/people/ReportingTree.tsx`, `web/src/features/people/LinesTree.tsx`, `src/people/tree.py`

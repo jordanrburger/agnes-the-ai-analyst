@@ -203,6 +203,11 @@ class TestPeopleSearchAndJobDescription:
             "/api/directory/people", params={"q": "ag", "include_agents": "true"}, headers=_auth(petra)
         ).json()["items"]
         assert [r["key"] for r in rows if r["kind"] == "agent"] == ["ag_shared"]
+        lines_params = {"focus": "analyst@test.com", "include_agents": "true"}
+        for token, expected in ((petra, ["ag_shared"]), (analyst, ["ag_draft", "ag_private", "ag_shared"])):
+            nodes = client.get("/api/directory/reporting-lines", params=lines_params, headers=_auth(token)).json()
+            agents = [(n["id"], n["parent_id"]) for n in nodes["nodes"] if n["kind"] == "agent"]
+            assert agents == [(f"agent:{a}", "person:analyst@test.com") for a in expected]
 
     @pytest.mark.parametrize(
         "path", ["/api/directory/people", "/api/directory/units", "/api/directory/me/job-description"]

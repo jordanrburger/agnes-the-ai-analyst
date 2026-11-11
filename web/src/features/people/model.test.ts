@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   buildOrgTree,
   isExpanded,
+  linesChain,
+  linesMissing,
+  linesVisible,
+  mergeLines,
+  type LinesAnswer,
+  type LinesNode,
   rowChips,
   toggleExpanded,
   type CapabilityOut,
@@ -151,5 +157,77 @@ describe('search row chips', () => {
       ['capability', 'Stripe reconciliation', true, true],
       ['responsibility', 'Stripe payouts', true, false],
     ])
+  })
+})
+
+function line(
+  id: string,
+  name: string,
+  parent: string | null,
+  count: number,
+  included: boolean,
+): LinesNode {
+  return {
+    id,
+    kind: id.startsWith('agent:') ? 'agent' : 'person',
+    name,
+    email: null,
+    user_id: null,
+    title: null,
+    unit: null,
+    unit_path: null,
+    parent_id: parent,
+    root_reason: parent ? null : 'no_manager',
+    level: 0,
+    children_count: count,
+    descendants_count: count,
+    children_included: included,
+    agent: null,
+  }
+}
+
+const answer = (nodes: LinesNode[]): LinesAnswer => ({
+  nodes,
+  root_ids: [],
+  focus_id: null,
+  total: nodes.length,
+  directory_empty: false,
+})
+
+describe('mergeLines', () => {
+  const chain = answer([
+    line('person:ceo', 'Ceo', null, 3, false),
+    line('person:zed', 'Žofie', 'person:ceo', 1, true),
+    line('person:kid', 'Kid', 'person:zed', 0, true),
+  ])
+  const branch = answer([
+    line('person:ceo', 'Ceo', null, 3, true),
+    line('agent:bot', 'Bot', 'person:ceo', 0, true),
+    line('person:zed', 'Žofie', 'person:ceo', 1, false),
+    line('person:ann', 'ann', 'person:ceo', 0, true),
+  ])
+
+  it('opens a branch on top of a chain and keeps what each answer knew', () => {
+    const before = mergeLines([chain])
+    expect(linesMissing(before.nodes.get('person:ceo')!, before)).toBe(2)
+    const tree = mergeLines([chain, branch])
+    expect(tree.roots).toEqual(['person:ceo'])
+    expect(tree.children.get('person:ceo')).toEqual(['person:ann', 'person:zed', 'agent:bot'])
+    expect(tree.nodes.get('person:zed')?.children_included).toBe(true)
+    expect(linesMissing(tree.nodes.get('person:ceo')!, tree)).toBe(0)
+    expect(linesChain(tree, 'person:kid')).toEqual(['person:ceo', 'person:zed', 'person:kid'])
+  })
+
+  it('lists only the rows under open nodes, and a node whose parent is not loaded is a root', () => {
+    const tree = mergeLines([chain, branch])
+    const open = new Set(['person:ceo'])
+    expect(linesVisible(tree, (id) => open.has(id))).toEqual([
+      'person:ceo',
+      'person:ann',
+      'person:zed',
+      'agent:bot',
+    ])
+    const alone = mergeLines([answer([line('person:zed', 'Žofie', 'person:ceo', 1, true)])])
+    expect(alone.roots).toEqual(['person:zed'])
   })
 })

@@ -8,6 +8,7 @@ import type {
   DirectoryPerson,
   JobDescriptionIn,
   JobDescriptionOut,
+  LinesAnswer,
   PeopleSearchResponse,
   PeopleSearchRow,
   PeopleView,
@@ -87,6 +88,27 @@ export const peopleApi = {
   reportCorrection: (body: CorrectionIn): Promise<CorrectionOut> =>
     call('POST', '/api/directory/corrections', body),
 }
+
+export interface LinesQuery {
+  root?: string
+  depth: number
+  focus?: string
+  includeAgents?: boolean
+}
+
+export const linesKey = (query: LinesQuery) => [...PEOPLE_KEY, 'reporting-lines', query] as const
+
+function linesPath(query: LinesQuery): string {
+  const params = new URLSearchParams()
+  if (query.root) params.set('root', query.root)
+  params.set('depth', String(query.depth))
+  if (query.focus) params.set('focus', query.focus)
+  if (query.includeAgents) params.set('include_agents', 'true')
+  return `/api/directory/reporting-lines?${params.toString()}`
+}
+
+export const reportingLines = (query: LinesQuery): Promise<LinesAnswer> =>
+  call('GET', linesPath(query))
 
 export const SEARCH_PAGE_MAX = 200
 export const SEARCH_ALL_BOUND = 2000

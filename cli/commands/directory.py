@@ -223,6 +223,8 @@ def reporting_lines(
     if agents:
         params["include_agents"] = "true"
     resp = api_get("/api/directory/reporting-lines", params=params)
+    if resp.status_code == 404:
+        typer.echo("Nobody in the reporting lines has that email; find them with agnes directory search.", err=True)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

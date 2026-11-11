@@ -1,3 +1,5 @@
+import type { components } from '../../api/schema'
+
 export interface PersonRef {
   email: string
   user_id: string | null
@@ -209,7 +211,7 @@ export interface HelpRecordDecision {
   new_capability?: string | null
 }
 
-export type CorrectionField = 'manager' | 'unit' | 'title' | 'other'
+export type CorrectionField = 'manager' | 'unit' | 'title' | 'name' | 'other'
 
 export interface CorrectionIn {
   about_email: string
@@ -481,40 +483,6 @@ export function buildOrgTree(
 
 export type ExpandState = Readonly<Record<string, boolean>>
 
-export function expandedEverywhere(roots: readonly OrgNode[], open: boolean): ExpandState {
-  const state: Record<string, boolean> = {}
-  const walk = (nodes: readonly OrgNode[]) => {
-    for (const node of nodes) {
-      if (node.children.length > 0) state[node.key] = open
-      walk(node.children)
-    }
-  }
-  walk(roots)
-  return state
-}
-
-export function findOrgNode(roots: readonly OrgNode[], key: string): OrgNode | undefined {
-  for (const node of roots) {
-    if (node.key === key) return node
-    const found = findOrgNode(node.children, key)
-    if (found) return found
-  }
-  return undefined
-}
-
-export function orgLeads(roots: readonly OrgNode[]): OrgNode[] {
-  const out: OrgNode[] = []
-  const walk = (nodes: readonly OrgNode[]) => {
-    for (const node of nodes) {
-      if (node.kind === 'person' && node.children.some((child) => child.kind === 'person'))
-        out.push(node)
-      walk(node.children)
-    }
-  }
-  walk(roots)
-  return out
-}
-
 export function defaultExpanded(kind: OrgNodeKind): boolean {
   return kind === 'person' || kind === 'agent_led'
 }
@@ -528,6 +496,89 @@ export function toggleExpanded(
   node: Pick<OrgNode, 'key' | 'kind'>,
 ): ExpandState {
   return { ...state, [node.key]: !isExpanded(state, node) }
+}
+
+export type LinesNode = components['schemas']['ReportingLinesNode']
+export type LinesAnswer = components['schemas']['ReportingLines']
+
+export interface LinesTree {
+  nodes: ReadonlyMap<string, LinesNode>
+  children: ReadonlyMap<string, readonly string[]>
+  roots: readonly string[]
+}
+
+export function foldName(value: string): string {
+  return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+}
+
+function linesOrder(a: LinesNode, b: LinesNode): number {
+  if (a.kind !== b.kind) return a.kind === 'person' ? -1 : 1
+  const left = foldName(a.name)
+  const right = foldName(b.name)
+  if (left !== right) return left < right ? -1 : 1
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+export function mergeLines(answers: readonly (LinesAnswer | undefined)[]): LinesTree {
+  const nodes = new Map<string, LinesNode>()
+  for (const answer of answers) {
+    for (const node of answer?.nodes ?? []) {
+      const known = nodes.get(node.id)
+      nodes.set(
+        node.id,
+        known
+          ? { ...node, children_included: known.children_included || node.children_included }
+          : node,
+      )
+    }
+  }
+  const children = new Map<string, LinesNode[]>()
+  const roots: LinesNode[] = []
+  for (const node of nodes.values()) {
+    const parent = node.parent_id ? nodes.get(node.parent_id) : undefined
+    if (!parent) roots.push(node)
+    else children.set(parent.id, [...(children.get(parent.id) ?? []), node])
+  }
+  const ids = (list: LinesNode[]) => [...list].sort(linesOrder).map((node) => node.id)
+  return {
+    nodes,
+    children: new Map([...children].map(([id, list]) => [id, ids(list)])),
+    roots: ids(roots),
+  }
+}
+
+export function linesOpenByDefault(tree: LinesTree, id: string): boolean {
+  return (tree.children.get(id)?.length ?? 0) > 0
+}
+
+export function linesChain(tree: LinesTree, id: string | null | undefined): string[] {
+  const chain: string[] = []
+  const seen = new Set<string>()
+  let at = id ? tree.nodes.get(id) : undefined
+  while (at && !seen.has(at.id)) {
+    seen.add(at.id)
+    chain.unshift(at.id)
+    at = at.parent_id ? tree.nodes.get(at.parent_id) : undefined
+  }
+  return chain
+}
+
+export function linesVisible(tree: LinesTree, open: (id: string) => boolean): string[] {
+  const out: string[] = []
+  const walk = (ids: readonly string[]) => {
+    for (const id of ids) {
+      out.push(id)
+      if (open(id)) walk(tree.children.get(id) ?? [])
+    }
+  }
+  walk(tree.roots)
+  return out
+}
+
+export function linesMissing(node: LinesNode, tree: LinesTree): number {
+  return node.children_included
+    ? 0
+    : node.children_count - (tree.children.get(node.id)?.length ?? 0)
 }
 
 export type CapabilityState =
