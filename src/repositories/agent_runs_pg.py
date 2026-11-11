@@ -64,6 +64,7 @@ _COLS = (
 
 SESSION_PURGE_CANCELLER = "system:session_purge"
 ACCOUNT_EMAIL_CHANGE_CANCELLER = "system:account_email_change"
+MERGE_CANCELLER = "system:account_merge"
 CANCELLED_BY_USER = "cancelled_by_user"
 CANCELLED_BY_SESSION_PURGE = "session_purged"
 

@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+import sqlalchemy as sa
+import yaml
+
+from tests.db_pg._parity_sweep_util import build_seeded_client
+
+ORIGINAL = "analyst@test.com"
+DUPLICATE = "new@example.com"
+TOMBSTONE = "dup1@merged.invalid"
+TENANT = "11111111-2222-3333-4444-555555555555"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch, pg_engine):
+    monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
+    monkeypatch.delenv("SEED_ADMIN_EMAIL", raising=False)
+    monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "session_data"))
+    build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    from src.repositories import users_repo
+
+    users_repo().create(id="dup1", email=DUPLICATE, name="Duplicate")
+    return SimpleNamespace(data_dir=tmp_path, engine=pg_engine)
+
+
+@pytest.fixture
+def refuse_membership_updates(env):
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION merge_test_refuse() RETURNS trigger LANGUAGE plpgsql AS "
+                "$$ BEGIN RAISE EXCEPTION 'forced mid-merge failure'; END $$"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER merge_test_refuse BEFORE UPDATE ON user_group_members "
+                "FOR EACH ROW EXECUTE FUNCTION merge_test_refuse()"
+            )
+        )
+    yield
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("DROP TRIGGER merge_test_refuse ON user_group_members"))
+        conn.execute(sa.text("DROP FUNCTION merge_test_refuse()"))
+
+
+def _merge(**overrides):
+    from src.accounts.merge import merge_accounts
+
+    kwargs = {"keep_email": "merged", "actor_id": "admin1"}
+    kwargs.update(overrides)
+    return merge_accounts("analyst1", "dup1", **kwargs)
+
+
+def _account(user_id: str) -> tuple[str, bool]:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(user_id)
+    return row["email"], bool(row["active"])
+
+
+def _scalar(env, sql: str, **params):
+    with env.engine.connect() as conn:
+        return conn.execute(sa.text(sql), params).scalar()
+
+
+def _seed_artifact(env, owner: str) -> None:
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, head_version) "
+                "VALUES ('a1', 'a1', :owner, 't', 1)"
+            ),
+            {"owner": owner},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_versions (artifact_id, number, state, title, source_type, html_key, "
+                "author_user_id) VALUES ('a1', 1, 'live', 't', 'html', 'artifacts/a1/v1/index.html', :owner)"
+            ),
+            {"owner": owner},
+        )
+
+
+def test_merge_moves_everything_and_deactivates_duplicate(env):
+    from app.chat.types import Surface
+    from src.repositories import (
+        access_token_repo,
+        account_merges_repo,
+        chat_session_repo,
+        chat_uploads_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+
+    chat = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.WEB)
+    chat_uploads_repo().record_upload(owner_email=DUPLICATE, chat_id=chat.id, filename="report.csv")
+    shared = user_groups_repo().create("Shared")["id"]
+    own = user_groups_repo().create("Duplicate only")["id"]
+    members = user_group_members_repo()
+    members.add_member("analyst1", shared, source="admin")
+    members.add_member("dup1", shared, source="admin")
+    members.add_member("dup1", own, source="admin")
+    access_token_repo().create(id="pat1", user_id="dup1", name="laptop", token_hash="h", prefix="p")
+    _seed_artifact(env, "dup1")
+    (env.data_dir / "users" / ORIGINAL).mkdir(parents=True)
+    (env.data_dir / "users" / ORIGINAL / "notes.txt").write_text("survivor")
+    (env.data_dir / "users" / DUPLICATE / "workspace").mkdir(parents=True)
+    (env.data_dir / "users" / DUPLICATE / "workspace" / "x.txt").write_text("duplicate")
+    (env.data_dir / "user_sessions" / "dup1").mkdir(parents=True)
+    (env.data_dir / "user_sessions" / "dup1" / "s1.jsonl").write_text("{}")
+
+    report = _merge(keep_email="survivor")
+
+    assert report.final_email == ORIGINAL
+    assert report.moved["user_group_members.user_id"].moved == 1
+    assert report.moved["user_group_members.user_id"].kept_conflict == 1
+    assert _account("analyst1") == (ORIGINAL, True)
+    assert _account("dup1") == (TOMBSTONE, False)
+    assert chat_session_repo().get_session(chat.id).user_email == ORIGINAL
+    assert [row["filename"] for row in chat_uploads_repo().list_for_user(ORIGINAL)] == ["report.csv"]
+    assert set(members.list_group_names_for_user("analyst1")) >= {"Shared", "Duplicate only"}
+    assert _scalar(env, "SELECT user_id FROM personal_access_tokens WHERE id = 'pat1'") == "analyst1"
+    assert _scalar(env, "SELECT owner_user_id FROM artifacts WHERE id = 'a1'") == "analyst1"
+    assert _scalar(env, "SELECT author_user_id FROM artifact_versions WHERE artifact_id = 'a1'") == "analyst1"
+    record = account_merges_repo().get("dup1")
+    assert (record["survivor_user_id"], record["files_status"]) == ("analyst1", "done")
+    assert record["report"]["moved"]["personal_access_tokens.user_id"]["moved"] == 1
+    assert (env.data_dir / "users" / ORIGINAL / "workspace" / "x.txt").read_text() == "duplicate"
+    assert (env.data_dir / "users" / ORIGINAL / "notes.txt").read_text() == "survivor"
+    assert not (env.data_dir / "users" / DUPLICATE).exists()
+    assert (env.data_dir / "user_sessions" / "analyst1" / "s1.jsonl").exists()
+
+
+def test_merge_keep_merged_email_survivor_rows_win(env):
+    with env.engine.begin() as conn:
+        for email, marker in ((ORIGINAL, "survivor"), (DUPLICATE, "duplicate")):
+            conn.execute(
+                sa.text("INSERT INTO user_workdirs (user_email, marketplace_sha) VALUES (:e, :m)"),
+                {"e": email, "m": marker},
+            )
+
+    report = _merge()
+
+    assert report.moved["user_workdirs.user_email"].kept_conflict == 1
+    assert _account("analyst1") == (DUPLICATE, True)
+    with env.engine.connect() as conn:
+        rows = dict(conn.execute(sa.text("SELECT user_email, marketplace_sha FROM user_workdirs")).all())
+    assert rows == {DUPLICATE: "survivor", TOMBSTONE: "duplicate"}
+
+
+def test_merge_swaps_to_most_recent_linked_identity(env):
+    from app.auth.providers.sso import bind_external_identity
+    from src.repositories import user_external_identities_repo
+
+    identities = user_external_identities_repo()
+    for user_id, subject, email in (("analyst1", "old-sub", ORIGINAL), ("dup1", "new-sub", DUPLICATE)):
+        identities.link(
+            user_id=user_id, provider_type="entra_oidc", tenant_id=TENANT, subject=subject, email_at_link=email
+        )
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE user_external_identities SET last_login_at = CASE user_id "
+                "WHEN 'analyst1' THEN now() - interval '1 day' ELSE now() END"
+            )
+        )
+
+    report = _merge()
+
+    assert report.identity_swaps == {"user_external_identities": "swapped"}
+    user, error, _follow = bind_external_identity(
+        provider_type="entra_oidc", subject="new-sub", tenant_id=TENANT, email=DUPLICATE, name="Person"
+    )
+    assert error is None
+    assert user["id"] == "analyst1"
+
+
+def test_merge_rolls_back_on_mid_merge_failure(env, refuse_membership_updates):
+    from app.chat.types import Surface
+    from src.repositories import account_merges_repo, chat_session_repo, user_group_members_repo, user_groups_repo
+
+    chat = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.WEB)
+    group = user_groups_repo().create("Duplicate only")["id"]
+    user_group_members_repo().add_member("dup1", group, source="admin")
+
+    with pytest.raises(sa.exc.DBAPIError, match="forced mid-merge failure"):
+        _merge()
+
+    assert _account("analyst1") == (ORIGINAL, True)
+    assert _account("dup1") == (DUPLICATE, True)
+    assert user_group_members_repo().list_group_names_for_user("dup1") == ["Duplicate only"]
+    assert chat_session_repo().get_session(chat.id).user_email == DUPLICATE
+    assert account_merges_repo().get("dup1") is None
+
+
+def test_merge_refuses_privileged_address(env):
+    from app.instance_config import reset_cache
+    from src.accounts.errors import AccountChangeRefused
+
+    state = env.data_dir / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.dump({"access": {"super_admins": [DUPLICATE]}}))
+    reset_cache()
+
+    with pytest.raises(AccountChangeRefused) as refused:
+        _merge()
+
+    assert refused.value.code == "privileged_address"
+    assert _account("analyst1") == (ORIGINAL, True)
+    assert _account("dup1") == (DUPLICATE, True)

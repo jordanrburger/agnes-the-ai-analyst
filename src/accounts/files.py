@@ -12,6 +12,14 @@ def _exists(path: Path) -> bool:
     return path.exists() or path.is_symlink()
 
 
+def _stamp() -> str:
+    return datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def _is_dir(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink()
+
+
 def _label(path: Path, root: Path) -> str:
     try:
         return str(path.relative_to(root))
@@ -24,7 +32,7 @@ def _move(source: Path, target: Path) -> str:
         return "unchanged" if _exists(source) else "absent"
     try:
         if _exists(target):
-            aside = target.parent / f"orphaned-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
+            aside = target.parent / f"orphaned-{_stamp()}"
             aside.mkdir(parents=True)
             shutil.move(str(target), str(aside / target.name))
         if not _exists(source):
@@ -49,3 +57,70 @@ def move_email_paths(old_email: str, new_email: str) -> dict[str, str]:
         (local_md / local_md_filename(old_email), local_md / local_md_filename(new_email)),
     )
     return {_label(source, root): _move(source, target) for source, target in pairs}
+
+
+def _aside(container: Path, name: str, merged_id: str) -> Path:
+    folder = container / f"merged-{merged_id}"
+    if _exists(folder / name):
+        folder = container / f"merged-{merged_id}-{_stamp()}"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / name
+
+
+def _place(item: Path, dest: Path, container: Path, merged_id: str, *, item_wins: bool) -> None:
+    if not _exists(dest):
+        shutil.move(str(item), str(dest))
+    elif item_wins:
+        shutil.move(str(dest), str(_aside(container, dest.name, merged_id)))
+        shutil.move(str(item), str(dest))
+    else:
+        shutil.move(str(item), str(_aside(container, dest.name, merged_id)))
+
+
+def _merge_into(source: Path, target: Path, merged_id: str, *, source_wins: bool) -> str:
+    if not _exists(source):
+        return "absent"
+    if source == target:
+        return "unchanged"
+    try:
+        if not _exists(target):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+            return "moved"
+        if _is_dir(source) and _is_dir(target):
+            for child in sorted(source.iterdir()):
+                _place(child, target / child.name, target, merged_id, item_wins=source_wins)
+            source.rmdir()
+        else:
+            _place(source, target, target.parent, merged_id, item_wins=source_wins)
+    except OSError as exc:
+        logger.exception("could not merge %s into %s", source, target)
+        return f"error:{type(exc).__name__}"
+    return "merged"
+
+
+def merge_user_paths(
+    merged_id: str, survivor_id: str, merged_email: str, final_email: str, survivor_email: str
+) -> dict[str, str]:
+    from app.chat.session_export import _session_data_dir
+    from app.chat.workdir import _safe_email_dir
+    from app.utils import get_data_dir, local_md_filename, uploaded_local_md_dir
+
+    root = get_data_dir()
+    outcomes: dict[str, str] = {}
+    id_roots: dict[Path, Path] = {}
+    for base in (root / "user_sessions", root / "user_artifacts", _session_data_dir()):
+        id_roots.setdefault(base.resolve(), base)
+    for base in id_roots.values():
+        source = base / merged_id
+        outcomes[_label(source, root)] = _merge_into(source, base / survivor_id, merged_id, source_wins=False)
+    users = root / "users"
+    local_md = uploaded_local_md_dir()
+    for former, survivor_side in ((merged_email, False), (survivor_email, True)):
+        pairs = (
+            (users / _safe_email_dir(former), users / _safe_email_dir(final_email)),
+            (local_md / local_md_filename(former), local_md / local_md_filename(final_email)),
+        )
+        for source, target in pairs:
+            outcomes[_label(source, root)] = _merge_into(source, target, merged_id, source_wins=survivor_side)
+    return outcomes

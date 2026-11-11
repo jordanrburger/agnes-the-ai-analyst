@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection
+
+from src.accounts.catalog import json_columns
+from src.accounts.email_change import _account, _engine, rewrite_email_keys
+from src.accounts.errors import AccountChangeRefused
+from src.accounts.files import merge_user_paths
+from src.accounts.guards import privileged_addresses, require_person
+from src.accounts.moves import ColumnResult, move_all, remaining, scan_unhandled_json
+from src.accounts.references import IDENTITY_TABLES, NOT_A_USER_REFERENCE, REFS, Ref, email_live_refs, id_refs
+from src.user_identity import normalize_email
+
+logger = logging.getLogger(__name__)
+
+MERGE_KILL_REASON = "account_merge"
+TOMBSTONE_DOMAIN = "merged.invalid"
+LINK_FIELDS = ("slack_user_id",)
+_CHANNEL_PAIRS = "agent_channel_pairs"
+
+
+@dataclass
+class MergeReport:
+    survivor_id: str
+    merged_id: str
+    survivor_email: str
+    merged_email: str
+    final_email: str
+    kept_email: str
+    moved: dict[str, ColumnResult]
+    kept_by_policy: dict[str, str]
+    identity_swaps: dict[str, str]
+    user_fields: dict[str, str]
+    unhandled_json: dict[str, int]
+    files_status: str
+    files: dict[str, str]
+    dry_run: bool
+
+
+def tombstone_email(merged_id: str) -> str:
+    return normalize_email(f"{merged_id}@{TOMBSTONE_DOMAIN}")
+
+
+def _quote(conn: Connection, name: str) -> str:
+    return conn.dialect.identifier_preparer.quote(name)
+
+
+def _refuse_pair(conn: Connection, survivor_id: str, merged_id: str, actor_id: str, *, lock: bool) -> tuple[dict, dict]:
+    survivor = require_person(_account(conn, survivor_id, lock=lock))
+    merged = require_person(_account(conn, merged_id, lock=lock))
+    if not survivor.get("active", True):
+        raise AccountChangeRefused("survivor_inactive", "the account to keep is deactivated; activate it first")
+    if actor_id == merged_id:
+        raise AccountChangeRefused("actor_is_merged", "the account being merged away cannot run the merge")
+    privileged = privileged_addresses()
+    if {normalize_email(survivor["email"]), normalize_email(merged["email"])} & privileged:
+        raise AccountChangeRefused(
+            "privileged_address",
+            "one of the addresses grants admin rights by address (access.super_admins or the seed admin); "
+            "change that configuration first",
+        )
+    return survivor, merged
+
+
+def _kept_channel_pairs(conn: Connection, refs: list[Ref], moved: dict[str, ColumnResult], merged_id: str) -> None:
+    key = next(
+        (f"{r.table}.{r.column}" for r in refs if r.handler == _CHANNEL_PAIRS and f"{r.table}.{r.column}" in moved),
+        None,
+    )
+    if key is None:
+        return
+    kept = (
+        conn.execute(
+            sa.text("SELECT count(*) FROM agent_channels WHERE user_low = :old OR user_high = :old"),
+            {"old": merged_id},
+        ).scalar()
+        or 0
+    )
+    done = moved[key].moved
+    moved[key] = ColumnResult(before=done + kept, moved=done, kept_conflict=kept)
+
+
+def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
+    count = conn.execute(
+        sa.text("UPDATE users SET deactivated_by = :survivor WHERE deactivated_by = :merged AND id <> :merged"),
+        {"survivor": survivor_id, "merged": merged_id},
+    ).rowcount
+    return ColumnResult(before=int(count or 0), moved=int(count or 0), kept_conflict=0)
+
+
+def _key_columns(conn: Connection, table: str) -> list[str]:
+    names = conn.execute(
+        sa.text(
+            "SELECT a.attname FROM pg_index i "
+            "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
+            "WHERE i.indrelid = CAST(:table AS regclass) AND i.indisprimary"
+        ),
+        {"table": table},
+    ).scalars()
+    return sorted(name for name in names if name != "user_id")
+
+
+def _newer(candidate: Any, current: Any) -> bool:
+    return candidate is not None and (current is None or candidate > current)
+
+
+def _swap_rows(conn: Connection, table: str, match: str, params: dict[str, Any], ids: dict[str, str]) -> None:
+    rows = (
+        conn.execute(
+            sa.text(f"SELECT to_jsonb(t) FROM {table} t WHERE user_id IN (:survivor, :merged){match}"),
+            {**params, **ids},
+        )
+        .scalars()
+        .all()
+    )
+    conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id IN (:survivor, :merged){match}"), {**params, **ids})
+    swapped = {ids["survivor"]: ids["merged"], ids["merged"]: ids["survivor"]}
+    for row in rows:
+        conn.execute(
+            sa.text(
+                f"INSERT INTO {table} SELECT * FROM jsonb_populate_record(CAST(NULL AS {table}), CAST(:row AS jsonb))"
+            ),
+            {"row": json.dumps({**row, "user_id": swapped[row["user_id"]]})},
+        )
+
+
+def _swap_identities(conn: Connection, survivor_id: str, merged_id: str) -> dict[str, str]:
+    ids = {"survivor": survivor_id, "merged": merged_id}
+    outcomes: dict[str, str] = {}
+    for name, recency in IDENTITY_TABLES.items():
+        table = _quote(conn, name)
+        keys = _key_columns(conn, name)
+        rows = conn.execute(sa.text(f"SELECT * FROM {table} WHERE user_id = :merged"), ids).mappings().all()
+        for row in rows:
+            match = "".join(f" AND {_quote(conn, key)} = :k{i}" for i, key in enumerate(keys))
+            params = {f"k{i}": row[key] for i, key in enumerate(keys)}
+            label = ":".join([name, *(str(row[key]) for key in keys)])
+            mine = conn.execute(
+                sa.text(f"SELECT {_quote(conn, recency)} FROM {table} WHERE user_id = :survivor{match}"),
+                {**params, **ids},
+            ).first()
+            if mine is None:
+                conn.execute(
+                    sa.text(f"UPDATE {table} SET user_id = :survivor WHERE user_id = :merged{match}"),
+                    {**params, **ids},
+                )
+                outcomes[label] = "moved"
+            elif _newer(row[recency], mine[0]):
+                _swap_rows(conn, table, match, params, ids)
+                outcomes[label] = "swapped"
+            else:
+                outcomes[label] = "kept_survivor"
+    return outcomes
+
+
+def _move_link_fields(conn: Connection, survivor: dict, merged: dict) -> dict[str, str]:
+    outcomes: dict[str, str] = {}
+    for field in LINK_FIELDS:
+        value = merged.get(field)
+        if not value:
+            continue
+        if survivor.get(field):
+            outcomes[field] = "kept_on_merged"
+            continue
+        column = _quote(conn, field)
+        conn.execute(sa.text(f"UPDATE users SET {column} = NULL WHERE id = :id"), {"id": merged["id"]})
+        conn.execute(
+            sa.text(f"UPDATE users SET {column} = :value WHERE id = :id"), {"value": value, "id": survivor["id"]}
+        )
+        outcomes[field] = "moved"
+    return outcomes
+
+
+def _self_check(conn: Connection, checks: list[tuple[list[Ref], str, dict[str, ColumnResult]]]) -> None:
+    for refs, value, results in checks:
+        for column, count in remaining(conn, refs, value).items():
+            expected = results[column].kept_conflict if column in results else 0
+            if count != expected:
+                raise AccountChangeRefused(
+                    "self_check_failed",
+                    f"{column}: {count} row(s) still point at the merged account where {expected} were kept",
+                    500,
+                )
+
+
+def _kept_by_policy() -> dict[str, str]:
+    return {
+        f"{ref.table}.{ref.column}": ref.reason
+        for ref in REFS
+        if ref.policy == "keep" and ref.reason != NOT_A_USER_REFERENCE
+    }
+
+
+def _unhandled_json(merged: dict, final_email: str) -> dict[str, int]:
+    needles = [merged["id"]]
+    if normalize_email(merged["email"]) != normalize_email(final_email):
+        needles.append(merged["email"])
+    exclude = {f"{ref.table}.{ref.column}" for ref in REFS if ref.kind == "handler"} | {"account_merges"}
+    with _engine().connect() as conn:
+        return scan_unhandled_json(conn, needles, json_columns(conn), exclude)
+
+
+def _merge_rows(
+    conn: Connection,
+    survivor: dict,
+    merged: dict,
+    *,
+    keep_email: str,
+    actor_id: str,
+    unhandled: dict[str, int],
+    dry_run: bool,
+) -> MergeReport:
+    survivor_id, merged_id = survivor["id"], merged["id"]
+    survivor_email, merged_email = survivor["email"], merged["email"]
+    final = survivor_email if keep_email == "survivor" else merged_email
+    tombstone = tombstone_email(merged_id)
+    now = datetime.now(UTC)
+    conn.execute(
+        sa.text(
+            "UPDATE users SET email = :tombstone, active = FALSE, deactivated_at = :now, deactivated_by = :actor, "
+            "session_revoked_before = :now, updated_at = :now WHERE id = :id"
+        ),
+        {"tombstone": tombstone, "now": now, "actor": actor_id, "id": merged_id},
+    )
+    freed = rewrite_email_keys(conn, merged_email, tombstone)
+    renamed = rewrite_email_keys(conn, survivor_email, final) if final != survivor_email else {}
+    refs = id_refs(conn)
+    moved = move_all(conn, refs, merged_id, survivor_id)
+    _kept_channel_pairs(conn, refs, moved, merged_id)
+    moved["users.deactivated_by"] = _move_deactivated_by(conn, merged_id, survivor_id)
+    email_refs = email_live_refs()
+    joined = move_all(conn, email_refs, tombstone, final)
+    moved.update(joined)
+    swaps = _swap_identities(conn, survivor_id, merged_id)
+    fields = _move_link_fields(conn, survivor, merged)
+    conn.execute(
+        sa.text("UPDATE users SET email = :email, updated_at = :now WHERE id = :id"),
+        {"email": final, "now": now, "id": survivor_id},
+    )
+    checks = [(refs, merged_id, moved), (email_refs, tombstone, joined)]
+    if final != merged_email:
+        checks.append((email_refs, merged_email, freed))
+    if final != survivor_email:
+        checks.append((email_refs, survivor_email, renamed))
+    _self_check(conn, checks)
+    report = MergeReport(
+        survivor_id=survivor_id,
+        merged_id=merged_id,
+        survivor_email=survivor_email,
+        merged_email=merged_email,
+        final_email=final,
+        kept_email=keep_email,
+        moved={column: result for column, result in moved.items() if result.before or result.kept_conflict},
+        kept_by_policy=_kept_by_policy(),
+        identity_swaps=swaps,
+        user_fields=fields,
+        unhandled_json=unhandled,
+        files_status="pending",
+        files={},
+        dry_run=dry_run,
+    )
+    from src.repositories import account_merges_repo
+
+    account_merges_repo().insert(
+        conn,
+        merged_user_id=merged_id,
+        survivor_user_id=survivor_id,
+        merged_by=actor_id,
+        kept_email=keep_email,
+        report=asdict(report),
+    )
+    return report
+
+
+def _stored_report(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
+    data = dict(record["report"])
+    data["moved"] = {column: ColumnResult(**result) for column, result in data["moved"].items()}
+    data["files_status"] = record["files_status"]
+    data["files"] = dict(record.get("files_report") or {})
+    data["dry_run"] = dry_run
+    return MergeReport(**data)
+
+
+def _drop_membership_snapshots(user_ids: list[str]) -> None:
+    from src.repositories import sharepoint_memberships_repo
+    from src.sharepoint_access.readability_cache import publish_invalidation
+
+    try:
+        repo = sharepoint_memberships_repo()
+        for user_id in user_ids:
+            repo.drop_user_snapshot(user_id)
+        publish_invalidation()
+    except Exception:
+        logger.exception("account merge: could not drop the SharePoint membership snapshots of %s", user_ids)
+
+
+def _move_files(report: MergeReport) -> MergeReport:
+    from src.repositories import account_merges_repo
+
+    files = merge_user_paths(
+        report.merged_id, report.survivor_id, report.merged_email, report.final_email, report.survivor_email
+    )
+    status = "partial" if any(outcome.startswith("error:") for outcome in files.values()) else "done"
+    account_merges_repo().set_files(report.merged_id, status, files)
+    report.files = files
+    report.files_status = status
+    return report
+
+
+def merge_accounts(
+    survivor_id: str,
+    merged_id: str,
+    *,
+    keep_email: Literal["survivor", "merged"],
+    actor_id: str,
+    dry_run: bool = False,
+) -> MergeReport:
+    if survivor_id == merged_id:
+        raise AccountChangeRefused("same_account", "an account cannot be merged into itself")
+    engine = _engine()
+    from src.repositories import account_merges_repo
+
+    record = account_merges_repo().get(merged_id)
+    if record is not None and record["survivor_user_id"] == survivor_id:
+        report = _stored_report(record, dry_run=dry_run)
+        return report if dry_run or report.files_status == "done" else _move_files(report)
+    with engine.connect() as conn:
+        survivor, merged = _refuse_pair(conn, survivor_id, merged_id, actor_id, lock=False)
+    final = survivor["email"] if keep_email == "survivor" else merged["email"]
+    unhandled = _unhandled_json(merged, final)
+    with engine.connect() as conn, conn.begin() as transaction:
+        for user_id in sorted((survivor_id, merged_id)):
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:id))"), {"id": user_id})
+        survivor, merged = _refuse_pair(conn, survivor_id, merged_id, actor_id, lock=True)
+        report = _merge_rows(
+            conn, survivor, merged, keep_email=keep_email, actor_id=actor_id, unhandled=unhandled, dry_run=dry_run
+        )
+        if dry_run:
+            transaction.rollback()
+    if dry_run:
+        report.files_status = "not_run"
+        return report
+    linked_changed = report.identity_swaps.get("user_external_identities") in ("moved", "swapped")
+    _drop_membership_snapshots([merged_id, survivor_id] if linked_changed else [merged_id])
+    return _move_files(report)

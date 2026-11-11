@@ -5,8 +5,6 @@ import sqlalchemy as sa
 from src.accounts.catalog import candidate_user_columns, fk_user_id_columns
 from src.accounts.references import HANDLERS, NOT_A_USER_REFERENCE, REFS
 
-_HANDLERS_REGISTERED_BY_TASK_6 = {"artifact_authorship"}
-
 
 def test_every_user_reference_column_is_classified(pg_engine_at_head):
     with pg_engine_at_head.connect() as conn:
@@ -53,6 +51,6 @@ def test_every_registry_entry_names_a_real_column(pg_engine_at_head):
             and columns.get(key) not in ("character varying", "text")
         ):
             problems.append(f"{ref.table}.{ref.column}: a plain reference needs a varchar/text column")
-        if ref.kind == "handler" and ref.handler not in HANDLERS and ref.handler not in _HANDLERS_REGISTERED_BY_TASK_6:
+        if ref.kind == "handler" and ref.handler not in HANDLERS:
             problems.append(f"{ref.table}.{ref.column}: handler {ref.handler!r} is not in HANDLERS")
     assert not problems, "\n".join(problems)

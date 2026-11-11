@@ -140,6 +140,7 @@ _ACCESS_REFS: tuple[Ref, ...] = (
 _CHAT_REFS: tuple[Ref, ...] = (
     *_email_keys("chat_sessions", "user_email"),
     *_not_refs("chat_sessions", "thread_created_by"),
+    _handler("chat_sessions", "shared_reads", "chat_shared_reads_owners"),
     *_email_keys("chat_session_participants", "user_email"),
     *_moves("chat_session_participants", "user_id"),
     *_email_keys("chat_messages", "sender_email"),
@@ -566,6 +567,31 @@ def _wallet_notice_recipients(conn: Connection, old: str, new: str) -> int:
     return len(rows)
 
 
+def _chat_shared_reads_owners(conn: Connection, old: str, new: str) -> int:
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, shared_reads FROM chat_sessions "
+            "WHERE jsonb_typeof(shared_reads) = 'object' AND shared_reads ? CAST(:old AS text) FOR UPDATE"
+        ),
+        {"old": old},
+    ).all()
+    for row in rows:
+        reads = dict(row.shared_reads)
+        paths = {str(path) for path in (reads.pop(old, None) or []) + (reads.get(new) or [])}
+        reads[new] = sorted(paths)
+        conn.execute(
+            sa.text("UPDATE chat_sessions SET shared_reads = CAST(:r AS jsonb) WHERE id = :id"),
+            {"r": json.dumps(reads), "id": row.id},
+        )
+    return len(rows)
+
+
+def _artifact_authorship(conn: Connection, old: str, new: str) -> int:
+    from src.artifacts.service import ArtifactsService
+
+    return ArtifactsService.reattribute_merged_author(conn, old, new)
+
+
 HANDLERS: dict[str, Callable[[Connection, str, str], int]] = {
     "agent_exchange_allowed_emails": _agent_exchange_allowed_emails,
     "workflow_person_bindings": _workflow_person_bindings,
@@ -573,6 +599,8 @@ HANDLERS: dict[str, Callable[[Connection, str, str], int]] = {
     "agent_channel_pairs": _agent_channel_pairs,
     "chat_mentioned_user_ids": _chat_mentioned_user_ids,
     "wallet_notice_recipients": _wallet_notice_recipients,
+    "chat_shared_reads_owners": _chat_shared_reads_owners,
+    "artifact_authorship": _artifact_authorship,
 }
 
 

@@ -28,6 +28,7 @@ GUARDED: dict[str, tuple[str, str]] = {
     # actor, so viewer data waits for THAT person's approval and review.
     "reserve_version": (SERVICE, "ArtifactsService._write_version"),
     "finalize_version": (SERVICE, "ArtifactsService._write_version"),
+    "reattribute_author": (SERVICE, "ArtifactsService.reattribute_merged_author"),
 }
 
 
