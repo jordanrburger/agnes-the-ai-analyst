@@ -1,5 +1,5 @@
 import type { FacetSelection } from '../../patterns/facets'
-import { LEGACY_KINDS, PAGE, SPACE } from './appRows'
+import { APP, LEGACY_KINDS, PAGE, SPACE } from './appRows'
 import type { ArtifactRowData, FacetQuery, ListQuery } from './types'
 import { searchFlag } from '../../searchParams'
 
@@ -104,6 +104,14 @@ export const YOU = 'You'
 export const LIVE_DATA = 'Live data'
 export const STATIC_DATA = 'Static'
 export const REPORT = 'Report'
+
+function canonicalKind(value: string): string {
+  const legacy = Object.keys(LEGACY_KINDS).find((key) => key.toLowerCase() === value.toLowerCase())
+  const named = legacy ? (LEGACY_KINDS[legacy] ?? value) : value
+  return (
+    [PAGE, SPACE, APP, REPORT].find((kind) => kind.toLowerCase() === named.toLowerCase()) ?? named
+  )
+}
 export const DRAFT = 'Draft'
 export const FINAL = 'Final'
 
@@ -197,8 +205,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
               ? topicOf(raw.keyword)
               : undefined
     if (legacy && !values.includes(legacy)) values.push(legacy)
-    if (key === 'kind')
-      values.splice(0, values.length, ...new Set(values.map((v) => LEGACY_KINDS[v] ?? v)))
+    if (key === 'kind') values.splice(0, values.length, ...new Set(values.map(canonicalKind)))
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }

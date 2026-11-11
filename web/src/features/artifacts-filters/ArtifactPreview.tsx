@@ -112,10 +112,17 @@ function SpaceCover({
     enabled: (row.space_member_count ?? 0) > 0,
     staleTime: 60_000,
   })
-  const covers = (members.data?.data ?? [])
-    .slice(0, 3)
-    .map((member) => ({ id: member.id, title: member.title }))
-  return <SpaceStack covers={covers} ratio={ratio} />
+  const count = row.space_member_count ?? 0
+  const loading = members.isPending && count > 0
+  const covers = loading
+    ? Array.from({ length: Math.min(count, 3) }, (_, index) => ({
+        id: `pending-${index}`,
+        title: '',
+      }))
+    : (members.data?.data ?? [])
+        .slice(0, 3)
+        .map((member) => ({ id: member.id, title: member.title }))
+  return <SpaceStack covers={covers} ratio={ratio} loading={loading} />
 }
 
 const CLASSIC_FRAME = {

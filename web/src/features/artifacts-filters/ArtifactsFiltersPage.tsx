@@ -115,7 +115,7 @@ import {
   SEARCH_VISIBLE,
 } from './searchPaging'
 import { NewArtifactDialog } from './NewArtifactDialog'
-import { AddToSpaceDialog } from './AddToSpaceDialog'
+import { AddToSpaceDialog, canEditSomeSpace, useSpaces } from './AddToSpaceDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -874,6 +874,8 @@ export function ArtifactsFiltersPage({
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
   const [newSpaceOpen, setNewSpaceOpen] = useState(false)
   const [spacing, setSpacing] = useState<ArtifactRowData[] | null>(null)
+  const spaceList = useSpaces(client, spacesOn)
+  const canAddToSpace = spacesOn && (!spaceList.isSuccess || canEditSomeSpace(spaceList.data))
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
@@ -1240,10 +1242,7 @@ export function ArtifactsFiltersPage({
     modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,
-    onAddToSpace:
-      instanceSettings?.space_reader_enabled === true && !isLibrary
-        ? (rows) => setSpacing(rows)
-        : undefined,
+    onAddToSpace: canAddToSpace ? (rows) => setSpacing(rows) : undefined,
   }
 
   const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
@@ -1791,7 +1790,7 @@ export function ArtifactsFiltersPage({
                 >
                   Watch
                 </Button>
-                {instanceSettings?.space_reader_enabled === true && !isLibrary && (
+                {canAddToSpace && (
                   <Button
                     type="button"
                     variant="secondary"

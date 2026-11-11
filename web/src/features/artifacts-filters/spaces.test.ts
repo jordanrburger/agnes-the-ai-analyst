@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { applyFacets, facetDisplay, facetOptions } from '../../patterns/facets'
-import { loadSpaces, memberPairs, spaceUnavailable } from './AddToSpaceDialog'
+import {
+  canEditSomeSpace,
+  changeLabel,
+  doneMessage,
+  loadSpaces,
+  membershipOps,
+  nextState,
+  rowChange,
+  spaceOptions,
+  withApplied,
+} from './AddToSpaceDialog'
 import { PAGE, SPACE, APP, kindOf } from './appRows'
 import { spaceLabel } from './ArtifactsFiltersPage'
 import { spaceFacts } from './columns'
@@ -25,9 +35,9 @@ describe('spaces in the Artifacts list', () => {
   })
 
   it('says how big a space is and which spaces a document sits in', () => {
-    expect(spaceFacts(row({ is_space: true, space_member_count: 1 }))).toBe('1 document')
-    expect(spaceFacts(row({ is_space: true, space_member_count: 12 }))).toBe('12 documents')
-    expect(spaceFacts(row({ is_space: true, space_member_count: 0 }))).toBe('No documents yet')
+    expect(spaceFacts(row({ is_space: true, space_member_count: 1 }))).toBe('1 artifact')
+    expect(spaceFacts(row({ is_space: true, space_member_count: 12 }))).toBe('12 artifacts')
+    expect(spaceFacts(row({ is_space: true, space_member_count: 0 }))).toBe('No artifacts yet')
     expect(spaceFacts(row({ spaces: [{ id: 's', title: 'Finance handbook' }] }))).toBe(
       'In Finance handbook',
     )
@@ -94,19 +104,111 @@ describe('spaces in the Artifacts list', () => {
     expect(shown('s1')).not.toBe(shown('s2'))
   })
 
-  it('lets a selected space take the other selected artifacts', () => {
-    const editable = { id: 's', capabilities: { edit: true } }
-    const space = row({ id: 's' })
-    expect(spaceUnavailable(editable, 's', [space])).toBe('A space can’t hold itself.')
-    expect(spaceUnavailable(editable, 's', [space, row({ id: 'b' })])).toBeNull()
-    expect(
-      spaceUnavailable(editable, 's', [space, row({ id: 'b', spaces: [{ id: 's', title: 'S' }] })]),
-    ).toBe('Already in this space.')
-    expect(memberPairs(['s', 't'], [space, row({ id: 'b' })])).toEqual([
-      { space: 's', member: 'b' },
-      { space: 't', member: 's' },
-      { space: 't', member: 'b' },
+  it('shows the spaces an artifact is in first, ticked, and hides ones you cannot change', () => {
+    const team = { id: 't', title: 'Team policies', capabilities: { edit: true } }
+    const finance = { id: 'f', title: 'Finance handbook', capabilities: { edit: true } }
+    const locked = { id: 'l', title: 'Salary bands', capabilities: { edit: false } }
+    const hidden = { id: 'h', title: 'Board', capabilities: { edit: false } }
+    const artifact = row({
+      id: 'a',
+      spaces: [
+        { id: 'f', title: 'Finance handbook' },
+        { id: 'l', title: 'Salary bands' },
+      ],
+    })
+    const options = spaceOptions([team, finance, locked, hidden], [artifact])
+    expect(options.map((option) => [option.name, option.initial, option.editable])).toEqual([
+      ['Finance handbook', 'on', true],
+      ['Salary bands', 'on', false],
+      ['Team policies', 'off', true],
     ])
+  })
+
+  it('marks a space that holds only some of the selection, and never offers a space to itself', () => {
+    const team = { id: 't', title: 'Team', capabilities: { edit: true } }
+    const a = row({ id: 'a', spaces: [{ id: 't', title: 'Team' }] })
+    const b = row({ id: 'b' })
+    expect(spaceOptions([team], [a, b])[0]?.initial).toBe('some')
+    expect(spaceOptions([team], [row({ id: 't' })])).toEqual([])
+  })
+
+  it('cycles a mixed space through all, none and back to mixed', () => {
+    expect(nextState('some', 'some')).toBe('on')
+    expect(nextState('on', 'some')).toBe('off')
+    expect(nextState('off', 'some')).toBe('some')
+    expect(nextState('off', 'off')).toBe('on')
+  })
+
+  it('turns ticks into adds and removes, and names the change on the button', () => {
+    const team = { id: 't', title: 'Team policies', capabilities: { edit: true } }
+    const finance = { id: 'f', title: 'Finance handbook', capabilities: { edit: true } }
+    const a = row({ id: 'a', spaces: [{ id: 'f', title: 'Finance handbook' }] })
+    const b = row({ id: 'b' })
+    const options = spaceOptions([team, finance], [a, b])
+    const nameOf = (id: string) => (id === 't' ? 'Team policies' : 'Finance handbook')
+    const add = membershipOps(options, { t: 'on' }, [a, b])
+    expect(add).toEqual([
+      { space: 't', member: 'a', op: 'add' },
+      { space: 't', member: 'b', op: 'add' },
+    ])
+    expect(changeLabel(add, nameOf)).toBe('Add to Team policies')
+    expect(doneMessage(add, nameOf)).toBe('Added to Team policies')
+    const both = membershipOps(options, { t: 'on', f: 'off' }, [a, b])
+    expect(both).toContainEqual({ space: 'f', member: 'a', op: 'remove' })
+    expect(changeLabel(both, nameOf)).toBe('Add to 1 space · remove from 1 space')
+    expect(membershipOps(options, {}, [a, b])).toEqual([])
+    expect(changeLabel([], nameOf)).toBe('Add to space')
+  })
+
+  it('says on each row what saving will do', () => {
+    const team = { id: 't', title: 'Team', capabilities: { edit: true } }
+    const a = row({ id: 'a', spaces: [{ id: 't', title: 'Team' }] })
+    const b = row({ id: 'b' })
+    const [mixed] = spaceOptions([team], [a, b])
+    expect(rowChange(mixed!, 'some', [a, b])).toEqual({ text: 'In 1 of 2', removing: false })
+    expect(rowChange(mixed!, 'on', [a, b])?.text).toBe('1 artifact will be added')
+    expect(rowChange(mixed!, 'off', [a, b])).toEqual({
+      text: '1 artifact will be removed',
+      removing: true,
+    })
+    const [one] = spaceOptions([team], [a])
+    expect(rowChange(one!, 'off', [a])).toEqual({ text: 'Will be removed', removing: true })
+    expect(rowChange(one!, 'on', [a])).toBeNull()
+  })
+
+  it('names how many artifacts moved when several were selected', () => {
+    const ops = [
+      { space: 't', member: 'a', op: 'add' as const },
+      { space: 't', member: 'b', op: 'add' as const },
+    ]
+    expect(doneMessage(ops, () => 'Team', 2)).toBe('Added 2 artifacts to Team')
+    expect(doneMessage([{ space: 't', member: 'a', op: 'remove' }], () => 'Team')).toBe(
+      'Removed from Team',
+    )
+  })
+
+  it('offers Add to space only to people who can edit a space', () => {
+    expect(canEditSomeSpace([{ id: 's', capabilities: { edit: false } }])).toBe(false)
+    expect(canEditSomeSpace([{ id: 's', capabilities: { edit: true } }])).toBe(true)
+    expect(canEditSomeSpace(undefined)).toBe(false)
+  })
+
+  it('keeps showing what was saved after a change fails part way', () => {
+    const a = row({ id: 'a', spaces: [{ id: 'f', title: 'Finance' }] })
+    const after = withApplied(
+      [a],
+      [
+        { space: 'f', member: 'a', op: 'remove' },
+        { space: 't', member: 'a', op: 'add' },
+      ],
+    )
+    expect(after[0]?.spaces?.map((space) => space.id)).toEqual(['t'])
+  })
+
+  it('reads Kind from a link in any case', () => {
+    expect(validateSearch({ kind: 'space' }).kind).toBe('Space')
+    expect(validateSearch({ kind: 'ARTIFACT' }).kind).toBe('Artifact')
+    expect(validateSearch({ kind: 'page' }).kind).toBe('Artifact')
   })
 
   it('pages through every space for the picker', async () => {
