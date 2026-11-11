@@ -27,7 +27,7 @@
     --ds-accent-soft: var(--ds-accent-info-bg);
     --ds-accent-line: var(--ds-accent-info-line);
     --ds-ai: var(--ds-ai-violet);
-    --ds-ai-text: var(--ds-assistant-dark);
+    --ds-ai-text: var(--ds-assistant-ink);
     --ds-ai-soft: var(--ds-assistant-soft);
     --ds-ai-line: var(--ds-assistant-line);
     --ds-status-success-bg: var(--ds-accent-success-bg);

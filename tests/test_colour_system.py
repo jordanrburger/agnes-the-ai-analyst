@@ -56,6 +56,12 @@ def test_hard_coded_colours_only_go_down() -> None:
     assert not grew, (
         f"hard-coded colours added (baseline, now): {grew}. Read a role token from colour-roles.css instead."
     )
+    added = {path: n for path, n in current.items() if path not in baseline}
+    vanished = sum(n for path, n in baseline.items() if path not in current)
+    assert sum(added.values()) <= vanished, (
+        f"hard-coded colours in files the baseline doesn't know: {added}. Read a role token from colour-roles.css "
+        "instead (a renamed file keeps its count from the file it replaced)."
+    )
     total, ceiling = sum(current.values()), sum(baseline.values())
     assert total <= ceiling, (
         f"{total} hard-coded colours, above the baseline of {ceiling}. Read a role token from colour-roles.css "
