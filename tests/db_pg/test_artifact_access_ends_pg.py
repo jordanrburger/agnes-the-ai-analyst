@@ -463,7 +463,7 @@ def test_agents_and_co_sessions_lose_an_ended_grant_but_keep_a_live_one(world, k
         return [fn(p, row) for p in (agent, co_session) for fn in (effective_level, reader_level)]
 
     assert levels() == ["read"] * 4
-    _end(artifact, kind if kind == "group" else "everyone", target if kind == "group" else "")
+    _end(artifact, kind, target if kind == "group" else "")
     assert levels() == [None] * 4
 
 
