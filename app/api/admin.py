@@ -927,14 +927,18 @@ def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: 
     if not lost or not isinstance(chat, dict) or chat.get("harness") != "copilot":
         return
     settings = chat.get("copilot")
-    for purpose in ("conversation", "work"):
-        configured = settings.get(purpose) if isinstance(settings, dict) else None
+    settings = settings if isinstance(settings, dict) else {}
+    routing = settings.get("routing")
+    routing = routing if isinstance(routing, dict) else {}
+    named = [(purpose, settings.get(purpose)) for purpose in ("conversation", "work")]
+    named += [(f"routing.{tier}", routing.get(tier)) for tier in ("light", "standard", "heavy")]
+    for key, configured in named:
         model = configured.get("model") if isinstance(configured, dict) else None
         if isinstance(model, str) and model in lost:
             raise _ai_routing_refusal(
                 "ai_provider_model_still_default",
                 f"ai.providers.{served_before[model].provider}",
-                f"chat.copilot.{purpose}.model is {model}, which only ai.providers.{served_before[model].provider} "
+                f"chat.copilot.{key}.model is {model}, which only ai.providers.{served_before[model].provider} "
                 "serves to chat; change that setting first",
             )
     for agent in agents_repo().list(include_managed=True):
@@ -3967,14 +3971,20 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         if not isinstance(settings, dict):
             raise TypeError("Copilot configuration must be an object")
         served = provider_models(_ai_block(prospective))
-        for purpose in ("conversation", "work"):
-            wire = select_model_policy(settings, purpose=purpose, provider_models=served).wire
+        wires = {
+            "chat.copilot." + purpose + ".model": select_model_policy(
+                settings, purpose=purpose, provider_models=served
+            ).wire
+            for purpose in ("conversation", "work")
+        }
+        wires["chat.copilot.routing.light.model"] = select_routing_policy(settings.get("routing", {}), served).wire
+        for field, wire in wires.items():
             if wire == ANTHROPIC_WIRE:
                 continue
             if not providers_on(prospective):
                 refuse(
                     "copilot_model_providers_required",
-                    "chat.copilot." + purpose + ".model",
+                    field,
                     "This model comes from a named provider, which Copilot chat uses only while "
                     + PROVIDERS_SWITCH
                     + " and llm_model_routing are on; turn them on in the same save or set a Claude model.",
@@ -3982,12 +3992,11 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
             if wire == OPENAI_RESPONSES_WIRE and not switches_on(prospective, RUNTIME_SWITCH):
                 refuse(
                     "copilot_model_providers_required",
-                    "chat.copilot." + purpose + ".model",
+                    field,
                     "This model comes from an openai named provider, which exists only while "
                     + RUNTIME_SWITCH
                     + " is on; turn it on in the same save or set another model.",
                 )
-        select_routing_policy(settings.get("routing", {}))
         budget = settings.get("background_run_budget_usd", 0.25)
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
             raise ValueError("Background run budget must be a finite positive number")

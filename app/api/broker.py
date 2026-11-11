@@ -2176,9 +2176,12 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         and background_worker is None
         and not (agent_row is not None and agent_row.get("model"))
     ):
+        from app.chat.copilot_policy import claude_tiers
         from app.chat.copilot_providers import default_model
 
-        if await asyncio.to_thread(default_model, getattr(model_session, "surface", None)) is not None:
+        if await asyncio.to_thread(
+            default_model, getattr(model_session, "surface", None)
+        ) is not None or not await asyncio.to_thread(claude_tiers):
             raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
 
     # Opt-in LLM dispatcher (token-arbitrage PoC). When LLM_DISPATCHER_URL is

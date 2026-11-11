@@ -104,7 +104,6 @@ def _policy(value: dict, *, fast_conversation: bool = False) -> tuple[str, str |
         if (
             fast_conversation
             or value.get("copilot_fast_conversation", False)
-            or value.get("copilot_routing") is not None
             or not isinstance(model, str)
             or not _PROVIDER_MODEL.fullmatch(model)
             or effort not in {None, "low", "medium", "high"}
