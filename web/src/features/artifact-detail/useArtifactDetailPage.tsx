@@ -1338,7 +1338,13 @@ export function useArtifactDetailPage(
                 title: 'Transfer ownership (Admin)',
                 meta: 'admin only',
                 collapsible: 'closed' as const,
-                body: <TransferSection client={client} artifactId={artifactId} />,
+                body: (
+                  <TransferSection
+                    client={client}
+                    artifactId={artifactId}
+                    dataMode={context.data_panel ? dataModeOf(context.data_panel) : null}
+                  />
+                ),
               },
             ]
           : []),
