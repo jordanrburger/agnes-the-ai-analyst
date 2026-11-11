@@ -76,7 +76,7 @@ def address_space_in_use() -> int:
     with open("/proc/self/status") as status:
         for line in status:
             fields = line.split()
-            if fields[:1] == ["VmSize:"] and len(fields) == 3:
+            if len(fields) == 3 and fields[0] == "VmSize:" and fields[1].isdigit() and fields[2] == "kB":
                 return int(fields[1]) * 1024
     raise OSError("the process address space size is not available")
 
