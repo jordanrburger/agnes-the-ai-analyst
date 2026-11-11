@@ -1,11 +1,10 @@
 import { FileText } from '@keboola/design/icons'
-import { useQuery } from '@tanstack/react-query'
 import { ArtifactCover, SpaceStack } from '../../patterns'
 import { useLookNext } from '../../patterns/look'
 import { useEffect, useRef, useState } from 'react'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
-import { KEYS, type FiltersApi } from './api'
+import type { FiltersApi } from './api'
 
 const FRAME_WIDTH = 1280
 const FRAME_HEIGHT = 800
