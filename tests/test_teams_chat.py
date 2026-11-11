@@ -315,7 +315,11 @@ class FakeManager:
 
     async def attach(self, chat_id, sink):
         self.attached.append((chat_id, sink))
-        self.live_sessions.append(SimpleNamespace(chat_id=chat_id, sinks=[SimpleNamespace(sink=sink)]))
+        live = SimpleNamespace(chat_id=chat_id, sinks=[])
+        self.live_sessions.append(live)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        live.sinks.append(SimpleNamespace(sink=sink))
         await sink.receive_json()
 
     async def wait_until_live(self, chat_id, *, timeout=30.0):
