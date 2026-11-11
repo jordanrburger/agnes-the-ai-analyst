@@ -504,7 +504,10 @@ def test_a_removal_tool_is_declared_destructive():
 
 """Verbs a tool title may open with — the action the caller is authorizing."""
 _TITLE_VERBS = {
+    "fill",
     "move",
+    "start",
+    "hibernate",
     "activate",
     "deactivate",
     "pause",

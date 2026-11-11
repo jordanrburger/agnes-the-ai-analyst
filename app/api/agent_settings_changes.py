@@ -148,6 +148,7 @@ class AgentSettingsPatch(BaseModel):
     triggers: dict[str, TriggerPatch | None] | None = None
     token_budget_monthly: int | None = Field(default=None, ge=0)
     my_approval_level: str | None = None
+    computer: str | None = Field(default=None, max_length=64)
     lifecycle: Literal["duplicate", "save_as_template", "delete"] | None = None
     template_name: str | None = Field(default=None, max_length=200)
     template_description: str | None = Field(default=None, max_length=2000)
@@ -337,6 +338,8 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx) -> Non
                 setting.apply(agent, values[key], ctx)
             except NotAvailable:
                 raise _err(409, "setting_not_available", field=key) from None
+            if setting.reread:
+                values[key] = setting.read(agent)
 
 
 def _restorable(values: dict[str, Any]) -> dict[str, Any]:
@@ -723,7 +726,8 @@ def _apply_now(
         failed = repo.transition(row["id"], "applying", "failed", owner_id) or row
         _audit("agent.settings_change.apply", owner_id, failed, "failure")
         raise
-    applied = repo.transition(row["id"], "applying", "applied", owner_id) or row
+    settled = {**row["patch"], "values": values}
+    applied = repo.transition(row["id"], "applying", "applied", owner_id, patch=settled) or row
     _audit("agent.settings_change.apply", owner_id, applied)
     return applied
 
@@ -752,7 +756,7 @@ def change_agent_settings(
     authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
+    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
     session_id, owner_id, _email = principal
     owner = _owner(owner_id)
     session = chat_session_repo().get_session(session_id)
@@ -1057,12 +1061,14 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     claimed = repo.transition(change_id, "pending", "applying", user_id)
     if claimed is None:
         raise _err(409, "change_not_pending")
+    values = claimed["patch"].get("values", {})
     try:
-        apply_or_restore(agent, claimed["patch"].get("values", {}), claimed["before"], ctx)
+        apply_or_restore(agent, values, claimed["before"], ctx)
     except Exception:
         repo.restore_status(change_id, "pending")
         raise
-    claimed = repo.transition(change_id, "applying", "applied", user_id) or claimed
+    settled = {**claimed["patch"], "values": values}
+    claimed = repo.transition(change_id, "applying", "applied", user_id, patch=settled) or claimed
     _audit("agent.settings_change.confirm", user_id, claimed)
     return change_view(claimed, agent, revealed=ctx.reveals)
 

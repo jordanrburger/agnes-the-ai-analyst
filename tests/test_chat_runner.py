@@ -351,6 +351,102 @@ def test_agnes_mcp_servers_builds_stdio_config(monkeypatch):
     assert server["env"]["HOME"]
 
 
+def _fake_playwright_mcp(monkeypatch, tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    mcp = bin_dir / "playwright-mcp"
+    mcp.write_text("#!/bin/sh\n")
+    mcp.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+    return mcp
+
+
+def test_a_computer_conversation_gets_the_browser_server_with_its_allowed_sites(monkeypatch, tmp_path):
+    from app.chat import runner
+
+    chrome = tmp_path / "chromium-1247" / "chrome-linux64" / "chrome"
+    chrome.parent.mkdir(parents=True)
+    chrome.write_text("")
+    mcp = _fake_playwright_mcp(monkeypatch, tmp_path)
+    monkeypatch.setenv("AGNES_SERVER", "http://localhost:8000")
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    monkeypatch.setenv("HOME", "/home/agent")
+    assert "browser" not in runner._agnes_mcp_servers()
+    assert not runner._mcp_tool_is_read_only("mcp__browser__browser_snapshot")
+
+    monkeypatch.setenv("AGNES_COMPUTER_BROWSER", "1")
+    monkeypatch.setenv("AGNES_COMPUTER_ALLOWED_SITES", "https://example.com;https://app.example.com")
+    browser = runner._agnes_mcp_servers()["browser"]
+
+    assert browser["command"] == str(mcp)
+    args = browser["args"]
+    assert args[args.index("--executable-path") + 1] == str(chrome)
+    assert args[args.index("--user-data-dir") + 1] == "/home/agent/.agnes-browser"
+    assert args[args.index("--allowed-origins") + 1] == "https://example.com;https://app.example.com"
+    assert browser["env"]["DISPLAY"] == ":99"
+    assert runner._mcp_tool_is_read_only("mcp__browser__browser_snapshot")
+    assert not runner._mcp_tool_is_read_only("mcp__browser__browser_click")
+
+
+def test_a_computer_with_saved_logins_loads_the_filler_extension_into_the_browser(monkeypatch, tmp_path):
+    import json
+
+    from app.chat import runner
+
+    chrome = tmp_path / "chromium-1247" / "chrome-linux64" / "chrome"
+    chrome.parent.mkdir(parents=True)
+    chrome.write_text("")
+    shipped = tmp_path / "shipped"
+    shipped.mkdir()
+    (shipped / "manifest.json").write_text("{}")
+    _fake_playwright_mcp(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("AGNES_SERVER", "http://agnes.test")
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("AGNES_COMPUTER_BROWSER", "1")
+    monkeypatch.setattr(runner, "_LOGINS_EXTENSION_SOURCE", str(shipped))
+    assert "--config" not in runner._agnes_mcp_servers()["browser"]["args"]
+
+    monkeypatch.setenv("AGNES_COMPUTER_LOGINS", "1")
+    monkeypatch.setenv("AGNES_COMPUTER_ID", "c1")
+    monkeypatch.setenv("AGNES_COMPUTER_LOGIN_TOKEN", "tok")
+    args = runner._agnes_mcp_servers()["browser"]["args"]
+    config = json.loads((home / ".agnes-browser-config.json").read_text())
+    launch = config["browser"]["launchOptions"]
+    extension = str(home / ".agnes-vault-extension")
+    assert args[args.index("--config") + 1] == str(home / ".agnes-browser-config.json")
+    assert f"--load-extension={extension}" in launch["args"]
+    assert launch["ignoreDefaultArgs"] == ["--disable-extensions"]
+    assert json.loads((home / ".agnes-vault-extension" / "config.json").read_text()) == {
+        "agnesUrl": "http://agnes.test",
+        "computerId": "c1",
+        "token": "tok",
+        "logins": True,
+        "teach": False,
+    }
+
+
+def test_the_browser_waits_while_the_owner_holds_the_screen(monkeypatch):
+    from app.chat import runner
+
+    held = {"value": True}
+
+    async def browser_held():
+        return held["value"]
+
+    monkeypatch.setenv("AGNES_COMPUTER_BROWSER", "1")
+    monkeypatch.setattr(runner, "_browser_held", browser_held)
+    gate = runner.ApprovalGate.__new__(runner.ApprovalGate)
+
+    refused = asyncio.run(gate._check_mcp_tool("mcp__browser__browser_snapshot", {}))
+    assert refused["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "taken control" in refused["hookSpecificOutput"]["permissionDecisionReason"]
+    held["value"] = False
+    assert asyncio.run(gate._check_mcp_tool("mcp__browser__browser_snapshot", {})) == {}
+
+
 def test_mcp_env_has_no_token(monkeypatch):
     """AC-F2b: whatever AGNES_TOKEN happens to be set to (or not), the MCP
     server config's env never carries it — the relay is the credential

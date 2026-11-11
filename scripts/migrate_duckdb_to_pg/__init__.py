@@ -147,6 +147,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "workflow_watch_items": ["run_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
+    "computer_assignments": ["agent_id"],
+    "knowledge_import_flows": ["nonce"],
+    "knowledge_import_items": ["import_id", "kind", "source_id"],
     "agent_pauses": ["agent_id"],
     "agent_priorities": ["agent_id"],
     "agent_avatars": ["agent_id"],

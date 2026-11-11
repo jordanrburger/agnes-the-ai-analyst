@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -32,6 +33,7 @@ APPROVAL_WORDS = {
 }
 SPENDING_KEYS = ("amount_usd", "period", "task", "per_purchase_cap_usd", "expires_at")
 TOKEN_CAP_MAX = 2**63 - 1
+OWN_COMPUTER = "own"
 
 
 class NotAvailable(Exception):
@@ -102,6 +104,7 @@ class Setting:
     parts: dict[str, str] = field(default_factory=dict)
     listed: bool = False
     undoable: bool = True
+    reread: bool = False
 
 
 def _refused(code: str, message: str) -> HTTPException:
@@ -618,6 +621,96 @@ def _action_apply(agent: dict[str, Any], value: str | None, ctx: Ctx) -> None:
         asyncio.run(delete_agent(agent_id, ctx.owner, ctx.conn))
 
 
+def _computers_enabled() -> bool:
+    from src.computers.config import enabled
+
+    return bool(enabled())
+
+
+@contextmanager
+def computer_errors() -> Iterator[None]:
+    from src.computers.errors import ComputerError
+
+    try:
+        yield
+    except ComputerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+def checked_computer(requested: str | None, owner_id: str) -> str | None:
+    from app.api.agents_builder_shared import scope_item_refused
+    from src.repositories import computers_repo
+
+    if requested is None or not _computers_enabled():
+        return None
+    requested = requested.strip()
+    if requested in ("", OWN_COMPUTER):
+        return requested
+    computer = computers_repo().get(requested)
+    if computer is None or str(computer["owner_user_id"]) != str(owner_id):
+        raise scope_item_refused("computer", requested)
+    return requested
+
+
+def apply_computer(agent: dict[str, Any], value: str | None, owner_id: str) -> str | None:
+    from src.computers import service
+
+    with computer_errors():
+        if value == OWN_COMPUTER and not agent.get("is_default"):
+            return str(service.own_computer(agent, owner_id)["id"])
+        if value and value != OWN_COMPUTER:
+            service.assign(str(agent["id"]), value, owner_id)
+            return value
+        service.unassign(str(agent["id"]), owner_id)
+        return None
+
+
+def _computer_read(agent: dict[str, Any]) -> str | None:
+    from src.repositories import RequiresPostgresBackend, computers_repo
+
+    try:
+        link = computers_repo().assignment(str(agent["id"]))
+    except RequiresPostgresBackend:
+        return None
+    return str(link["computer_id"]) if link is not None else None
+
+
+def _computer_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str | None:
+    owner_id = str(agent["owner_user_id"])
+    if requested is None:
+        return current
+    computer = checked_computer(str(requested), owner_id)
+    if computer == OWN_COMPUTER:
+        if agent.get("is_default"):
+            return None
+        from src.computers import service
+
+        held, source = service.agent_computer(agent, owner_id)
+        if held is not None and source == "own" and not held["is_default"]:
+            return str(held["id"])
+    return computer or None
+
+
+def _computer_apply(agent: dict[str, Any], value: str | None, ctx: Ctx) -> None:
+    from src.repositories import agents_repo
+
+    apply_computer(agents_repo().get_by_id(str(agent["id"])) or agent, value, str(ctx.owner["id"]))
+
+
+def _computer_show(value: Any) -> str:
+    from src.repositories import RequiresPostgresBackend, computers_repo
+
+    if not value:
+        return "None"
+    if value == OWN_COMPUTER:
+        return "its own computer"
+    try:
+        computer = computers_repo().get(str(value))
+    except RequiresPostgresBackend:
+        computer = None
+    return str((computer or {}).get("name") or value)
+
+
 ACTIONS = {"duplicate": "Make a copy", "save_as_template": "Save as a template", "delete": "Delete the agent"}
 
 SETTINGS: dict[str, Setting] = {
@@ -726,6 +819,15 @@ SETTINGS: dict[str, Setting] = {
         widens=_approval_widens,
         available=_switch("approval_levels"),
         show=lambda value: APPROVAL_WORDS.get(value, "your default"),
+    ),
+    "computer": Setting(
+        label="Computer",
+        read=_computer_read,
+        plan=_computer_plan,
+        apply=_computer_apply,
+        available=_computers_enabled,
+        show=_computer_show,
+        reread=True,
     ),
     "lifecycle": Setting(
         label="Action",

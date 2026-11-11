@@ -49,6 +49,12 @@ EXCLUDED_FROM_SWEEP = {
         "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
     ),
     "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
+    "computers": "starts machines on the host and needs the runner sidecar; covered by computers acceptance",
+    "computer_browser": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "computer_logins": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "computer_snapshots": "needs a computer with a machine on the runner sidecar; covered by computers acceptance",
+    "computer_teach": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "computer_screens": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",

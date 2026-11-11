@@ -287,6 +287,33 @@ def test_put_updates_whitelisted_fields(mgmt_client):
     assert body["model"] == "claude-x"
 
 
+def test_put_assigns_and_unassigns_the_agents_computer(mgmt_client, selected_agent_id, monkeypatch):
+    from src.computers import service
+    from tests.test_computers_service import FakeClient, FakeRepo
+
+    repo = FakeRepo()
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
+    monkeypatch.setattr("src.repositories.computers_repo", lambda: repo)
+    monkeypatch.setattr(service, "computers_repo", lambda: repo)
+    monkeypatch.setattr(service, "write_audit", lambda **kw: None)
+    mine = repo.create("owner1", "Shared", "container", "agnes-computer/1", 2, 4096, 20, False)
+    theirs = repo.create("other1", "Theirs", "container", "agnes-computer/1", 2, 4096, 20, False)
+    url = f"/api/v1/agents/{selected_agent_id}"
+    refused = mgmt_client.put(url, json={"computer": theirs["id"]})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "scope_item_not_accessible"
+    assigned = mgmt_client.put(url, json={"computer": mine["id"]})
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["computer"] == mine["id"]
+    assert repo.assignment(selected_agent_id)["computer_id"] == mine["id"]
+    cleared = mgmt_client.put(url, json={"computer": ""})
+    assert cleared.status_code == 200 and cleared.json()["computer"] is None
+    assert repo.assignment(selected_agent_id) is None
+    monkeypatch.setattr(service, "runner_client", FakeClient)
+    renamed = mgmt_client.put(url, json={"name": "Invoice Watch", "computer": "own"})
+    assert renamed.status_code == 200, renamed.text
+    assert repo.get(renamed.json()["computer"])["name"] == "Invoice Watch"
+
+
 # ---------------------------------------------------------------------------
 # PUT — mode-value validation
 # ---------------------------------------------------------------------------

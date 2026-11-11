@@ -4705,6 +4705,7 @@ async def _submit_with_selection(
 #: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
 _DELIVER_RETRY_ATTEMPTS = 60
 _DELIVER_RETRY_SLEEP_S = 0.5
+_DELIVER_COMPUTER_WAIT_S = 180.0
 
 
 async def _deliver_user_msg(
@@ -4736,6 +4737,7 @@ async def _deliver_user_msg(
     """
     waiting_on = "runner"
     attempts_left = _DELIVER_RETRY_ATTEMPTS  # up to 30 s total at 0.5 s ticks
+    computer_wait_left = _DELIVER_COMPUTER_WAIT_S
     while attempts_left > 0:
         attempts_left -= 1
         try:
@@ -4744,6 +4746,10 @@ async def _deliver_user_msg(
             )
         except SessionNotFound:
             waiting_on = "runner"
+            starting = getattr(mgr, "starting_on_computer", None)
+            if computer_wait_left > 0 and callable(starting) and starting(chat_id):
+                attempts_left += 1
+                computer_wait_left -= _DELIVER_RETRY_SLEEP_S
             await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
             continue
         except UserMessageClaimBusy:

@@ -4279,6 +4279,251 @@
         "title": "AdminChatTailTicket",
         "type": "object"
       },
+      "AdminComputerOut": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ComputerAgentRef"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "allowed_sites": {
+            "description": "The sites the computer's browser may open, as origins; empty means any site.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Sites",
+            "type": "array"
+          },
+          "browser": {
+            "default": false,
+            "description": "The computer's agents have a browser (the `computer_browser` switch is on).",
+            "title": "Browser",
+            "type": "boolean"
+          },
+          "browser_ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The computer's image has the browser pieces the agents use (the Playwright MCP, the screens service, the vault extension). False means the image is out of date: Agnes builds a new one on the host, and the computer takes it after a restart. Null when unknown; present only on the single-computer read of a running computer with the `computer_browser` switch on.",
+            "title": "Browser Ready"
+          },
+          "cpus": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpus"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "disk_gb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Gb"
+          },
+          "hand_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An agent on this computer asked its owner to take over, and why."
+          },
+          "held": {
+            "default": false,
+            "description": "The owner has taken control of the screen; the agent's browser waits.",
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "logins": {
+            "default": false,
+            "description": "Saved logins are on for this computer (the `computer_logins` switch is on).",
+            "title": "Logins",
+            "type": "boolean"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready"
+          },
+          "screens": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ScreenOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_screens` switch on and only on the single-computer read.",
+            "title": "Screens"
+          },
+          "sleeps_after_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Minutes without use after which the computer goes to sleep; null when it never sleeps.",
+            "title": "Sleeps After Minutes"
+          },
+          "snapshots": {
+            "default": false,
+            "description": "Snapshots are on for this computer (the `computer_snapshots` switch is on).",
+            "title": "Snapshots",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "teach": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TeachStateOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Teach a task is on for this computer (the `computer_teach` switch) and its state."
+          },
+          "view_path": {
+            "title": "View Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "status",
+          "is_default",
+          "created_at",
+          "view_path",
+          "owner_user_id"
+        ],
+        "title": "AdminComputerOut",
+        "type": "object"
+      },
+      "AdminComputers": {
+        "properties": {
+          "capacity": {
+            "$ref": "#/components/schemas/Capacity"
+          },
+          "computers": {
+            "items": {
+              "$ref": "#/components/schemas/AdminComputerOut"
+            },
+            "title": "Computers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "computers",
+          "capacity"
+        ],
+        "title": "AdminComputers",
+        "type": "object"
+      },
       "AdminDisableResponse": {
         "description": "Return shape of the enable/disable plugin endpoints.",
         "properties": {
@@ -5665,6 +5910,48 @@
           "slots"
         ],
         "title": "AgentBuilderTurnOut",
+        "type": "object"
+      },
+      "AgentComputerOut": {
+        "properties": {
+          "computer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputerOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "enum": [
+              "own",
+              "shared",
+              "owner_default",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "view_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Path"
+          }
+        },
+        "required": [
+          "computer",
+          "source",
+          "view_path"
+        ],
+        "title": "AgentComputerOut",
         "type": "object"
       },
       "AgentContentGrant": {
@@ -8970,6 +9257,18 @@
               }
             ],
             "title": "Check Before"
+          },
+          "computer": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computer"
           },
           "connections": {
             "anyOf": [
@@ -26139,6 +26438,24 @@
         "title": "CantHelp",
         "type": "object"
       },
+      "Capacity": {
+        "properties": {
+          "max": {
+            "title": "Max",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "running",
+          "max"
+        ],
+        "title": "Capacity",
+        "type": "object"
+      },
       "CaptureBody": {
         "properties": {
           "message_id": {
@@ -35705,6 +36022,292 @@
         "title": "ComposerMemory",
         "type": "object"
       },
+      "ComputerAgentRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ComputerAgentRef",
+        "type": "object"
+      },
+      "ComputerAgentsBody": {
+        "properties": {
+          "agent_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Agent Ids",
+            "type": "array"
+          }
+        },
+        "title": "ComputerAgentsBody",
+        "type": "object"
+      },
+      "ComputerCreate": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "vm",
+                  "container"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ComputerCreate",
+        "type": "object"
+      },
+      "ComputerOut": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ComputerAgentRef"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "allowed_sites": {
+            "description": "The sites the computer's browser may open, as origins; empty means any site.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Sites",
+            "type": "array"
+          },
+          "browser": {
+            "default": false,
+            "description": "The computer's agents have a browser (the `computer_browser` switch is on).",
+            "title": "Browser",
+            "type": "boolean"
+          },
+          "browser_ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The computer's image has the browser pieces the agents use (the Playwright MCP, the screens service, the vault extension). False means the image is out of date: Agnes builds a new one on the host, and the computer takes it after a restart. Null when unknown; present only on the single-computer read of a running computer with the `computer_browser` switch on.",
+            "title": "Browser Ready"
+          },
+          "cpus": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpus"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "disk_gb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Gb"
+          },
+          "hand_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An agent on this computer asked its owner to take over, and why."
+          },
+          "held": {
+            "default": false,
+            "description": "The owner has taken control of the screen; the agent's browser waits.",
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "logins": {
+            "default": false,
+            "description": "Saved logins are on for this computer (the `computer_logins` switch is on).",
+            "title": "Logins",
+            "type": "boolean"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready"
+          },
+          "screens": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ScreenOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_screens` switch on and only on the single-computer read.",
+            "title": "Screens"
+          },
+          "sleeps_after_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Minutes without use after which the computer goes to sleep; null when it never sleeps.",
+            "title": "Sleeps After Minutes"
+          },
+          "snapshots": {
+            "default": false,
+            "description": "Snapshots are on for this computer (the `computer_snapshots` switch is on).",
+            "title": "Snapshots",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "teach": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TeachStateOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Teach a task is on for this computer (the `computer_teach` switch) and its state."
+          },
+          "view_path": {
+            "title": "View Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "status",
+          "is_default",
+          "created_at",
+          "view_path"
+        ],
+        "title": "ComputerOut",
+        "type": "object"
+      },
+      "ComputerSitesBody": {
+        "properties": {
+          "sites": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "title": "ComputerSitesBody",
+        "type": "object"
+      },
       "ConfigSurfaceResponse": {
         "properties": {
           "infra_repo_url": {
@@ -38765,6 +39368,88 @@
           "key"
         ],
         "title": "ConversationalAgentRequest",
+        "type": "object"
+      },
+      "CookieIn": {
+        "properties": {
+          "domain": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "expirationDate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expirationdate"
+          },
+          "hostOnly": {
+            "default": false,
+            "title": "Hostonly",
+            "type": "boolean"
+          },
+          "httpOnly": {
+            "default": false,
+            "title": "Httponly",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 256,
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "sameSite": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Samesite"
+          },
+          "secure": {
+            "default": false,
+            "title": "Secure",
+            "type": "boolean"
+          },
+          "value": {
+            "maxLength": 4096,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "CookieIn",
         "type": "object"
       },
       "CopyContributionsBody": {
@@ -50744,6 +51429,61 @@
         "title": "DomainConfirmOut",
         "type": "object"
       },
+      "DraftOut": {
+        "properties": {
+          "boundaries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Boundaries",
+            "type": "array"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "needs_logins": {
+            "items": {
+              "$ref": "#/components/schemas/NeedsLoginOut"
+            },
+            "title": "Needs Logins",
+            "type": "array"
+          },
+          "recording": {
+            "$ref": "#/components/schemas/RecordingOut"
+          },
+          "skill_id": {
+            "description": "The Library entity id of the private draft skill.",
+            "title": "Skill Id",
+            "type": "string"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "visibility_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility Status"
+          }
+        },
+        "required": [
+          "recording",
+          "skill_id",
+          "skill_name",
+          "boundaries",
+          "needs_logins",
+          "hint"
+        ],
+        "title": "DraftOut",
+        "type": "object"
+      },
       "DraftPage": {
         "properties": {
           "id": {
@@ -53842,6 +54582,144 @@
           "as_of"
         ],
         "title": "ExposureView",
+        "type": "object"
+      },
+      "ExtensionCommandOut": {
+        "properties": {
+          "capture": {
+            "title": "Capture",
+            "type": "boolean"
+          },
+          "nonce": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nonce"
+          }
+        },
+        "required": [
+          "capture"
+        ],
+        "title": "ExtensionCommandOut",
+        "type": "object"
+      },
+      "ExtensionRequestOut": {
+        "properties": {
+          "grant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grant"
+          },
+          "nonce": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nonce"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          }
+        },
+        "title": "ExtensionRequestOut",
+        "type": "object"
+      },
+      "ExtensionStateOut": {
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "recording": {
+            "title": "Recording",
+            "type": "boolean"
+          },
+          "recording_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recording Id"
+          },
+          "recording_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Delivered once, to the first poll after a start.",
+            "title": "Recording Key"
+          }
+        },
+        "required": [
+          "recording"
+        ],
+        "title": "ExtensionStateOut",
+        "type": "object"
+      },
+      "ExtensionValuesOut": {
+        "properties": {
+          "captured_at": {
+            "title": "Captured At",
+            "type": "string"
+          },
+          "sites": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sites",
+            "type": "array"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "unchanged",
+          "captured_at",
+          "sites"
+        ],
+        "title": "ExtensionValuesOut",
         "type": "object"
       },
       "ExternalSessionIn": {
@@ -57600,6 +58478,34 @@
         "title": "FileEntry",
         "type": "object"
       },
+      "FileEntryOut": {
+        "properties": {
+          "mtime": {
+            "title": "Mtime",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "size",
+          "mtime",
+          "type"
+        ],
+        "title": "FileEntryOut",
+        "type": "object"
+      },
       "FileGraphAttr": {
         "properties": {
           "differs_elsewhere": {
@@ -57944,6 +58850,55 @@
           "state"
         ],
         "title": "FileGraphStatus",
+        "type": "object"
+      },
+      "FillBody": {
+        "properties": {
+          "login_id": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Login Id",
+            "type": "string"
+          },
+          "site": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Site",
+            "type": "string"
+          }
+        },
+        "title": "FillBody",
+        "type": "object"
+      },
+      "FillOut": {
+        "properties": {
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "filled": {
+            "title": "Filled",
+            "type": "boolean"
+          },
+          "login_id": {
+            "title": "Login Id",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filled",
+          "login_id",
+          "origin",
+          "fields"
+        ],
+        "title": "FillOut",
         "type": "object"
       },
       "FinanceAccessList": {
@@ -62627,6 +63582,68 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HandBackBody": {
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "title": "HandBackBody",
+        "type": "object"
+      },
+      "HandRequestBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "HandRequestBody",
+        "type": "object"
+      },
+      "HandRequestOut": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested At"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "HandRequestOut",
+        "type": "object"
+      },
       "HandoffBody": {
         "properties": {
           "agent": {
@@ -63941,6 +64958,40 @@
           "outstanding_purchases"
         ],
         "title": "HistoryTotals",
+        "type": "object"
+      },
+      "HoldStateOut": {
+        "properties": {
+          "hand_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held At"
+          }
+        },
+        "required": [
+          "held"
+        ],
+        "title": "HoldStateOut",
         "type": "object"
       },
       "HomeAgent": {
@@ -72631,6 +73682,41 @@
         "title": "LockedGroupOut",
         "type": "object"
       },
+      "LoginCreate": {
+        "properties": {
+          "label": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Label",
+            "type": "string"
+          },
+          "origin": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Origin",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1024,
+            "minLength": 4,
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "username",
+          "password"
+        ],
+        "title": "LoginCreate",
+        "type": "object"
+      },
       "LoginOptions": {
         "properties": {
           "allowed_domains": {
@@ -72702,6 +73788,67 @@
         "title": "LoginOptions",
         "type": "object"
       },
+      "LoginOut": {
+        "properties": {
+          "computer_id": {
+            "title": "Computer Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "origin": {
+            "description": "The site the login is for, as an https origin.",
+            "title": "Origin",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "computer_id",
+          "origin",
+          "label",
+          "username",
+          "created_at"
+        ],
+        "title": "LoginOut",
+        "type": "object"
+      },
       "LoginProvider": {
         "properties": {
           "label": {
@@ -72732,6 +73879,139 @@
           "variant"
         ],
         "title": "LoginProvider",
+        "type": "object"
+      },
+      "LoginStoreCaptureBody": {
+        "properties": {
+          "nonce": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Nonce",
+            "type": "string"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/SiteIn"
+            },
+            "maxItems": 100,
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "title": "LoginStoreCaptureBody",
+        "type": "object"
+      },
+      "LoginStoreCaptureOut": {
+        "properties": {
+          "dropped": {
+            "description": "Sites left out because the store is capped at 512 KB.",
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "sites": {
+            "title": "Sites",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sites",
+          "dropped"
+        ],
+        "title": "LoginStoreCaptureOut",
+        "type": "object"
+      },
+      "LoginStoreOut": {
+        "properties": {
+          "captured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/LoginStoreSiteOut"
+            },
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sites"
+        ],
+        "title": "LoginStoreOut",
+        "type": "object"
+      },
+      "LoginStoreSiteOut": {
+        "properties": {
+          "captured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "cookies": {
+            "description": "How many cookies are held for the site; never their values.",
+            "title": "Cookies",
+            "type": "integer"
+          },
+          "local_items": {
+            "description": "How many local storage items are held for the site; never their values.",
+            "title": "Local Items",
+            "type": "integer"
+          },
+          "origin": {
+            "description": "The site, as an https origin.",
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "cookies",
+          "local_items"
+        ],
+        "title": "LoginStoreSiteOut",
+        "type": "object"
+      },
+      "LoginsCheckOut": {
+        "properties": {
+          "connected": {
+            "description": "The filler in the computer's browser asked Agnes for work in the last minute.",
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "logins": {
+            "title": "Logins",
+            "type": "integer"
+          },
+          "seen_seconds_ago": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen Seconds Ago"
+          }
+        },
+        "required": [
+          "connected",
+          "logins"
+        ],
+        "title": "LoginsCheckOut",
         "type": "object"
       },
       "MCPCatalogEntryResponse": {
@@ -84852,6 +86132,25 @@
           "label"
         ],
         "title": "NavWaiting",
+        "type": "object"
+      },
+      "NeedsLoginOut": {
+        "properties": {
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "saved": {
+            "description": "The computer has a saved login for this site.",
+            "title": "Saved",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "origin",
+          "saved"
+        ],
+        "title": "NeedsLoginOut",
         "type": "object"
       },
       "NewInstanceDoctorRequest": {
@@ -98880,6 +100179,295 @@
         "title": "RecordRemoveResult",
         "type": "object"
       },
+      "RecordingDetailOut": {
+        "properties": {
+          "computer_id": {
+            "title": "Computer Id",
+            "type": "string"
+          },
+          "extension_connected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The recorder in the computer's browser answered in the last minute.",
+            "title": "Extension Connected"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "max_minutes": {
+            "title": "Max Minutes",
+            "type": "integer"
+          },
+          "max_steps": {
+            "title": "Max Steps",
+            "type": "integer"
+          },
+          "skill_entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Entity Id"
+          },
+          "skill_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Name"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "description": "`recording`, `stopped` (steps kept, no skill yet) or `drafted` (saved as a skill).",
+            "title": "Status",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "steps": {
+            "description": "The steps without their snapshots.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`owner`, `hand_back`, `time_cap` or `step_cap`.",
+            "title": "Stop Reason"
+          },
+          "stopped_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped At"
+          },
+          "test_report": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Test Report",
+            "type": "array"
+          },
+          "test_status": {
+            "description": "`none`, `running`, `passed` or `failed`.",
+            "title": "Test Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "computer_id",
+          "status",
+          "step_count",
+          "max_steps",
+          "max_minutes",
+          "started_at",
+          "test_status"
+        ],
+        "title": "RecordingDetailOut",
+        "type": "object"
+      },
+      "RecordingOut": {
+        "properties": {
+          "computer_id": {
+            "title": "Computer Id",
+            "type": "string"
+          },
+          "extension_connected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The recorder in the computer's browser answered in the last minute.",
+            "title": "Extension Connected"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "max_minutes": {
+            "title": "Max Minutes",
+            "type": "integer"
+          },
+          "max_steps": {
+            "title": "Max Steps",
+            "type": "integer"
+          },
+          "skill_entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Entity Id"
+          },
+          "skill_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Name"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "description": "`recording`, `stopped` (steps kept, no skill yet) or `drafted` (saved as a skill).",
+            "title": "Status",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`owner`, `hand_back`, `time_cap` or `step_cap`.",
+            "title": "Stop Reason"
+          },
+          "stopped_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped At"
+          },
+          "test_report": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Test Report",
+            "type": "array"
+          },
+          "test_status": {
+            "description": "`none`, `running`, `passed` or `failed`.",
+            "title": "Test Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "computer_id",
+          "status",
+          "step_count",
+          "max_steps",
+          "max_minutes",
+          "started_at",
+          "test_status"
+        ],
+        "title": "RecordingOut",
+        "type": "object"
+      },
+      "RedeemBody": {
+        "properties": {
+          "grant": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Grant",
+            "type": "string"
+          },
+          "page_origin": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Page Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant",
+          "page_origin"
+        ],
+        "title": "RedeemBody",
+        "type": "object"
+      },
+      "RedeemOut": {
+        "properties": {
+          "nonce": {
+            "title": "Nonce",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "password": {
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce",
+          "origin",
+          "username",
+          "password"
+        ],
+        "title": "RedeemOut",
+        "type": "object"
+      },
       "ReextractResult": {
         "properties": {
           "row": {
@@ -106113,6 +107701,61 @@
         "title": "ScopeRemovalOut",
         "type": "object"
       },
+      "ScreenOut": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent whose browser the screen shows, if any.",
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "display": {
+            "description": "The display inside the computer, such as `:100`.",
+            "title": "Display",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The conversation that opened the screen.",
+            "title": "Session Id"
+          },
+          "view_path": {
+            "description": "The page that shows this screen, served by the app.",
+            "title": "View Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display",
+          "view_path"
+        ],
+        "title": "ScreenOut",
+        "type": "object"
+      },
       "ScreenReport": {
         "description": "Counts only: the text of a note is never returned.",
         "properties": {
@@ -111818,6 +113461,34 @@
           "name"
         ],
         "title": "ServiceAccountToken",
+        "type": "object"
+      },
+      "ServiceOut": {
+        "properties": {
+          "image": {
+            "title": "Image",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ports": {
+            "title": "Ports",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "image",
+          "status",
+          "ports"
+        ],
+        "title": "ServiceOut",
         "type": "object"
       },
       "ServiceProblem": {
@@ -117578,6 +119249,36 @@
         "title": "SignalVolumeOut",
         "type": "object"
       },
+      "SiteIn": {
+        "properties": {
+          "cookies": {
+            "items": {
+              "$ref": "#/components/schemas/CookieIn"
+            },
+            "maxItems": 300,
+            "title": "Cookies",
+            "type": "array"
+          },
+          "local": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 100,
+            "title": "Local",
+            "type": "object"
+          },
+          "origin": {
+            "maxLength": 300,
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin"
+        ],
+        "title": "SiteIn",
+        "type": "object"
+      },
       "SkillAppliedOut": {
         "properties": {
           "destination": {
@@ -118370,6 +120071,24 @@
           "peak_at"
         ],
         "title": "SlotUtilisation",
+        "type": "object"
+      },
+      "SnapshotOut": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "created_at"
+        ],
+        "title": "SnapshotOut",
         "type": "object"
       },
       "SourceCertificate": {
@@ -122171,6 +123890,68 @@
           "status"
         ],
         "title": "SteeringOutcome",
+        "type": "object"
+      },
+      "StepsBody": {
+        "properties": {
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 50,
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "title": "StepsBody",
+        "type": "object"
+      },
+      "StepsOut": {
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "recording": {
+            "title": "Recording",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "recording",
+          "accepted"
+        ],
+        "title": "StepsOut",
+        "type": "object"
+      },
+      "StopBody": {
+        "properties": {
+          "description": {
+            "default": "",
+            "description": "When to use the skill; at least 60 characters, or leave empty for a generated one.",
+            "maxLength": 300,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "recording_id": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Recording Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "StopBody",
         "type": "object"
       },
       "StoreCredentialsBody": {
@@ -126957,6 +128738,47 @@
           "success_rate"
         ],
         "title": "TaxonomyTrendPoint",
+        "type": "object"
+      },
+      "TeachStateOut": {
+        "properties": {
+          "recording_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open recording of this computer, if any.",
+            "title": "Recording Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "unsaved_recording_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest recording that was stopped but not saved as a draft skill.",
+            "title": "Unsaved Recording Id"
+          }
+        },
+        "title": "TeachStateOut",
         "type": "object"
       },
       "TeamHintGroupOut": {
@@ -132325,6 +134147,18 @@
               }
             ],
             "title": "Action Policy"
+          },
+          "computer": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computer"
           },
           "connections": {
             "anyOf": [
@@ -142624,6 +144458,87 @@
         "title": "ExchangeResponse",
         "type": "object"
       },
+      "app__api__computer_logins__ResultBody": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "filled": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Filled",
+            "type": "array"
+          },
+          "nonce": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Nonce",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce"
+        ],
+        "title": "ResultBody",
+        "type": "object"
+      },
+      "app__api__computer_teach__ResultBody": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "index": {
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "nonce": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Nonce",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "recording_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Recording Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recording_id",
+          "nonce",
+          "index",
+          "ok"
+        ],
+        "title": "ResultBody",
+        "type": "object"
+      },
       "app__api__cowork_bundle__ExchangeRequest": {
         "properties": {
           "setup_token": {
@@ -148480,6 +150395,61 @@
         "summary": "Admin Archive Channel",
         "tags": [
           "chat-channels"
+        ]
+      }
+    },
+    "/api/admin/computers": {
+      "get": {
+        "operationId": "admin_list_computers_api_admin_computers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminComputers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin List Computers",
+        "tags": [
+          "computers"
         ]
       }
     },
@@ -239792,7 +241762,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "post": {
-        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
         "parameters": [
           {
@@ -245552,6 +247522,201 @@
         "summary": "Put Allow In Channels",
         "tags": [
           "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/computer": {
+      "get": {
+        "description": "The computer an agent you own works on, and why: `own` (its own computer), `shared` (a computer other agents of yours work on too), `owner_default` (it has none of its own yet and works on \"My computer\" until its first run creates one) or `none`. `computer` is null when there is none yet. `404 agent_not_found` for an agent you do not own, `404 computers_disabled` while the `computers` switch is off.",
+        "operationId": "get_agent_computer_api_v1_agents__slug__computer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Computer",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/computer/hibernate": {
+      "post": {
+        "description": "Hibernate the computer an agent you own works on, keeping its files. `404 computer_not_found` when it has none, `409 computer_busy` while sessions run on it. Audited as `computer.hibernate`.",
+        "operationId": "hibernate_agent_computer_api_v1_agents__slug__computer_hibernate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hibernate Agent Computer",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/computer/start": {
+      "post": {
+        "description": "Start the computer an agent you own works on, creating its own computer first when it has none (named after the agent). `409 computer_capacity` when every running slot is taken; runner trouble answers `503 computers_runner_unavailable` or `502 computers_runner_error`. Audited as `computer.start`.",
+        "operationId": "start_agent_computer_api_v1_agents__slug__computer_start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Agent Computer",
+        "tags": [
+          "computers"
         ]
       }
     },
@@ -252338,6 +254503,2740 @@
         "summary": "Find Colleagues",
         "tags": [
           "agent-exchanges"
+        ]
+      }
+    },
+    "/api/v1/computers": {
+      "get": {
+        "operationId": "list_computers_api_v1_computers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComputerOut"
+                  },
+                  "title": "Response List Computers Api V1 Computers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Computers",
+        "tags": [
+          "computers"
+        ]
+      },
+      "post": {
+        "operationId": "create_computer_api_v1_computers_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputerCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Computer",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}": {
+      "delete": {
+        "operationId": "remove_computer_api_v1_computers__computer_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Computer",
+        "tags": [
+          "computers"
+        ]
+      },
+      "get": {
+        "operationId": "get_computer_api_v1_computers__computer_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Computer",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/agents": {
+      "put": {
+        "operationId": "set_computer_agents_api_v1_computers__computer_id__agents_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputerAgentsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Computer Agents",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/files": {
+      "get": {
+        "operationId": "list_computer_files_api_v1_computers__computer_id__files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "/home/agent",
+              "maxLength": 1024,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileEntryOut"
+                  },
+                  "title": "Response List Computer Files Api V1 Computers  Computer Id  Files Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Computer Files",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/hand-back": {
+      "post": {
+        "description": "Hand a computer back to its agents: the hold and any open hand request are cleared and the *Needs you* item resolved. When an agent asked for the hand from a conversation, that conversation gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
+        "operationId": "hand_back_api_v1_computers__computer_id__hand_back_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/HandBackBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hand Back",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/hand-request": {
+      "post": {
+        "description": "Ask the computer's owner to take over: the agent says why (`reason`, up to 500 characters), the owner gets the *Needs you* item `computer_hand_request` and a phone notification, and the computer shows the request until the owner hands back. Raised by an agent from its own conversation, which is taken from the caller's credential only (an agent's own credential, or a chat session); the agent then ends its turn and is resumed by the Hand back. Without a conversation the request is still shown, with no phone notification and nothing to resume. Only for a computer of the person the run answers to. Audited as `computer.hand_request`.",
+        "operationId": "request_hand_api_v1_computers__computer_id__hand_request_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Hand",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/hibernate": {
+      "post": {
+        "operationId": "hibernate_computer_api_v1_computers__computer_id__hibernate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hibernate Computer",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/hold": {
+      "get": {
+        "description": "Whether the owner holds the computer's screen and whether an agent asked for the hand. Read by the agent's browser before each browser tool, and by the owner. Only the owner.",
+        "operationId": "hold_state_api_v1_computers__computer_id__hold_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hold State",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/login-store": {
+      "delete": {
+        "description": "Clear a computer's login store: the captured cookies and local storage are deleted from the vault. Browsers that already started keep what they were given until they close. Only the computer's owner, signed in as a person. Audited as `computer.login_store_clear`.",
+        "operationId": "clear_login_store_api_v1_computers__computer_id__login_store_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Login Store",
+        "tags": [
+          "computers"
+        ]
+      },
+      "get": {
+        "description": "List the sites in a computer's login store, with how many cookies and local storage items each holds and when it was captured, never a value. The store holds the cookies and local storage of the sites the owner signed in to on the computer's own screen, captured when the owner hands the computer back; each agent's browser starts with them. Only the computer's owner.",
+        "operationId": "get_login_store_api_v1_computers__computer_id__login_store_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginStoreOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Login Store",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/login-store/capture": {
+      "post": {
+        "description": "Store the cookies and local storage of the sites the owner signed in to, sent by the helper in the owner's browser right after the owner handed the computer back. Called only by that helper, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. Sites outside the computer's allowed sites are dropped; the store is capped at 512 KB and the largest sites are left out first. `403 extension_token_invalid`, `409 capture_not_requested` when no hand back asked for it or `nonce` is not the latest request's (a newer hand back replaced it). Audited as `computer.login_store_capture`, counts only.",
+        "operationId": "capture_login_store_api_v1_computers__computer_id__login_store_capture_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Computer-Token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Computer-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginStoreCaptureBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginStoreCaptureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capture Login Store",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/login-store/extension/poll": {
+      "get": {
+        "description": "Wait up to 20 seconds for a request to capture the sites the owner signed in to, and answer it or answer `capture: false`. Called only by the helper in the owner's browser on the computer's own screen, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. `403 extension_token_invalid`.",
+        "operationId": "extension_poll_api_v1_computers__computer_id__login_store_extension_poll_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Computer-Token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Computer-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionCommandOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extension Poll",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/login-store/extension/values": {
+      "get": {
+        "description": "Give the helper in an agent's browser profile the login store to set before its first page: cookies and local storage of the sites the computer's allowed sites cover. `since` is the capture time the helper already applied; the answer is `unchanged: true` without values when the store has not changed. Called only by that helper, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it, and the values never reach a tool result or a transcript. `403 extension_token_invalid`. Audited as `computer.login_store_inject`, counts only.",
+        "operationId": "extension_values_api_v1_computers__computer_id__login_store_extension_values_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Computer-Token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Computer-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionValuesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extension Values",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/logins": {
+      "get": {
+        "description": "List the logins saved for a computer's browser: the site, label and username of each, never a password. Only the computer's owner.",
+        "operationId": "list_logins_api_v1_computers__computer_id__logins_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LoginOut"
+                  },
+                  "title": "Response List Logins Api V1 Computers  Computer Id  Logins Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Logins",
+        "tags": [
+          "computers"
+        ]
+      },
+      "post": {
+        "description": "Save a login for a site on a computer: `origin` is an https site such as `example.com` (stored as `https://example.com`), `username` and `password` the sign-in. The password goes to the vault and is never returned or shown again; the computer's agents ask for it to be typed into a page with the fill tool and never see it. `409 login_exists` for the same username on the same site, `409 too_many_logins` past 50, `422 invalid_origin` for a value that is not an https site. Only the computer's owner, signed in as a person. Audited as `computer.login_add`.",
+        "operationId": "add_login_api_v1_computers__computer_id__logins_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Login",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/logins/check": {
+      "get": {
+        "description": "Say whether the filler in the computer's browser answers: `connected` is true when it asked Agnes for work within the last minute, which it does while the computer's browser is open in a conversation. The first-time setup check for an owner; the count of saved logins rides along. Only the computer's owner.",
+        "operationId": "check_logins_api_v1_computers__computer_id__logins_check_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginsCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Logins",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/logins/extension/poll": {
+      "get": {
+        "description": "Wait up to 20 seconds for a fill request for this computer and answer it, or answer empty. Called only by the filler inside the computer's browser, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. `403 extension_token_invalid`.",
+        "operationId": "extension_poll_api_v1_computers__computer_id__logins_extension_poll_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Computer-Token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Computer-Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Profile",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_-]*$",
+              "title": "X-Agnes-Profile",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extension Poll",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/logins/extension/redeem": {
+      "post": {
+        "description": "Release a saved login to the filler inside the computer's browser, for one fill Agnes asked for. Called only by the filler, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. The body carries the signed, single-use fill grant and the origin of the tab the filler sees; the values are answered only when the grant is valid and unexpired, the tab's origin is the login's site and the computer's allowed sites cover it. `403 extension_token_invalid|invalid_grant`, `404 login_not_found|credential_missing`, `409 origin_mismatch|site_not_allowed|grant_used|grant_expired`. Every release and refusal is recorded as `computer.login_use`.",
+        "operationId": "extension_redeem_api_v1_computers__computer_id__logins_extension_redeem_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Computer-Token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Computer-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedeemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extension Redeem",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/logins/extension/result": {
+      "post": {
+        "description": "Tell Agnes how a fill ended: the field kinds typed and, when it failed, an error code. Called only by the filler inside the computer's browser, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); the answer never carries a value. `403 extension_token_invalid`.",
+        "operationId": "extension_result_api_v1_computers__computer_id__logins_extension_result_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Computer-Token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Computer-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__api__computer_logins__ResultBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extension Result",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/logins/fill": {
+      "post": {
+        "description": "Have the computer's browser type a saved login into the page it shows, without the password passing through the caller. Give the `site` (`example.com`) or a `login_id` from the list; the browser must already be on that site's sign-in page. The filler in the browser asks Agnes for the login for this one fill, Agnes releases it only when the page's origin is the login's site and the computer's allowed sites cover it, and the answer names the site and the fields filled, never a value. `404 login_not_found`, `403 not_this_sessions_computer` from a conversation that runs in another computer, `409 login_ambiguous|origin_mismatch|site_not_allowed|tab_mismatch|no_login_fields|form_posts_elsewhere|extension_not_connected|computer_not_running|fill_in_progress`, `504 fill_timed_out`. Only from a conversation that runs in this computer, of the computer's owner, or from the agent's own credential acting for them. Audited as `computer.login_fill`; every release and refusal of the password is also recorded as `computer.login_use`.",
+        "operationId": "fill_login_api_v1_computers__computer_id__logins_fill_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FillBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fill Login",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/logins/{login_id}": {
+      "delete": {
+        "description": "Remove a saved login and its password from the vault. `404 login_not_found` when the computer has no such login. Only the computer's owner, signed in as a person. Audited as `computer.login_remove`.",
+        "operationId": "remove_login_api_v1_computers__computer_id__logins__login_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "login_id",
+            "required": true,
+            "schema": {
+              "title": "Login Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Login",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/reset": {
+      "post": {
+        "operationId": "reset_computer_api_v1_computers__computer_id__reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Computer",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/services": {
+      "get": {
+        "operationId": "list_computer_services_api_v1_computers__computer_id__services_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceOut"
+                  },
+                  "title": "Response List Computer Services Api V1 Computers  Computer Id  Services Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Computer Services",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/services/{container}/stop": {
+      "post": {
+        "operationId": "stop_computer_service_api_v1_computers__computer_id__services__container__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "container",
+            "required": true,
+            "schema": {
+              "title": "Container",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Computer Service",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/sites": {
+      "put": {
+        "description": "Set the sites a computer's browser may open: each a site such as `example.com` or an origin such as `https://app.example.com:8443`, stored as its origin (scheme, host and port, no path). An empty list allows any site. Takes effect for conversations that start afterwards. Only the computer's owner, signed in as a person; `422 invalid_site` for a value that is not a site, `404 computer_browser_disabled` while the `computer_browser` switch is off. Audited as `computer.sites_update`.",
+        "operationId": "set_computer_sites_api_v1_computers__computer_id__sites_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputerSitesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Computer Sites",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/snapshots": {
+      "get": {
+        "description": "The snapshots of a computer you own, newest first, each with its `name` and `created_at`. `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off.",
+        "operationId": "list_computer_snapshots_api_v1_computers__computer_id__snapshots_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SnapshotOut"
+                  },
+                  "title": "Response List Computer Snapshots Api V1 Computers  Computer Id  Snapshots Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Computer Snapshots",
+        "tags": [
+          "computers"
+        ]
+      },
+      "post": {
+        "description": "Take a snapshot of a computer, named `snap-YYYYMMDD-HHMMSS` in UTC. The newest five are kept and older ones are deleted. Only the computer's owner, signed in as a person; `409 computer_absent` when the computer has no machine yet, `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot`.",
+        "operationId": "take_computer_snapshot_api_v1_computers__computer_id__snapshots_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Take Computer Snapshot",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/snapshots/{name}/restore": {
+      "post": {
+        "description": "Put a computer back as a snapshot had it: the computer is stopped if it is running, restored, and left asleep (hibernated); start it to use it. Only the computer's owner, signed in as a person; `409 computer_busy` while a conversation has a turn in flight (idle conversations are ended first), `404 snapshot_not_found` (checked before any conversation is ended), `502 restore_incomplete` when the runner fails part way (the computer is left asleep; restore again), `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot_restore`.",
+        "operationId": "restore_computer_snapshot_api_v1_computers__computer_id__snapshots__name__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Computer Snapshot",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/start": {
+      "post": {
+        "operationId": "start_computer_api_v1_computers__computer_id__start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Computer",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/take-control": {
+      "post": {
+        "description": "Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.",
+        "operationId": "take_control_api_v1_computers__computer_id__take_control_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Take Control",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/teach": {
+      "get": {
+        "description": "List the recordings of a computer, newest first, with their state, draft skill and last test result. Only the computer's owner.",
+        "operationId": "teach_list_api_v1_computers__computer_id__teach_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RecordingOut"
+                  },
+                  "title": "Response Teach List Api V1 Computers  Computer Id  Teach Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Teach List",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/teach/extension/poll": {
+      "get": {
+        "description": "Wait up to 20 seconds for a change in whether the computer is being recorded, or a test step to replay, and answer it. Called only by the recorder inside the computer's browser, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); `recording` is what the recorder believes now. No person or agent calls it. `403 extension_token_invalid`.",
+        "operationId": "extension_poll_api_v1_computers__computer_id__teach_extension_poll_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recording",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Recording",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Computer-Token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Computer-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extension Poll",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/teach/extension/result": {
+      "post": {
+        "description": "Tell Agnes how a replayed test step ended: ok, or an error code. Called only by the recorder inside the computer's browser, authenticated by the computer's own credential. `403 extension_token_invalid`.",
+        "operationId": "extension_result_api_v1_computers__computer_id__teach_extension_result_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Computer-Token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Computer-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__api__computer_teach__ResultBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extension Result",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/teach/extension/steps": {
+      "post": {
+        "description": "Receive a batch of recorded steps from the recorder inside the computer's browser. Called only by the recorder, authenticated by the computer's own credential and the one-time key of the open recording (`X-Agnes-Recording-Key`, `403 recording_key_invalid`; `409 screen_not_held` once the owner hands back). Agnes keeps the allowed fields only, trims each page snapshot, hides saved passwords, and stops the recording at 200 steps or 15 minutes; `recording: false` tells the recorder to stop. `403 extension_token_invalid`.",
+        "operationId": "extension_steps_api_v1_computers__computer_id__teach_extension_steps_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Computer-Token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Computer-Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Recording-Key",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "X-Agnes-Recording-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extension Steps",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/teach/start": {
+      "post": {
+        "description": "Start recording a task: the browser in the computer reports the owner's navigations, clicks and typed text as steps, each with the page's accessibility snapshot, never a screenshot and never a password. The owner must hold the screen (`POST .../take-control`), `409 screen_not_held` otherwise; `409 recording_in_progress` when one is open. A recording stops after 15 minutes or 200 steps, or when the owner hands the computer back. `extension_connected` says whether the recorder in the browser answers; it needs the computer's browser to be open in a conversation. Only the computer's owner, signed in as a person. Audited as `computer.teach_start`.",
+        "operationId": "teach_start_api_v1_computers__computer_id__teach_start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Teach Start",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/teach/stop": {
+      "post": {
+        "description": "Stop the open recording, or take the stopped one named by `recording_id` (needed when none is open: `409 recording_required`, whose message names the one the computer offers), and save it as a private draft skill in the owner's Library: a `SKILL.md` with `boundaries:` (the sites it used) and `needs_logins:` (the sites that asked for a sign-in, each reported with whether the computer has a saved login for it) and a `steps.json` next to it. The skill is private until the owner publishes it (`agnes store update <id> --access everyone`). `name` is lowercase letters, digits and dashes; `409` for a name the owner already uses, `409 nothing_recorded` for an empty recording. Only the computer's owner, signed in as a person. Audited as `computer.teach_stop`.",
+        "operationId": "teach_stop_api_v1_computers__computer_id__teach_stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Teach Stop",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/teach/{recording_id}": {
+      "get": {
+        "description": "Show one recording: its steps in words (snapshots are kept in the draft skill's `steps.json`, not returned) and the test report, one entry per step with `passed`, `failed` or `skipped`. Only the computer's owner. `404 recording_not_found`.",
+        "operationId": "teach_show_api_v1_computers__computer_id__teach__recording_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "title": "Recording Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Teach Show",
+        "tags": [
+          "computers"
+        ]
+      }
+    },
+    "/api/v1/computers/{computer_id}/teach/{recording_id}/test": {
+      "post": {
+        "description": "Run a recording's steps in the computer's browser and report each one. The answer is `202` with `test_status: running`; read `GET .../teach/{recording_id}` for the report: each step `passed` or `failed`, the run stops at the first failure and marks the rest `skipped`. A sign-in step is done with the computer's saved login. The steps replay through the recorder in the browser, so the computer must be running with its browser open in a conversation (`409 extension_not_connected`). `409 test_in_progress|recording_in_progress|computer_not_running`. Only the computer's owner, signed in as a person. Audited as `computer.teach_test`.",
+        "operationId": "teach_test_api_v1_computers__computer_id__teach__recording_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "title": "Recording Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Teach Test",
+        "tags": [
+          "computers"
         ]
       }
     },
