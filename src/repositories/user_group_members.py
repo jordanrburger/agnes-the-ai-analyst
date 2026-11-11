@@ -46,6 +46,19 @@ _SYNC_CONFLICT_RETRIES = 3
 _SYNC_CONFLICT_BACKOFF_S = 0.05
 
 
+def _group_meta_row(r: Any) -> dict[str, Any]:
+    return {
+        "group_id": r[0],
+        "id": r[0],
+        "name": r[1],
+        "description": r[2],
+        "is_system": bool(r[3]),
+        "created_by": r[4],
+        "source": r[5],
+        "added_at": r[6],
+    }
+
+
 class UserGroupMembersRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -491,19 +504,26 @@ class UserGroupMembersRepository:
                ORDER BY g.is_system DESC, g.name""",
             [user_id],
         ).fetchall()
-        return [
-            {
-                "group_id": r[0],
-                "id": r[0],
-                "name": r[1],
-                "description": r[2],
-                "is_system": bool(r[3]),
-                "created_by": r[4],
-                "source": r[5],
-                "added_at": r[6],
-            }
-            for r in rows
-        ]
+        return [_group_meta_row(r) for r in rows]
+
+    def list_groups_with_meta_for_users(self, user_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        ids = list(dict.fromkeys(user_ids))
+        out: dict[str, list[dict[str, Any]]] = {uid: [] for uid in ids}
+        if not ids:
+            return out
+        marks = ",".join("?" for _ in ids)
+        rows = self.conn.execute(
+            f"""SELECT g.id, g.name, g.description, g.is_system, g.created_by,
+                       m.source, m.added_at, m.user_id
+                FROM user_group_members m
+                JOIN user_groups g ON g.id = m.group_id
+                WHERE m.user_id IN ({marks})
+                ORDER BY m.user_id, g.is_system DESC, g.name""",
+            ids,
+        ).fetchall()
+        for r in rows:
+            out[r[7]].append(_group_meta_row(r))
+        return out
 
     def list_google_sync_groups_for_user(self, user_id: str) -> List[Dict[str, Any]]:
         """Return the user's ``source='google_sync'`` groups for the

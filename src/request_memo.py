@@ -22,6 +22,15 @@ def request_memo() -> Iterator[dict[Hashable, Any]]:
 
 
 @contextmanager
+def ensure_request_memo() -> Iterator[None]:
+    if active():
+        yield
+        return
+    with request_memo():
+        yield
+
+
+@contextmanager
 def without_request_memo() -> Iterator[None]:
     token = _memo.set(None)
     try:
