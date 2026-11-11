@@ -93,18 +93,33 @@ class DirectoryCorrectionsPgRepository:
                 then(conn, decided)
         return decided
 
-    def list(self, state: str | None) -> builtins.list[dict[str, Any]]:
-        where = "WHERE state = :state " if state else ""
+    def list(
+        self, state: str | None, *, limit: int = 200, offset: int = 0
+    ) -> tuple[builtins.list[dict[str, Any]], int]:
+        where = "WHERE c.state = :state " if state else ""
+        columns = ", ".join(f"c.{c.strip()}" for c in _COLUMNS.split(","))
+        params: dict[str, Any] = {"limit": limit, "offset": offset, **({"state": state} if state else {})}
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_COLUMNS} FROM directory_corrections {where}"
-                        "ORDER BY (state = 'open') DESC, created_at DESC, id"
+                        f"SELECT {columns}, r.email AS reporter_email, r.name AS reporter_name, "
+                        "d.email AS decider_email, d.name AS decider_name, "
+                        "a.id AS about_user_id, a.name AS about_name "
+                        "FROM directory_corrections c "
+                        "LEFT JOIN users r ON r.id = c.reporter_user_id "
+                        "LEFT JOIN users d ON d.id = c.decided_by "
+                        "LEFT JOIN LATERAL (SELECT u.id, u.name FROM users u WHERE lower(u.email) = lower(c.about_email) "
+                        "ORDER BY u.created_at NULLS LAST, u.id LIMIT 1) a ON true "
+                        f"{where}ORDER BY (c.state = 'open') DESC, c.created_at DESC, c.id LIMIT :limit OFFSET :offset"
                     ),
-                    {"state": state} if state else {},
+                    params,
                 )
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+            total = conn.execute(
+                sa.text(f"SELECT count(*) FROM directory_corrections c {where}"),
+                {"state": state} if state else {},
+            ).scalar_one()
+        return [{**dict(r), "_joined": True} for r in rows], int(total)

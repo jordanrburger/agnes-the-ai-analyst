@@ -11,6 +11,7 @@ from app.api.people_corrections import CorrectionOut
 from app.api.people_gate import require_people
 from app.api.people_models import AgentRefOut, PersonRefOut
 from app.auth.access import require_admin
+from app.cursor import MAX_OFFSET
 from app.services.admin_queue_notify import ADMIN_QUEUE_KIND, outcome_text, refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.people import corrections
@@ -34,6 +35,9 @@ QUEUE_KEY = "directory_corrections"
 class CorrectionList(BaseModel):
     items: list[CorrectionOut]
     open_count: int = Field(description="How many reports wait for a decision.")
+    total: int = Field(description="How many reports match `state`, across every page.")
+    limit: int
+    offset: int
 
 
 class CorrectionDecision(BaseModel):
@@ -77,16 +81,21 @@ def list_directory_corrections(
     state: Literal["open", "all"] = Query(
         default="open", description="`open` for the reports that wait, `all` for every report."
     ),
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     _admin: dict = Depends(require_admin),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """The reports people made about a wrong manager, unit or title in the directory, open ones first, then newest first. Each shows what the directory has now (`current`) and which source it came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`."""
+    """The reports people made about a wrong manager, unit or title in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`."""
     repo = directory_corrections_repo()
-    rows = repo.list("open" if state == "open" else None)
+    rows, total = repo.list("open" if state == "open" else None, limit=limit, offset=offset)
     attrs = directory_repo().attributes_by_email(sorted({r["about_email"] for r in rows}))
     return {
         "items": [corrections.correction_out(r, attrs.get(r["about_email"])) for r in rows],
         "open_count": repo.open_count(),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
     }
 
 

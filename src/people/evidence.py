@@ -184,6 +184,22 @@ def derive_for_receiver(user_id: str, *, since: datetime, cap: int = DEFAULT_CAP
     return _clean(items, cap)
 
 
+def derive_between(
+    receiver: str, holders: Iterable[tuple[str, str]], *, since: datetime, cap: int = DEFAULT_CAP
+) -> list[EvidenceItem]:
+    items: list[EvidenceItem] = []
+    for holder_kind, holder_id in holders:
+        if holder_kind == "person":
+            per_kind = max(1, cap // len(PERSON_KINDS))
+            items += _artifacts(since, per_kind, owner=holder_id, receiver=receiver)
+            items += _person_sources(since, per_kind, holder_id, receiver)
+        elif holder_kind == "agent":
+            per_kind = max(1, cap // len(AGENT_KINDS))
+            items += _artifacts(since, per_kind, agent=holder_id, receiver=receiver)
+            items += _agent_sources(since, per_kind, holder_id, receiver)
+    return _clean(items, cap)
+
+
 def topics_for(items: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     listed = [i for i in items if i.get("thread_id")]
     if not listed:

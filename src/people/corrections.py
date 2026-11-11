@@ -52,20 +52,34 @@ def _email_ref(email: str) -> dict[str, Any]:
     return person_ref(email, account.get("id") if account else None, account.get("name") if account else None)
 
 
+def _joined_ref(user_id: str | None, email: str | None, name: str | None) -> dict[str, Any] | None:
+    if not user_id:
+        return None
+    return person_ref(email, user_id, name) if email is not None else {"email": "", "user_id": user_id, "name": None}
+
+
 def correction_out(row: dict[str, Any], attrs: dict[str, Any] | None = None) -> dict[str, Any]:
     if attrs is None:
         attrs = directory_repo().get(row["about_email"])
+    if row.get("_joined"):
+        reporter = _joined_ref(row["reporter_user_id"], row.get("reporter_email"), row.get("reporter_name"))
+        about = person_ref(row["about_email"], row.get("about_user_id"), row.get("about_name"))
+        decided_by = _joined_ref(row.get("decided_by"), row.get("decider_email"), row.get("decider_name"))
+    else:
+        reporter = _account_ref(row["reporter_user_id"])
+        about = _email_ref(row["about_email"])
+        decided_by = _account_ref(row.get("decided_by"))
     return {
         "id": row["id"],
-        "reporter": _account_ref(row["reporter_user_id"]) or person_ref(None, row["reporter_user_id"], None),
-        "about": _email_ref(row["about_email"]),
+        "reporter": reporter or person_ref(None, row["reporter_user_id"], None),
+        "about": about,
         "field": row["field"],
         "current": current_value(row["field"], attrs),
         "current_source": current_source(row["field"], attrs),
         "proposed": row["proposed"],
         "note": row.get("note"),
         "state": row["state"],
-        "decided_by": _account_ref(row.get("decided_by")),
+        "decided_by": decided_by,
         "decided_at": row.get("decided_at"),
         "created_at": row["created_at"],
     }

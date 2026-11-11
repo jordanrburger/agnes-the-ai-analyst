@@ -404,6 +404,21 @@ class TestCapabilityEvidence:
         assert stored["receiver_declined_at"] is not None and stored["receiver_confirmed_at"] is None
         assert run_capability_evidence({})["asked"] == 0
 
+    def test_an_older_ask_still_opens_after_many_newer_pieces_of_work_B13(self, world):
+        from app.worker.kinds_capability_evidence import run_capability_evidence
+        from src.people.evidence import ASKED_KINDS, DEFAULT_CAP
+
+        client, _tmp, engine = world
+        self._declare("person", "petra1", "Payout questions")
+        self._answered_question(engine, "q-old", "petra1")
+        assert run_capability_evidence({})["asked"] == 1
+        [key] = [i["target_id"] for i in self._evidence_items("owner1")]
+        for n in range(DEFAULT_CAP // len(ASKED_KINDS) + 1):
+            self._answered_question(engine, f"q-new-{n}", "karel1")
+        ask = client.get(f"{EVIDENCE}/{key}", headers=_auth("owner1", "owner1@test.com"))
+        assert ask.status_code == 200, ask.text
+        assert ask.json()["holder"]["person"]["user_id"] == "petra1"
+
     def _topic(self, engine, node_id: str, name: str, threads: list[str]) -> None:
         for node, level, parent, label in (
             ("theme1", "theme", None, "Money"),

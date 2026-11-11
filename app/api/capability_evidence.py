@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -35,7 +36,7 @@ def _caller(user: Any) -> str:
 
 def _find(evidence_key: str, caller: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
     from src.people.capabilities import LOOKBACK_DAYS
-    from src.people.evidence import derive_for_receiver
+    from src.people.evidence import derive_between, derive_for_receiver
     from src.repositories import capability_evidence_repo
 
     stored = capability_evidence_repo().get_by_key(evidence_key)
@@ -47,7 +48,29 @@ def _find(evidence_key: str, caller: str) -> tuple[dict[str, Any], dict[str, Any
     for item in derive_for_receiver(caller, since=since):
         if item["evidence_key"] == evidence_key:
             return dict(item), None
+    for item in derive_between(caller, _asked_holders(evidence_key, caller), since=since):
+        if item["evidence_key"] == evidence_key:
+            return dict(item), None
     raise _not_found()
+
+
+def _asked_holders(evidence_key: str, caller: str) -> list[tuple[str, str]]:
+    from src.repositories import agents_repo, notifications_inbox_repo, users_repo
+
+    asks = notifications_inbox_repo().open_by_event_prefix("capability_evidence", f"capability_evidence:{evidence_key}")
+    emails = {
+        unquote(str(a.get("url") or "").rsplit("/", 1)[-1])
+        for a in asks
+        if a.get("user_id") == caller and a.get("target_id") == evidence_key and a.get("url")
+    }
+    holders: list[tuple[str, str]] = []
+    for email in sorted(e for e in emails if e):
+        account = users_repo().get_by_email_ci(email)
+        if account is None:
+            continue
+        holders.append(("person", str(account["id"])))
+        holders += [("agent", str(a["id"])) for a in agents_repo().list_for_user(str(account["id"]))]
+    return holders
 
 
 def _choice_rows(holder_kind: str, holder_id: str, holder: dict[str, Any], caller: str) -> list[dict[str, Any]]:
