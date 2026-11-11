@@ -21373,7 +21373,7 @@ export interface paths {
         put?: never;
         /**
          * Report Directory Correction
-         * @description Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.
+         * @description Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). A `name` correction is only for someone whose account has no name, since an account's own name always wins (`409 correction_name_from_account`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.
          */
         post: operations["report_directory_correction_api_directory_corrections_post"];
         delete?: never;
@@ -21503,7 +21503,7 @@ export interface paths {
         };
         /**
          * Get Reporting Lines
-         * @description Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). Without `root` the answer starts at the top of the company: everyone without a manager, with a manager People does not list, or in a manager loop, each with `root_reason`; nobody is lost and nothing loops. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         * @description Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
         put?: never;
@@ -52588,6 +52588,8 @@ export interface components {
              * @description What the directory has for this field now.
              */
             current?: string | null;
+            /** @description For a `manager` report, the manager the directory has now, with their name. */
+            current_manager?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             /**
              * Current Source
              * @description The source the directory row came from.
@@ -52604,6 +52606,8 @@ export interface components {
             note?: string | null;
             /** Proposed */
             proposed: string;
+            /** @description For a `manager` report, the proposed manager, with their name. */
+            proposed_manager?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             reporter: components["schemas"]["app__api__people_models__PersonRefOut"];
             /**
              * State
@@ -56307,7 +56311,7 @@ export interface components {
             escalation?: components["schemas"]["EscalationStepOut"][];
             /**
              * Field Sources
-             * @description Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider. Null while the People section is off.
+             * @description Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Null while the People section is off.
              */
             field_sources?: {
                 [key: string]: string;
@@ -56380,7 +56384,7 @@ export interface components {
             email: string;
             /**
              * Field Sources
-             * @description Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider. Null while the People section is off.
+             * @description Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Null while the People section is off.
              */
             field_sources?: {
                 [key: string]: string;
@@ -74691,7 +74695,7 @@ export interface components {
         ReportingLines: {
             /**
              * Directory Empty
-             * @description No directory source has been imported yet.
+             * @description The directory has no rows, so the tree has no nodes.
              */
             directory_empty: boolean;
             /** Focus Id */
@@ -74702,10 +74706,20 @@ export interface components {
              */
             nodes: components["schemas"]["ReportingLinesNode"][];
             /**
+             * Outside Directory Count
+             * @description People you may see who have an account but no row in the directory; they are not in the tree.
+             */
+            outside_directory_count: number;
+            /**
              * Root Ids
-             * @description The topmost nodes of this answer.
+             * @description The topmost nodes of this answer: from the top, a page of the top of the company, largest branch first, then by name, plus the top of the `focus` chain.
              */
             root_ids: string[];
+            /**
+             * Roots Total
+             * @description How many nodes sit at the top of the whole tree; page through them with `roots_offset`.
+             */
+            roots_total: number;
             /**
              * Total
              * @description Everyone in the whole tree, agents included when asked for.
@@ -74763,9 +74777,9 @@ export interface components {
             level: number;
             /**
              * Name
-             * @description The person's name: their account's, else the directory's, else their email. An agent's name.
+             * @description The person's name: their account's, else the directory's; null when neither has one, so show the email. An agent's name.
              */
-            name: string;
+            name?: string | null;
             /**
              * Parent Id
              * @description Whom this node reports to (a person) or sits under (an agent); null at the top.
@@ -74773,7 +74787,7 @@ export interface components {
             parent_id?: string | null;
             /**
              * Root Reason
-             * @description Why a node is at the top: no manager, a manager People does not list, a manager loop, or an agent whose accountable person is not listed. Null below the top.
+             * @description Why a node is at the top: no manager, a manager the directory does not list, a manager loop (a person who is their own manager included), or an agent whose accountable person is not in the directory. Null below the top.
              */
             root_reason?: ("no_manager" | "manager_not_listed" | "manager_cycle" | "accountable_not_listed") | null;
             /**
@@ -135154,6 +135168,8 @@ export interface operations {
                 focus?: string;
                 /** @description Also place the agents you may run or own. */
                 include_agents?: boolean;
+                /** @description Without `root`, skip this many nodes at the top of the company; each answer holds at most 50 of them. */
+                roots_offset?: number;
             };
             header?: {
                 authorization?: string | null;

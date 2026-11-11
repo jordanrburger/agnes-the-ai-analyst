@@ -11,6 +11,7 @@ from app.api.people_gate import acting_user_id, refuse_shared_run, require_capab
 from app.api.people_models import AgentRefOut, CapabilityOut, PersonRefOut
 from app.auth.access import request_agent_id
 from app.auth.agent_management import PERSON_CREDENTIAL_REQUIRED, require_person_credential
+from src.directory.names import display_name, with_directory_names
 from app.auth.dependencies import get_current_user
 from app.auth.session_binding import request_chat_session_id
 from app.cursor import MAX_OFFSET
@@ -93,7 +94,7 @@ def _agents(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
 
 def _person_ref(user_id: str, people: dict[str, dict[str, Any]]) -> dict[str, Any]:
     info = people.get(user_id) or {}
-    return {"email": str(info.get("email") or ""), "user_id": user_id, "name": info.get("name")}
+    return {"email": str(info.get("email") or ""), "user_id": user_id, "name": display_name(info.get("name"), None)}
 
 
 def _capabilities(rows: list[dict[str, Any]], caller_id: str) -> dict[str, dict[str, Any]]:
@@ -114,7 +115,7 @@ def _out(rows: list[dict[str, Any]], caller_id: str) -> list[dict[str, Any]]:
     people = _people([r["helper_user_id"] for r in rows] + [r["helped_user_id"] for r in rows])
     agents = _agents([r["agent_id"] for r in rows])
     capabilities = _capabilities(rows, caller_id)
-    return [
+    out = [
         {
             "id": r["id"],
             "helper": _person_ref(r["helper_user_id"], people),
@@ -132,6 +133,8 @@ def _out(rows: list[dict[str, Any]], caller_id: str) -> list[dict[str, Any]]:
         }
         for r in rows
     ]
+    with_directory_names(ref for item in out for ref in (item["helper"], item["helped"]))
+    return out
 
 
 def _helped_person(user: Any) -> str:
@@ -245,6 +248,7 @@ def _notify(row: dict[str, Any], agent: dict[str, Any]) -> None:
 
     people = _people([row["helper_user_id"]])
     owner = _person_ref(row["helper_user_id"], people)
+    with_directory_names([owner])
     owner_name = owner["name"] or owner["email"]
     publish_notification(
         row["helped_user_id"],

@@ -13,10 +13,6 @@ def display_name(account_name: Any, directory_name: Any) -> str | None:
     return None
 
 
-def shown_name(email: str | None, account_name: Any, directory_name: Any) -> str:
-    return display_name(account_name, directory_name) or (email or "")
-
-
 def with_directory_names(refs: Iterable[dict[str, Any] | None]) -> None:
     pending = [r for r in refs if r and not display_name(r.get("name"), None) and normalize_email(r.get("email"))]
     if not pending:

@@ -35,6 +35,12 @@ class CorrectionOut(BaseModel):
     current: str | None = Field(default=None, description="What the directory has for this field now.")
     current_source: str | None = Field(default=None, description="The source the directory row came from.")
     proposed: str
+    current_manager: PersonRefOut | None = Field(
+        default=None, description="For a `manager` report, the manager the directory has now, with their name."
+    )
+    proposed_manager: PersonRefOut | None = Field(
+        default=None, description="For a `manager` report, the proposed manager, with their name."
+    )
     note: str | None = None
     state: Literal["open", "applied", "declined"]
     decided_by: PersonRefOut | None = None
@@ -49,10 +55,18 @@ def report_directory_correction(
     user: dict = Depends(require_person_credential),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`."""
+    """Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). A `name` correction is only for someone whose account has no name, since an account's own name always wins (`409 correction_name_from_account`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`."""
     email = normalize_email(body.about_email)
     if not email or not corrections.known_person(email):
         raise HTTPException(status_code=404, detail={"error": "directory_person_not_found"})
+    if body.field == "name" and corrections.account_name(email):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "correction_name_from_account",
+                "message": "their name comes from their own account, so a correction would never show",
+            },
+        )
     repo = directory_corrections_repo()
     since = corrections.report_window_start(datetime.now(UTC))
     if repo.count_since(str(user["id"]), since) >= corrections.REPORTS_PER_DAY:

@@ -143,8 +143,9 @@ class ReportingLinesNode(BaseModel):
         description="`person:<email>` or `agent:<id>`; stable across calls, and accepted as `root` or `focus`."
     )
     kind: Literal["person", "agent"]
-    name: str = Field(
-        description="The person's name: their account's, else the directory's, else their email. An agent's name."
+    name: str | None = Field(
+        default=None,
+        description="The person's name: their account's, else the directory's; null when neither has one, so show the email. An agent's name.",
     )
     email: str | None = None
     user_id: str | None = None
@@ -156,7 +157,7 @@ class ReportingLinesNode(BaseModel):
     )
     root_reason: Literal["no_manager", "manager_not_listed", "manager_cycle", "accountable_not_listed"] | None = Field(
         default=None,
-        description="Why a node is at the top: no manager, a manager People does not list, a manager loop, or an agent whose accountable person is not listed. Null below the top.",
+        description="Why a node is at the top: no manager, a manager the directory does not list, a manager loop (a person who is their own manager included), or an agent whose accountable person is not in the directory. Null below the top.",
     )
     level: int = Field(description="How far below the top of the company it sits; 0 at the top.")
     children_count: int = Field(description="Its direct reports, and agents under it when agents are included.")
@@ -169,10 +170,18 @@ class ReportingLines(BaseModel):
     nodes: list[ReportingLinesNode] = Field(
         description="The nodes of this answer, each after its parent, siblings in name order."
     )
-    root_ids: list[str] = Field(description="The topmost nodes of this answer.")
+    root_ids: list[str] = Field(
+        description="The topmost nodes of this answer: from the top, a page of the top of the company, largest branch first, then by name, plus the top of the `focus` chain."
+    )
+    roots_total: int = Field(
+        description="How many nodes sit at the top of the whole tree; page through them with `roots_offset`."
+    )
     focus_id: str | None = None
     total: int = Field(description="Everyone in the whole tree, agents included when asked for.")
-    directory_empty: bool = Field(description="No directory source has been imported yet.")
+    outside_directory_count: int = Field(
+        description="People you may see who have an account but no row in the directory; they are not in the tree."
+    )
+    directory_empty: bool = Field(description="The directory has no rows, so the tree has no nodes.")
 
 
 class PersonAgent(BaseModel):

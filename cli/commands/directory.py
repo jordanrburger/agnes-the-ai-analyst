@@ -26,6 +26,14 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
+def _code(resp) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    return detail.get("error") if isinstance(detail, dict) else None
+
+
 def _card(card: dict) -> str:
     parts: list[str] = [str(card.get("name") or card.get("email") or "")]
     if card.get("title"):
@@ -175,7 +183,7 @@ def units(
 
 
 def _line_node(node: dict, focus_id: str | None) -> str:
-    parts = [str(node.get("name") or node.get("id"))]
+    parts = [str(node.get("name") or node.get("email") or node.get("id"))]
     if node.get("kind") == "agent":
         parts[0] = f"agent {parts[0]}"
         leads = (node.get("agent") or {}).get("leads_unit")
@@ -183,7 +191,7 @@ def _line_node(node: dict, focus_id: str | None) -> str:
             parts.append(f"leads {leads['name']}")
     if node.get("title"):
         parts.append(node["title"])
-    if node.get("email") and node.get("name") != node.get("email"):
+    if node.get("email") and node.get("name") and node.get("name") != node.get("email"):
         parts.append(node["email"])
     below = node.get("descendants_count") or 0
     if below:
@@ -193,7 +201,7 @@ def _line_node(node: dict, focus_id: str | None) -> str:
     reason = {
         "manager_not_listed": "manager not listed",
         "manager_cycle": "manager loop",
-        "accountable_not_listed": "accountable person not listed",
+        "accountable_not_listed": "accountable person not in the directory",
     }.get(node.get("root_reason") or "")
     if reason:
         parts.append(reason)
@@ -207,13 +215,17 @@ def reporting_lines(
     root: str | None = typer.Option(None, "--root", help="Start from this person or agent instead of the top"),
     depth: int = typer.Option(1, "--depth", min=0, max=64, help="Levels below the start to show"),
     agents: bool = typer.Option(False, "--agents", help="Also place the agents you may run or own"),
+    roots_offset: int = typer.Option(
+        0, "--roots-offset", min=0, help="Skip this many people at the top of the company (50 are shown at a time)"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Show who reports to whom, from the top of the company or one person.
 
     Reporting lines live only on the server, built from the directory an admin imported, so there is no
-    local copy to choose; the output ends with `source: server`. A branch whose people are not shown says
-    how many sit below it; open it with --root and its email.
+    local copy to choose; the output ends with `source: server`. Only people in the directory are in the
+    tree; the output says how many have an account but are not in it. A branch whose people are not shown
+    says how many sit below it; open it with --root and its email.
     """
     params: dict = {"depth": depth}
     if focus:
@@ -222,9 +234,17 @@ def reporting_lines(
         params["root"] = root
     if agents:
         params["include_agents"] = "true"
+    if roots_offset:
+        params["roots_offset"] = roots_offset
     resp = api_get("/api/directory/reporting-lines", params=params)
     if resp.status_code == 404:
         typer.echo("Nobody in the reporting lines has that email; find them with agnes directory search.", err=True)
+    if resp.status_code == 422 and root and focus:
+        typer.echo(
+            f"{focus} is not under {root} in the reporting lines; leave out --root to open their line from the top.",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -232,14 +252,24 @@ def reporting_lines(
         typer.echo(json.dumps(body, indent=2))
         return
     nodes = body.get("nodes") or []
-    if not nodes:
+    if body.get("directory_empty"):
         typer.echo("Nobody is in the directory yet; an admin imports one with agnes admin directory import.")
-    else:
+    elif nodes:
         top = min(node.get("level", 0) for node in nodes)
         for node in nodes:
             typer.echo("  " * (node.get("level", 0) - top) + _line_node(node, body.get("focus_id")))
         shown = len(nodes)
         typer.echo(f"({shown:,} of {body.get('total', shown):,} shown)")
+        tops = body.get("roots_total") or 0
+        after = min(tops, roots_offset + 50)
+        if not root and after < tops:
+            typer.echo(f"{tops - after:,} more at the top: add --roots-offset {after}")
+    else:
+        typer.echo(f"Nobody at the top past {roots_offset:,}; lower --roots-offset.")
+    outside = body.get("outside_directory_count") or 0
+    if outside:
+        noun = "person has" if outside == 1 else "people have"
+        typer.echo(f"{outside:,} {noun} an account but {'is' if outside == 1 else 'are'} not in the directory")
     typer.echo("source: server")
 
 
@@ -319,6 +349,12 @@ def correction(
     if note:
         payload["note"] = note
     resp = api_post("/api/directory/corrections", json=payload)
+    if resp.status_code == 409 and _code(resp) == "correction_name_from_account":
+        typer.echo(
+            f"{email} has a name on their own account, and that name is the one People shows; ask them to change it.",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code != 201:
         _fail(resp)
     body = resp.json()

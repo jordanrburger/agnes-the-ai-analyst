@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from src.directory.names import with_directory_names
+from src.directory.names import display_name, with_directory_names
 from src.people.place import person_ref
 from src.people.text import PATH_JOIN, split_path
 from src.repositories import directory_repo, users_repo
@@ -72,14 +72,19 @@ def correction_out(row: dict[str, Any], attrs: dict[str, Any] | None = None) -> 
         reporter = _account_ref(row["reporter_user_id"])
         about = _email_ref(row["about_email"])
         decided_by = _account_ref(row.get("decided_by"))
+    current = current_value(row["field"], attrs)
+    manager = row["field"] == "manager"
+    proposed_email = normalize_email(row["proposed"]) if manager and "@" in row["proposed"] else ""
     return {
         "id": row["id"],
         "reporter": reporter or person_ref(None, row["reporter_user_id"], None),
         "about": about,
         "field": row["field"],
-        "current": current_value(row["field"], attrs),
+        "current": current,
         "current_source": current_source(row["field"], attrs),
         "proposed": row["proposed"],
+        "current_manager": _email_ref(normalize_email(current)) if manager and current else None,
+        "proposed_manager": _email_ref(proposed_email) if proposed_email else None,
         "note": row.get("note"),
         "state": row["state"],
         "decided_by": decided_by,
@@ -89,8 +94,17 @@ def correction_out(row: dict[str, Any], attrs: dict[str, Any] | None = None) -> 
 
 
 def with_names(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    with_directory_names(item[key] for item in items for key in ("reporter", "about", "decided_by"))
+    with_directory_names(
+        item.get(key)
+        for item in items
+        for key in ("reporter", "about", "decided_by", "current_manager", "proposed_manager")
+    )
     return items
+
+
+def account_name(email: str) -> str | None:
+    account = users_repo().get_by_email_ci(email)
+    return display_name(account.get("name"), None) if account else None
 
 
 def known_person(email: str) -> bool:

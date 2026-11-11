@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.directory.names import with_directory_names
 from src.directory.units import placed_units
 from src.people.hidden import hidden_people, is_hidden
 from src.people.place import person_ref, visible_agent_ids
@@ -64,14 +65,19 @@ def holder_ref(holder_kind: str, holder_id: str) -> dict[str, Any] | None:
         user = users.get_by_id(holder_id)
         if user is None or not is_person(user) or user.get("deactivated_at") is not None:
             return None
-        return _person_holder(holder_id, user)
+        return _named(_person_holder(holder_id, user))
     if holder_kind == "agent":
         agent = agents_repo().get_by_id(holder_id)
         if agent is None or agent.get("deleted_at") is not None:
             return None
         owner = users.get_by_id(agent.get("owner_user_id") or "") or {}
-        return _agent_holder(agent, owner)
+        return _named(_agent_holder(agent, owner))
     return None
+
+
+def _named(holder: dict[str, Any]) -> dict[str, Any]:
+    with_directory_names([holder["person"], holder["accountable"]])
+    return holder
 
 
 def _is_holder(row: dict[str, Any], caller_id: str, agent_owners: dict[str, str | None]) -> bool:
@@ -151,6 +157,7 @@ def outputs(rows: list[dict[str, Any]], caller_id: str) -> list[dict[str, Any]]:
                 "mine": mine,
             }
         )
+    with_directory_names(ref for item in out for ref in (item["holder"]["person"], item["holder"]["accountable"]))
     return out
 
 

@@ -39722,6 +39722,17 @@
             "description": "What the directory has for this field now.",
             "title": "Current"
           },
+          "current_manager": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `manager` report, the manager the directory has now, with their name."
+          },
           "current_source": {
             "anyOf": [
               {
@@ -39778,6 +39789,17 @@
           "proposed": {
             "title": "Proposed",
             "type": "string"
+          },
+          "proposed_manager": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `manager` report, the proposed manager, with their name."
           },
           "reporter": {
             "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
@@ -51129,7 +51151,7 @@
                 "type": "null"
               }
             ],
-            "description": "Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider. Null while the People section is off.",
+            "description": "Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Null while the People section is off.",
             "title": "Field Sources"
           },
           "helped_count": {
@@ -51334,7 +51356,7 @@
                 "type": "null"
               }
             ],
-            "description": "Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider. Null while the People section is off.",
+            "description": "Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Null while the People section is off.",
             "title": "Field Sources"
           },
           "in_directory": {
@@ -102734,7 +102756,7 @@
       "ReportingLines": {
         "properties": {
           "directory_empty": {
-            "description": "No directory source has been imported yet.",
+            "description": "The directory has no rows, so the tree has no nodes.",
             "title": "Directory Empty",
             "type": "boolean"
           },
@@ -102757,13 +102779,23 @@
             "title": "Nodes",
             "type": "array"
           },
+          "outside_directory_count": {
+            "description": "People you may see who have an account but no row in the directory; they are not in the tree.",
+            "title": "Outside Directory Count",
+            "type": "integer"
+          },
           "root_ids": {
-            "description": "The topmost nodes of this answer.",
+            "description": "The topmost nodes of this answer: from the top, a page of the top of the company, largest branch first, then by name, plus the top of the `focus` chain.",
             "items": {
               "type": "string"
             },
             "title": "Root Ids",
             "type": "array"
+          },
+          "roots_total": {
+            "description": "How many nodes sit at the top of the whole tree; page through them with `roots_offset`.",
+            "title": "Roots Total",
+            "type": "integer"
           },
           "total": {
             "description": "Everyone in the whole tree, agents included when asked for.",
@@ -102774,7 +102806,9 @@
         "required": [
           "nodes",
           "root_ids",
+          "roots_total",
           "total",
+          "outside_directory_count",
           "directory_empty"
         ],
         "title": "ReportingLines",
@@ -102891,9 +102925,16 @@
             "type": "integer"
           },
           "name": {
-            "description": "The person's name: their account's, else the directory's, else their email. An agent's name.",
-            "title": "Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's name: their account's, else the directory's; null when neither has one, so show the email. An agent's name.",
+            "title": "Name"
           },
           "parent_id": {
             "anyOf": [
@@ -102922,7 +102963,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why a node is at the top: no manager, a manager People does not list, a manager loop, or an agent whose accountable person is not listed. Null below the top.",
+            "description": "Why a node is at the top: no manager, a manager the directory does not list, a manager loop (a person who is their own manager included), or an agent whose accountable person is not in the directory. Null below the top.",
             "title": "Root Reason"
           },
           "title": {
@@ -102977,7 +103018,6 @@
         "required": [
           "id",
           "kind",
-          "name",
           "level",
           "children_count",
           "descendants_count",
@@ -213763,7 +213803,7 @@
     },
     "/api/directory/corrections": {
       "post": {
-        "description": "Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). A `name` correction is only for someone whose account has no name, since an account's own name always wins (`409 correction_name_from_account`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "report_directory_correction_api_directory_corrections_post",
         "parameters": [
           {
@@ -214481,7 +214521,7 @@
     },
     "/api/directory/reporting-lines": {
       "get": {
-        "description": "Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). Without `root` the answer starts at the top of the company: everyone without a manager, with a manager People does not list, or in a manager loop, each with `root_reason`; nobody is lost and nothing loops. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens \"where do I sit\". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens \"where do I sit\". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_reporting_lines_api_directory_reporting_lines_get",
         "parameters": [
           {
@@ -214534,6 +214574,19 @@
               "description": "Also place the agents you may run or own.",
               "title": "Include Agents",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Without `root`, skip this many nodes at the top of the company; each answer holds at most 50 of them.",
+            "in": "query",
+            "name": "roots_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Without `root`, skip this many nodes at the top of the company; each answer holds at most 50 of them.",
+              "minimum": 0,
+              "title": "Roots Offset",
+              "type": "integer"
             }
           },
           {

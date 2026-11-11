@@ -155,6 +155,14 @@ def _who(ref: dict | None) -> str:
     return ref.get("name") or ref.get("email") or ref.get("user_id") or "unknown"
 
 
+def _named(ref: dict | None) -> str | None:
+    if not ref:
+        return None
+    email = ref.get("email") or ""
+    name = (ref.get("name") or "").strip()
+    return f"{name} ({email})" if name and email and name != email else email or name or None
+
+
 @admin_directory_app.command("corrections")
 def corrections(
     show_all: bool = typer.Option(False, "--all", help="Also show applied and declined reports"),
@@ -183,11 +191,12 @@ def corrections(
     first = body["offset"] + 1
     typer.echo(f"{body['open_count']} open; reports {first}-{first + shown - 1} of {body['total']} shown")
     for item in body["items"]:
-        current = item.get("current") or "nothing"
+        current = _named(item.get("current_manager")) or item.get("current") or "nothing"
+        proposed = _named(item.get("proposed_manager")) or item["proposed"]
         source = f" from {item['current_source']}" if item.get("current_source") else ""
         typer.echo(
-            f"{item['id']} [{item['state']}] {item['about']['email']}: {item['field']} is {current}{source}, "
-            f"should be {item['proposed']} (reported by {_who(item['reporter'])})"
+            f"{item['id']} [{item['state']}] {_named(item['about'])}: {item['field']} is {current}{source}, "
+            f"should be {proposed} (reported by {_who(item['reporter'])})"
         )
         if item.get("note"):
             typer.echo(f"  note: {item['note']}")

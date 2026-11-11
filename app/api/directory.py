@@ -55,7 +55,7 @@ class DirectoryPersonCard(BaseModel):
     updated_at: datetime | None = None
     field_sources: dict[str, str] | None = Field(
         default=None,
-        description="Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider. Null while the People section is off.",
+        description="Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Null while the People section is off.",
     )
 
 

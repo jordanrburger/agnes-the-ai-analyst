@@ -8753,7 +8753,7 @@ def register_foundation_tools(
             proposed: What it should be: the manager's email, the unit (or its path with `` / `` between the levels), the title, the name, or for ``other`` what is wrong.
             note: Optional context for the admin.
 
-        Only a person can report, not an agent run (``person_credential_required``); at most 10 reports in 24 hours (``correction_rate_limited``). Mirrors ``POST /api/directory/corrections`` and ``agnes directory correction``. 404 for an email nobody has.
+        Only a person can report, not an agent run (``person_credential_required``); at most 10 reports in 24 hours (``correction_rate_limited``); a ``name`` correction for someone whose account has a name answers ``correction_name_from_account``, because the account's name always wins. Mirrors ``POST /api/directory/corrections`` and ``agnes directory correction``. 404 for an email nobody has.
         """
         body: dict[str, Any] = {"about_email": about_email.strip(), "field": field.strip(), "proposed": proposed}
         if note.strip():
@@ -8813,16 +8813,18 @@ def register_foundation_tools(
         root: str = "",
         depth: int = 1,
         include_agents: bool = False,
+        roots_offset: int = 0,
     ) -> dict:
-        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name``, ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``; ``root_reason`` says why a node is at the top (no manager, a manager People does not list, a manager loop).
+        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``; ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
 
         Args:
             focus: A person's email (or a node id): adds the chain from the top down to them, their peers and their direct reports. Empty for none.
             root: Start from this person or agent instead of the top; empty for the top of the company.
             depth: How many levels below the start to include, 0 to 64.
             include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
+            roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
 
-        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``.
+        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``.
         """
         params: dict[str, str | int] = {"depth": depth}
         if focus.strip():
@@ -8831,6 +8833,8 @@ def register_foundation_tools(
             params["root"] = root.strip()
         if include_agents:
             params["include_agents"] = "true"
+        if roots_offset:
+            params["roots_offset"] = roots_offset
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/directory/reporting-lines", headers=headers_fn(), params=params, timeout=30

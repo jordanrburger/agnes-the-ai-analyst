@@ -235,6 +235,7 @@ class TestReportingLines:
             {"email": "loop-b@test.com", "name": "Loop B", "manager_email": "loop-a@test.com"},
             {"email": "under-loop@test.com", "manager_email": "loop-a@test.com"},
             {"email": "stray@test.com", "manager_email": "gone@test.com"},
+            {"email": "self@test.com", "manager_email": "self@test.com"},
         ]
         assert _import(client, admin_token, more, source="it").status_code == 200
         analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
@@ -244,12 +245,15 @@ class TestReportingLines:
         reasons = {n["id"]: n["root_reason"] for n in top["nodes"]}
         assert reasons == {
             "person:admin@test.com": "no_manager",
-            "person:loner@test.com": "no_manager",
             "person:loop-a@test.com": "manager_cycle",
             "person:loop-b@test.com": "manager_cycle",
+            "person:self@test.com": "manager_cycle",
             "person:stray@test.com": "manager_not_listed",
         }
-        assert top["total"] == 9 and top["root_ids"] == [n["id"] for n in top["nodes"]]
+        assert (top["total"], top["roots_total"], top["outside_directory_count"]) == (9, 5, 1)
+        assert top["root_ids"] == [n["id"] for n in top["nodes"]]
+        assert top["root_ids"][:2] == ["person:admin@test.com", "person:loop-a@test.com"]
+        assert next(n for n in top["nodes"] if n["id"] == "person:stray@test.com")["name"] is None
         boss = next(n for n in top["nodes"] if n["id"] == "person:admin@test.com")
         assert (boss["children_count"], boss["descendants_count"], boss["children_included"]) == (2, 3, False)
 
@@ -280,6 +284,16 @@ class TestReportingLines:
         found = client.get("/api/directory/people", params={"q": "kid report"}, headers=analyst).json()
         assert [(row["key"], row["name"]) for row in found["items"]] == [("kid@test.com", "Kíd Report")]
 
+    def test_an_empty_directory_answers_no_nodes(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        users_repo().create(id="loner1", email="loner@test.com", name="Loner")
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        body = client.get("/api/directory/reporting-lines", params={"depth": 0}, headers=analyst).json()
+        assert (body["nodes"], body["directory_empty"], body["roots_total"]) == ([], True, 0)
+        assert body["outside_directory_count"] >= 1
+
     def test_a_name_correction_names_a_person_without_an_account(self, tmp_path, monkeypatch, pg_engine):
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         assert (
@@ -305,6 +319,16 @@ class TestReportingLines:
         )
         card = client.get("/api/directory/person", params={"email": "temp@test.com"}, headers=analyst).json()
         assert (card["name"], card["title"], card["field_sources"]["name"]) == ("Tereza Malá", "Lead", "admin")
+
+        from src.repositories import users_repo
+
+        users_repo().create(id="named1", email="named@test.com", name="Named")
+        refused = client.post(
+            "/api/directory/corrections",
+            json={"about_email": "named@test.com", "field": "name", "proposed": "Someone Else"},
+            headers=analyst,
+        )
+        assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "correction_name_from_account")
 
 
 class TestAgentPlace:
@@ -712,7 +736,7 @@ class TestCorrectionsAndOrphans:
         assert r.json()["state"] == "applied"
         card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(ann)).json()
         assert (card["manager_email"], card["title"]) == ("carol@test.com", "Analyst")
-        assert card["field_sources"] == {"unit": "hr", "manager_email": "admin", "title": "hr"}
+        assert card["field_sources"] == {"unit": "hr", "manager_email": "admin", "title": "hr", "name": "account"}
         again = client.post(
             f"/api/admin/directory/corrections/{report['id']}/decide",
             json={"decision": "decline"},

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.directory.names import shown_name
+from src.directory.names import display_name
 from src.people.hidden import hidden_people
 from src.people.place import accountability_for
 from src.people.search import _is_active, _visible_agents, accounts_by_email, agent_status
@@ -15,6 +15,7 @@ from src.user_identity import normalize_email
 PERSON = "person:"
 AGENT = "agent:"
 DEPTH_MAX = 64
+ROOTS_PAGE = 50
 _KIND_ORDER = {"person": 0, "agent": 1}
 
 
@@ -38,6 +39,9 @@ class _Graph:
     descendants: dict[str, int] = field(default_factory=dict)
     level: dict[str, int] = field(default_factory=dict)
     owners: dict[str, str] = field(default_factory=dict)
+    outside: int = 0
+    rows: int = 0
+    listed: int = 0
 
 
 def node_id(value: str | None) -> str | None:
@@ -57,20 +61,21 @@ def node_id(value: str | None) -> str | None:
 
 def _person_nodes(graph: _Graph, wanted_parent: dict[str, list[str]], reason: dict[str, str]) -> None:
     edges = {email: (manager, name) for email, manager, name in directory_repo().reporting_edges()}
+    graph.rows = len(edges)
     people = [u for u in users_repo().list_all() if is_person(u)]
     accounts = accounts_by_email([u for u in people if _is_active(u)])
     known = {**accounts_by_email(people), **accounts}
     hidden = hidden_people()
-    for email in edges.keys() | accounts.keys():
+    for email in edges:
         if email in hidden:
             continue
-        manager, directory_name = edges.get(email, (None, None))
+        manager, directory_name = edges[email]
         account = known.get(email)
         nid = PERSON + email
         graph.nodes[nid] = {
             "id": nid,
             "kind": "person",
-            "name": shown_name(email, account.get("name") if account else None, directory_name),
+            "name": display_name(account.get("name") if account else None, directory_name),
             "email": email,
             "user_id": account.get("id") if account else None,
             "title": None,
@@ -79,11 +84,16 @@ def _person_nodes(graph: _Graph, wanted_parent: dict[str, list[str]], reason: di
             "agent": None,
         }
         manager = normalize_email(manager) if manager else ""
-        if manager and manager != email:
+        if manager == email:
+            wanted_parent[nid] = []
+            reason[nid] = "manager_cycle"
+        elif manager:
             wanted_parent[nid] = [PERSON + manager]
         else:
             wanted_parent[nid] = []
             reason[nid] = "no_manager"
+    graph.outside = sum(1 for email in accounts if email not in edges and email not in hidden)
+    graph.listed = len(graph.nodes)
 
 
 def _agent_nodes(
@@ -189,7 +199,15 @@ def _build(user: dict[str, Any], *, include_agents: bool, agents_visible: bool, 
 def _sorted(graph: _Graph, ids: list[str]) -> list[str]:
     def order(nid: str) -> tuple[int, str, str]:
         node = graph.nodes[nid]
-        return (_KIND_ORDER[node["kind"]], fold(node["name"]), nid)
+        return (_KIND_ORDER[node["kind"]], fold(node["name"] or node["email"] or ""), nid)
+
+    return sorted(ids, key=order)
+
+
+def _top_order(graph: _Graph, ids: list[str]) -> list[str]:
+    def order(nid: str) -> tuple[int, int, str, str]:
+        node = graph.nodes[nid]
+        return (-graph.descendants[nid], _KIND_ORDER[node["kind"]], fold(node["name"] or node["email"] or ""), nid)
 
     return sorted(ids, key=order)
 
@@ -234,8 +252,19 @@ def reporting_lines(
     include_agents: bool,
     agents_visible: bool,
     admin: bool,
+    roots_offset: int = 0,
 ) -> dict[str, Any]:
     graph = _build(user, include_agents=include_agents, agents_visible=agents_visible, admin=admin)
+    if graph.listed == 0:
+        return {
+            "nodes": [],
+            "root_ids": [],
+            "roots_total": 0,
+            "focus_id": None,
+            "total": 0,
+            "outside_directory_count": graph.outside,
+            "directory_empty": graph.rows == 0,
+        }
     root_id = node_id(root)
     focus_id = node_id(focus)
     if root and (root_id is None or root_id not in graph.nodes):
@@ -243,7 +272,8 @@ def reporting_lines(
     if focus and (focus_id is None or focus_id not in graph.nodes):
         raise TreeNodeNotFound("focus", focus)
     included: set[str] = set()
-    starts = [root_id] if root_id else list(graph.roots)
+    tops = _top_order(graph, list(graph.roots))
+    starts = [root_id] if root_id else tops[roots_offset : roots_offset + ROOTS_PAGE]
 
     def expand(nid: str, levels: int) -> None:
         stack = [(nid, levels)]
@@ -264,12 +294,14 @@ def reporting_lines(
             if root_id not in chain:
                 raise FocusOutsideRoot(focus_id)
             chain = chain[chain.index(root_id) :]
+        elif chain[0] not in starts:
+            starts.append(chain[0])
         included.update(chain)
         above = graph.parent.get(focus_id)
         if above is not None and focus_id != root_id:
             included.update(graph.children[above])
         expand(focus_id, 1)
-    top = _sorted(graph, [nid for nid in starts if nid in included])
+    top = [nid for nid in starts if nid in included] if root_id else _top_order(graph, starts)
     ordered: list[str] = []
     stack = list(reversed(top))
     while stack:
@@ -294,7 +326,9 @@ def reporting_lines(
     return {
         "nodes": nodes,
         "root_ids": top,
+        "roots_total": len(graph.roots),
         "focus_id": focus_id,
         "total": len(graph.nodes),
-        "directory_empty": not directory_repo().has_any_source(),
+        "outside_directory_count": graph.outside,
+        "directory_empty": False,
     }
