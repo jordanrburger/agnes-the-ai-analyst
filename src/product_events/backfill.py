@@ -308,10 +308,18 @@ def agents_created_builder(conn: Connection, start: datetime, end: datetime) -> 
     rows = _rows(
         conn,
         """
-        SELECT a.id, a.slug, a.created_at, u.email, u.kind
+        SELECT a.id, COALESCE(c.params ->> 'slug', a.slug) AS slug, a.created_at, u.email, u.kind,
+               c.params ->> 'created_via' AS created_via
         FROM agents a
-        LEFT JOIN users u ON u.id = a.owner_user_id
-        WHERE NOT a.is_default AND a.created_at >= :start AND a.created_at < :end
+        LEFT JOIN LATERAL (
+            SELECT user_id, params FROM audit_log
+            WHERE action = 'agent.create' AND resource = 'agent:' || a.id
+            ORDER BY timestamp, id LIMIT 1
+        ) c ON TRUE
+        LEFT JOIN users u ON u.id = COALESCE(c.user_id, a.owner_user_id)
+        WHERE NOT a.is_default AND a.status IS DISTINCT FROM 'scratch'
+          AND NOT EXISTS (SELECT 1 FROM personal_agents p WHERE p.agent_id = a.id)
+          AND a.created_at >= :start AND a.created_at < :end
         ORDER BY a.created_at, a.id
         """,
         start=start,
@@ -325,6 +333,7 @@ def agents_created_builder(conn: Connection, start: datetime, end: datetime) -> 
             "agent_slug": row["slug"],
             "client_kind": "web",
             "source_ref": ("agent", row["id"]),
+            "attrs": _attrs(origin=row["created_via"]),
             **_person(row["email"], row["kind"]),
         }
 
