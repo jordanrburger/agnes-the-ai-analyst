@@ -43,6 +43,7 @@ def world(state_backend, seeded_app_both):
     for key, member in (("g1", BOB), ("g2", CAROL)):
         groups[key] = user_groups_repo().create(name=f"ends-{key}")["id"]
         user_group_members_repo().add_member(member, groups[key], source="test")
+        user_group_members_repo().add_member(OWNER, groups[key], source="test")
     client = seeded_app_both["client"]
     tokens = {uid: {"Authorization": f"Bearer {create_access_token(uid, EMAILS[uid])}"} for uid in (OWNER, BOB, CAROL)}
     tokens["admin"] = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
