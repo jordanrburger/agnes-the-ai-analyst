@@ -1487,6 +1487,60 @@ FIELDS: dict[str, _Field] = {
         "help": "How many versions one artifact keeps, 1 to 100,000; for a page, every revision of that page "
         "counts. A publish at the cap is refused; lowering it never deletes versions.",
     },
+    "artifacts.mcp_fetch_tools": {
+        "label": "MCP tools reports may fetch from",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "control": "chips",
+        "help": 'Tools a report\'s live data may call as each reader, written "source/tool". Only read-only '
+        "tools of a source where everyone signs in with their own account are used. An empty list allows none.",
+    },
+    "artifacts.limits.max_fetches_per_artifact": {
+        "label": "MCP tool fetches per report",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most MCP tool fetches one report may declare, 1 to 50. Checked when a version is published.",
+    },
+    "artifacts.limits.max_fetch_pages": {
+        "label": "Pages per MCP tool fetch",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most pages one MCP tool fetch may read in a refresh, 1 to 100. Checked when a version is published.",
+    },
+    "artifacts.limits.max_fetch_rows": {
+        "label": "Rows per MCP tool fetch",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most rows one MCP tool fetch may return, 1 to 1,000,000. A fetch over it fails.",
+    },
+    "artifacts.limits.max_fetch_bytes": {
+        "label": "Largest MCP tool fetch",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most data one MCP tool fetch may read, 64 KiB to 64 MiB. A fetch over it fails.",
+    },
+    "artifacts.limits.max_fetch_run_bytes": {
+        "label": "Largest MCP tool fetches per refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most data all MCP tool fetches of one reader's refresh may read together, 64 KiB to 256 MiB.",
+    },
+    "artifacts.limits.max_fetch_calls_per_day": {
+        "label": "MCP tool calls per report per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
+        "readers together.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
@@ -5261,6 +5315,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Artifact cards in the list show the cover image or a placeholder instead of a live preview, "
         "so the list opens faster.",
+        "control": "toggle",
+    },
+    "features.artifact_mcp_live_data": {
+        "label": "MCP tool data in artifact queries",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A report's live data may fetch rows from approved MCP tools as each reader, with their own "
+        "sign-in, and query them with SQL.",
         "control": "toggle",
     },
     "features.artifact_reader_parameters": {
