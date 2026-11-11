@@ -56,6 +56,7 @@ import {
   type StreamPhase,
   type StreamStatus,
 } from './stream'
+import { ModelChoiceRefused } from './modelChoice'
 import { stopProofCandidates, transcriptReducer } from './transcriptReducer'
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
@@ -1162,7 +1163,6 @@ export const useChatSession = ({
     if (agent && agent === live.current.embeddedAgent && live.current.agentConversations) {
       const mainId = await openMainConversation(live.current.client, agent)
       if (mainId) {
-        await live.current.applyModel?.(mainId)
         created.current = mainId
         live.current.chatId = mainId
         live.current.journeys.end('chat_new')
@@ -1187,7 +1187,6 @@ export const useChatSession = ({
     const id = session.id
     if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)
     if (warm) preparationTarget.current = id
-    await live.current.applyModel?.(id)
     created.current = id
     live.current.chatId = id
     setToolsNotes((prev) => ({ ...prev, [session.id]: session }))
@@ -1219,6 +1218,7 @@ export const useChatSession = ({
       let id: string
       try {
         id = await ensureChat()
+        await live.current.applyModel?.(id)
         await carryUploads(uploads, extras, id)
       } catch (error: unknown) {
         const typed = stripLines(text, extras.uploads)
@@ -1234,6 +1234,10 @@ export const useChatSession = ({
         if (handleAccess(error, [typed], stash)) return
         live.current.onRestoreAttachments(extras)
         live.current.onRestoreContext(context)
+        if (error instanceof ModelChoiceRefused) {
+          live.current.onRestoreDraft(typed)
+          return
+        }
         if (errorStatus(error) === 404 && errorCode(error) === 'agent_not_found') {
           live.current.onRestoreDraft(typed)
           live.current.onAgentRefused()

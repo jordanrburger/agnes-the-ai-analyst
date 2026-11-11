@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { errorCode, type ChatApi, type SessionRow } from './api'
-import { cacheIsWarm, refusalCopy } from './modelChoice'
+import { ModelChoiceRefused, cacheIsWarm, isRefusal, refusalCopy } from './modelChoice'
 
 interface Held {
   chatId: string | null
   model: string | null
+  applied: boolean
 }
 
 export const useModelChoice = ({
@@ -14,6 +15,7 @@ export const useModelChoice = ({
   chatId,
   row,
   agentModel,
+  lastAnswerAt,
   streaming,
   off,
 }: {
@@ -21,6 +23,7 @@ export const useModelChoice = ({
   chatId: string | null
   row: SessionRow | undefined
   agentModel: string | null
+  lastAnswerAt: string | undefined
   streaming: boolean
   off: boolean
 }) => {
@@ -47,7 +50,7 @@ export const useModelChoice = ({
   const save = useMutation({
     mutationFn: ({ id, model }: { id: string; model: string | null }) => client.setModel(id, model),
     meta: { success: { inPlace: true } },
-    onMutate: ({ id, model }) => setHeld({ chatId: id, model }),
+    onMutate: ({ id, model }) => setHeld({ chatId: id, model, applied: true }),
     onError: refuse,
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] }),
   })
@@ -64,7 +67,7 @@ export const useModelChoice = ({
   const lastReplyAt = () =>
     Math.max(
       ended.current.chatId === chatId ? ended.current.at : 0,
-      row?.last_message_at ? Date.parse(row.last_message_at) || 0 : 0,
+      lastAnswerAt ? Date.parse(lastAnswerAt) || 0 : 0,
     )
 
   return {
@@ -78,7 +81,7 @@ export const useModelChoice = ({
     pick: (model: string | null) => {
       if (model === current) return
       if (chatId === null) {
-        setHeld({ chatId: null, model })
+        setHeld({ chatId: null, model, applied: false })
         return
       }
       if (cacheIsWarm(lastReplyAt(), Date.now(), offered.data?.cache_seconds ?? 0)) {
@@ -93,12 +96,19 @@ export const useModelChoice = ({
     },
     cancel: () => setAsking(null),
     apply: async (id: string) => {
-      if (held?.chatId !== null || held.model === null || locked !== null) return
+      if (!held || held.applied || held.model === null) return
+      if (held.chatId !== null && held.chatId !== id) return
+      const model = held.model
       try {
-        await client.setModel(id, held.model)
-        setHeld({ chatId: id, model: held.model })
+        await client.setModel(id, model)
+        setHeld({ chatId: id, model, applied: true })
       } catch (error) {
-        refuse(error)
+        const code = errorCode(error)
+        setHeld(isRefusal(code) ? null : { chatId: id, model, applied: false })
+        toast.error(refusalCopy(code))
+        throw new ModelChoiceRefused()
+      } finally {
+        void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
       }
     },
   }

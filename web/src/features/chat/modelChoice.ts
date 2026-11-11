@@ -22,6 +22,8 @@ export const switchTitle = (wanted: string | null) => `Switch to ${modelLabel(wa
 export const SWITCH_BODY =
   'The last answer is still cached, which makes your next message cheaper. Another model cannot use that cache, so switching now sends the whole conversation again at full price and can cost noticeably more.'
 
+export class ModelChoiceRefused extends Error {}
+
 const REFUSALS: Record<string, string> = {
   turn_in_progress:
     "The model can't change while an answer is being written. Try again when it finishes.",
@@ -29,6 +31,8 @@ const REFUSALS: Record<string, string> = {
   model_not_allowed: 'That model is no longer offered. Pick another one.',
   model_choice_unavailable: "A model can't be chosen for this conversation.",
 }
+
+export const isRefusal = (code: string) => code in REFUSALS
 
 export const refusalCopy = (code: string) =>
   REFUSALS[code] ?? "Couldn't change the model. Try again."

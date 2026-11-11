@@ -706,6 +706,13 @@ export const ChatPage = ({
         embeddedProfile ??
         agents.data?.find((a) => a.is_default === true)
       )?.model ?? null,
+    lastAnswerAt: session.state.items.reduce<string | undefined>(
+      (at, item) =>
+        item.kind === 'message' && item.message.role === 'assistant'
+          ? (item.message.createdAt ?? at)
+          : at,
+      undefined,
+    ),
     streaming: session.state.turnInFlight,
     off: readOnly || paused || agentsPending,
   })
