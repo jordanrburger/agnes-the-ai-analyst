@@ -399,6 +399,21 @@ def test_reconcile_works_without_write_time_attach(pg_env, graph):
     assert report["resolution"]["merged"] == {"identifier": 1}
 
 
+def test_evidence_the_gate_rejects_leaves_no_keys_behind(pg_env, graph, resolving):
+    doc = _doc("d1", "OMTP-6952106 | USD 640 |")
+    report = graph.ingest_batch(
+        nodes=[_node("product:orchard-pack", doc, "The Orchard Pack is not in this document.", sku="OMTP-6952106")]
+    )
+    assert report["claims_written"] == 0
+    with pg_env.connect() as conn:
+        keys = conn.execute(sa.text("SELECT COUNT(*) FROM node_match_keys")).scalar()
+    assert keys == 0
+    later = graph.ingest_batch(nodes=[_node("product:omtp-6952106", doc, "OMTP-6952106 | USD 640 |")])
+    owners = _owners(pg_env)
+    assert owners["product:omtp-6952106"] != owners["product:orchard-pack"]
+    assert later["resolution"]["attached"] == {}
+
+
 def test_a_reader_of_one_collection_learns_nothing_from_another_after_resolution(
     state_backend, seeded_app_both, monkeypatch
 ):

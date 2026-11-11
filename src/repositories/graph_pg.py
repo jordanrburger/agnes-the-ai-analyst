@@ -5964,6 +5964,7 @@ class GraphPgRepository:
                     row_attrs=node.get("attrs") or {},
                     alias_targets=[(resolution["type"], node_id)],
                 )
+                graph_resolution.flush(resolution_batch, conn)
 
         # ---- edges: endpoints resolve via the SAME alias mechanism (an
         # edge's src/dst are themselves node ids, spec §7.0) + evidence.
@@ -6047,6 +6048,7 @@ class GraphPgRepository:
                         alias_targets=[(src_res["type"], src_id), (dst_res["type"], dst_id)],
                         edge_key=(src_id, edge_type, dst_id),
                     )
+                    graph_resolution.flush(resolution_batch, conn)
             except EdgeEndpointMissing:
                 edges_skipped_missing_endpoint += 1
                 logger.warning(

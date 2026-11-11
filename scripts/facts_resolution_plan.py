@@ -37,26 +37,60 @@ import sqlalchemy as sa
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.facts_fragmentation_report import _redactor, read_only_engine
-from src.facts.match_keys import TypeIdentity, identity_from_mapping, identity_from_models
+from src.facts.match_keys import (
+    ALIAS,
+    IDENTIFIER,
+    PERSON_NAME,
+    TypeIdentity,
+    identity_from_models,
+    identity_role,
+)
 from src.facts.merge_plan import build_resolution_plan, plan_to_csv, redact_plan
 
 
-def _identity(conn, overrides: list[str]) -> dict[str, TypeIdentity]:
-    from src.repositories.graph_resolution_pg import ontology_models_from_rows
+def _identity(dsn: str, overrides: list[str]) -> dict[str, TypeIdentity]:
+    from src.repositories.graph_resolution_pg import _load_ontology_models
 
-    rows = conn.execute(sa.text("SELECT document_json FROM semantic_models")).mappings().all()
-    found = identity_from_models(ontology_models_from_rows(rows))
-    if not overrides:
-        return found
-    raw: dict[str, dict[str, str]] = {}
+    previous = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = dsn
+    try:
+        found = identity_from_models(_load_ontology_models())
+    except Exception as exc:  # noqa: BLE001 — a graph without a stored ontology still gets a plan
+        print(f"warning: could not read the ontology's identity flags: {exc}", file=sys.stderr)
+        found = {}
+    finally:
+        if previous is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = previous
+    return merge_overrides(found, overrides)
+
+
+def merge_overrides(found: dict[str, TypeIdentity], overrides: list[str]) -> dict[str, TypeIdentity]:
+    roles: dict[str, dict[str, set[str]]] = {
+        type_: {
+            IDENTIFIER: set(ident.identifiers),
+            ALIAS: set(ident.aliases),
+            PERSON_NAME: set(ident.person_names),
+        }
+        for type_, ident in found.items()
+    }
     for item in overrides:
-        target, _, role = item.partition("=")
+        target, _, raw_role = item.partition("=")
         type_, _, attr = target.partition(".")
-        if not type_ or not attr or not role:
-            raise ValueError(f"--identity expects type.attr=role, got {item!r}")
-        raw.setdefault(type_, {})[attr] = role
-    found.update(identity_from_mapping(raw))
-    return found
+        role = identity_role(True if raw_role.strip().lower() == "true" else raw_role)
+        if not type_ or not attr or role is None:
+            raise ValueError(f"--identity expects type.attr=role (true, alias or person_name), got {item!r}")
+        by_role = roles.setdefault(type_, {IDENTIFIER: set(), ALIAS: set(), PERSON_NAME: set()})
+        for attrs in by_role.values():
+            attrs.discard(attr)
+        by_role[role].add(attr)
+    return {
+        type_: TypeIdentity(
+            identifiers=frozenset(r[IDENTIFIER]), aliases=frozenset(r[ALIAS]), person_names=frozenset(r[PERSON_NAME])
+        )
+        for type_, r in roles.items()
+    }
 
 
 def _write_keys(dsn: str, keys: dict) -> int:
@@ -85,9 +119,9 @@ def main(argv: list[str] | None = None) -> int:
         print("error: no DSN — pass --dsn or set DATABASE_URL", file=sys.stderr)
         return 2
     try:
+        identity = _identity(args.dsn, args.identity)
         engine = read_only_engine(args.dsn)
         with engine.connect() as conn:
-            identity = _identity(conn, args.identity)
             plan = build_resolution_plan(conn, identity=identity)
     except Exception as exc:  # noqa: BLE001 — operator-facing: a clean message, never a traceback
         print(f"error: could not build the plan: {exc}", file=sys.stderr)

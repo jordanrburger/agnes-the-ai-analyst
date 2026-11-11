@@ -392,6 +392,7 @@ class ResolutionBatch:
     added: dict[str, list[MatchKey]] = field(default_factory=lambda: defaultdict(list))
     touched: dict[str, set[MatchKey]] = field(default_factory=lambda: defaultdict(set))
     proposals: list[dict[str, str]] = field(default_factory=list)
+    pending: list[tuple[str, str, list[MatchKey], list[str]]] = field(default_factory=list)
     attached: Counter = field(default_factory=Counter)
     refused: Counter = field(default_factory=Counter)
 
@@ -406,9 +407,7 @@ class ResolutionBatch:
         attrs: dict[str, Any] | None,
         incoming: Iterable[tuple[str, str]] = (),
     ) -> None:
-        keys = self.keys_for(type_, natural_key, attrs)
-        self.touched[type_].update(keys)
-        self.added[type_].extend(write_keys(conn, type_, natural_key, keys, [f for _, f in incoming]))
+        self.pending.append((type_, natural_key, self.keys_for(type_, natural_key, attrs), [f for _, f in incoming]))
 
     def resolve(
         self,
@@ -425,19 +424,47 @@ class ResolutionBatch:
             found = resolve_new_alias(
                 conn, type_=type_, natural_key=natural_key, keys=keys, incoming_corpora=[c for c, _ in incoming]
             )
-        self.touched[type_].update(keys)
-        self.added[type_].extend(write_keys(conn, type_, natural_key, keys, [f for _, f in incoming]))
+        self.pending.append((type_, natural_key, keys, [f for _, f in incoming]))
         if found.fact_id is not None:
             self.attached[found.rule or "unknown"] += 1
         elif found.refused:
             self.refused[found.refused] += 1
         return found
 
+    def flush(self, conn: Connection) -> None:
+        pending, self.pending = self.pending, []
+        for type_, natural_key, keys, file_ids in pending:
+            accepted = _accepted_files(conn, type_, natural_key, file_ids)
+            if not accepted:
+                continue
+            self.touched[type_].update(keys)
+            self.added[type_].extend(write_keys(conn, type_, natural_key, keys, accepted))
+
     def note_candidates(self, fact_id: str, natural_key: str, found: Resolution) -> None:
         for other, rule in found.candidates:
             self.proposals.append(
                 {"src": fact_id, "dst": other, "natural_key": natural_key, "reason": f"{rule}:{found.refused}"}
             )
+
+
+def _accepted_files(conn: Connection, type_: str, natural_key: str, file_ids: Sequence[str]) -> list[str]:
+    ids = sorted({f for f in file_ids if f})
+    if not ids:
+        return []
+    return list(
+        conn.execute(
+            sa.text(
+                "SELECT DISTINCT corpus_file_id FROM node_alias_file_sources "
+                "WHERE type = :type AND natural_key = :nk AND corpus_file_id = ANY(:ids)"
+            ),
+            {"type": type_, "nk": natural_key, "ids": ids},
+        ).scalars()
+    )
+
+
+def flush(batch: ResolutionBatch | None, conn: Connection) -> None:
+    if batch is not None:
+        batch.flush(conn)
 
 
 def batch_for_ingest() -> ResolutionBatch | None:
@@ -566,6 +593,7 @@ def finish_batch(
 ) -> dict[str, Any]:
     proposals: list[dict[str, str]] = list(batch.proposals)
     with graph._engine.begin() as conn:
+        batch.flush(conn)
         for type_, added in batch.added.items():
             for src, dst in demote_ambiguous_initials(conn, type_, added):
                 proposals.append({"src": src, "dst": dst, "reason": RULE_PERSON_INITIAL_AMBIGUOUS})

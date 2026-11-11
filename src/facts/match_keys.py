@@ -8,6 +8,8 @@ from typing import Any
 
 from src.facts.resolution import GENERIC_TOKENS
 
+AUTOMATIC_GENERIC_TOKENS = GENERIC_TOKENS - {"group", "holding", "holdings"}
+
 IDENTIFIER = "identifier"
 ALIAS = "alias"
 PERSON_NAME = "person_name"
@@ -65,7 +67,7 @@ def slug(text: Any) -> str:
 
 
 def _core(words: Sequence[str], type_: str) -> tuple[str, ...]:
-    kept = [t for t in words if t not in GENERIC_TOKENS]
+    kept = [t for t in words if t not in AUTOMATIC_GENERIC_TOKENS]
     type_words = tokens(type_.replace("_", " "))
     if type_words and len(kept) > len(type_words) and kept[-len(type_words) :] == type_words:
         kept = kept[: -len(type_words)]
@@ -84,26 +86,23 @@ def _name_key(words: Sequence[str], type_: str, rule: str) -> MatchKey | None:
     return MatchKey(NAME, value, rule) if value else None
 
 
-def _person_parts(raw: Any) -> tuple[str, str] | None:
+def _person_tokens(raw: Any) -> list[str]:
     text = str(raw or "").strip()
     if "," in text:
         last, _, first = text.partition(",")
         text = f"{first} {last}"
-    words = tokens(text)
-    if len(words) < 2:
-        return None
-    return words[0], words[-1]
+    return tokens(text)
 
 
 def _person_keys(raw: Any) -> list[MatchKey]:
-    parts = _person_parts(raw)
-    if parts is None:
+    words = _person_tokens(raw)
+    if len(words) < 2:
         return []
-    first, last = parts
+    first, last = words[0], words[-1]
     if len(first) == 1:
         return [MatchKey(INITIAL_FORM, f"{first}-{last}", RULE_PERSON_INITIAL)]
     return [
-        MatchKey(PERSON, f"{first}-{last}", RULE_PERSON_ORDER),
+        MatchKey(PERSON, "-".join(words), RULE_PERSON_ORDER),
         MatchKey(INITIAL_INDEX, f"{first[0]}-{last}", RULE_PERSON_INITIAL),
     ]
 
@@ -136,7 +135,7 @@ def match_keys(
         if key is not None and key not in keys:
             keys.append(key)
 
-    plain = tuple(t for t in words if t not in GENERIC_TOKENS) or tuple(words)
+    plain = tuple(t for t in words if t not in AUTOMATIC_GENERIC_TOKENS) or tuple(words)
     core = _core(words, type_)
     add(_name_key(words, type_, RULE_TYPE_WORD if core != plain else RULE_STRICT))
 

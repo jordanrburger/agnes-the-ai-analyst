@@ -61,3 +61,22 @@ def test_identity_flags_are_read_from_the_stored_ontology():
     }
     model = {"datasets": [{"name": "product", "source": "ontology_node_type:product", "fields": [field]}]}
     assert identity_from_models([{"model": model}])["product"].identifiers == frozenset({"sku"})
+
+
+def test_middle_names_and_holding_companies_never_share_an_automatic_key():
+    assert not _values("person:john-a-smith", {"name": "John A Smith"}, kind=PERSON) & _values(
+        "person:john-b-smith", {"name": "John B Smith"}, kind=PERSON
+    )
+    assert _values("person:smith-john-a", {"name": "Smith, John A"}, kind=PERSON) == {"john-a-smith"}
+    assert not _values("client:acme-group") & _values("client:acme")
+    assert not _values("client:acme-holdings") & _values("client:acme")
+
+
+def test_an_identity_override_keeps_the_types_other_roles():
+    from scripts.facts_resolution_plan import merge_overrides
+
+    merged = merge_overrides(IDENTITY, ["product.sku=true", "supplier.former_name=true"])
+    assert merged["product"].identifiers == frozenset({"sku"})
+    assert merged["supplier"].identifiers == frozenset({"former_name"})
+    assert merged["supplier"].aliases == frozenset()
+    assert merged["person"].person_names == frozenset({"name"})

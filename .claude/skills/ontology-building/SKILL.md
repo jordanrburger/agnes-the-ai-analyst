@@ -131,7 +131,8 @@ The same company, product or person reaches the graph under several names.
 With `features.graph_write_time_resolution` on, a new name joins its existing
 Node when the names match once case, punctuation, legal forms ("Ltd",
 "GmbH", "Incorporated") and a trailing type word ("Lindenhurst Orchard
-Store") are dropped. Beyond that, the resolver uses only attributes the
+Store") are dropped. "Group", "Holding" and "Holdings" are kept, because a
+holding company and its operating company are different entities. Beyond that, the resolver uses only attributes the
 ontology marks with `identity`:
 
 ```yaml
@@ -155,8 +156,8 @@ person:
 - `identity: alias` — another name of the same entity that a document
   states, such as a former name after a rename.
 - `identity: person_name` — a person's name, so "Nakamura, Quinn" matches
-  "Quinn Nakamura", and "Q. Nakamura" joins only while exactly one person has
-  that initial and surname. A second match turns the join into a review item.
+  "Quinn Nakamura" (middle names must match too), and "Q. Nakamura" joins only
+  while exactly one person has that initial and surname. A second match turns the join into a review item.
 
 Mark nothing you are unsure of. A wrong `identity` welds different entities;
 a missing one only leaves a duplicate for review. `scripts/facts_resolution_plan.py`
