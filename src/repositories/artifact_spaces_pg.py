@@ -63,17 +63,18 @@ class ArtifactSpacesPgRepository:
                 return self.containing(artifact_id, candidate_ids, conn=opened)
         rows = conn.execute(
             sa.text(
-                "WITH RECURSIVE down(root, id) AS ("
-                "SELECT space_artifact_id, member_artifact_id FROM artifact_space_members "
-                "WHERE space_artifact_id = ANY(:candidates) "
-                "UNION SELECT down.root, m.member_artifact_id FROM artifact_space_members m "
-                "JOIN down ON m.space_artifact_id = down.id) "
-                "SELECT DISTINCT root FROM down WHERE id = :target ORDER BY root"
+                "WITH RECURSIVE up(id) AS ("
+                "SELECT space_artifact_id FROM artifact_space_members WHERE member_artifact_id = :target "
+                "UNION SELECT m.space_artifact_id FROM artifact_space_members m JOIN up ON m.member_artifact_id = up.id) "
+                "SELECT id FROM up WHERE id = ANY(:candidates)"
             ),
             {"candidates": candidate_ids, "target": artifact_id},
         )
         found = {row[0] for row in rows}
         return [key for key in candidate_ids if key in found]
+
+    def lock_nesting(self, *, conn: Connection) -> None:
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact_space_nesting'))"))
 
     def enable(self, artifact_id: str, created_by: str | None, *, conn: Connection | None = None) -> dict[str, Any]:
         if conn is None:

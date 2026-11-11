@@ -292,7 +292,7 @@ function CurationDraft({
         rows={baseline.members}
         rowKey={(row) => row.id}
         rowLabel={(row) =>
-          members?.data.find((member) => member.id === row.id)?.title ?? 'Unavailable artifact'
+          members?.data.find((member) => member.id === row.id)?.title ?? 'Artifact you can’t open'
         }
         describe={{
           header: 'Artifact',
@@ -307,7 +307,7 @@ function CurationDraft({
                 }
               />
             ) : (
-              'Unavailable artifact'
+              'Artifact you can’t open'
             )
           },
         }}
@@ -319,11 +319,11 @@ function CurationDraft({
             return member
               ? [
                   {
-                    label: 'Manage',
+                    label: 'Edit artifact',
                     href: spaceManageHref(member.id, spaceShareId, memberPath),
                   },
                   {
-                    label: 'Remove',
+                    label: 'Remove from space',
                     danger: true,
                     disabled: busy || dirty,
                     disabledReason: dirty ? 'Save or discard your changes first.' : undefined,
@@ -399,7 +399,7 @@ function CurationDraft({
           icon="danger"
           details={{ summary: 'Technical details', body: (save.error ?? refresh.error)?.message }}
         >
-          Could not update space settings. Review the settings and try again.
+          Couldn’t save the space. Check the settings and try again.
         </Note>
       )}
       <div className="tw:flex tw:flex-wrap tw:gap-2">
@@ -414,7 +414,9 @@ function CurationDraft({
                 : stale
                   ? 'The space changed since you opened it. Reload to see the latest.'
                   : partial
-                    ? 'Waiting for every document in the space to load.'
+                    ? members
+                      ? 'You can’t save group, order or space home while some artifacts in it are ones you can’t open.'
+                      : 'Loading the artifacts in this space…'
                     : undefined
           }
           onClick={() => save.mutate()}

@@ -28,7 +28,7 @@ class SpaceMemberInput(BaseModel):
     group_label: str | None = Field(
         default=None,
         max_length=200,
-        description="Group label in a curated space index. Omitted keeps the current label; Undo of a removal sends the old one back.",
+        description="Group label in a curated space index. Omitted or empty keeps the current label; Undo of a removal sends the old one back.",
     )
 
 

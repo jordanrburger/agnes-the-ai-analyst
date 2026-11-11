@@ -300,7 +300,7 @@ export function spaceFacts(row: ArtifactRowData): string | null {
   if (row.is_space) return artifactCount(row.space_member_count ?? 0, row.space_locked_count ?? 0)
   const spaces = row.spaces ?? []
   if (spaces.length === 0) return null
-  if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(', ')}`
+  if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(' and ')}`
   return `In ${spaces[0]?.title} and ${spaces.length - 1} more spaces`
 }
 

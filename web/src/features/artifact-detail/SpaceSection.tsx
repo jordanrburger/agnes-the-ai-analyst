@@ -3,11 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { TitleCell, IndexSection, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { pluralize } from '../../patterns/pluralize'
 import { ancestorsOf, useAllSpaces } from '../artifacts-filters/AddToSpaceDialog'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { AddArtifactsDialog, offerUndo } from './AddArtifactsDialog'
-import { InSpaces } from './InSpaces'
+import { InSpaces, lockedNote } from './InSpaces'
 import { SpaceCuration } from './SpaceCuration'
 import { spaceManageHref, spaceReaderHref, memberSpacePath } from './model'
 import { humanError } from '../../api/errorMessages'
@@ -70,7 +69,8 @@ export function SpaceSection({
       const member = members.data?.data.find((row) => row.id === action.id)
       await refresh()
       if (action.kind === 'enable') toast.success('Space created')
-      else if (member)
+      else if (!member) toast.success(`Removed from ${spaceTitle}`)
+      else
         offerUndo(
           client,
           artifactId,
@@ -194,11 +194,8 @@ export function SpaceSection({
         />
       )}
       {enabled && !(readerEnabled && canEdit) && memberList}
-      {locked > 0 && (
-        <Note tone="neutral">
-          {pluralize(locked, 'more artifact')} in this space you can’t open. Being in a space
-          doesn’t change who can open an artifact.
-        </Note>
+      {enabled && !(readerEnabled && canEdit) && locked > 0 && (
+        <Note tone="neutral">{lockedNote(members.data?.data.length ?? 0, locked)}</Note>
       )}
       {enabled && canEdit && pickerOpen && members.data && (
         <AddArtifactsDialog
@@ -208,6 +205,7 @@ export function SpaceSection({
           members={members.data.data}
           locked={locked}
           inside={ancestorsOf(artifactId, spaces.data ?? [])}
+          checking={spaces.isPending}
           onApplied={refresh}
           onDone={() => setPickerOpen(false)}
         />
@@ -220,7 +218,7 @@ export function SpaceSection({
         <p className="tw:m-0">
           <InSpaces spaces={parents.data.data} locked={parents.data.locked_count} />
         </p>
-      ) : parents.data && !enabled ? (
+      ) : parents.data && !enabled && canEdit ? (
         <p className="tw:m-0">Not in a space yet.</p>
       ) : null}
     </>

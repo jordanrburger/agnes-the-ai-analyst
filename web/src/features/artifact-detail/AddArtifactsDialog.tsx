@@ -29,7 +29,7 @@ interface Candidate {
 export function addArtifactsLabel(ops: readonly MemberOp[], hasMembers: boolean): string {
   const adds = ops.filter((each) => each.op === 'add').length
   const removes = ops.length - adds
-  if (adds && removes) return `Add ${adds} · remove ${removes}`
+  if (adds && removes) return `Add ${pluralize(adds, 'artifact')} · remove ${removes}`
   if (adds) return `Add ${pluralize(adds, 'artifact')}`
   if (removes) return `Remove ${pluralize(removes, 'artifact')}`
   return hasMembers ? 'No changes' : 'Add artifacts'
@@ -111,6 +111,7 @@ export function AddArtifactsDialog({
   members,
   locked,
   inside,
+  checking = false,
   onApplied,
   onDone,
 }: {
@@ -120,6 +121,7 @@ export function AddArtifactsDialog({
   members: readonly SpaceItem[]
   locked: number
   inside: ReadonlySet<string>
+  checking?: boolean
   onApplied: () => Promise<unknown>
   onDone: () => void
 }) {
@@ -129,6 +131,7 @@ export function AddArtifactsDialog({
   const [picked, setPicked] = useState<Record<string, Candidate>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
+  const [applied, setApplied] = useState<MemberOp[]>([])
   const memberIds = new Set(members.map((member) => member.id))
   const results = useInfiniteQuery({
     queryKey: ['artifact-detail', spaceId, 'add-artifacts', query],
@@ -176,9 +179,11 @@ export function AddArtifactsDialog({
     setBusy(true)
     setError(undefined)
     const result = await applyMemberOps(client, spaceId, ops)
+    const saved = [...applied, ...result.done]
     await onApplied()
     setBusy(false)
     if (result.failed) {
+      setApplied(saved)
       const verb = result.failed.op === 'add' ? 'add' : 'remove'
       const reason = result.failure instanceof Error ? result.failure.message : ''
       const kept = result.done.length ? ' Your other changes were saved.' : ''
@@ -190,15 +195,17 @@ export function AddArtifactsDialog({
       setError(`Couldn’t ${verb} “${result.failed.title}”. ${reason}${kept}`.trim())
       return
     }
-    offerUndo(client, spaceId, addArtifactsDone(ops, spaceTitle), ops, onApplied)
+    offerUndo(client, spaceId, addArtifactsDone(saved, spaceTitle), saved, onApplied)
     onDone()
   }
 
   const row = (item: Candidate, member: boolean) => {
-    const loop = !member && inside.has(item.id)
+    const loop = !member && (inside.has(item.id) || (checking && item.isSpace))
     const on = desired[item.id] ?? member
     const meta = loop
-      ? 'Already inside this one'
+      ? inside.has(item.id)
+        ? 'Already inside this one'
+        : 'Checking…'
       : on !== member
         ? on
           ? 'Will be added'

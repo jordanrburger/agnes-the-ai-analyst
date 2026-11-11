@@ -63,8 +63,15 @@ export function useAllSpaces(load: () => Promise<SpaceRow[]>, enabled: boolean) 
   })
 }
 
-export function ancestorsOf(spaceId: string, spaces: readonly SpaceRow[]): Set<string> {
-  const parents = new Map(spaces.map((space) => [space.id, space.spaces ?? []]))
+export function parentMap(spaces: readonly SpaceRow[]) {
+  return new Map(spaces.map((space) => [space.id, space.spaces ?? []]))
+}
+
+export function ancestorsOf(
+  spaceId: string,
+  spaces: readonly SpaceRow[],
+  parents = parentMap(spaces),
+): Set<string> {
   const seen = new Set<string>()
   const queue = [spaceId]
   while (queue.length) {
@@ -108,10 +115,11 @@ function eligible(option: SpaceOption, artifacts: ArtifactRowData[]) {
 }
 
 export function spaceOptions(spaces: SpaceRow[], artifacts: ArtifactRowData[]): SpaceOption[] {
+  const parents = parentMap(spaces)
   const options = spaces.flatMap((space): SpaceOption[] => {
     const candidates = artifacts.filter((row) => row.id !== space.id)
     if (candidates.length === 0) return []
-    const above = ancestorsOf(space.id, spaces)
+    const above = ancestorsOf(space.id, spaces, parents)
     const inside = candidates
       .filter((row) => above.has(row.id) && !inSpace(row, space.id))
       .map((row) => row.id)

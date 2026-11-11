@@ -220,6 +220,9 @@ class Spaces:
         }
 
     def _refuse_loop(self, artifact_id: str, member_ids: list[str], conn: Connection) -> None:
+        if not member_ids:
+            return
+        self.repo.lock_nesting(conn=conn)
         inside = self.repo.containing(artifact_id, member_ids, conn=conn)
         if not inside:
             return

@@ -16,6 +16,10 @@ export function artifactCount(count: number, locked = 0): string {
   return `${pluralize(count, 'artifact')} · ${locked} you can’t open`
 }
 
+export function lockedNote(visible: number, locked: number): string {
+  return `${pluralize(locked, visible > 0 ? 'more artifact' : 'artifact')} in this space you can’t open.`
+}
+
 export function InSpaces({
   spaces,
   locked = 0,

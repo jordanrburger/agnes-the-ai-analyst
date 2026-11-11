@@ -276,7 +276,7 @@ describe('spaces in the Artifacts list', () => {
         ],
         true,
       ),
-    ).toBe('Add 1 · remove 1')
+    ).toBe('Add 1 artifact · remove 1')
     expect(
       undoOps([{ id: 'b', title: 'B', op: 'remove', position: 3, group_label: 'Methods' }]),
     ).toEqual([{ id: 'b', title: 'B', op: 'add', position: 3, group_label: 'Methods' }])

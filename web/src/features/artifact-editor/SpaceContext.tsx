@@ -5,8 +5,7 @@ import { GroupHeading, ListRow, ListSearch, Note } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { errorCode, KEYS, type SpaceItem, type EditorApi } from './api'
 import type { SwitchResult } from './pages'
-import { InSpaces } from '../artifact-detail/InSpaces'
-import { pluralize } from '../../patterns/pluralize'
+import { InSpaces, lockedNote } from '../artifact-detail/InSpaces'
 
 export interface Listing {
   data: readonly SpaceItem[]
@@ -110,7 +109,10 @@ export function SpaceContext({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {members && (
         <>
-          <GroupHeading label="Artifacts in this space" count={members.data.length} />
+          <GroupHeading
+            label="Artifacts in this space"
+            count={members.data.length + lockedMembers}
+          />
           {members.data.length === 0 && lockedMembers === 0 && (
             <Note tone="neutral">No artifacts yet.</Note>
           )}
@@ -152,9 +154,7 @@ export function SpaceContext({
             )
           })}
           {lockedMembers > 0 && (
-            <Note tone="neutral">
-              {pluralize(lockedMembers, 'more artifact')} in this space you can’t open.
-            </Note>
+            <Note tone="neutral">{lockedNote(members.data.length, lockedMembers)}</Note>
           )}
         </>
       )}
