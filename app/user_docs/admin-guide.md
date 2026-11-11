@@ -950,7 +950,10 @@ from forming in the first place:
 
 A name is remembered only while a document that names it still exists. Deleting
 a document or a collection removes its names from what these settings match,
-while extracting a document again keeps them.
+while extracting a document again keeps them. That is what lets a merge survive
+re-extraction, and it means editing a name out of a document and extracting it
+again does not forget the name: while the file stays, so does what it once
+named. To erase a name, delete the file or the collection that held it.
 
 Mark Identifying Attributes in the ontology with `identity`:
 `identity: true` for an identifier unique to one entity (a SKU, a project code),

@@ -66,8 +66,8 @@ def _write_keys(dsn: str, keys: dict) -> int:
     engine = sa.create_engine(dsn)
     with engine.begin() as conn:
         for (type_, natural_key), alias_keys in keys.items():
-            written += len(write_keys(conn, type_, natural_key, alias_keys))
             copy_alias_sources(conn, type_, [natural_key])
+            written += len(write_keys(conn, type_, natural_key, alias_keys))
     return written
 
 

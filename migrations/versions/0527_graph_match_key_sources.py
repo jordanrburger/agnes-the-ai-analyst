@@ -21,6 +21,8 @@ depends_on: str | Sequence[str] | None = None
 _PURGE_FUNCTION = """
 CREATE FUNCTION node_match_key_sources_purge() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+    touched TEXT[];
 BEGIN
     DELETE FROM node_match_keys k
     USING (SELECT DISTINCT type, natural_key FROM nmks_old) gone
@@ -28,17 +30,24 @@ BEGIN
       AND NOT EXISTS (
         SELECT 1 FROM node_match_key_sources s WHERE s.type = gone.type AND s.natural_key = gone.natural_key
       );
-    DELETE FROM graph_keep_apart g
-    USING (SELECT DISTINCT type, natural_key FROM nmks_old) gone
-    WHERE g.type = gone.type AND g.natural_key = gone.natural_key
-      AND NOT EXISTS (
-        SELECT 1 FROM node_match_key_sources s WHERE s.type = gone.type AND s.natural_key = gone.natural_key
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM node_aliases a WHERE a.type = gone.type AND a.natural_key = gone.natural_key
-      );
-    DELETE FROM graph_keep_apart g
-    WHERE NOT EXISTS (SELECT 1 FROM graph_keep_apart o WHERE o.apart_id = g.apart_id AND o.side <> g.side);
+    WITH dropped AS (
+        DELETE FROM graph_keep_apart g
+        USING (SELECT DISTINCT type, natural_key FROM nmks_old) gone
+        WHERE g.type = gone.type AND g.natural_key = gone.natural_key
+          AND NOT EXISTS (
+            SELECT 1 FROM node_match_key_sources s WHERE s.type = gone.type AND s.natural_key = gone.natural_key
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM node_aliases a WHERE a.type = gone.type AND a.natural_key = gone.natural_key
+          )
+        RETURNING g.apart_id
+    )
+    SELECT array_agg(DISTINCT apart_id) INTO touched FROM dropped;
+    IF touched IS NOT NULL THEN
+        DELETE FROM graph_keep_apart g
+        WHERE g.apart_id = ANY(touched)
+          AND NOT EXISTS (SELECT 1 FROM graph_keep_apart o WHERE o.apart_id = g.apart_id AND o.side <> g.side);
+    END IF;
     RETURN NULL;
 END
 $$

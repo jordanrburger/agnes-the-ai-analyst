@@ -126,6 +126,9 @@ def write_keys(
     file_ids: Iterable[str] = (),
     collections: Sequence[str] | None = None,
 ) -> list[MatchKey]:
+    add_sources(conn, type_, natural_key, file_ids)
+    if not _has_source(conn, type_, natural_key):
+        return []
     added: list[MatchKey] = []
     for key in keys:
         inserted = conn.execute(
@@ -145,8 +148,16 @@ def write_keys(
         ).rowcount
         if inserted:
             added.append(key)
-    add_sources(conn, type_, natural_key, file_ids)
     return added
+
+
+def _has_source(conn: Connection, type_: str, natural_key: str) -> bool:
+    return bool(
+        conn.execute(
+            sa.text("SELECT 1 FROM node_match_key_sources WHERE type = :type AND natural_key = :nk LIMIT 1"),
+            {"type": type_, "nk": natural_key},
+        ).first()
+    )
 
 
 def merge_scopes(conn: Connection, type_: str, natural_key: str) -> dict[str, frozenset[str]]:
