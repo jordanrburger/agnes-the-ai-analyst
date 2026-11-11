@@ -53,9 +53,11 @@
   each orphaned agent to its backup or the former owner's manager on its own.
 - **People have names.** A directory import takes a `name` column, directory
   sync reads the name from Entra, Okta or Google, and a correction report can
-  fix it; People, cards, units, reporting lines, the CLI and the MCP tools show
-  a person's account name, else the directory's, else their email, and search
-  finds the directory name too.
+  fix it for someone whose account has no name (a report about an account's own
+  name is refused); People, cards with the name's source, units, reporting
+  lines, Help Records, Capabilities, correction reviews, the CLI and the MCP
+  tools show a person's account name, else the directory's, else their email,
+  and search finds the directory name too.
 - **For agents and scripts.** `GET /api/directory/people` and `/units`,
   `agnes directory search|units`, MCP `directory_search` and `directory_units`;
   `directory_person` answers an agent with the directory card (unit, manager,

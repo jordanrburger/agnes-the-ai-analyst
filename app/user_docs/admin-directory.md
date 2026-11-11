@@ -32,7 +32,8 @@ applies without a restart. While it is off, the directory commands answer that
 the directory is switched off on this instance, the chat agent's directory
 tools are hidden, and the leaderboard takes its teams from groups; rows you
 imported earlier stay stored. While it is on, [Admin → Directory](/admin/directory)
-lists the sources and imports a file; its correction reports and agents
+lists the sources and imports a file; its correction reports (a wrong
+manager shows both managers by name, with the email beside it) and agents
 without an active owner show only while **People** is on too, and **Sync
 now** only while **Directory sync** is on.
 
@@ -183,8 +184,10 @@ setup is one source for the whole company.
   reporting lines from the top down to that person, with their colleagues and
   reports, and how many sit under each card it does not open; `--root` starts
   from one person and `--depth` opens more levels. Someone at the top whose
-  manager is not in the directory, or in a manager loop, says so. It needs the
-  People section on.
+  manager is not in the directory, or in a manager loop, says so. Only people
+  in the directory are in the tree; the last line says how many have an account
+  but are not in it. The top of a large company comes fifty at a time:
+  `--roots-offset 50` shows the next ones. It needs the People section on.
 - Open the [Activity center](/me/activity) and check that the leaderboard's
   team labels and its Teams panel show units.
 

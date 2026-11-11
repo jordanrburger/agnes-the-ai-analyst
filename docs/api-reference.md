@@ -4981,7 +4981,8 @@ Correction reports and orphaned agents (rollout switch `people`, which needs `di
 off these answer `409 people_disabled`). `GET /corrections?state=open|all&limit=&offset=` lists the
 reports people made (`POST /api/directory/corrections`), open first then newest, a page of `limit`
 (1–200, default 100) from `offset`, each with `current` and `current_source` (what the directory has
-now and which source that field came from) beside `proposed`, plus `open_count`, `total` (every report
+now and which source that field came from) beside `proposed`, and for a `manager` report
+`current_manager` and `proposed_manager` as person references with their names, plus `open_count`, `total` (every report
 matching `state`, across pages), `limit` and `offset`. `POST /corrections/{correction_id}/decide` with
 `{"decision": "apply"|"decline"}`: `apply` writes the proposal into that one person's row and pins only
 the corrected field to source `admin` (recorded per field; a manager must be an email, a unit may be a
@@ -5040,7 +5041,10 @@ fields for an account the directory does not know; without `email` it is the cal
 card's `name`, like every person reference the People section returns (`manager`, `backup`,
 `escalation`, `accountable`, a correction's `about`, an orphan's `owner`), follows one rule: the
 person's account name when they have an account with a non-empty name, else the directory's `name`,
-else `null` (show the email).
+else `null` (show the email). Help Records' `helper` and `helped` and a Capability's `holder` and
+`accountable` follow the same rule. `field_sources` names the source of each known field (`unit`,
+`manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider, and `account` for
+`name` when the person's own account name is the one shown.
 `GET /unit?name=` answers one unit: its path, the units directly below it, how many people sit in it
 or below it, and the people whose own unit it is; `name` may be a path with ` / ` between levels (a
 name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
@@ -5102,30 +5106,36 @@ count toward every unit above it. An agent under a lead reports `accountability.
 agent-led unit's path with `unit_source: "agent_led"`, and the lead reports
 `accountability.leads_unit: {id, name, unit_path, agent_count}`. The unit is created, renamed and
 removed with the Settings Change key `leads_unit` (`/api/v1/agent-settings-changes`).
-`GET /reporting-lines?root=&depth=&focus=&include_agents=` answers Reporting Lines as one tree from the
-server, a branch at a time, with no limit on the size of the company. `nodes` lists the nodes of this
-answer, each after its parent and siblings in name order: `{id, kind: "person"|"agent", name, email,
-user_id, title, unit, unit_path, parent_id, root_reason, level, children_count, descendants_count,
-children_included, agent}`. `id` is `person:<email>` or `agent:<id>`, stable across calls; `name` is the
-display name (account, else directory, else email); an agent's `title` is its role and `agent` carries
-`{status, needs, accountable, leads_unit}`. `children_count` counts direct reports (and agents under the
-node when agents are included), `descendants_count` everyone below at any depth, and
-`children_included` says whether all direct reports are in this answer. Without `root` the tree starts at
-the top: everyone with no manager (`root_reason: no_manager`), a manager People does not list
-(`manager_not_listed`, also a hidden or missing manager) or a manager loop (`manager_cycle`, every member
-of the loop), so nobody is lost and nothing loops. `depth` (0–64, default 1) levels below the start are
-included. `focus` (an email or a node id) adds the chain from the start down to that node, its peers and
-its direct reports. Expand a branch with `root=<id>&depth=1`. `include_agents=true` places the agents the
-caller may run or owns (the same naming rules as `GET /people`) under the agent they sit under, else
-under their accountable person (`accountable_not_listed` when neither is in the tree); an agent session
-gets none. Members of `people.hidden_groups` are left out. `root_ids` names the top of this answer,
-`focus_id` the focus, `total` the size of the whole tree. `404 reporting_lines_node_not_found` (with
-`param` and `value`) for an unknown `root` or `focus`, `422 reporting_lines_focus_outside_root` for a
-focus outside `root`.
+`GET /reporting-lines?root=&depth=&focus=&include_agents=&roots_offset=` answers Reporting Lines as one
+tree from the server, a branch at a time, with no limit on the size of the company. The tree holds the
+people in the directory: someone with an account but no directory row is not a node, and
+`outside_directory_count` says how many such people the caller may see. A directory with no rows answers
+`directory_empty: true` with no nodes. `nodes` lists the nodes of this answer, each after its parent and
+siblings in name order: `{id, kind: "person"|"agent", name, email, user_id, title, unit, unit_path,
+parent_id, root_reason, level, children_count, descendants_count, children_included, agent}`. `id` is
+`person:<email>` or `agent:<id>`, stable across calls; `name` is the display name (account, else
+directory) and `null` when neither has one, as on the other directory endpoints, so a client shows the
+email; an agent's `title` is its role and `agent` carries `{status, needs, accountable, leads_unit}`.
+`children_count` counts direct reports (and agents under the node when agents are included),
+`descendants_count` everyone below at any depth, and `children_included` says whether all direct reports
+are in this answer. Without `root` the tree starts at the top: everyone with no manager (`root_reason:
+no_manager`), a manager the directory does not list (`manager_not_listed`, also a hidden or missing
+manager) or a manager loop (`manager_cycle`, every member of the loop, including someone who is their
+own manager), so nobody in the directory is lost and nothing loops. The top comes 50 nodes at a time,
+largest branch first, then by name, with `roots_total`; `roots_offset` skips that many for the next page.
+`depth` (0–64, default 1) levels below the start are included. `focus` (an email or a node id) adds the
+chain from the start down to that node, its peers and its direct reports, and the top of that chain when
+it is past the first page. Expand a branch with `root=<id>&depth=1`. `include_agents=true` places the
+agents the caller may run or owns (the same naming rules as `GET /people`) under the agent they sit under,
+else under their accountable person (`accountable_not_listed` when neither is in the tree); an agent
+session gets none. Members of `people.hidden_groups` are left out. `root_ids` names the top of this
+answer, `focus_id` the focus, `total` the size of the whole tree. `404 reporting_lines_node_not_found`
+(with `param` and `value`) for an unknown `root` or `focus`, which includes someone not in the
+directory, `422 reporting_lines_focus_outside_root` for a focus outside `root`.
 Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`,
 `directory.job_description_read` and `directory.job_description_update` (counts only). CLI: `agnes
 directory search`, `agnes directory units`, `agnes directory reporting-lines [--focus EMAIL] [--root
-ID] [--depth N] [--agents] [--json]`, `agnes directory job-description show|set`; MCP adds
+ID] [--depth N] [--agents] [--roots-offset N] [--json]`, `agnes directory job-description show|set`; MCP adds
 `directory_reporting_lines`.
 
 - /api/directory/people
@@ -5137,8 +5147,9 @@ ID] [--depth N] [--agents] [--json]`, `agnes directory job-description show|set`
 `POST /api/directory/corrections` (rollout switch `people`) reports that the directory has someone's
 place or name wrong: `{about_email, field: "manager"|"unit"|"title"|"name"|"other", proposed (1..200), note?
 (<=500)}`. The person must be in the directory or have an account (`404
-directory_person_not_found`); at most 10 reports per reporter in 24 hours (`429
-correction_rate_limited`); only a person's own credential, never an agent run (`403
+directory_person_not_found`); a `name` report about someone whose account has a name answers `409
+correction_name_from_account`, because the account's name always wins; at most 10 reports per reporter
+in 24 hours (`429 correction_rate_limited`); only a person's own credential, never an agent run (`403
 person_credential_required`). Answers `201` with the report, including `current` and
 `current_source`. An admin decides it under `/api/admin/directory/corrections`. Audited as
 `directory.correction_report`. CLI: `agnes directory correction EMAIL --field … --proposed …
