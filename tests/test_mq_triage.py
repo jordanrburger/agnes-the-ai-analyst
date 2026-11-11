@@ -152,6 +152,22 @@ def test_a_job_log_is_fetched_with_escape_sequences_allowed_only_when_gh_support
     assert all(("--allow-escape-sequences" in argv) is flag for argv in fetches)
 
 
+def test_a_job_whose_log_is_gone_is_reported_instead_of_crashing_the_triage(monkeypatch):
+    jobs = _events("jobs_run38452104346.json")
+
+    def run(argv, **_):
+        if argv[1:] == ["api", "--help"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        if "--paginate" in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout="\n".join(json.dumps(j) for j in jobs), stderr="")
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="gh: Not Found (HTTP 404)")
+
+    monkeypatch.setattr(mq.subprocess, "run", run)
+    [failure] = mq._run_failures(mq.GitHub("o/r"), {"id": 1}, CFG)
+    assert (failure.kind, failure.signature) == (mq.STEP, "log-unavailable:test-shard/Run tests")
+    assert failure.detail == "the job log is not available (HTTP 404)"
+
+
 def test_failing_jobs_go_by_the_failed_step_and_skip_the_aggregators():
     jobs = _events("jobs_run38452104346.json")
     picked = mq.failing_jobs(jobs, CFG)

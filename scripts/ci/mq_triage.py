@@ -987,7 +987,22 @@ def _run_failures(gh: GitHub, run: dict, cfg: Config) -> list[Failure]:
     jobs = gh.rest_lines(f"repos/{gh.repo}/actions/runs/{run['id']}/jobs?per_page=100", ".jobs[]")
     out: list[Failure] = []
     for job, step in failing_jobs(jobs, cfg):
-        log = gh.text(f"repos/{gh.repo}/actions/jobs/{job['id']}/logs")
+        try:
+            log = gh.text(f"repos/{gh.repo}/actions/jobs/{job['id']}/logs")
+        except RuntimeError as exc:
+            if "HTTP 404" not in str(exc):
+                raise
+            out.append(
+                Failure(
+                    STEP,
+                    f"log-unavailable:{job_base(job['name'])}/{job_base(step['name'])}",
+                    job["name"],
+                    step["name"],
+                    detail="the job log is not available (HTTP 404)",
+                    completed_at=step.get("completed_at") or "",
+                )
+            )
+            continue
         out.extend(
             parse_job_log(log, job=job["name"], step=step["name"], completed_at=step.get("completed_at") or "", cfg=cfg)
         )
