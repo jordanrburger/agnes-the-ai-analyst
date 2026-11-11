@@ -255,6 +255,13 @@ def test_create_shows_the_title_the_audience_and_the_document(readable):
             },
         ),
         (
+            "artifact_create",
+            {
+                "title": "KPIs",
+                "data_settings": '{"data_mode": "shared", "public_snapshot_allowed": "true", "remote_allowed": "yes"}',
+            },
+        ),
+        (
             "artifact_data_settings",
             {"artifact_id": ARTIFACT["id"], "public_snapshot_allowed": "true", "remote_allowed": "yes"},
         ),

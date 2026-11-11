@@ -1226,6 +1226,11 @@ def _create(ctx: _Ctx) -> None:
         )
         _live_queries(ctx, queries)
     settings = ctx.get("data_settings")
+    if isinstance(settings, str):
+        try:
+            settings = json.loads(settings)
+        except ValueError:
+            settings = None
     if isinstance(settings, dict) and settings:
         _data_settings_facts(ctx, settings.get, "Live data runs")
     declared = ctx.get("actions")
