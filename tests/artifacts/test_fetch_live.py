@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import json
 import threading
 import time
@@ -84,6 +85,8 @@ class Upstream:
     async def call(self, tool_id, arguments, ctx, *, before_dispatch=None):
         if before_dispatch is not None:
             held = before_dispatch()
+            if inspect.isawaitable(held):
+                held = await held
             if held is not None:
                 return held
         self.calls.append({"tool_id": tool_id, "arguments": dict(arguments), "user": ctx.authority.user_id})
