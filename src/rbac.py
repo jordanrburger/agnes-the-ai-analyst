@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 NEXT_STEPS = {
     "retired": "use_successor",
     "retired_no_successor": "check_name",
+    "retired_successor_unreadable": "ask_admin",
     "outside_scope": "widen_scope",
     "internal_unavailable": "none",
     "internal_not_granted": "ask_admin",
@@ -34,9 +35,7 @@ NEXT_STEPS = {
 }
 
 
-STACK_REASONS = frozenset(
-    {"internal_not_granted", "package_addable", "in_no_package", "package_not_granted", "not_in_stack"}
-)
+SCOPE_REASONS = frozenset({"internal_not_granted", "package_not_granted"})
 
 
 @dataclass(frozen=True)
@@ -70,7 +69,7 @@ def table_denial(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     denial = _stack_denial(table_id, user, conn, lookup)
-    if isinstance(user, PRINCIPAL_TYPES) and denial.reason in STACK_REASONS:
+    if isinstance(user, PRINCIPAL_TYPES) and denial.reason in SCOPE_REASONS:
         return replace(denial, reason="outside_scope")
     return denial
 
@@ -104,8 +103,10 @@ def _stack_denial(
 
     retired = retired_denial(table_id, user, conn, lookup)
     if retired is not None:
-        message, successor = retired
-        reason = "retired" if successor else "retired_no_successor"
+        message, has_successor, readable = retired
+        reason = (
+            "retired" if readable else "retired_successor_unreadable" if has_successor else "retired_no_successor"
+        )
         return TableDenial(reason, message, _registered_id(lookup or table_id))
 
     if is_internal_table(table_id):

@@ -88,7 +88,7 @@ def retired_table_ids() -> frozenset[str]:
 
 def retired_denial(
     table_ref: str, user=None, conn: duckdb.DuckDBPyConnection | None = None, lookup: str | None = None
-) -> tuple[str, str | None] | None:
+) -> tuple[str, bool, bool] | None:
     retirement = retirement_of(lookup or table_ref)
     if retirement is None:
         return None
@@ -105,7 +105,7 @@ def retired_denial(
         parts.append(f"Admin note: {note}")
     if not named:
         parts.append("Run `agnes catalog` for the tables you can read.")
-    return " ".join(parts), named
+    return " ".join(parts), bool(successor), bool(named)
 
 
 def retired_refusal(
