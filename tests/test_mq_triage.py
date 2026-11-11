@@ -164,8 +164,21 @@ def test_a_job_whose_log_is_gone_is_reported_instead_of_crashing_the_triage(monk
 
     monkeypatch.setattr(mq.subprocess, "run", run)
     [failure] = mq._run_failures(mq.GitHub("o/r"), {"id": 1}, CFG)
-    assert (failure.kind, failure.signature) == (mq.STEP, "log-unavailable:test-shard/Run tests")
+    assert (failure.kind, failure.signature) == (mq.LOG_UNAVAILABLE, "log-unavailable:test-shard/Run tests")
     assert failure.detail == "the job log is not available (HTTP 404)"
+    groups = [
+        mq.Group(
+            f"sha{i}",
+            datetime(2026, 11, 11, tzinfo=UTC),
+            1,
+            (mq.Member(1, "head", "c1"), mq.Member(i + 2, f"h{i}", f"c{i}")),
+            "failure",
+            signatures=frozenset({failure.signature}),
+        )
+        for i in range(3)
+    ]
+    verdict = mq.assess(failure, 1, groups[0], groups, frozenset(), 5, head_green=False)
+    assert (verdict.cls, verdict.confidence) == (mq.UNKNOWN, "low")
 
 
 def test_failing_jobs_go_by_the_failed_step_and_skip_the_aggregators():

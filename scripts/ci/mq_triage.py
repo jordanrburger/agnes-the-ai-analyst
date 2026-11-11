@@ -126,6 +126,7 @@ TEST = "test"
 CRASH = "crash"
 KILLED = "killed"
 STEP = "step"
+LOG_UNAVAILABLE = "log_unavailable"
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[ -/]*[0-~]")
@@ -530,6 +531,8 @@ def assess(
     *,
     head_green: bool,
 ) -> Verdict:
+    if failure.kind == LOG_UNAVAILABLE:
+        return Verdict(UNKNOWN, "low", evidence=[f"{failure.job} / {failure.step}: {failure.detail}"])
     hits = _groups_with(failure.signature, groups)
     others = [g for g in hits if g.head_sha != target.head_sha]
     entries = sorted({g.entry_pr for g in hits})
@@ -994,7 +997,7 @@ def _run_failures(gh: GitHub, run: dict, cfg: Config) -> list[Failure]:
                 raise
             out.append(
                 Failure(
-                    STEP,
+                    LOG_UNAVAILABLE,
                     f"log-unavailable:{job_base(job['name'])}/{job_base(step['name'])}",
                     job["name"],
                     step["name"],

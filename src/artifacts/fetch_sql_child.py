@@ -75,8 +75,9 @@ def apply_limits(address_space: int, cpu_seconds: int, open_files: int) -> None:
 def address_space_in_use() -> int:
     with open("/proc/self/status") as status:
         for line in status:
-            if line.startswith("VmSize:"):
-                return int(line.split()[1]) * 1024
+            fields = line.split()
+            if fields[:1] == ["VmSize:"] and len(fields) == 3:
+                return int(fields[1]) * 1024
     raise OSError("the process address space size is not available")
 
 
