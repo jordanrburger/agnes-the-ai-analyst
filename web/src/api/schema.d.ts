@@ -43719,10 +43719,7 @@ export interface components {
              * @description Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). Omitted, the cover is extracted from the document or generated.
              */
             cover?: string | null;
-            /**
-             * Data Settings
-             * @description Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the same gate before the first version exists. Send remote_allowed=true with data_mode 'viewer' or 'shared' to publish queries over remote tables in one call. Omitted, null or {} changes nothing.
-             */
+            /** @description Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the same gate before the first version exists. Send remote_allowed=true with data_mode 'viewer' or 'shared' to publish queries over remote tables in one call. Omitted, null or {} changes nothing. */
             data_settings?: components["schemas"]["DataSettingsUpdate"] | null;
             /** Design System */
             design_system?: string | null;
