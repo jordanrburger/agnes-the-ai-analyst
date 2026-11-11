@@ -3133,6 +3133,15 @@ FIELDS: dict[str, _Field] = {
         "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
+    "features.product_events_access_denials": {
+        "label": "Report why a table was refused",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "A refused table read is reported with the reason and the next step, so the product events show "
+        "where people are blocked. Needs product events turned on. Off by default.",
+        "control": "toggle",
+    },
     "features.admin_queue_skips_linked_reports": {
         "label": "Leave reports sent to the support tracker out of Needs you",
         "area": "integrations",
@@ -4439,6 +4448,59 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a leftover lock from a crashed refresh is kept before "
         "the next attempt reclaims it, in seconds. Default is 24 hours.",
+    },
+    "features.disk_guard": {
+        "label": "Hold syncs back while the disk is low",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "help": "A table sync waits and retries by itself instead of failing when the data disk is below "
+        "the disk floor. Only the settings exist so far: turning this on changes nothing yet. Off by default.",
+        "control": "toggle",
+    },
+    "disk_guard.floor_gib": {
+        "label": "Disk floor",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "GiB",
+        "help": "Free space the data disk should keep, in GiB.",
+        "control": "number",
+    },
+    "disk_guard.floor_pct": {
+        "label": "Disk floor as a share of the disk",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "%",
+        "help": "Free space the data disk should keep as a percentage of the disk, above 0 and up to 100.",
+        "control": "number",
+    },
+    "disk_guard.transient_backoff_minutes": {
+        "label": "Waits between retries",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long to wait before each successive retry after a disk shortage. Whole numbers above 0.",
+    },
+    "disk_guard.max_wait_minutes": {
+        "label": "Longest wait for disk",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Longest any wait for disk lasts: a waiting table is checked again at least this often.",
+        "control": "number",
+    },
+    "disk_guard.alert_reminder_hours": {
+        "label": "Remind admins every",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How often admins are reminded while a disk shortage lasts.",
+        "control": "number",
     },
     "guardrails.min_description_chars": {
         "label": "Minimum description length",
@@ -6946,6 +7008,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
+    (("disk_guard.",), {"key": "features.disk_guard", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
         {"key": "features.chat_durable_turns", "values": [True]},

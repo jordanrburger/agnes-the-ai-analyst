@@ -77,7 +77,7 @@ from src.query_error_hints import (
     unregistered_table_hint,
     without_catalog_suggestion,
 )
-from src.rbac import _credential_surface, get_accessible_tables, require_table_access
+from src.rbac import _credential_surface, get_accessible_tables, refuse_table, require_table_access
 from src.registry_view_name import view_name_for_registry_row
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
@@ -763,7 +763,7 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, 
     """
     if allowed is None:  # admin — sees all
         return
-    from src.rbac import table_not_in_stack_message
+    from src.rbac import deny_table
 
     references = _unscoped_reference_test(sql_lower, references)
 
@@ -796,14 +796,14 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, 
     def view_names() -> None:
         for table in denied_views:
             if references(table.lower()):
-                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
+                raise deny_table(user, table, surface="query")
 
     _extra_deny("view_names", sql_lower, view_names)
 
     def bigquery_rows() -> None:
         unqualified = _ungranted_bigquery_names_read_unqualified(sql_lower, registry_rows, allowed_ids)
         for table in sorted(set(unqualified) - allowed_view_names):
-            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
+            raise deny_table(user, table, surface="query")
 
     _extra_deny("bigquery_rows", sql_lower, bigquery_rows)
 
@@ -2434,7 +2434,7 @@ def _catalog_request_prelude(
         # no user's rows.
         if not isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
-                require_table_access(user, _rid, conn)
+                require_table_access(user, _rid, conn, surface="query.internal")
         references = _relation_names_test(parsed)
         registry_rows = table_registry_repo().list_all()
         for r in registry_rows:
@@ -4321,14 +4321,14 @@ def _gate_principal(user, sys_conn, allowed):
             return False
         return True
 
-    from src.rbac import table_not_in_stack_message
-
     principal = GatePrincipal(
         is_admin=is_admin,
         readable_views=readable,
         internal_readable=internal_readable,
         source_path_refusal=_source_path_refusal_for(user, sys_conn, allowed),
-        not_in_stack_message=lambda written, name: table_not_in_stack_message(written, user, sys_conn, lookup=name),
+        not_in_stack_message=lambda written, name: (
+            refuse_table(user, written, surface="query", conn=sys_conn, lookup=name).message
+        ),
     )
     return principal, registry_rows
 

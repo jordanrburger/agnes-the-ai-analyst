@@ -1225,6 +1225,13 @@ ai:
 materialize:
   lock_ttl_seconds: 86400
 
+disk_guard:
+  floor_gib: 2
+  floor_pct: 10
+  transient_backoff_minutes: ["5", "15", "60"]
+  max_wait_minutes: 60
+  alert_reminder_hours: 24
+
 # --- Rolling state-DB recovery snapshot (optional) ---
 # system.duckdb.pre-migrate is captured once per migration transition and
 # never refreshed afterwards, so it goes stale within hours of normal
