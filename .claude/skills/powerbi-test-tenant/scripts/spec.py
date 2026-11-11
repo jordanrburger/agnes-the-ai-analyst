@@ -168,8 +168,8 @@ def apps(spec: dict, reads: str) -> list[dict]:
     return [a for a in spec["apps"] if a.get("reads") == reads]
 
 
-def unlicensed(spec: dict) -> list[str]:
-    return [p for lic in spec["licences"] for p in lic.get("except", [])]
+def unlicensed(spec: dict, sku: str) -> list[str]:
+    return [p for lic in spec["licences"] if lic["sku"] == sku for p in lic.get("except", [])]
 
 
 def role_members(m: dict) -> dict[str, list[str]]:
@@ -185,7 +185,7 @@ if __name__ == "__main__":
     if what == "personas":
         print("\n".join(spec["personas"]))
     elif what == "unlicensed":
-        print("\n".join(unlicensed(spec)))
+        print("\n".join(unlicensed(spec, sys.argv[2])))
     elif what == "groups":
         print(json.dumps(spec["groups"]))
     elif what == "apps":

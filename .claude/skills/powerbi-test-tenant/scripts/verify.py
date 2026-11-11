@@ -59,7 +59,7 @@ def licences(s: dict) -> None:
     for persona in s["personas"]:
         held = graph(f"https://graph.microsoft.com/v1.0/users/{users[persona]}/licenseDetails")["value"]
         got_skus = sorted(x["skuPartNumber"] for x in held)
-        want_skus = [] if persona in spec.unlicensed(s) else [lic["sku"] for lic in s["licences"]]
+        want_skus = [lic["sku"] for lic in s["licences"] if persona not in spec.unlicensed(s, lic["sku"])]
         check(f"licence of {persona}", got_skus, sorted(want_skus))
 
 
