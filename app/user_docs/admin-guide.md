@@ -1250,7 +1250,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   `"payload": {"limit": 5000}` to take more than 1,000 conversations a run).
   Each run continues where the last one stopped and reports how many
   conversations it checked, how many had moved on since they were analysed, and
-  how many are left. A missing source or an
+  how many are left. After an upgrade changes how an error is recognised, add
+  `"recompute": true` to the payload to check the conversations that already
+  have theirs again. A missing source or an
   access the person should have had still counts as a failure. Each check is one
   small AI call on the conversation's stored summary; `agnes admin session-analysis
   correct-refusals` shows the labels and the cost without storing them, and

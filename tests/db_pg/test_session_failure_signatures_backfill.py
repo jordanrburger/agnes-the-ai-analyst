@@ -96,3 +96,19 @@ def test_backfill_writes_codes_from_stored_tool_output_and_continues_from_its_le
     assert _signatures("chat_gone") is None
     assert second["coverage"]["chat"] == {"rows": 4, "checked": 2, "pending": 2}
     assert job.run({})["chat"]["checked"] == 0
+
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE session_facets SET failure_signatures = CAST(:stale AS json) WHERE thread_id = :t"),
+            {"stale": '{"claimed_no_tool": []}', "t": clean},
+        )
+    recomputed = job.run({"recompute": True})
+    assert recomputed["mode"] == "recompute"
+    assert recomputed["chat"]["checked"] == 2
+    assert _signatures(clean) == {}
+    assert _signatures(moved_on) is None
+    assert job.run({})["chat"]["checked"] == 0
