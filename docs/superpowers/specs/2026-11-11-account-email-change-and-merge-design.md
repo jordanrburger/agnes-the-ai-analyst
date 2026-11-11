@@ -570,8 +570,21 @@ Where the build deviated from this design:
 - A time limit on a per-user artifact share (`artifact_access_ends` with
   `target_kind = 'user'`) moves with the share: on an active merge it follows
   the duplicate's grant to the survivor unless the survivor already holds a
-  grant or its own end for that artifact, in which case the survivor's wins
-  and the duplicate's stays.
+  grant on that artifact, in which case the survivor's share keeps its own
+  end and the duplicate's end stays. An end the survivor holds without a
+  grant (a stray end) is replaced by the duplicate's.
+- A notification addressed to the account (`target_type = 'user'`) moves its
+  target and rewrites the matching `:`-separated segment of its `event_key`;
+  when the survivor already has the same notice, the duplicate's is resolved
+  instead, so no two identical open notices remain.
+- Client identities of kind `email` (`client_identities.value`) are a live
+  email key, rewritten by a handler, so a renamed or merged account still
+  matches its clients' sessions.
+- `store_submissions.submitter_id` moves. The name pattern now also covers
+  person-like id columns (`submitter_id`, `requester_id`, `reviewer_id`,
+  `assignee_id`, `member_id`, `recipient_id`, `sender_id`, `invitee_id` and
+  similar), and the pair guard also catches a plain `kind`/`type` column next
+  to a `value` column.
 - The registry guard also requires every polymorphic id column (`<x>_id` or
   `<x>_ref` next to `<x>_kind` or `<x>_type`) to be classified, because the
   name patterns cannot tell such a column names an account. A user-kind

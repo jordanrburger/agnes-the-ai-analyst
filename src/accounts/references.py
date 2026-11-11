@@ -22,6 +22,7 @@ IDENTITY_CACHE = "identity cache"
 IMPORT_OWNED = "import-owned"
 MERGE_RECORD = "merge record"
 WORKFLOW_BINDINGS = "workflow_versions.definition"
+NOTIFICATION_MERGED = "superseded: the same notice of the account it was merged into"
 
 
 @dataclass(frozen=True)
@@ -57,10 +58,19 @@ EMAIL_HANDLERS = frozenset(
         "workflow_person_bindings",
         "source_connection_user_email",
         "chat_session_participants",
+        "client_identity_emails",
     }
 )
 
-COUNTED_HANDLERS = frozenset({"chat_session_participants", "chat_session_participant_ids", "artifact_user_ends"})
+COUNTED_HANDLERS = frozenset(
+    {
+        "chat_session_participants",
+        "chat_session_participant_ids",
+        "artifact_user_ends",
+        "notification_targets",
+        "client_identity_emails",
+    }
+)
 
 
 def _moves(table: str, *columns: str) -> tuple[Ref, ...]:
@@ -113,6 +123,7 @@ _ACCOUNT_REFS: tuple[Ref, ...] = (
     *_moves("oauth_refresh_tokens", "subject"),
     *_moves("setup_tokens", "user_id"),
     *_moves("client_identities", "user_id", "assigned_by"),
+    _handler("client_identities", "value", "client_identity_emails"),
     *_moves("client_sessions", "owner_user_id"),
     *_moves("client_session_projections", "owner_user_id"),
     *_moves("private_client_sessions", "user_id"),
@@ -234,6 +245,7 @@ _AGENT_REFS: tuple[Ref, ...] = (
     *_not_refs("voice_calls", "lease_owner"),
     *_moves("voice_dtmf_failures", "user_id"),
     *_moves("voice_outbound_calls", "owner_user_id"),
+    *_not_refs("voice_outbound_calls", "caller_id"),
     *_moves("standing_instruction_revisions", "created_by_user_id"),
 )
 
@@ -330,7 +342,7 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_moves("store_entities", "archived_by", "owner_user_id", "verified_by"),
     *_moves("store_entity_votes", "user_id"),
     *_moves("store_lint_dismissals", "dismissed_by"),
-    *_moves("store_submissions", "override_by"),
+    *_moves("store_submissions", "override_by", "submitter_id"),
     *_labels("store_submissions", "submitter_email"),
 )
 
@@ -342,9 +354,11 @@ _ISSUE_REFS: tuple[Ref, ...] = (
     *_labels("issue_comments", "author_email"),
     *_not_refs("session_failure_issues", "subject"),
     *_moves("issue_participants", "added_by", "user_id"),
+    *_not_refs("issue_participants", "external_participant_id"),
     *_moves("issue_participant_events", "actor_id", "user_id"),
     *_labels("issue_participant_events", "email"),
     *_moves("issue_participant_sends", "user_id"),
+    *_not_refs("issue_participant_sends", "external_participant_id"),
     *_labels("issue_participant_sends", "email"),
     *_moves("issue_responder_moves", "actor_id"),
     *_not_refs("issue_responder_moves", "actor_name"),
@@ -409,11 +423,11 @@ _OPERATIONS_REFS: tuple[Ref, ...] = (
     *_moves("usage_session_summary", "user_id"),
     *_moves("usage_turn_days", "user_id"),
     *_moves("usage_turns", "user_id"),
-    *_not_refs("product_events", "actor_kind", "email_domain"),
+    *_not_refs("product_events", "actor_kind", "email_domain", "crm_account_id", "person_id"),
 )
 
 _POLYMORPHIC_REFS: tuple[Ref, ...] = (
-    _principal("notifications", "target_id", "target_type", "user"),
+    _handler("notifications", "target_id", "notification_targets"),
     *_not_refs("access_usage", "credential_id"),
     *_not_refs("agent_credentials", "binding_ref"),
     *_not_refs("agent_job_deliveries", "destination_id"),
@@ -795,18 +809,76 @@ def _improvement_proposal_scope(conn: Connection, old: str, new: str) -> tuple[i
 
 
 def _artifact_user_ends(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    params = {"old": old, "new": new}
+    following = "SELECT 1 FROM artifact_user_grants g WHERE g.artifact_id = e.artifact_id AND g.user_id = :new"
+    conn.execute(
+        sa.text(
+            "DELETE FROM artifact_access_ends s WHERE s.target_kind = 'user' AND s.target_id = :new "
+            "AND EXISTS (SELECT 1 FROM artifact_access_ends e WHERE e.artifact_id = s.artifact_id "
+            f"AND e.target_kind = 'user' AND e.target_id = :old AND NOT EXISTS ({following}))"
+        ),
+        params,
+    )
     moved = guarded_update(
         conn,
         "UPDATE artifact_access_ends e SET target_id = :new WHERE e.target_kind = 'user' AND e.target_id = :old "
-        "AND NOT EXISTS (SELECT 1 FROM artifact_user_grants g WHERE g.artifact_id = e.artifact_id AND g.user_id = :new) "
-        "AND NOT EXISTS (SELECT 1 FROM artifact_access_ends s WHERE s.artifact_id = e.artifact_id "
-        "AND s.target_kind = 'user' AND s.target_id = :new)",
-        {"old": old, "new": new},
+        f"AND NOT EXISTS ({following})",
+        params,
         attempts=2,
     )
     kept = conn.execute(
         sa.text("SELECT count(*) FROM artifact_access_ends WHERE target_id = :old"), {"old": old}
     ).scalar()
+    return moved, int(kept or 0)
+
+
+def _replace_segment(key: str, old: str, new: str) -> str:
+    return ":".join(new if segment == old else segment for segment in key.split(":"))
+
+
+def _notification_targets(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, user_id, event_key, resolved_at FROM notifications WHERE target_type = 'user' "
+            "AND target_id = :old "
+            "ORDER BY id FOR UPDATE"
+        ),
+        {"old": old},
+    ).all()
+    moved = 0
+    for row in rows:
+        key = _replace_segment(row.event_key, old, new)
+        owner = new if row.user_id == old else row.user_id
+        already_there = conn.execute(
+            sa.text("SELECT 1 FROM notifications WHERE user_id = :owner AND event_key = :key AND id <> :id"),
+            {"owner": owner, "key": key, "id": row.id},
+        ).first()
+        if already_there is not None:
+            if row.resolved_at is None:
+                conn.execute(
+                    sa.text("UPDATE notifications SET resolved_at = now(), resolution = :reason WHERE id = :id"),
+                    {"id": row.id, "reason": NOTIFICATION_MERGED},
+                )
+            continue
+        moved += guarded_update(
+            conn,
+            "UPDATE notifications SET target_id = :new, event_key = :key WHERE id = :id",
+            {"new": new, "key": key, "id": row.id},
+        )
+    kept = conn.execute(sa.text("SELECT count(*) FROM notifications WHERE target_id = :old"), {"old": old}).scalar()
+    return moved, int(kept or 0)
+
+
+def _client_identity_emails(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    params = {"old": normalize_email(old), "new": normalize_email(new)}
+    moved = guarded_update(
+        conn,
+        "UPDATE client_identities c SET value = :new WHERE c.kind = 'email' AND c.value = :old AND NOT EXISTS "
+        "(SELECT 1 FROM client_identities d WHERE d.kind = 'email' AND d.value = :new)",
+        params,
+        attempts=2,
+    )
+    kept = conn.execute(sa.text("SELECT count(*) FROM client_identities WHERE value = :old"), params).scalar()
     return moved, int(kept or 0)
 
 
@@ -830,6 +902,8 @@ HANDLERS: dict[str, Callable[[Connection, str, str], tuple[int, int]]] = {
     "memory_revision_scope": _memory_revision_scope,
     "improvement_proposal_scope": _improvement_proposal_scope,
     "artifact_user_ends": _artifact_user_ends,
+    "notification_targets": _notification_targets,
+    "client_identity_emails": _client_identity_emails,
 }
 
 

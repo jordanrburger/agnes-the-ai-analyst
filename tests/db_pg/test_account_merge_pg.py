@@ -955,31 +955,49 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
 
 def test_merge_moves_a_time_limited_artifact_share_with_its_end(env):
     with env.engine.begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO artifacts (id, share_id, owner_user_id, title, head_version) "
-                "VALUES ('a3', 'a3', 'admin1', 't', 1)"
+        for artifact_id, grants, ends in (
+            ("a3", ("dup1",), (("dup1", "7 days"),)),
+            ("a4", ("dup1", "analyst1"), (("dup1", "7 days"),)),
+            ("a5", ("dup1",), (("dup1", "7 days"), ("analyst1", "30 days"))),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifacts (id, share_id, owner_user_id, title, head_version) "
+                    "VALUES (:a, :a, 'admin1', 't', 1)"
+                ),
+                {"a": artifact_id},
             )
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO artifact_user_grants (artifact_id, user_id, level, assigned_by) "
-                "VALUES ('a3', 'dup1', 'read', 'admin1')"
-            )
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO artifact_access_ends (artifact_id, target_kind, target_id, ends_at, schedule_id, set_by) "
-                "VALUES ('a3', 'user', 'dup1', now() + interval '7 days', gen_random_uuid(), 'admin1')"
-            )
-        )
-    ends_at = _scalar(env, "SELECT ends_at FROM artifact_access_ends WHERE artifact_id = 'a3'")
+            for user_id in grants:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_user_grants (artifact_id, user_id, level, assigned_by) "
+                        "VALUES (:a, :u, 'read', 'admin1')"
+                    ),
+                    {"a": artifact_id, "u": user_id},
+                )
+            for user_id, after in ends:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_access_ends (artifact_id, target_kind, target_id, ends_at, schedule_id, "
+                        "set_by) VALUES (:a, 'user', :u, now() + CAST(:after AS interval), gen_random_uuid(), 'admin1')"
+                    ),
+                    {"a": artifact_id, "u": user_id, "after": after},
+                )
+    ends = "SELECT string_agg(target_id || ':' || ends_at, ',' ORDER BY target_id) FROM artifact_access_ends "
+    ends += "WHERE artifact_id = :a"
+    duplicate_end = _scalar(env, "SELECT ends_at FROM artifact_access_ends WHERE artifact_id = 'a3'")
+    held_end = _scalar(env, ends, a="a4")
 
     _merge()
 
     assert _scalar(env, "SELECT user_id FROM artifact_user_grants WHERE artifact_id = 'a3'") == "analyst1"
     assert _scalar(env, "SELECT target_id FROM artifact_access_ends WHERE artifact_id = 'a3'") == "analyst1"
-    assert _scalar(env, "SELECT ends_at FROM artifact_access_ends WHERE artifact_id = 'a3'") == ends_at
+    assert _scalar(env, "SELECT ends_at FROM artifact_access_ends WHERE artifact_id = 'a3'") == duplicate_end
+    assert _scalar(env, ends, a="a4") == held_end
+    assert _scalar(env, "SELECT target_id FROM artifact_access_ends WHERE artifact_id = 'a4'") == "dup1"
+    assert _scalar(env, "SELECT count(*) FROM artifact_access_ends WHERE artifact_id = 'a5'") == 1
+    assert _scalar(env, "SELECT target_id FROM artifact_access_ends WHERE artifact_id = 'a5'") == "analyst1"
+    assert _scalar(env, "SELECT ends_at < now() + interval '8 days' FROM artifact_access_ends WHERE artifact_id = 'a5'")
 
 
 def test_merge_dry_run_flags_a_privileged_group_the_duplicate_brings(env):
