@@ -108852,6 +108852,10 @@
       },
       "SensitivityReport": {
         "properties": {
+          "can_override": {
+            "title": "Can Override",
+            "type": "boolean"
+          },
           "counts": {
             "additionalProperties": {
               "type": "integer"
@@ -108900,6 +108904,7 @@
         },
         "required": [
           "enabled",
+          "can_override",
           "days",
           "counts",
           "overridden",

@@ -75981,6 +75981,8 @@ export interface components {
         };
         /** SensitivityReport */
         SensitivityReport: {
+            /** Can Override */
+            can_override: boolean;
             /** Counts */
             counts: {
                 [key: string]: number;

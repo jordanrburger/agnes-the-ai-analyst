@@ -15,12 +15,7 @@ import {
   type KpiTile,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import type {
-  HeldSession,
-  SensitivityDecision,
-  SensitivityReport,
-  SessionAnalysisApi,
-} from './api'
+import type { HeldSession, SensitivityDecision, SensitivityReport, SessionAnalysisApi } from './api'
 import { fmtN } from './format'
 import type { PageContext } from './sections'
 
@@ -82,8 +77,11 @@ interface Pending {
   decision: SensitivityDecision | null
 }
 
-function heldColumns(onPick: (pending: Pending) => void): Column<HeldSession>[] {
-  return [
+function heldColumns(
+  onPick: (pending: Pending) => void,
+  canOverride: boolean,
+): Column<HeldSession>[] {
+  const columns: Column<HeldSession>[] = [
     {
       id: 'session',
       header: 'Session',
@@ -116,6 +114,10 @@ function heldColumns(onPick: (pending: Pending) => void): Column<HeldSession>[] 
       header: 'Classified',
       cell: (row) => (row.classified_at ? <Timestamp value={row.classified_at} /> : '—'),
     },
+  ]
+  if (!canOverride) return columns
+  return [
+    ...columns,
     {
       id: 'override',
       header: 'Override',
@@ -152,13 +154,7 @@ function describe(pending: Pending): string {
   return 'The session is erased after the hold period. This cannot be undone once it runs.'
 }
 
-function HeldTable({
-  client,
-  report,
-}: {
-  client: SessionAnalysisApi
-  report: SensitivityReport
-}) {
+function HeldTable({ client, report }: { client: SessionAnalysisApi; report: SensitivityReport }) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<Pending | null>(null)
   const override = useMutation({
@@ -174,7 +170,7 @@ function HeldTable({
   return (
     <>
       <IndexBody<HeldSession>
-        columns={heldColumns(setPending)}
+        columns={heldColumns(setPending, report.can_override)}
         rows={report.held}
         rowKey={(row) => `${row.source}/${row.thread_id}`}
         state={report.held.length === 0 ? 'empty' : 'ready'}
@@ -188,7 +184,7 @@ function HeldTable({
       <ConfirmAction
         open={pending !== null}
         title="Change the decision?"
-        body={pending ? describe(pending) : undefined}
+        body={pending ? `${pending.row.thread_id}: ${describe(pending)}` : undefined}
         confirmLabel="Save decision"
         busyLabel="Saving…"
         busy={override.isPending}
@@ -236,7 +232,9 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
     {
       id: 'held',
       title: 'Held-back sessions',
-      meta: 'Only a super admin can change a decision.',
+      meta: report?.can_override
+        ? 'Release, restrict or erase a session on a super admin’s say-so.'
+        : 'Only a super admin can change a decision.',
       body: report?.enabled ? <HeldTable client={client} report={report} /> : null,
     },
   ]
