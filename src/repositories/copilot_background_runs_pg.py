@@ -26,6 +26,27 @@ def _updated_prompt(prompt: str, instructions: list[str]) -> str:
     )
 
 
+def _failed_job_denials(error: Any) -> dict[str, Any]:
+    text = error if isinstance(error, str) else ""
+    start = text.find("{")
+    try:
+        body = json.loads(text[start:]) if start >= 0 else {}
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _denied_step_note(result: dict[str, Any]) -> str:
+    if not result.get("unattended_denials"):
+        return ""
+    tool = str(result.get("unattended_denied_tool") or "a step")[:120]
+    return (
+        f"\n\nThis background run skipped a step that needs your approval ({tool}), "
+        "because nobody can approve inside a background run. Write to me again and I will do that step "
+        "here in the conversation, where you get the approval card."
+    )
+
+
 class BackgroundRootClaim:
     def __init__(self, connection: Connection, transaction: Any, snapshot: dict[str, Any]) -> None:
         self.connection = connection
@@ -785,7 +806,7 @@ class CopilotBackgroundRunsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT j.status,j.payload_json,r.status AS run_status FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
+                        "SELECT j.status,j.payload_json,j.error,r.status AS run_status FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
                     ),
                     {"j": job_id, "r": binding["run_id"]},
                 )
@@ -795,7 +816,8 @@ class CopilotBackgroundRunsPgRepository:
             if row is None or row["status"] not in ("done", "failed"):
                 raise BackgroundRunRefused("background_result_not_terminal")
             payload = json.loads(row["payload_json"]) if isinstance(row["payload_json"], str) else row["payload_json"]
-            answer = (payload.get("result") or {}).get("answer")
+            outcome = payload.get("result") or _failed_job_denials(row["error"])
+            answer = outcome.get("answer")
             content = (
                 answer
                 if isinstance(answer, str) and answer.strip()
@@ -803,7 +825,7 @@ class CopilotBackgroundRunsPgRepository:
                 if row["run_status"] == "cancelled"
                 else "The background task ended without a verified result. Open the run details for its status."
             )
-            content = content[:60000]
+            content = content[:60000] + _denied_step_note(outcome)
             key = "agent_post:run:" + binding["run_id"] + ":background-result-v1"
             parts = [{"type": "text", "text": content, "background_run_result": {"v": 1, "run_id": binding["run_id"]}}]
             parent_id = binding["parent_session_id"]
