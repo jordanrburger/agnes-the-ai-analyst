@@ -164,9 +164,9 @@ def transfer_ownership(
         resource=artifact_id,
         params={"new_owner_user_id": new_owner, "actor_is_admin": True},
     )
-    from app.artifacts.access import effective_level
+    from app.artifacts.access import at_least, effective_level
 
-    if effective_level(user, updated) is None:
+    if not at_least(effective_level(user, updated), "manage"):
         return JSONResponse({"id": artifact_id, "owner_user_id": new_owner, "title": None, "title_hidden": True})
     return updated
 

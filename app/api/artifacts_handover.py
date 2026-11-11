@@ -25,7 +25,7 @@ from app.api.artifacts_admin import transfer_ownership_locked
 from app.artifacts.access import effective_levels, human_id
 from app.auth.access import require_admin, require_admin_not_agent_token
 from app.auth.super_admin import guard_ownership_transfer, guard_protected_account
-from src.artifacts.handover_warnings import Lookups, safe_handover_warnings, warning_context, with_pin_flag
+from src.artifacts.handover_warnings import Lookups, safe_handover_warnings, warning_context
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
 
@@ -102,7 +102,7 @@ class ReassignResultOut(BaseModel):
     title_hidden: bool = False
     outcome: str
     error: dict[str, Any] | None = None
-    warnings: list[WarningOut] = []
+    warnings: list[WarningOut] | None = None
     workflow_handover: dict[str, Any] | None = None
 
 
@@ -234,7 +234,7 @@ def _warning_counts(repo: Any, owner_id: str, lookups: Lookups) -> dict[str, int
     while True:
         rows = repo.owned_artifact_rows(owner_id, after=cursor, limit=1000)
         for row in rows:
-            for warning in safe_handover_warnings(with_pin_flag(repo, row), lookups):
+            for warning in safe_handover_warnings(row, lookups):
                 counts[warning["code"]] = counts.get(warning["code"], 0) + 1
         if len(rows) < 1000:
             return counts
@@ -272,7 +272,7 @@ def owned_by(
                 title_hidden=hidden,
                 status=row["status"],
                 data_mode=row.get("data_mode") or "none",
-                warnings=safe_handover_warnings(with_pin_flag(repo, row), lookups),
+                warnings=safe_handover_warnings(row, lookups),
             )
         )
     return OwnedByResponse(
@@ -424,7 +424,7 @@ def reassign(
             break
         last_attempted = artifact_id
         outcome, error, handover, seen = _transfer_one(repo, user, artifact_id, body.from_user_id, new_owner)
-        warnings = safe_handover_warnings(seen.get("context"), lookups)
+        warnings = safe_handover_warnings(seen.get("context"), lookups) if "pub" in seen else None
         if outcome == "moved":
             counts["moved"] += 1
             add(artifact_id, "moved", None, warnings=warnings, workflow_handover=handover)

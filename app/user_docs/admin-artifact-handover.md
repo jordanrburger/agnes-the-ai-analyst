@@ -59,7 +59,7 @@ this; an agent credential cannot.
   deputies are removed, and the webhook and trigger configuration is dropped.
 - **The expiry reminder agent is cleared** and agent content grants the old
   owner gave stop applying until the new owner grants them again.
-- **Personal Home pins** lose their owner-only data.
+- **Personal Home pins** may lose their owner-only data.
 - **Watches stay with the person who set them up.** A Space's members are still
   checked one by one against what the new owner can open.
 

@@ -431,3 +431,61 @@ def test_viewer_author_approval_follows_activity_and_the_authors_group(world):
     user_group_members_repo().add_member("new1", group, source="admin", added_by="test")
     users_repo().update(id="new1", active=False, deactivated_at=datetime.now(UTC))
     assert Lookups().author_approved("new1") is False
+
+
+def test_a_content_admin_with_only_read_access_gets_no_full_row_from_the_single_transfer(content_admin_mode):
+    from src.repositories import artifacts_repo
+
+    w = content_admin_mode
+    (a,) = w["make"](1)
+    with artifacts_repo().engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, a, {"admin1": "read"}, actor_id="analyst1")
+    response = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
+    assert response.status_code == 200
+    assert "chat_agent_id" not in response.json() and response.json()["owner_user_id"] == "new1"
+
+
+def test_results_for_artifacts_never_reached_carry_no_warning_list(world, monkeypatch):
+    from app.api import artifacts_handover as mod
+    from src.repositories import users_repo
+
+    ids = sorted(world["make"](2))
+    real = mod.transfer_ownership_locked
+
+    def deactivate_after_first(*args, **kwargs):
+        out = real(*args, **kwargs)
+        users_repo().update(id="new1", active=False, deactivated_at=datetime.now(UTC))
+        return out
+
+    monkeypatch.setattr(mod, "transfer_ownership_locked", deactivate_after_first)
+    results = _reassign(world, ids).json()["results"]
+    assert results[0]["warnings"] == [] and results[1]["warnings"] is None
+
+
+def test_the_workflow_flag_and_the_pin_warning_need_no_object_store(world, monkeypatch):
+    from src.artifacts.handover_warnings import handover_warnings
+    from src.repositories import artifacts_repo, workflows_repo
+
+    (a,) = world["make"](1)
+    with artifacts_repo().engine.begin() as conn:
+        workflows_repo().create_in(conn, a, "analyst1", 1)
+    row = artifacts_repo().handover_rows([a])[a]
+    assert row["is_workflow"] is True
+
+    def no_store():
+        raise AssertionError("the warning helpers must not touch the object store")
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", no_store)
+    codes = {w["code"] for w in handover_warnings(row, _Lookups())}
+    assert "workflow" in codes
+
+    pin = {
+        "data_mode": "viewer",
+        "owner_user_id": "analyst1",
+        "created_by_context": {"source": "chat_pin", "user_id": "analyst1", "query_key": "k"},
+    }
+    plain = {**pin, "created_by_context": {"source": "api"}}
+    elsewhere = {**pin, "owner_user_id": "someone"}
+    assert "owner_only_pin" in {w["code"] for w in handover_warnings(pin, _Lookups())}
+    assert "owner_only_pin" not in {w["code"] for w in handover_warnings(plain, _Lookups())}
+    assert "owner_only_pin" not in {w["code"] for w in handover_warnings(elsewhere, _Lookups())}

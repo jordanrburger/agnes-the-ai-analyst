@@ -26,7 +26,7 @@ MESSAGES: dict[str, str] = {
     "agent_content_grants": (
         "Agent content grants given by the previous owner stop applying; the new owner grants them again."
     ),
-    "owner_only_pin": "This is a personal Home pin; its owner-only data stops after the transfer.",
+    "owner_only_pin": "This is a personal Home pin and may lose its owner-only data after the transfer.",
 }
 
 
@@ -72,7 +72,7 @@ def handover_warnings(row: dict[str, Any], lookups: Lookups) -> list[dict[str, s
         codes.append("expiry_reminder_agent")
     if row.get("has_agent_content_grants"):
         codes.append("agent_content_grants")
-    if row.get("owner_only_pin"):
+    if _may_be_owner_only_pin(row):
         codes.append("owner_only_pin")
     return [{"code": code, "message": MESSAGES[code]} for code in codes]
 
@@ -87,21 +87,14 @@ def safe_handover_warnings(row: dict[str, Any] | None, lookups: Lookups) -> list
         return []
 
 
-def with_pin_flag(repo: Any, row: dict[str, Any]) -> dict[str, Any]:
-    from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
+def _may_be_owner_only_pin(row: dict[str, Any]) -> bool:
+    from src.artifacts.owner_only_data import is_chat_pin
 
-    if not is_chat_pin(row):
-        return row
-    try:
-        pub = repo.get(row["id"])
-        version = repo.get_version(row["id"], pub["head_version"]) if pub and pub.get("head_version") else None
-        flagged = bool(pub) and owner_only_chat_live_data(pub, version)
-    except Exception:
-        log.exception("artifact handover: could not evaluate the pin rule for %s", row.get("id"))
-        flagged = False
-    return {**row, "owner_only_pin": flagged}
+    if (row.get("data_mode") or "none") != "viewer" or not is_chat_pin(row):
+        return False
+    context = row.get("created_by_context") or {}
+    return str(context.get("user_id") or "") == str(row.get("owner_user_id") or "")
 
 
 def warning_context(repo: Any, artifact_id: str) -> dict[str, Any] | None:
-    row = repo.handover_rows([artifact_id]).get(artifact_id)
-    return with_pin_flag(repo, row) if row else None
+    return repo.handover_rows([artifact_id]).get(artifact_id)

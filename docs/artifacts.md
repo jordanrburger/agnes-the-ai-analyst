@@ -1653,12 +1653,11 @@ What moves and what does not:
   apply while granted by the current owner); the new owner grants them again.
 - **Watches** stay tied to the person who set them up. **Spaces:** a member is
   checked individually, so a Space whose members the new owner cannot open
-  stays hard to curate. A personal Home pin loses its owner-only data.
+  stays hard to curate. A personal Home pin may lose its owner-only data (a database-only check of the pin's provenance that may over-report; no warning helper reads the object store).
 
 Every result and every list row carries `warnings`. For a reassign they are
 computed from the state read under the reach lock before anything is written
-(so the agent content grants and the owner-only pin rule are judged against the
-old owner), for every artifact the lock was taken on, whatever its outcome; a
+(so the agent content grants are judged against the old owner), for every artifact the lock was taken on, whatever its outcome; a
 failure computing them leaves the outcome as it was and returns `[]`. One
 request always attempts at least one artifact, so a drain makes progress even
 when the budget is already spent.

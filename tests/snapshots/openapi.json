@@ -98475,12 +98475,18 @@
             "type": "boolean"
           },
           "warnings": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/WarningOut"
-            },
-            "title": "Warnings",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WarningOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings"
           },
           "workflow_handover": {
             "anyOf": [

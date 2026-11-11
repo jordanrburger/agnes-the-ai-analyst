@@ -72856,11 +72856,8 @@ export interface components {
              * @default false
              */
             title_hidden: boolean;
-            /**
-             * Warnings
-             * @default []
-             */
-            warnings: components["schemas"]["WarningOut"][];
+            /** Warnings */
+            warnings?: components["schemas"]["WarningOut"][] | null;
             /** Workflow Handover */
             workflow_handover?: {
                 [key: string]: unknown;
