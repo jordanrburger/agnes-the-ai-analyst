@@ -95,7 +95,7 @@ function AdminUsersRoute() {
   const [inviteError, setInviteError] = useState<string | null>(null)
   const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
   const endingPerson = deactivating ?? deleting
-  const personApps = useBoundApps(accountsClient.instanceApps, endingPerson?.id ?? null)
+  const personApps = useBoundApps(accountsClient.boundApps, endingPerson?.id ?? null)
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
@@ -558,7 +558,7 @@ function AdminUsersRoute() {
       />
       <DeactivateAccountDialog
         account={deactivatingAccount}
-        loadApps={accountsClient.instanceApps}
+        loadApps={accountsClient.boundApps}
         busy={toggleAccount.isPending}
         onCancel={() => setDeactivatingAccount(null)}
         onConfirm={() =>

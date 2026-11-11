@@ -53,7 +53,7 @@ function AdminUserDetailRoute() {
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const accounts = useMemo(() => serviceAccountApi(api), [api])
   const endsAccount = confirm?.kind === 'deactivate' || confirm?.kind === 'delete'
-  const boundApps = useBoundApps(accounts.instanceApps, endsAccount ? user_id : null)
+  const boundApps = useBoundApps(accounts.boundApps, endsAccount ? user_id : null)
   const [renaming, setRenaming] = useState(false)
   const [link, setLink] = useState<LinkResult | null>(null)
   const [sessionsOffset, setSessionsOffset] = useState(0)

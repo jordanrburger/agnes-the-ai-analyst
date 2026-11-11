@@ -128342,6 +128342,8 @@ export interface operations {
                 q?: string | null;
                 view?: string | null;
                 label?: string | null;
+                /** @description Admins only: just the apps bound to this service account id, every one of them, whatever service accounts v2 is set to. */
+                service_account?: string | null;
             };
             header?: {
                 authorization?: string | null;

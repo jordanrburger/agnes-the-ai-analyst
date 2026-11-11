@@ -509,15 +509,19 @@ function dataAppsOff(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
-export function useBoundApps(loadApps: () => Promise<InstanceApp[]>, accountId: string | null) {
+export function useBoundApps(
+  loadApps: (service_account_id: string) => Promise<InstanceApp[]>,
+  accountId: string | null,
+) {
   const query = useQuery({
-    queryKey: ['admin-bound-apps'],
-    queryFn: loadApps,
+    queryKey: ['admin-bound-apps', accountId ?? ''],
+    queryFn: () => loadApps(accountId ?? ''),
     enabled: accountId !== null,
+    staleTime: 0,
     retry: (count, error) => !dataAppsOff(error) && count < 1,
   })
-  const apps = (query.data ?? []).filter((app) => app.service_account?.id === accountId)
-  const unknown = query.isPending || (query.isError && !dataAppsOff(query.error))
+  const apps = query.data ?? []
+  const unknown = query.isFetching || (query.isError && !dataAppsOff(query.error))
   return { query, apps, blocked: accountId !== null && unknown }
 }
 
@@ -579,7 +583,7 @@ export function DeactivateAccountDialog({
 }: {
   account: { id: string; name?: string | null; email: string } | null
   detail?: ServiceAccountDetail
-  loadApps: () => Promise<InstanceApp[]>
+  loadApps: (service_account_id: string) => Promise<InstanceApp[]>
   busy: boolean
   onCancel: () => void
   onConfirm: () => void

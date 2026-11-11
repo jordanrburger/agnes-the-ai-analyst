@@ -46,8 +46,10 @@ export function serviceAccountApi(api: ApiClient) {
           body: mintBody(request),
         }),
       ),
-    instanceApps: (): Promise<InstanceApp[]> =>
-      unwrap(api.GET('/api/data-apps', { params: { query: { view: 'instance' } } })),
+    boundApps: (service_account_id: string): Promise<InstanceApp[]> =>
+      unwrap(
+        api.GET('/api/data-apps', { params: { query: { service_account: service_account_id } } }),
+      ),
     revokeToken: (token_id: string): Promise<unknown> =>
       unwrap(api.DELETE('/auth/admin/tokens/{token_id}', { params: { path: { token_id } } })),
   }
