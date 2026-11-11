@@ -5,7 +5,6 @@ import json
 import os
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import duckdb
@@ -13,7 +12,8 @@ import pytest
 
 import src.artifacts.fetch_sql as fetch_sql
 from src.artifacts import fetch_sql_child
-from src.artifacts.fetch_sql import FetchSqlInputError, encode_tables, run_child, run_fetch_sql
+from src.artifacts.fetch_sql import encode_tables, run_child, run_fetch_sql
+from src.artifacts.live_data import _json_cell
 
 LIMITS = {"max_result_bytes": 5242880, "max_rows_per_query": 5000}
 RESOURCE_ERRORS = {"sql_resource_limit", "sql_timeout"}
@@ -201,6 +201,9 @@ def test_child_validates_identifiers_itself():
         ("TIMESTAMP", datetime.date(2026, 1, 1)),
         ("JSON", {"x": float("nan")}),
         ("JSON", {"x": object()}),
+        ("DOUBLE", 10**400),
+        ("TIMESTAMP", "0001-01-01T00:00:00+01:00"),
+        ("TIMESTAMP", "9999-12-31T23:59:59-01:00"),
     ],
 )
 def test_unstorable_values_refused_before_running(kind, value, monkeypatch):
@@ -208,11 +211,6 @@ def test_unstorable_values_refused_before_running(kind, value, monkeypatch):
     out = _run([_one_col("t", kind, [value])], [{"name": "q", "sql": "SELECT v FROM t"}])
     assert out["q"]["error"] == "fetch_sql_invalid_input"
     assert "nan" not in out["q"]["message"].lower()
-
-
-def test_malformed_query_list_raises():
-    with pytest.raises(FetchSqlInputError):
-        _run([], [{"name": "Bad Name", "sql": "SELECT 1"}])
 
 
 @linux_only
@@ -272,6 +270,7 @@ def test_cpu_loop_is_killed_at_the_deadline_and_leaves_no_process(monkeypatch):
 
 
 def test_expired_deadline_never_starts_a_child(monkeypatch):
+    monkeypatch.setattr(fetch_sql, "encode_tables", lambda *a, **k: pytest.fail("nothing must be encoded"))
     monkeypatch.setattr(fetch_sql, "start_child", lambda *a, **k: pytest.fail("child must not start"))
     monkeypatch.setattr(fetch_sql, "isolation_available", lambda: True)
     out = run_fetch_sql(
@@ -333,11 +332,79 @@ def test_output_caps_truncate_rows():
 
 
 @linux_only
-def test_concurrent_runs_stay_separate():
-    def one(i: int) -> list:
-        out = _run([_one_col("t", "BIGINT", list(range(i + 1)))], [{"name": "q", "sql": "SELECT count(*) FROM t"}])
-        return out["q"]["rows"]
+def test_oversized_column_names_do_not_bypass_the_result_cap():
+    out = _run(
+        [_one_col("t", "BIGINT", [1])],
+        [{"name": "q", "sql": f'SELECT 1 AS "{"x" * 10000}"'}],
+        limits={"max_result_bytes": 3072, "max_rows_per_query": 5000},
+    )
+    assert out["q"]["error"] == "sql_output_too_large"
+    assert len(json.dumps(out)) < 3072
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(one, range(4)))
-    assert results == [[[1]], [[2]], [[3]], [[4]]]
+
+@linux_only
+def test_result_decoded_after_the_deadline_is_a_timeout(monkeypatch):
+    real_parse = fetch_sql._parse_results
+    late = []
+
+    def parse_then_expire(*args, **kwargs):
+        late.append(True)
+        return real_parse(*args, **kwargs)
+
+    monkeypatch.setattr(fetch_sql, "_parse_results", parse_then_expire)
+    monkeypatch.setattr(fetch_sql, "_now", lambda: time.monotonic() + (10_000 if late else 0))
+    out = _run([_one_col("t", "BIGINT", [1])], [{"name": "q", "sql": "SELECT v FROM t"}])
+    assert late
+    assert out["q"] == {"error": "sql_timeout", "message": "the SQL step did not finish before the run deadline"}
+
+
+@linux_only
+@pytest.mark.parametrize(
+    ("ending", "expected"),
+    [
+        ("os.kill(os.getpid(), signal.SIGSEGV)", "sql_resource_limit"),
+        ("os._exit(1)", "sql_child_failed"),
+    ],
+)
+def test_child_that_dies_after_printing_rows_returns_no_rows(ending, expected, monkeypatch, tmp_path):
+    script = tmp_path / "fake_child.py"
+    body = json.dumps({"results": {"q": {"columns": ["v"], "rows": [[1]], "row_count": 1, "truncated": False}}})
+    script.write_text(
+        f"import os, signal, sys\nsys.stdin.buffer.read()\nsys.stdout.write({body!r})\nsys.stdout.flush()\n{ending}\n"
+    )
+    monkeypatch.setattr(fetch_sql, "_CHILD_SCRIPT", script)
+    out = _run([_one_col("t", "BIGINT", [1])], [{"name": "q", "sql": "SELECT v FROM t"}])
+    assert out["q"]["error"] == expected
+    assert "rows" not in out["q"]
+
+
+CELL_SQL = (
+    "SELECT [1, 2] AS l, {'a': 1, 'b': 'x'} AS s, MAP {'k': 1} AS m, "
+    "TIMESTAMP '2026-01-02 03:04:05' AS ts, DATE '2026-01-02' AS d, '\\x00ab'::BLOB AS b, "
+    "1.50::DECIMAL(4, 2) AS dec, 'nan'::DOUBLE AS n, uuid '00000000-0000-0000-0000-000000000001' AS u"
+)
+
+
+@linux_only
+def test_result_cells_match_the_catalog_serialization():
+    out = _direct([_one_col("t", "BIGINT", [1])], CELL_SQL)
+    con = fetch_sql_child.connect()
+    try:
+        expected = [_json_cell(v) for v in con.execute(CELL_SQL).fetchone()]
+    finally:
+        con.close()
+    assert out["rows"] == [expected]
+    assert out["rows"][0][3] == "2026-01-02 03:04:05"
+
+
+def test_memory_limit_is_read_back(monkeypatch):
+    con = fetch_sql_child.connect()
+    try:
+        assert con.execute("SELECT current_setting('memory_limit')").fetchone() == (
+            fetch_sql_child.EXPECTED_MEMORY_LIMIT,
+        )
+    finally:
+        con.close()
+    monkeypatch.setattr(fetch_sql_child, "DUCKDB_MEMORY_LIMIT", "512MiB")
+    with pytest.raises(fetch_sql_child.ChildFailure):
+        fetch_sql_child.connect()

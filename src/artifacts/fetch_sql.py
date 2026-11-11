@@ -19,6 +19,7 @@ from typing import Any
 from src.artifacts.queries import HARD_MAX_ROWS, NAME_RE, _sql_error
 
 logger = logging.getLogger(__name__)
+_now = time.monotonic
 
 SQL_TYPES = frozenset({"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"})
 CHILD_ADDRESS_SPACE_BYTES = 1024 * 1024 * 1024
@@ -149,12 +150,16 @@ def encode_tables(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for row in rows:
             if not isinstance(row, (list, tuple)) or len(row) != width:
                 raise FetchSqlInputError(f"a row of table {name} does not match its {width} columns")
-            encoded_rows.append(
-                [
-                    _encode(column["type"], value, f"column {name}.{column['name']}")
-                    for column, value in zip(declared, row, strict=True)
-                ]
-            )
+            encoded_row: list[Any] = []
+            for column, value in zip(declared, row, strict=True):
+                where = f"column {name}.{column['name']}"
+                try:
+                    encoded_row.append(_encode(column["type"], value, where))
+                except (OverflowError, ValueError) as exc:
+                    if isinstance(exc, FetchSqlInputError):
+                        raise
+                    raise FetchSqlInputError(f"{where} holds a value that cannot be stored") from None
+            encoded_rows.append(encoded_row)
         out.append({"name": name, "columns": declared, "rows": encoded_rows})
     return out
 
@@ -282,7 +287,7 @@ class _Pump:
             return
 
 
-def _parse_results(raw: bytes, names: list[str]) -> dict[str, dict] | None:
+def _parse_results(raw: bytes, names: list[str], max_result_bytes: int) -> tuple[str, dict[str, dict]] | None:
     try:
         parsed = json.loads(raw)
     except ValueError:
@@ -293,7 +298,7 @@ def _parse_results(raw: bytes, names: list[str]) -> dict[str, dict] | None:
     if isinstance(fatal, dict):
         code, message = fatal.get("error"), fatal.get("message")
         if isinstance(code, str) and isinstance(message, str):
-            return _all_failed(names, code, message[:_MAX_MESSAGE_CHARS])
+            return "fatal", _all_failed(names, code, message[:_MAX_MESSAGE_CHARS])
         return None
     results = parsed.get("results")
     if not isinstance(results, dict) or set(results) != set(names):
@@ -311,8 +316,11 @@ def _parse_results(raw: bytes, names: list[str]) -> dict[str, dict] | None:
         columns, rows = entry.get("columns"), entry.get("rows")
         if not isinstance(columns, list) or not isinstance(rows, list) or not isinstance(entry.get("truncated"), bool):
             return None
-        out[name] = {"columns": columns, "rows": rows, "row_count": len(rows), "truncated": entry["truncated"]}
-    return out
+        result = {"columns": columns, "rows": rows, "row_count": len(rows), "truncated": entry["truncated"]}
+        if len(json.dumps(result, allow_nan=False)) > max_result_bytes:
+            result = _failure("sql_output_too_large", "the result exceeded the size limit")
+        out[name] = result
+    return "results", out
 
 
 def run_child(
@@ -327,7 +335,7 @@ def run_child(
         return {}
     if not isolation_available():
         return _all_failed(names, "sql_isolation_unavailable", "isolated SQL needs a Linux host")
-    remaining = deadline - time.monotonic()
+    remaining = deadline - _now()
     if remaining <= 0:
         return _all_failed(names, "sql_timeout", "the run reached its deadline before the SQL step")
     per_query = max(1, max_result_bytes - _RESULT_FRAME_BYTES)
@@ -347,6 +355,8 @@ def run_child(
         str(cpu_seconds),
         str(CHILD_OPEN_FILES),
     ]
+    if _now() >= deadline:
+        return _all_failed(names, "sql_timeout", "the run reached its deadline before the SQL step")
     workdir = tempfile.mkdtemp(prefix="agnes-fetch-sql-")
     proc: subprocess.Popen | None = None
     try:
@@ -358,26 +368,22 @@ def run_child(
         pump.start()
         timed_out = False
         try:
-            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+            proc.wait(timeout=max(0.0, deadline - _now()))
         except subprocess.TimeoutExpired:
             timed_out = True
         _kill_group(proc)
         proc.wait()
         pump.join()
         returncode = proc.returncode
-        if timed_out or time.monotonic() > deadline:
+        if timed_out or _now() > deadline:
             return _all_failed(names, "sql_timeout", "the SQL step did not finish before the run deadline")
         if pump.overflow:
             return _all_failed(names, "sql_output_too_large", "the SQL results exceeded the size limit")
-        parsed = _parse_results(bytes(pump.stdout), names)
-        if parsed is not None:
-            if returncode != 0:
-                logger.warning(
-                    "fetch SQL child exited with %s after reporting (stderr: %s)",
-                    returncode,
-                    _scrubbed_stderr(bytes(pump.stderr)),
-                )
-            return parsed
+        parsed = _parse_results(bytes(pump.stdout), names, max_result_bytes)
+        if _now() > deadline:
+            return _all_failed(names, "sql_timeout", "the SQL step did not finish before the run deadline")
+        if parsed is not None and (returncode == 0 or parsed[0] == "fatal"):
+            return parsed[1]
         logger.warning(
             "fetch SQL child failed with %s (stderr %d bytes: %s)",
             returncode,
@@ -409,6 +415,8 @@ def run_fetch_sql(
         if name in names:
             raise FetchSqlInputError(f"query {name} is declared twice")
         names.append(name)
+    if _now() >= deadline:
+        return _all_failed(names, "sql_timeout", "the run reached its deadline before the SQL step")
     try:
         encoded = encode_tables(tables)
         prepared: list[dict[str, Any]] = []

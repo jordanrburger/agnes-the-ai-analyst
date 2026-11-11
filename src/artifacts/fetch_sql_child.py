@@ -15,7 +15,8 @@ import duckdb
 
 NAME_RE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 SQL_TYPES = frozenset({"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"})
-DUCKDB_MEMORY_LIMIT = "256MB"
+DUCKDB_MEMORY_LIMIT = "256MiB"
+EXPECTED_MEMORY_LIMIT = "256.0 MiB"
 MAX_MESSAGE_CHARS = 2000
 _PARAMS_PER_INSERT = 2048
 _FETCH_CHUNK = 512
@@ -73,14 +74,15 @@ def connect() -> duckdb.DuckDBPyConnection:
     con.execute("SET GLOBAL TimeZone = 'UTC'")
     con.execute("SET enable_external_access = false")
     con.execute("SET lock_configuration = true")
-    names = list(_EXPECTED_SETTINGS)
+    names = [*_EXPECTED_SETTINGS, "memory_limit"]
     placeholders = ", ".join("?" for _ in names)
     actual = dict(
         con.execute(
             f"SELECT name, CAST(value AS VARCHAR) FROM duckdb_settings() WHERE name IN ({placeholders})", names
         ).fetchall()
     )
-    for name, expected in _EXPECTED_SETTINGS.items():
+    expected_settings = {**_EXPECTED_SETTINGS, "memory_limit": EXPECTED_MEMORY_LIMIT.lower()}
+    for name, expected in expected_settings.items():
         if str(actual.get(name, "")).lower() != expected:
             con.close()
             raise ChildFailure("sql_isolation_unavailable", f"the SQL engine setting {name} could not be applied")
@@ -169,8 +171,10 @@ def run_query(con: duckdb.DuckDBPyConnection, query: dict[str, Any], budget: lis
         columns = [str(d[0]) for d in cursor.description or []]
         size = len(json.dumps(columns))
         limit = min(per_query, budget[0])
+        if size > limit:
+            return {"error": "sql_output_too_large", "message": "the result's column names exceed the size limit"}
         rows: list[list[Any]] = []
-        truncated = size > limit
+        truncated = False
         while not truncated and len(rows) <= max_rows:
             chunk = cursor.fetchmany(min(_FETCH_CHUNK, max_rows + 1 - len(rows)))
             if not chunk:
