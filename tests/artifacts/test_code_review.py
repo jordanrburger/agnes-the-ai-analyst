@@ -367,18 +367,18 @@ COMPONENTS_KPI = (
 )
 
 
-@pytest.mark.parametrize("starter_sections", [False, True])
-def test_a_report_built_from_agnes_components_is_approved_without_a_model(env, monkeypatch, starter_sections):
+@pytest.mark.parametrize(
+    "sections", [None, [], [{"id": "status", "title": "Status"}, {"id": "provenance", "title": "Provenance"}]]
+)
+def test_a_report_built_from_agnes_components_is_approved_without_a_model(env, monkeypatch, sections):
     from src.artifacts.report_starter import skeleton_html
 
     svc, _jobs, _notes = env
     fake = _model(monkeypatch, _FakeModel({"verdict": "unknown", "findings": []}))
-    sections = [{"id": "status", "title": "Status"}, {"id": "provenance", "title": "Provenance"}]
-    for html in (COMPONENTS_KPI, skeleton_html(sections if starter_sections else [])):
-        pub = _viewer_artifact(svc, html)
-        assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
-        assert svc.repo.get_version(pub["id"], 1)["code_review_reviewer"] == "scan"
-        assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
+    pub = _viewer_artifact(svc, COMPONENTS_KPI if sections is None else skeleton_html(sections))
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
+    assert svc.repo.get_version(pub["id"], 1)["code_review_reviewer"] == "scan"
+    assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
     assert fake.calls == []
 
 
@@ -416,12 +416,11 @@ def test_the_model_is_told_what_the_components_do_on_the_system_channel(env, mon
 
 
 def test_a_trusted_script_whose_served_file_changed_is_not_trusted(env, monkeypatch):
+    from app.api.artifacts_reader import _STATIC_FILES
     from src.artifacts import code_review_trusted as trusted
 
     svc, _jobs, _notes = env
     fake = _model(monkeypatch, _FakeModel({"verdict": "unknown", "findings": []}))
-    from app.api.artifacts_reader import _STATIC_FILES
-
     assert trusted.verified_scripts() == frozenset(trusted.TRUSTED_SCRIPTS)
     for src, pinned in trusted.TRUSTED_SCRIPTS.items():
         assert _STATIC_FILES[src.removeprefix("/_static/")][0] == pinned.file

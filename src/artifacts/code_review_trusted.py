@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
+from src.artifacts.code_review_scan import ScanResult
+
 STATIC_ROOT = Path(__file__).resolve().parents[2] / "app" / "web" / "static"
 
 
@@ -69,8 +71,8 @@ _SCRIPT_OPEN = re.compile(r"<script", re.IGNORECASE)
 _FOREIGN_CONTENT = re.compile(r"<(?:svg|math)", re.IGNORECASE)
 
 
-def only_trusted_scripts(html: str, verified: frozenset[str]) -> bool:
-    if not verified or _FOREIGN_CONTENT.search(html):
+def only_trusted_scripts(html: str, scan: ScanResult, verified: frozenset[str]) -> bool:
+    if scan.segments or set(scan.active_markers) != {"script_tag"} or _FOREIGN_CONTENT.search(html):
         return False
     found = False
     for opening in _SCRIPT_OPEN.finditer(html):
@@ -92,11 +94,4 @@ def system_section(loaded: list[str], verified: frozenset[str]) -> str:
     return "\n".join([head, *(f"- {src}: {TRUSTED_SCRIPTS[src].description}" for src in named)])
 
 
-__all__ = [
-    "STATIC_ROOT",
-    "TRUSTED_SCRIPTS",
-    "TrustedScript",
-    "only_trusted_scripts",
-    "system_section",
-    "verified_scripts",
-]
+__all__ = ["TRUSTED_SCRIPTS", "only_trusted_scripts", "system_section", "verified_scripts"]

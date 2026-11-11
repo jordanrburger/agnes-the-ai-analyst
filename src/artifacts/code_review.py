@@ -634,19 +634,6 @@ def _prompt(
     return "\n".join(head) + f"\n\n<document>\n{chunk}\n</document>"
 
 
-def _system_prompt(scan: ScanResult, verified: frozenset[str]) -> str:
-    section = system_section(scan.external_scripts, verified)
-    return f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
-
-
-def _only_trusted_scripts(html: str, scan: ScanResult, verified: frozenset[str]) -> bool:
-    return (
-        not scan.segments
-        and set(scan.active_markers) == {"script_tag"}
-        and only_trusted_scripts(html, verified)
-    )
-
-
 def _chunks(html: str, scan: ScanResult, cfg: dict) -> tuple[str, list[str]] | None:
     """``(mode, chunks)`` to send, or ``None`` when too large to review.
 
@@ -1047,7 +1034,7 @@ def run_code_review_job(payload: dict) -> dict:
         # found no script" (review round 4: ``<script/>`` and legacy types).
         return finish("approved", [], reviewer="scan", note="the document has no script or other active content")
     verified = verified_scripts()
-    if _only_trusted_scripts(html, scan, verified):
+    if only_trusted_scripts(html, scan, verified):
         return finish(
             "approved",
             [],
@@ -1102,6 +1089,8 @@ def run_code_review_job(payload: dict) -> dict:
     llm_findings: list[dict] = []
     assessments: list[tuple[str, str]] = []  # (chunk verdict, its assessment)
     title = str(version.get("title") or "")
+    section = system_section(scan.external_scripts, verified)
+    system = f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
     for index, chunk in enumerate(chunks, start=1):
         remaining = deadline - time.monotonic()
         if remaining <= 1:
@@ -1115,7 +1104,7 @@ def run_code_review_job(payload: dict) -> dict:
                     max_tokens=LLM_MAX_OUTPUT_TOKENS,
                     json_schema=REVIEW_SCHEMA,
                     schema_name="artifact_code_review",
-                    system=_system_prompt(scan, verified),
+                    system=system,
                     timeout_s=remaining,
                 )
         except Exception as exc:  # noqa: BLE001 - LLMError, timeouts, transport: all fail closed
