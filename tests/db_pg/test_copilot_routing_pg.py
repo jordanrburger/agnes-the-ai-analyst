@@ -4476,7 +4476,10 @@ def test_named_provider_tiers_pick_each_calls_model_on_the_provider_path(routing
         sent = json.loads(request.content)
         seen.append((sent["model"], sent.get("reasoning_effort")))
         usage = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
-        return httpx.Response(200, json={"model": sent["model"], "usage": usage, "choices": []})
+        call = {"id": "call-" + sent["model"], "type": "function", "function": {"name": "bash", "arguments": "{}"}}
+        choice = {"message": {"content": "pong", "tool_calls": [call]}, "finish_reason": "tool_calls"}
+        answer = {"id": "answer-" + sent["model"], "model": sent["model"], "usage": usage, "choices": [choice]}
+        return httpx.Response(200, json=answer)
 
     async def run():
         await _ready(session)
@@ -4515,6 +4518,12 @@ def test_named_provider_tiers_pick_each_calls_model_on_the_provider_path(routing
         turn = read_turn(session.id)
         routed = routed_turn_usage(session.id, turn.turn_id)
         assert (sorted(routed["models"]), routed["cost_complete"]) == (["big", "small"], True)
+        answers, _ = audit_repo().query(action="copilot.model_response", resource="chat:" + session.id, limit=10)
+        recorded = [json.loads(row["params"]) if isinstance(row["params"], str) else row["params"] for row in answers]
+        assert sorted((row["model_response"], row["tool_use_ids"], row["provenance_complete"]) for row in recorded) == [
+            ("big", ["call-big"], True),
+            ("small", ["call-small"], True),
+        ]
 
     try:
         asyncio.run(run())

@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -53,9 +53,51 @@ def _stream_events(text: str) -> Iterator[dict[str, Any] | None]:
             yield event
 
 
-def read_completion(body: bytes, content_type: str) -> tuple[dict[str, Any] | None, _otel.CompletionSummary]:
+Capture = Callable[[Any], Any]
+
+
+class CompletionParts:
+    def __init__(self) -> None:
+        self.message_id: Any = None
+        self.text: list[str] = []
+        self.chars = 0
+        self.tool_ids: list[str] = []
+        self.finished = False
+
+    def read(self, event: dict[str, Any]) -> None:
+        if self.message_id is None:
+            self.message_id = event.get("id")
+        choices = event.get("choices")
+        for choice in choices if isinstance(choices, list) else []:
+            if not isinstance(choice, dict):
+                continue
+            self.finished = self.finished or bool(choice.get("finish_reason"))
+            message = choice.get("delta") if isinstance(choice.get("delta"), dict) else choice.get("message")
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            if isinstance(content, str) and content and self.chars <= _otel._RESPONSE_TEXT_MAX_CHARS:
+                self.text.append(content)
+                self.chars += len(content)
+            calls = message.get("tool_calls")
+            for call in calls if isinstance(calls, list) else []:
+                ident = call.get("id") if isinstance(call, dict) else None
+                if isinstance(ident, str) and ident and ident not in self.tool_ids:
+                    self.tool_ids.append(ident)
+
+    def provenance(self, model: Any, complete: bool) -> dict[str, Any]:
+        text = "".join(self.text)
+        blocks = [{"type": "text", "text": text}] if text else []
+        blocks += [{"type": "tool_use", "id": ident} for ident in self.tool_ids]
+        return _otel._response_provenance(self.message_id, model, blocks, complete and self.finished)
+
+
+def read_completion(
+    body: bytes, content_type: str, capture: Capture | None = None
+) -> tuple[dict[str, Any] | None, _otel.CompletionSummary]:
     summary = _otel.CompletionSummary()
     streamed = "text/event-stream" in (content_type or "").lower()
+    parts = CompletionParts()
     events: list[dict[str, Any] | None]
     if streamed:
         events = list(_stream_events(body.decode("utf-8", errors="replace")))
@@ -71,6 +113,7 @@ def read_completion(body: bytes, content_type: str) -> tuple[dict[str, Any] | No
         if event is None:
             done = True
             continue
+        parts.read(event)
         model = event.get("model")
         if summary.model is None and isinstance(model, str) and model:
             summary.model = model
@@ -87,6 +130,8 @@ def read_completion(body: bytes, content_type: str) -> tuple[dict[str, Any] | No
             summary.stream_error_type = kind if isinstance(kind, str) and _STOP_REASON.fullmatch(kind) else "error"
     if streamed:
         summary.stream_complete = done or summary.stop_reason is not None
+    if capture is not None:
+        summary.response_provenance = parts.provenance(capture(summary.model), True)
     if usage_block is None:
         return None, summary
     return {"model": summary.model, **usage_from_openai(usage_block)}, summary
@@ -96,13 +141,37 @@ def _reason(*values: Any) -> str | None:
     return next((value for value in values if isinstance(value, str) and _STOP_REASON.fullmatch(value)), None)
 
 
-def _read_response(response: Any, summary: _otel.CompletionSummary) -> dict[str, Any] | None:
+def _response_blocks(output: Any) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    for entry in output if isinstance(output, list) else [None]:
+        item: dict[str, Any] = entry if isinstance(entry, dict) else {}
+        kind = item.get("type")
+        if kind == "function_call":
+            blocks.append({"type": "tool_use", "id": item.get("call_id")})
+        elif kind == "reasoning":
+            blocks.append({"type": "thinking"})
+        elif kind == "message" and isinstance(item.get("content"), list):
+            for part in item["content"]:
+                written = isinstance(part, dict) and part.get("type") == "output_text"
+                blocks.append({"type": "text", "text": part.get("text")} if written else {})
+        else:
+            blocks.append({})
+    return blocks
+
+
+def _read_response(
+    response: Any, summary: _otel.CompletionSummary, capture: Capture | None = None
+) -> dict[str, Any] | None:
     if not isinstance(response, dict):
         return None
     model = response.get("model")
     if isinstance(model, str) and model:
         summary.model = model
     status = response.get("status")
+    if capture is not None:
+        summary.response_provenance = _otel._response_provenance(
+            response.get("id"), capture(summary.model), _response_blocks(response.get("output")), status == "completed"
+        )
     details = response.get("incomplete_details")
     summary.stop_reason = _reason(details.get("reason") if isinstance(details, dict) else None, status)
     if status == "failed":
@@ -114,9 +183,11 @@ def _read_response(response: Any, summary: _otel.CompletionSummary) -> dict[str,
     return {"model": summary.model, **usage_from_openai_responses(usage)}
 
 
-def read_response(body: bytes, content_type: str) -> tuple[dict[str, Any] | None, _otel.CompletionSummary]:
+def read_response(
+    body: bytes, content_type: str, capture: Capture | None = None
+) -> tuple[dict[str, Any] | None, _otel.CompletionSummary]:
     if "text/event-stream" in (content_type or "").lower():
-        stream = ResponseStream()
+        stream = ResponseStream(capture)
         stream.feed(body)
         usage, summary, _ = stream.finish()
         return usage, summary
@@ -125,41 +196,14 @@ def read_response(body: bytes, content_type: str) -> tuple[dict[str, Any] | None
         parsed = json.loads(body)
     except ValueError:
         parsed = None
-    return _read_response(parsed, summary), summary
+    return _read_response(parsed, summary, capture), summary
 
 
-class CompletionStream:
-    def __init__(self, content_type: str) -> None:
-        self.content_type = content_type
-        self.head = bytearray()
-        self.tail: collections.deque[bytes] = collections.deque()
-        self.tail_bytes = 0
-        self.forwarded = 0
-
-    def feed(self, chunk: bytes) -> None:
-        self.forwarded += len(chunk)
-        if len(self.head) < _EDGE_BYTES:
-            self.head.extend(chunk[: _EDGE_BYTES - len(self.head)])
-        self.tail.append(chunk)
-        self.tail_bytes += len(chunk)
-        while len(self.tail) > 1 and self.tail_bytes - len(self.tail[0]) >= _EDGE_BYTES:
-            self.tail_bytes -= len(self.tail.popleft())
-
-    def finish(self) -> tuple[dict[str, Any] | None, _otel.CompletionSummary, bool]:
-        truncated = self.forwarded > _EDGE_BYTES
-        mirrored = bytes(self.head) + b"\n" + b"".join(self.tail) if truncated else bytes(self.head)
-        usage, summary = read_completion(mirrored, self.content_type)
-        return usage, summary, truncated
-
-
-class ResponseStream:
+class LineStream:
     def __init__(self) -> None:
         self.line = bytearray()
         self.oversized = False
-        self.event: bytes | None = None
-        self.usage: dict[str, Any] | None = None
-        self.summary = _otel.CompletionSummary(stream_complete=False)
-        self.truncated = False
+        self.lost = False
 
     def feed(self, chunk: bytes) -> None:
         start = 0
@@ -182,9 +226,68 @@ class ResponseStream:
         line, oversized = bytes(self.line).strip(), self.oversized
         self.line.clear()
         self.oversized = False
+        self.read_line(line, oversized)
+
+    def read_line(self, line: bytes, oversized: bool) -> None:
+        raise NotImplementedError
+
+
+class CompletionStream(LineStream):
+    def __init__(self, content_type: str, capture: Capture | None = None) -> None:
+        super().__init__()
+        self.content_type = content_type
+        self.capture = capture
+        self.parts = CompletionParts()
+        self.head = bytearray()
+        self.tail: collections.deque[bytes] = collections.deque()
+        self.tail_bytes = 0
+        self.forwarded = 0
+
+    def feed(self, chunk: bytes) -> None:
+        self.forwarded += len(chunk)
+        if len(self.head) < _EDGE_BYTES:
+            self.head.extend(chunk[: _EDGE_BYTES - len(self.head)])
+        self.tail.append(chunk)
+        self.tail_bytes += len(chunk)
+        while len(self.tail) > 1 and self.tail_bytes - len(self.tail[0]) >= _EDGE_BYTES:
+            self.tail_bytes -= len(self.tail.popleft())
+        if self.capture is not None:
+            super().feed(chunk)
+
+    def read_line(self, line: bytes, oversized: bool) -> None:
+        if oversized:
+            self.lost = True
+        elif line.startswith(b"data:"):
+            try:
+                event = json.loads(line[len(b"data:") :])
+            except ValueError:
+                return
+            if isinstance(event, dict):
+                self.parts.read(event)
+
+    def finish(self) -> tuple[dict[str, Any] | None, _otel.CompletionSummary, bool]:
+        truncated = self.forwarded > _EDGE_BYTES
+        mirrored = bytes(self.head) + b"\n" + b"".join(self.tail) if truncated else bytes(self.head)
+        usage, summary = read_completion(mirrored, self.content_type)
+        if self.capture is not None:
+            self._close_line()
+            complete = summary.stream_complete is True and not self.lost
+            summary.response_provenance = self.parts.provenance(self.capture(summary.model), complete)
+        return usage, summary, truncated
+
+
+class ResponseStream(LineStream):
+    def __init__(self, capture: Capture | None = None) -> None:
+        super().__init__()
+        self.capture = capture
+        self.event: bytes | None = None
+        self.usage: dict[str, Any] | None = None
+        self.summary = _otel.CompletionSummary(stream_complete=False)
+
+    def read_line(self, line: bytes, oversized: bool) -> None:
         watched = self.event is None or self.event in _RESPONSE_EVENTS
         if oversized:
-            self.truncated = self.truncated or watched
+            self.lost = self.lost or watched
             return
         if not line:
             self.event = None
@@ -203,11 +306,11 @@ class ResponseStream:
             self.summary.stream_error_type = _reason(event.get("code")) or "error"
         elif kind in _RESPONSE_ENDS:
             self.summary.stream_complete = True
-            self.usage = _read_response(event.get("response"), self.summary) or self.usage
+            self.usage = _read_response(event.get("response"), self.summary, self.capture) or self.usage
 
     def finish(self) -> tuple[dict[str, Any] | None, _otel.CompletionSummary, bool]:
         self._close_line()
-        return self.usage, self.summary, self.truncated
+        return self.usage, self.summary, self.lost
 
 
 def _request_body(raw: bytes) -> tuple[dict[str, Any], str]:
@@ -281,14 +384,14 @@ def tier_body(raw: bytes, policy: Any, wire: str) -> bytes:
 class _Wire:
     path: str
     prepare: Callable[[bytes], tuple[bytes, str]]
-    read: Callable[[bytes, str], tuple[dict[str, Any] | None, _otel.CompletionSummary]]
-    stream: Callable[[str], CompletionStream | ResponseStream]
+    read: Callable[[bytes, str, Capture | None], tuple[dict[str, Any] | None, _otel.CompletionSummary]]
+    stream: Callable[[str, Capture | None], CompletionStream | ResponseStream]
 
 
 _WIRES = {
     OPENAI_COMPLETIONS_WIRE: _Wire(COMPLETION_PATH, prepare_body, read_completion, CompletionStream),
     OPENAI_RESPONSES_WIRE: _Wire(
-        RESPONSES_PATH, prepare_response_body, read_response, lambda content_type: ResponseStream()
+        RESPONSES_PATH, prepare_response_body, read_response, lambda content_type, capture: ResponseStream(capture)
     ),
 }
 
@@ -302,6 +405,7 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         TIER_HEADER,
         RoutedRequestBody,
         prepare_attempt_async,
+        record_model_response,
         release_attempt,
     )
     from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
@@ -408,6 +512,20 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
             **outcome,
         )
 
+    upstream_model = target.model
+    capture = (lambda name: model if name == upstream_model else name) if planned is not None else None
+
+    async def respond(summary: _otel.CompletionSummary, status_code: int, complete: bool, lost: bool) -> None:
+        if planned is not None:
+            await record_model_response(
+                planned.call_id,
+                context,
+                summary,
+                status_code=status_code,
+                body_complete=complete,
+                response_truncated=lost,
+            )
+
     def account(usage: dict[str, Any] | None) -> None:
         if not usage:
             return
@@ -496,7 +614,14 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
 
     if 200 <= resp.status_code < 300 and content_type.startswith("text/event-stream"):
         return StreamingResponse(
-            _passthrough(resp, served.stream(content_type), record=record, account=account, timing=timing),
+            _passthrough(
+                resp,
+                served.stream(content_type, capture),
+                record=record,
+                account=account,
+                timing=timing,
+                respond=respond,
+            ),
             status_code=resp.status_code,
             media_type=content_type,
             headers=broker._passthrough_response_headers(resp) or None,
@@ -510,7 +635,9 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     finally:
         await resp.aclose()
     usage, summary = (
-        served.read(resp.content, content_type) if resp.status_code == 200 else (None, _otel.CompletionSummary())
+        served.read(resp.content, content_type, capture)
+        if resp.status_code == 200
+        else (None, _otel.CompletionSummary())
     )
     account(usage)
     if resp.status_code == 200:
@@ -536,6 +663,7 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
             broker._upstream_error_reason(resp.content, resp.status_code, refusal) if resp.status_code >= 400 else None
         ),
     )
+    await respond(summary, resp.status_code, True, False)
     return broker._to_response(resp, budget_headers)
 
 
@@ -546,6 +674,7 @@ async def _passthrough(
     record: Callable[..., None],
     account: Callable[[dict[str, Any] | None], None],
     timing: Callable[[float | None], None],
+    respond: Callable[[_otel.CompletionSummary, int, bool, bool], Awaitable[None]],
 ) -> AsyncIterator[bytes]:
     forwarded = 0
     first_byte_at: float | None = None
@@ -576,6 +705,7 @@ async def _passthrough(
         )
         if exhausted:
             timing(first_byte_at)
+        await respond(summary, resp.status_code, exhausted and not upstream_failed, stream.lost)
 
 
 def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
