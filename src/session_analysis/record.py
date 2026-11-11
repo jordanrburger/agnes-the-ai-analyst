@@ -148,6 +148,7 @@ class Message:
     content: str
     by_other_person: bool = False
     author_user_id: str | None = None
+    turn_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -155,6 +156,7 @@ class ToolResult:
     tool_name: str
     output: str
     input: str = ""
+    turn_id: str = ""
 
 
 def tool_text(value: Any) -> str:

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _check_suggest_rate, _service, _translate
 from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
-from app.instance_config import artifacts_config
+from app import instance_config
 from src.artifacts.decisions import MAX_DECIDED_BY_CHARS, MAX_DECISION_TEXT_CHARS, MAX_DECISION_TITLE_CHARS
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
@@ -203,7 +203,7 @@ def suggest_decisions(number: int, ctx: Any = Depends(_require_read), svc: Any =
 
     user, pub, level = ctx
     actor = _actor(user, level=level)
-    config = artifacts_config()
+    config = instance_config.artifacts_config()
     try:
         svc.decisions.require_editor(actor, pub["id"])
         _check_suggest_rate(str(actor["id"]), config["summaries_suggest_per_minute"])

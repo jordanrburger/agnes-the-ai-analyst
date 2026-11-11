@@ -1186,8 +1186,8 @@ and `rapid` in both. The two registries are not written atomically:
   builds one at a time.
 
 Tags published before a workflow started mirroring them (2026-10-18 for
-most, later for `sha-*` and the `-rich` variants) are not backfilled. `prune-dev-tags.yml` deletes old CalVer images
-from GHCR only; the mirror repository's retention is set where it is defined.
+most, later for `sha-*` and the `-rich` variants) are not backfilled. `ghcr-retention.yml` deletes GHCR versions older than 7
+days; the mirror repository's retention is set where it is defined.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
@@ -1272,40 +1272,80 @@ inside the running `caddy` container with `/opt/agnes/Caddyfile` and recreates
 `caddy` when they differ. Expect a few seconds of refused connections on the
 tick that does it: about 2.5 s measured on a GCE VM.
 
-### `prune-dev-tags.yml` — weekly CalVer + GHCR housekeeping
+### `ghcr-retention.yml` — daily GHCR retention
 
-Cron `0 4 * * 0` (Sundays 04:00 UTC) + `workflow_dispatch`. Prunes legacy
-CalVer git tags (`dev-YYYY.MM.N`, `stable-YYYY.MM.N`) and the matching
-GHCR image versions older than `KEEP_MONTHS` (default `1` → keep current
-+ previous month). Floating aliases (`:stable`, `:rapid`, `:daily`, `:standard`, `:dev`, `*-latest`) are
-never matched: they are git-tagless, and the GHCR pass explicitly skips
-any version that shares a manifest with a floating alias to avoid
-collateral deletion of `:stable`/`:rapid` after a rollback re-tag (or of
-`:daily` while it still points at an old build).
+Cron `30 4 * * *` (04:30 UTC) + `workflow_dispatch`. Runs
+`scripts/ci/ghcr_retention.py`, which deletes every version of
+`ghcr.io/keboola/agnes-the-ai-analyst` created more than 7 days ago, except:
 
-**Manual preview** (no deletions, lists what would be pruned):
+- a version tagged `stable`, `rapid`, `daily`, `standard` or `dev`, whatever
+  its age, because `smoke-test`, `promote-daily.yml`, `rollback.yml` and the CI
+  layer cache read them;
+- a version tagged `deprecated-*`, because `rollback.yml` and
+  `promote-daily.yml` read the marker to skip a known-bad build;
+- an untagged version that is a child of a version the run keeps. Every build
+  is an OCI index with an image manifest and an attestation manifest as
+  untagged children, and deleting a child breaks the index that is still
+  tagged.
+
+A version that a kept version or any version younger than 7 days references,
+directly or through another index, is never deleted, as far as the listing at
+the start of the run shows: an index published during the run that references
+an old manifest is not seen. A manifest the run cannot read stops it before
+anything is deleted. Tagged versions go first, then untagged ones, each newest
+first; for the images `release.yml` pushes (a tagged index with untagged image
+and attestation manifests) an index is deleted before the manifests it
+references. Right before each DELETE attempt, retries included, the run reads
+the version again; if it gained a tag since the listing, the plan is stale and
+the run stops. The read and the DELETE are two API calls, so a re-tag that
+lands between them is not caught: a rollback or a promotion to a build older
+than 7 days that runs at the same time as retention can lose its image.
+`rollback.yml` picks the newest `stable-*` build without an age limit, so after
+a gap of more than 7 days between main builds even the automatic rollback can
+pick such a build.
+
+A run deletes at most 5,000 versions, one a second at most. GitHub may also
+limit writes to about 500 an hour; the run then waits as the response tells it
+to (at least a second, and up to 5 minutes at a time when it does not say)
+and stops starting new requests after 240 minutes; the job itself is cancelled
+at 250. A throttled run deletes about 2,000. The fifth network error or 5xx
+on one request fails the run; rate-limit responses are waited out separately
+until the deadline. The next
+day's run continues where it stopped; a run that stops early says so in its
+summary and still succeeds. Any other API error fails the run.
+
+**Preview** (the default for a manual run; lists what would be deleted):
 
 ```bash
-gh workflow run prune-dev-tags.yml \
-  --repo keboola/agnes-the-ai-analyst \
-  -f dry_run=true
+gh workflow run ghcr-retention.yml --repo keboola/agnes-the-ai-analyst
 ```
 
-**Force a wider window** (one-off aggressive cleanup):
+**Delete now** instead of waiting for 04:30 UTC:
 
 ```bash
-gh workflow run prune-dev-tags.yml \
-  --repo keboola/agnes-the-ai-analyst \
-  -f keep_months=3
+gh workflow run ghcr-retention.yml --repo keboola/agnes-the-ai-analyst -f dry_run=false
 ```
 
-Scheduled (cron) runs always prune for real; `dry_run` is honored only on
-manual dispatch. The script tracks per-tag remote-push / GHCR-DELETE
-failures and exits non-zero on any failure, so a refused remote push (tag-
-protection rule, missing scope) or a GHCR API error turns the cron run
-red instead of silently swallowing it. Local `git tag -d` is gated on
-successful remote push, so a refused delete leaves the local tag in place
-for retry on the next run.
+A deleted version can be restored for 30 days with
+`gh api -X POST /orgs/keboola/packages/container/agnes-the-ai-analyst/versions/<id>/restore`.
+An image is pullable again only when its index and the manifests it references
+are all restored. The run log lists every version it tried to delete as
+`deleting <id> <digest> <tags>`, written before the DELETE: restore the index, read its child digests with
+`docker buildx imagetools inspect --raw ghcr.io/keboola/agnes-the-ai-analyst@<index digest>`,
+and restore the versions the log lists with those digests.
+
+Not covered yet (TEAG-1789):
+
+- CalVer git tags (`dev-YYYY.MM.N`, `stable-YYYY.MM.N`) are no longer pruned;
+  `release.yml` pushes one per build.
+- The workflows that read GHCR still read it rather than the Artifact Registry
+  mirror: `release.yml` (smoke test, `e2e-bind-mount`, layer cache),
+  `rollback.yml`, `promote-daily.yml`, `image-rich.yml`,
+  `native-runtime-release.yml` and the `ci.yml` layer cache. A manual rollback
+  or promotion to a `stable-*` build older than 7 days therefore fails until
+  they read the mirror.
+- The `ghcr.io/keboola/agnes-the-ai-analyst` fallback in the compose files,
+  the host scripts and the module's `image_repo` default stays.
 
 ### `ci-cost-report.yml` — daily and weekly Actions cost and quality report
 
