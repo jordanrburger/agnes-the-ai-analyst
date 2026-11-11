@@ -284,6 +284,9 @@ def test_activate_refuses_merged_account(env):
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"]["code"] == "account_merged"
     assert _account("dup1") == (TOMBSTONE, False)
+    assert [
+        env.client.delete(f"/api/users/{user_id}", headers=env.admin).status_code for user_id in ("dup1", "analyst1")
+    ] == [204, 204]
 
 
 def _mint_pat(env, user_id: str, email: str) -> dict:

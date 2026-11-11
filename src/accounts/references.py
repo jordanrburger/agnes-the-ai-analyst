@@ -73,7 +73,8 @@ def _handler(table: str, column: str, handler: str) -> Ref:
 
 
 _ACCOUNT_REFS: tuple[Ref, ...] = (
-    *_keeps("account_merges", MERGE_RECORD, "merged_user_id", "survivor_user_id", "merged_by", "kept_email"),
+    *_keeps("account_merges", MERGE_RECORD, "merged_user_id", "merged_by", "kept_email"),
+    *_moves("account_merges", "survivor_user_id"),
     *_keeps("audit_log", AUDIT_TRAIL, "user_id"),
     *(Ref(table, "user_id", "user_id", "keep", IDENTITY_SWAP) for table in IDENTITY_TABLES),
     *_keeps("user_external_identities", IDENTITY_SWAP, "subject"),

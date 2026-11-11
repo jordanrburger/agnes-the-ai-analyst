@@ -18,8 +18,8 @@ def upgrade() -> None:
         return
     op.create_table(
         "account_merges",
-        sa.Column("merged_user_id", sa.Text(), sa.ForeignKey("users.id"), primary_key=True),
-        sa.Column("survivor_user_id", sa.Text(), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("merged_user_id", sa.Text(), sa.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column("survivor_user_id", sa.Text(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
         sa.Column("merged_by", sa.Text(), nullable=False),
         sa.Column("merged_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.Column("kept_email", sa.Text(), nullable=False),
