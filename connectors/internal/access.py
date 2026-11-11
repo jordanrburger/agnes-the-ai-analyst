@@ -1980,15 +1980,14 @@ def _materialized_internal_duckdb(
                         pg, conn, table, columns, masks or {}, select_list, where_clauses[table_id]
                     ):
                         to_copy.append(table_id)
-        else:
-            with engine.connect() as pg:
-                for table_id in refs:
-                    _bound_pg_statements(pg, give_up_at)
-                    _raise_if_over_materialisation_cap(pg, INTERNAL_TABLES_BY_ID[table_id], where_clauses[table_id])
         if to_copy:
             _internal_copy_slots.acquire(_seconds_until(give_up_at))
             holds_slot = True
             with engine.connect() as pg:
+                if not empty_copy:
+                    for table_id in to_copy:
+                        _bound_pg_statements(pg, give_up_at)
+                        _raise_if_over_materialisation_cap(pg, INTERNAL_TABLES_BY_ID[table_id], where_clauses[table_id])
                 for table_id in to_copy:
                     table, _, _, select_list = source_of(pg, table_id)
                     _copy_rows_from_pg(

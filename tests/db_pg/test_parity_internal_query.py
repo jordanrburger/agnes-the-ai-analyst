@@ -359,7 +359,7 @@ def test_database_error_while_copying_is_an_access_error_and_frees_its_slot_pg(_
     assert slots._active == 0
 
 
-def test_table_over_the_row_cap_is_refused_before_a_copy_slot_is_taken_pg(_env, monkeypatch):
+def test_table_over_the_row_cap_is_refused_and_frees_its_slot_pg(_env, monkeypatch):
     if _env != "pg":
         pytest.skip("the row cap guards the Postgres copy")
     from connectors.internal import access
@@ -380,12 +380,9 @@ def test_table_over_the_row_cap_is_refused_before_a_copy_slot_is_taken_pg(_env, 
     for index in range(3):
         audit_repo().log(user_id="ua", action=f"cap.row.{index}")
 
+    assert access.execute_internal_query(**query)[1] == [(3,)]
+    audit_repo().log(user_id="ua", action="cap.row.3")
+    with pytest.raises(access.InternalAccessError, match="too many"):
+        access.execute_internal_query(**query)
     slots.acquire()
-    try:
-        with pytest.raises(access.InternalQueryBusy):
-            access.execute_internal_query(**query)
-        audit_repo().log(user_id="ua", action="cap.row.3")
-        with pytest.raises(access.InternalAccessError, match="too many"):
-            access.execute_internal_query(**query)
-    finally:
-        slots.release()
+    slots.release()
