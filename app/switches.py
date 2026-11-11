@@ -1443,7 +1443,8 @@ SWITCHES: tuple[Switch, ...] = (
             "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
             "The same holds for every conversation with no pinned model once `chat.copilot.conversation.model` "
             "or `chat.copilot.work.model` names such a model. "
-            "Automatic model tiers, fast replies and background runs stay on Claude. Off: the Copilot engine "
+            "The three automatic model tiers (`chat.copilot.routing`) take such models too, all three from named "
+            "providers that speak one wire. Fast replies and background runs stay on Claude. Off: the Copilot engine "
             "accepts Claude models only, and a call for a named provider's model is refused without contacting "
             "the provider. Needs the sandbox image of the same release. Read on every call."
         ),

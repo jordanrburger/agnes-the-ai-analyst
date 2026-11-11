@@ -405,7 +405,7 @@ def _chat_harness_ok(chat_config) -> bool:
             provider_models = configured_models()
             current_model_policy(purpose="conversation", config=chat_config, provider_models=provider_models)
             current_model_policy(purpose="work", config=chat_config, provider_models=provider_models)
-            current_routing_policy(chat_config)
+            current_routing_policy(chat_config, provider_models)
             for agent in agents_repo().list(include_managed=True):
                 if agent.get("runtime", "sandbox") == "sandbox" and agent.get("model"):
                     current_model_policy(

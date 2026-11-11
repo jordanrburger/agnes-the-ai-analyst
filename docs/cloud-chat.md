@@ -2508,11 +2508,35 @@ chat:
   conversation that is already open moves to the model with its next message,
   and back to automatic model tiers once the setting names a Claude model
   again.
-- **What stays on Claude.** Everything else on the Copilot engine, through
-  `chat.llm.provider`: automatic model tiers, fast replies and background
-  runs. So does a pinned Claude model the engine serves itself, even when a
-  named provider lists the same id, and a model two providers list is served
-  by neither.
+- **Automatic model tiers on named providers' models.** The three tiers,
+  `chat.copilot.routing.light.model`, `standard.model` and `heavy.model`, take
+  such a model too. A conversation with no pinned model whose kind has no
+  fixed model (the two settings above left on a Claude model) then runs on
+  the tiers exactly as it does on Claude: it starts on the light tier, the
+  model asks for a higher tier before harder work, and the broker picks the
+  tier's model for each call, ties the call to the conversation's active turn
+  and counts tier changes against `chat.copilot.routing.max_changes`. The
+  three tiers are all Claude models or all named providers' models that speak
+  one wire: `openai_compat` and `vertex` providers share Chat Completions and
+  can be combined, an `openai` provider (Responses) only with itself. A tier's
+  `reasoning_effort` (`low`, `medium` or `high`) is sent with that tier's
+  calls; without it the provider's own `reasoning_effort` applies, and with
+  neither the call carries no effort. The Copilot runtime builds every
+  request for the light tier's model and the broker changes only the model
+  and the effort, so choose tiers whose models take the same request, such
+  as models of one family (`gpt-5.4-mini` with `gpt-5.4`,
+  `gemini-3-flash-preview` with `gemini-3.1-pro-preview`). The light model
+  must itself accept what the runtime sends: OpenAI refuses `gpt-5.4-nano`
+  there (`400`, a tool the model lacks). A sandbox reaches a tier's model
+  only through its tier: on the provider route the request must name the
+  light tier's model and carry the tier (`403 model_not_allowed` without it),
+  a tier sent on a route of another wire is `403 copilot_routing_unavailable`,
+  and the Claude path refuses such a conversation (`403 model_not_allowed`).
+- **What stays on Claude.** Fast replies and background runs, through
+  `chat.llm.provider`; both are off while the tiers are not Claude models. So
+  does a pinned Claude model the engine serves itself, even when a named
+  provider lists the same id, and a model two providers list is served by
+  neither.
 - **The wire.** It follows the provider's kind; an admin does not choose it.
   An `openai_compat` provider is spoken to with the OpenAI Chat Completions
   API: the in-sandbox Copilot runtime sends `POST /chat/completions` to the
@@ -2597,7 +2621,8 @@ chat:
   with `copilot_model_providers` or `llm_model_routing` off
   (`copilot_model_providers_required`), with `inprocess_llm_runtime` off
   while the model comes from an `openai` provider (the same code), on a model
-  no provider lists
+  no provider lists, or with tiers that mix Claude and named providers'
+  models or two wires
   (`copilot_policy_invalid`), or by removing the model from its provider
   (`ai_provider_model_still_default`). An instance file edited by hand into
   that state still starts chat, and every turn with no pinned model then fails
@@ -2680,7 +2705,9 @@ return to light for routine work. The internal `request_model_tier` tool
 selects a tier for the next provider request within the same native turn;
 it neither starts another user turn nor repeats a completed business tool.
 It adds no separate classifier inference. The default tier settings under
-`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high.
+`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high;
+the tiers can be named providers' models instead, see
+[a named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
 All requests retain adaptive thinking and the native message history,
 including opaque signed thinking blocks. An explicit agent model disables
 automatic choice. The maximum number of accepted tier requests is eight
@@ -3187,11 +3214,13 @@ The selected Docker/Copilot lightweight policy covers genuinely fresh ordinary
 chats and main agent conversations, alongside topics. Existing adaptive sessions
 are not converted into a fixed role. Ownership, privacy, model-pin,
 audience, profile and durable-turn checks still apply on every turn.
-A conversation on this policy leaves it when it gets one fixed model: its
-agent is given a pinned model, or `chat.copilot.conversation.model` names a
-[named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
-Its executor is then retired and replaced before the next turn, and the
-conversation continues on that model.
+A conversation on this policy leaves it when it gets one fixed model or the
+tiers stop being Claude models: its agent is given a pinned model,
+`chat.copilot.conversation.model` names a
+[named provider's model](#llm-provider-a-named-providers-model-copilot-engine),
+or the automatic model tiers are set to named providers' models. Its executor
+is then retired and replaced before the next turn, and the conversation
+continues on that model or those tiers.
 
 Eligible selected Copilot conversations can create one owned empty
 conversation on deliberate opening and prepare its Docker executor

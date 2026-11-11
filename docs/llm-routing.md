@@ -773,7 +773,8 @@ ai:
   the server-side calls above ignore it. A provider with `verify_ssl: false`
   is refused for chat. `chat.copilot.conversation.model` and
   `chat.copilot.work.model` take such a model too, and every conversation
-  with no pinned model then runs on it. Removing a model that a sandbox agent
+  with no pinned model then runs on it. The three automatic model tiers
+  (`chat.copilot.routing`) take such models as well. Removing a model that a sandbox agent
   still pins (`ai_provider_model_still_pinned`) or that one of those two
   settings names (`ai_provider_model_still_default`) is refused on save while
   the Copilot engine is selected. Details:

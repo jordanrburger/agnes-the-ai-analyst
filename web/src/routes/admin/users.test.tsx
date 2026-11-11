@@ -131,7 +131,11 @@ describe('AdminUsersPage', () => {
   })
 
   it('deactivates a person after confirmation', async () => {
-    mount({ 'POST /api/users/u1/deactivate': () => json({}) })
+    mount({
+      'POST /api/users/u1/deactivate': () => json({}),
+      'GET /api/admin/service-accounts/u1/bound-apps': () =>
+        json({ detail: 'Service account not found' }, 404),
+    })
     await screen.findByText('Ada Lovelace')
     await userEvent.click(screen.getByRole('switch', { name: 'Active — ada@example.com' }))
     const dialog = await screen.findByRole('dialog', { name: 'Deactivate this person?' })

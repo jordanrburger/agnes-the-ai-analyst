@@ -1222,6 +1222,12 @@ interactive session and never Admin-group-eligible.
   hold (`rights`), its tokens with their token scopes and the hosted apps
   bound to it (`bound_apps`: `slug`, `name`, `state`, `state_label`). `409
   service_accounts_v2_disabled` while the switch is off.
+- `GET /api/admin/service-accounts/{service_account_id}/bound-apps` — every
+  hosted app bound to the account, in the `bound_apps` shape, whatever
+  service accounts v2 is set to (an app can be bound with only Service apps
+  on). `404` when the id is not a service account; like every service
+  account route, `501` on the DuckDB backend. The account's Deactivate and
+  Delete dialogs read it.
 - `GET /api/admin/service-accounts` — list, with a per-account PAT summary
   (count, `last_used_at`, soonest `expires_at`).
 - `POST /api/admin/service-accounts/{service_account_id}/tokens` — mint a
@@ -7861,7 +7867,11 @@ carries `truncated: true` plus `truncated_cap` (and the additive
 `candidates_capped: true` — the same event under both names); a query with
 no usable (non-stopword) term to narrow by that still fills the cap is
 refused with a typed `422 search_query_too_broad` rather than ranking an
-arbitrary slice of the corpus. A search-backend outage (a database-side
+arbitrary slice of the corpus. When the word-by-word top-up runs out of its
+10-second budget, the response also carries `truncated: true` (source `body`,
+with a `truncated_note` saying the search ran out of time); if that left no
+result at all, the request is refused with `422 search_query_too_broad`,
+`reason: "capped_no_match"`. A search-backend outage (a database-side
 memory or operational failure) answers a typed `503 search_unavailable`
 instead of an anonymous server error.
 
@@ -9485,7 +9495,9 @@ metered server-side.
   see `/api/collections` above); a chunk-engine failure or an over-broad
   query on an oversized corpus degrades that ONE leg to empty (`degraded:
   {"chunk": "search_unavailable"}` + `degraded_note`) rather than failing
-  the whole combined search — the other legs keep answering. Every hit also
+  the whole combined search — the other legs keep answering. A chunk leg
+  whose word-by-word search ran out of time keeps the documents it found and
+  reports `degraded: {"chunk": "timed_out"}` with its own `degraded_note`. Every hit also
   carries `open` (spec §5.9): `{"native": {"destination": "library", "key":
   "<kind>:<id>"}}` when the hit's type is a Library kind
   (`app.library_model.LIBRARY_DISPATCH`; today only `plugin` hits qualify),

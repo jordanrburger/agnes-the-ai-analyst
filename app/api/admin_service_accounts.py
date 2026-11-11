@@ -658,6 +658,19 @@ def service_account_detail(
     )
 
 
+@router.get("/{service_account_id}/bound-apps", response_model=list[ServiceAccountBoundApp])
+def service_account_bound_apps(
+    service_account_id: str,
+    admin: dict = Depends(require_admin),
+):
+    """Every hosted app bound to this service account. Unlike the account
+    detail it answers while service accounts v2 is off, because an app can be
+    bound with only Service apps on; the account's Deactivate and Delete
+    dialogs read it. `404` when the id is not a service account."""
+    account = _get_service_account_or_404(service_account_id)
+    return _bound_apps(account["id"])
+
+
 class ArtifactAudienceRequest(BaseModel):
     """``None`` clears the account's authority to back a ``shared`` artifact
     entirely; ``[]`` is a real, narrower value — "may serve no group" — see

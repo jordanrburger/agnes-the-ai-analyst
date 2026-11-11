@@ -203,8 +203,8 @@ function ServiceAccountRoute() {
       />
       <DeactivateAccountDialog
         account={confirm?.kind === 'deactivate' ? (query.data ?? null) : null}
-        load={client.get}
-        checkApps
+        detail={query.data}
+        loadApps={client.boundApps}
         busy={setActive.isPending}
         onCancel={() => setConfirm(null)}
         onConfirm={() => setActive.mutate(false)}
