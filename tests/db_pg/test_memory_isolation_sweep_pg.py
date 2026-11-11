@@ -409,6 +409,7 @@ def _argument(name, world, conn):
         "now": datetime.now(UTC),
         "idle_before": datetime.now(UTC) + timedelta(days=1),
         "updated_before": datetime.now(UTC) + timedelta(days=1),
+        "before": datetime.now(UTC) + timedelta(days=1),
         "limit": 100,
         "waiting_reason": "budget_exhausted",
         "no_checks_reason": "no_checks",

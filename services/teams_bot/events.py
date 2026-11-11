@@ -29,9 +29,49 @@ _BLANK_RUNS = re.compile(r"\n{3,}")
 NEW_COMMAND_TTL_SECONDS = 86400
 CREATE_LOCK_TTL_SECONDS = 30
 CREATE_LOCK_WAIT_SECONDS = 10.0
-PREPARING_TYPING_MAX_SECONDS = 60.0
+LIVE_WAIT_SECONDS = 120.0
+PREPARING_TYPING_MAX_SECONDS = LIVE_WAIT_SECONDS
 NEW_COMMANDS = frozenset({"new", "/new"})
 _background_tasks: set[asyncio.Task[None]] = set()
+
+
+class _WorkingNote:
+    def __init__(self, activity: TeamsActivity, brand: str, receipt: str, holder: str) -> None:
+        self._activity = activity
+        self._receipt = receipt
+        self._holder = holder
+        self._task = asyncio.get_running_loop().create_task(self._post(brand))
+        self._adopted = False
+
+    @classmethod
+    async def start(cls, activity: TeamsActivity, brand: str) -> _WorkingNote | None:
+        receipt = f"teams:ack:{activity.conversation_id}:{activity.activity_id}" if activity.activity_id else ""
+        holder = uuid.uuid4().hex
+        if receipt and not await _lease(receipt, holder, NEW_COMMAND_TTL_SECONDS):
+            return None
+        return cls(activity, brand, receipt, holder)
+
+    async def _post(self, brand: str) -> str | None:
+        activity = self._activity
+        note = sender.text_activity(working_message(brand))
+        working_id = await sender.post_activity(activity.service_url, activity.conversation_id, note)
+        if working_id is None and self._receipt:
+            await _release(self._receipt, self._holder)
+        return working_id
+
+    def hand_to(self, sink: TeamsSinkBridge) -> None:
+        self._adopted = sink.adopt_working(self._task)
+
+    async def withdraw(self) -> None:
+        if self._adopted:
+            return
+        try:
+            working_id = await self._task
+        except Exception:
+            logger.warning("Teams working note could not be posted", exc_info=True)
+            return
+        if working_id is not None:
+            await sender.delete_activity(self._activity.service_url, self._activity.conversation_id, working_id)
 
 
 @dataclass(frozen=True)
@@ -153,6 +193,10 @@ def no_access_message(brand: str) -> str:
 
 def chat_unavailable_message() -> str:
     return "Chat is not available right now. Try again in a few minutes."
+
+
+def working_message(brand: str) -> str:
+    return f"_{brand} is working on it…_"
 
 
 def starting_message(brand: str) -> str:
@@ -448,7 +492,7 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: s
         brand=get_instance_brand(),
     )
     schedule(mgr.attach(chat_id, sink))
-    if not await mgr.wait_until_live(chat_id):
+    if not await mgr.wait_until_live(chat_id, timeout=LIVE_WAIT_SECONDS):
         await _tell(activity, starting_message(get_instance_brand()))
         return False
     return True
@@ -486,16 +530,28 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
     if text.strip().lower() in NEW_COMMANDS and activity.conversation_type != CHANNEL:
         await _start_new_conversation(app, mgr, activity, email)
         return
+    note = None
+    if activity.conversation_type == CHANNEL and await _thread_open_to(activity, email):
+        note = await _WorkingNote.start(activity, get_instance_brand())
     stop = asyncio.Event()
     typing = asyncio.create_task(_keep_typing(activity, stop))
     try:
-        await _deliver(app, mgr, activity, email, text)
+        await _deliver(app, mgr, activity, email, text, note)
     finally:
         stop.set()
         await asyncio.gather(typing, return_exceptions=True)
+        if note is not None:
+            await note.withdraw()
+
+
+async def _thread_open_to(activity: TeamsActivity, email: str) -> bool:
+    sessions = await asyncio.to_thread(_thread_sessions, activity.conversation_id)
+    return not sessions or any(s.user_email == email for s in sessions)
 
 
 async def _keep_typing(activity: TeamsActivity, stop: asyncio.Event) -> None:
+    if activity.conversation_type == CHANNEL:
+        return
     deadline = time.monotonic() + PREPARING_TYPING_MAX_SECONDS
     while not stop.is_set() and time.monotonic() < deadline:
         await sender.send_typing(activity.service_url, activity.conversation_id)
@@ -547,7 +603,9 @@ async def _session_id(app: Any, mgr: Any, activity: TeamsActivity, email: str) -
     return str(session.id)
 
 
-async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text: str) -> None:
+async def _deliver(
+    app: Any, mgr: Any, activity: TeamsActivity, email: str, text: str, note: _WorkingNote | None = None
+) -> None:
     from app.chat.manager import ConcurrencyCapHit
 
     try:
@@ -573,6 +631,8 @@ async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text
     await _drop_other_conversations(mgr, chat_id, activity.conversation_id)
     sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
     if sink is not None:
+        if note is not None:
+            note.hand_to(sink)
         sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
     sent = False
     try:
@@ -582,6 +642,7 @@ async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text
     finally:
         if not sent and sink is not None:
             await sink.stop_typing()
+            await sink.withdraw_working()
 
 
 def _place_enabled(place_id: str) -> bool:

@@ -1438,6 +1438,8 @@ SWITCHES: tuple[Switch, ...] = (
             "provider's `base_url` with the provider's own key from the vault, checks the agent's budgets and "
             "records the call in `llm_calls` under the provider's name. A provider's optional `reasoning_effort` "
             "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
+            "The same holds for every conversation with no pinned model once `chat.copilot.conversation.model` "
+            "or `chat.copilot.work.model` names such a model. "
             "Automatic model tiers, fast replies and background runs stay on Claude. Off: the Copilot engine "
             "accepts Claude models only, and a call for a named provider's model is refused without contacting "
             "the provider. Needs the sandbox image of the same release. Read on every call."
@@ -1746,43 +1748,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_analysis_quiet_window",
-        purpose="rollout",
-        issue=5924,
-        introduced="2026-10-29",
-        config_keys=("session_analysis", "quiet_window_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Lets `session_analysis.quiet_minutes` lengthen how long a chat conversation must be quiet before "
-            "it is analysed, so a conversation that pauses and resumes is analysed once instead of once per "
-            "burst. Needs `session_analysis` on. Off: the setting is ignored and the existing 5-minute wait "
-            "applies."
-        ),
-    ),
-    Switch(
-        name="session_analysis_telemetry_sessions",
-        purpose="kill",
-        config_keys=("session_analysis", "telemetry_sessions_enabled"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Session analysis of telemetry sessions. Off: no telemetry session is analysed, so it costs no AI call "
-            "and gives no facets or memory signals. Uploaded sessions and chat conversations are still analysed; a "
-            "session with both telemetry and an uploaded file is analysed from the file alone. On by default because "
-            "this analysis was already running when the switch was added. Off stops new analysis only and deletes "
-            "nothing. Turned back on, waiting sessions are analysed. Needs `session_analysis` on."
-        ),
-    ),
-    Switch(
         name="session_analysis_clustering",
         purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),
@@ -1798,107 +1763,6 @@ SWITCHES: tuple[Switch, ...] = (
             "Requires the `agnes[embeddings]` extra, which the standard image ships, for the "
             "embedding model and scikit-learn; without it every job skips and the page says so. "
             "It makes no LLM calls of its own."
-        ),
-    ),
-    Switch(
-        name="session_analysis_needs_attention",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-09",
-        config_keys=("session_analysis", "needs_attention", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A Needs attention section at the top of the Overview tab on /admin/session-analysis: "
-            "open Topic Findings and the worst problems in the selected window, each linking to its "
-            "conversations, finding, proposal or memory review. Computed in the page from existing "
-            "routes; it adds no route and makes no LLM call. Off: the page is unchanged. Needs "
-            "`session_analysis` on. Read on every request."
-        ),
-    ),
-    Switch(
-        name="session_analysis_run_end",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-09",
-        config_keys=("session_analysis", "run_end", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A verdict rule that files a chat conversation as a technical failure when the platform "
-            "recorded its latest agent run as stopped, instead of taking the model's opinion. It can "
-            "turn a success into a failure. `unknown` is not evidence. No LLM call and no prompt change; "
-            "it applies to conversations extracted from now on. Needs `session_analysis` on. "
-            "Postgres-only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="session_analysis_started_by",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-09",
-        config_keys=("session_analysis", "started_by", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Started by, Person and Agent filters on /admin/session-analysis, so success rates can be "
-            "read without automated conversations, which a schedule, webhook, delegation, workflow or "
-            "task set going, or conversations started by a call with an access token (the "
-            "`started_by`, `user_id` and `agent_id` parameters of /summary and `started_by` and "
-            "`user_id` of /facets). Needs `session_analysis` on. Postgres-only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="session_analysis_correct_refusal",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-09",
-        config_keys=("session_analysis", "correct_refusal", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Reads failed conversations for a Correct Refusal: the assistant rightly withheld what was "
-            "asked, such as one person's salary or a credential. Each failed conversation costs one small "
-            "AI call from stored text, with no transcript and no re-extraction, using "
-            "`session_analysis.correct_refusal.model`. A Correct Refusal stays visible and leaves failure "
-            "rates. Needs `session_analysis` on. Postgres-only. Read on every run."
-        ),
-    ),
-    Switch(
-        name="session_analysis_manual_capture",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-10",
-        config_keys=("session_analysis", "manual_capture", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An admin route that sends one chat conversation's stored signals to corporate memory now, "
-            "through the same capture the session-facets job runs "
-            "(`POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`). It is for a conversation "
-            "whose signals changed while the conversation did not, such as after a re-extraction, which the "
-            "job does not capture again. Each call spends one capture's AI calls. Needs `session_analysis` "
-            "and corporate memory on. Postgres-only. Read on every request."
         ),
     ),
     Switch(
@@ -1946,27 +1810,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_analysis_topic_findings",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-10-21",
-        config_keys=("session_analysis", "findings", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Topic Findings: a daily job that flags Conversation Topics and Categories with low "
-            "success, recurring missing knowledge or repeated teaching. Findings are listed on "
-            "the Improvement page, raise the Open Knowledge Questions in a flagged Topic and give "
-            "memory reviewers the Topic as context. A finding never changes anything by itself. "
-            "Needs `session_analysis` and clustering (Conversation Topics) on. Postgres-only. Makes no LLM calls. "
-            "Off by default."
-        ),
-    ),
-    Switch(
         name="agent_instruction_proposals",
         purpose="rollout",
         issue=4330,
@@ -1984,7 +1827,7 @@ SWITCHES: tuple[Switch, ...] = (
             "qualifies for an Instruction Proposal (failures across Topics, at least three people with none above "
             "a third, no open knowledge or skill proposal on the same conversations, instructions the loop can "
             "edit). Admins see them on the Improvement page beside Topic Findings. A finding changes nothing by "
-            "itself; nothing is drafted yet. Needs `session_analysis_topic_findings` on. Postgres-only. Makes no "
+            "itself; nothing is drafted yet. Needs `session_analysis` on. Postgres-only. Makes no "
             "LLM calls. Off by default."
         ),
     ),
@@ -2025,7 +1868,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Skill proposals: after each Topic Findings run, the drafter decides for every open low-success "
             "Topic Finding whether its failures are procedural (how to do something) and, when they are, "
             "drafts a skill proposal for an admin to review on the Improvement page. A skill proposal is "
-            "never applied in this release. Needs `session_analysis_topic_findings` on. Postgres-only. "
+            "never applied in this release. Needs `session_analysis` on. Postgres-only. "
             "One LLM call per finding, to the instance's configured provider. Off by default."
         ),
     ),
@@ -2125,6 +1968,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_team_hint_scope",
+        purpose="rollout",
+        issue=7101,
+        introduced="2026-11-10",
+        config_keys=("features", "memory_team_hint_scope"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A new proposal hinted as one team's knowledge reaches only the author's group when the author is in "
+            "exactly one group that not everyone belongs to; in several, it waits for a person, and Review offers "
+            "each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
+            "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
+            "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
+            "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
+            "lists groups, only those count, and while `memory_group_scoped_knowledge` is on that switch decides. "
+            "Off: proposals reach everyone their domains allow, as before. Needs `corporate_memory_v2` on. Read "
+            "when a batch of signals starts and on each Review request."
+        ),
+    ),
+    Switch(
         name="memory_defined_term_guard",
         purpose="rollout",
         issue=3839,
@@ -2186,6 +2053,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_check_fair_scoring",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-10",
+        config_keys=("corporate_memory_v2", "check_fair_scoring"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Makes a memory check's verdict mean what it says. Checks are drafted with a rule against questions "
+            "that state their own answer, and a check whose question holds most of its answer is flagged. A "
+            "neighbouring item's check fails a proposal only when it got worse by at least the margin and last "
+            "passed cleanly with its own item; one that did not is left out and its item re-checked, and a "
+            "proposal verified that way waits for the re-check to pass before automatic approval applies it. The "
+            "proposal's own checks still fail on any drop. A waiting proposal whose only evidence was withdrawn "
+            "says so and is never approved automatically; under `approval_policy: auto` it closes after 7 days "
+            "without live evidence. Needs `corporate_memory_v2` on. Off: checks are drafted, scored and shown "
+            "as before."
+        ),
+    ),
+    Switch(
         name="memory_proposal_merge",
         purpose="rollout",
         issue=3258,
@@ -2204,6 +2095,31 @@ SWITCHES: tuple[Switch, ...] = (
             "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
             "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
             "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
+        ),
+    ),
+    Switch(
+        name="memory_curator_routing",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-10",
+        config_keys=("corporate_memory_v2", "curator_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Routes Open Knowledge Questions and source gaps to the curators of their domain. A question or gap "
+            "with no domain set gets a suggested one, from the source gaps found in the same conversations or "
+            "from the wording of the domain and its knowledge; only admins see a suggestion, and the domain's "
+            "curators see it once an admin confirms it, one by one or in bulk. Questions sort by how many "
+            "people asked, then how many conversations, then how long they have waited; entries that state "
+            "something is missing rather than ask move to a Not questions view. Similar questions and similar "
+            "gaps are offered for merging as one cluster, and a merge keeps every count. Source gaps get "
+            "Open, Resolved and Dismissed views, Resolve for a gap that needs a fix at the source, a domain an "
+            "admin can set, and the questions each gap would answer. Needs `corporate_memory_v2` on. "
+            "Postgres-only. Makes no LLM calls. Off: both pages behave as before."
         ),
     ),
     Switch(
@@ -3302,12 +3218,15 @@ SWITCHES: tuple[Switch, ...] = (
             "the apps list and the admin apps list. Names stay as today: the Access analytics readers and "
             "the app Usage viewers list only opens recorded while the owner's tracking was on. Off: opens "
             "are recorded only where the owner turned tracking on, and only managers see the counts. "
+            "A hosted app's opens are also counted per page (the normalized path of each page the app's "
+            "server serves, at most 200 per app) and listed in the app's usage report to its owner, "
+            "collaborators and admins. "
             "It also adds an Apps page to the Activity center (`/admin/app-usage`) with opens, different "
             "people and last opened per app for the window chosen at the top of the page, and lets the "
             "optional `days` of `GET /api/admin/data-apps/usage`, `agnes admin apps usage --days N` and the "
             "MCP tool `admin_data_apps_usage` limit the same counts to a period. Off: that page and its "
-            "menu entry are hidden, the page answers 404 and `days` is ignored, so the counts stay all-time. "
-            "Postgres only. Read on every open and every list."
+            "menu entry are hidden, the page answers 404 and `days` is ignored, so the counts stay all-time, and no per-page counts are recorded or returned. "
+            "Postgres only. Read on every open, every list and every report."
         ),
     ),
     Switch(
@@ -5029,6 +4948,27 @@ SWITCHES: tuple[Switch, ...] = (
             "`agnes admin sharepoint facts-prune-excluded` removes the claims those documents already "
             "contributed, then sweeps the nodes and edges left without evidence. Off: the setting is "
             "refused, ignored if already stored, and the prune route answers 404. Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="facts_extract_since",
+        purpose="rollout",
+        issue=7126,
+        introduced="2026-11-10",
+        config_keys=("features", "facts_extract_since"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "A start date for fact extraction: a SharePoint connection's `extract_since` (YYYY-MM-DD, set "
+            "with `agnes admin sharepoint facts-config --extract-since`) keeps documents last changed in "
+            "SharePoint before that date out of every facts-extraction pass, counted as "
+            "`docs_skipped_before_since`, and out of the pending count. Documents named in a trial run are "
+            "still read. Clearing the date makes the older documents pending again. Off: the setting is "
+            "refused and ignored if already stored. Live, read on every call."
         ),
     ),
     Switch(

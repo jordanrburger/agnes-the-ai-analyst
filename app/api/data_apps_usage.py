@@ -33,6 +33,14 @@ class DataAppUsageViewer(BaseModel):
     last_opened_at: datetime | None = None
 
 
+class DataAppUsagePath(BaseModel):
+    path: str
+    opens: int
+    unique_viewers: int
+    share: float
+    last_opened_at: datetime | None = None
+
+
 class DataAppUsageOut(BaseModel):
     slug: str
     usage_tracking: bool
@@ -40,9 +48,10 @@ class DataAppUsageOut(BaseModel):
     summary: DataAppUsageSummary
     daily: list[DataAppUsageDay]
     viewers: list[DataAppUsageViewer]
+    paths: list[DataAppUsagePath] | None = None
 
 
-@router.get("/{slug}/usage", response_model=DataAppUsageOut)
+@router.get("/{slug}/usage", response_model=DataAppUsageOut, response_model_exclude_unset=True)
 def get_data_app_usage(
     slug: str,
     days: int = Query(default=usage.DEFAULT_DAYS, ge=1, le=usage.MAX_DAYS),
@@ -53,7 +62,9 @@ def get_data_app_usage(
     Owner, collaborator or Admin only. Opens are counted for every app while the instance's
     ``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``
     lists only opens recorded with ``usage_tracking`` on. An open is one signed-in person
-    loading the app's page, counted at most once per person per 15 minutes.
+    loading the app's page, counted at most once per person per 15 minutes. While the
+    ``open_counts`` switch is on, ``paths`` lists each page (normalized path) with its
+    opens, distinct people, share of the app's people and last opened time.
     """
     _feature_gate()
     row = _get_row_or_404(slug, user=user)

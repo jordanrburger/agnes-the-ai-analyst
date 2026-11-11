@@ -974,6 +974,30 @@ class TestMemoryOpenQuestionsSmoke:
         assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestMemorySourceGapsSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        base = "/api/memory/source-gaps"
+        assert c.get(base, headers=h).status_code == 404
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_curator_routing" or real(name))
+        responses = [
+            c.get(base, headers=h),
+            c.put(f"{base}/prop_x/domain", json={"domain_id": None}, headers=h),
+            c.post(f"{base}/merge", json={"gap_ids": ["prop_x", "prop_y"]}, headers=h),
+            c.post(f"{base}/domain-confirmations", json={"gap_ids": ["prop_x"]}, headers=h),
+            c.post("/api/memory/open-questions/domain-confirmations", json={"question_ids": ["q_x"]}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 5, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404], [r.text for r in responses]
+        assert responses[0].json()["gaps"] == []
+        assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
 class TestMemoryReceivedSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -5739,14 +5763,13 @@ class TestSessionAnalysisSmoke:
         )
         assert r.status_code == 409, r.text
 
-    def test_capture_is_refused_while_its_switch_is_off(self, seeded_app_both):
+    def test_capture_is_refused_while_session_analysis_is_off(self, seeded_app_both):
         env = seeded_app_both
         r = env["client"].post(
             "/api/admin/session-analysis/facets/chat/does-not-exist/capture",
             headers=self._headers(env),
         )
-        assert r.status_code == 404, r.text
-        assert r.json()["detail"]["code"] == "session_analysis_manual_capture_disabled"
+        assert r.status_code == 409, r.text
 
     def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
         """Clustering off closes the gate before session_topics_repo() (PG-only)

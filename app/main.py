@@ -402,10 +402,10 @@ def _chat_harness_ok(chat_config) -> bool:
         try:
             from src.repositories import agents_repo
 
-            current_model_policy(purpose="conversation", config=chat_config)
-            current_model_policy(purpose="work", config=chat_config)
-            current_routing_policy(chat_config)
             provider_models = configured_models()
+            current_model_policy(purpose="conversation", config=chat_config, provider_models=provider_models)
+            current_model_policy(purpose="work", config=chat_config, provider_models=provider_models)
+            current_routing_policy(chat_config)
             for agent in agents_repo().list(include_managed=True):
                 if agent.get("runtime", "sandbox") == "sandbox" and agent.get("model"):
                     current_model_policy(
@@ -987,6 +987,7 @@ from app.api.memory_domain_suggestions import (
 from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
+from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import admin_router as memory_review_admin_router
 from app.api.memory_review import router as memory_review_router
@@ -3964,6 +3965,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_source_gaps_router)
     app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)
     app.include_router(decision_requests_router)

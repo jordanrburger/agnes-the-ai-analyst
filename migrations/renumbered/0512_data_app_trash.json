@@ -8,7 +8,8 @@
     "0517_powerbi_sync_groups",
     "0518_teams_threads",
     "0519_session_failure_signatures",
-    "0520_sa_issue_conversations"
+    "0520_sa_issue_conversations",
+    "0521_data_app_path_usage_days"
   ],
-  "stamp": "0521_data_app_trash"
+  "stamp": "0522_data_app_trash"
 }

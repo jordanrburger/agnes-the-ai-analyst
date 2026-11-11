@@ -33,6 +33,7 @@ import {
 import { StatementBody } from './StatementBody'
 import { FINDINGS_PATH, itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
 import { proposalTitle } from './proposal-columns'
+import { AudienceHintNote } from './AudienceHintNote'
 import { ReachCell } from './ReachCell'
 import { RetiredItems } from './RetiredItems'
 import { movedToMemory } from './effects'
@@ -606,7 +607,11 @@ function effectFacts(proposal: Proposal) {
   ]
 }
 
-export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSection[] {
+export function proposalAside(
+  proposal: Proposal,
+  domains: Domain[],
+  showHint = false,
+): DetailSection[] {
   return [
     {
       id: 'facts',
@@ -621,6 +626,9 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
                     label: 'Reaches',
                     value: <ReachCell shared={proposal.shared_with} domains={domains} />,
                   },
+                  ...(showHint
+                    ? [{ label: 'Audience hint', value: <AudienceHintNote proposal={proposal} /> }]
+                    : []),
                   {
                     label: 'Domain',
                     value: (

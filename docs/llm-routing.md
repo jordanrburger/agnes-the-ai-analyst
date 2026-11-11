@@ -494,8 +494,8 @@ Behind the `llm_model_routing` rollout switch (off by default, see
 kind of server-side AI call instead of every call using the model its feature
 setting or `ai.model` names. Nothing changes until `ai.routes`, `ai.tiers` or
 `ai.prices` is set. Chat, Slack and every sandboxed agent run keep their own
-engine and are not routed. The one exception is an agent on the Copilot chat
-engine that pins a model a named provider lists; see *Chat on the Copilot
+engine and are not routed. The one exception is a conversation on the Copilot
+chat engine whose model a named provider lists; see *Chat on the Copilot
 engine* under *Named providers*.
 
 ### Keys
@@ -767,9 +767,12 @@ ai:
   more setting for this, `reasoning_effort` (`low`, `medium` or `high`,
   `openai_compat` only), sent with every chat call for its models; the
   server-side calls above ignore it. A provider with `verify_ssl: false` is
-  refused for chat. Removing a model that a sandbox agent still pins is
-  refused on save (`ai_provider_model_still_pinned`) while the Copilot engine
-  is selected. Details:
+  refused for chat. `chat.copilot.conversation.model` and
+  `chat.copilot.work.model` take such a model too, and every conversation
+  with no pinned model then runs on it. Removing a model that a sandbox agent
+  still pins (`ai_provider_model_still_pinned`) or that one of those two
+  settings names (`ai_provider_model_still_default`) is refused on save while
+  the Copilot engine is selected. Details:
   [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine).
 - **With the switch off** `ai.providers` is ignored at call time, the key
   routes answer `404 llm_model_routing_disabled`, the key cards are not shown

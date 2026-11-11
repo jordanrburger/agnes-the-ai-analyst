@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from fractions import Fraction
 
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.usage import CHAT_SOURCE
@@ -137,6 +138,18 @@ def _worse(node: dict) -> bool:
     return gap * WORSE_BY_DENOMINATOR >= WORSE_BY_POINTS * node["attributed"] * node["unattributed"]
 
 
+def _holds_within_topics(node_rows: Sequence[dict]) -> bool:
+    weighted, weight = Fraction(0), 0
+    for topic in _impact_by_node(node_rows, "topic").values():
+        if topic["attributed"] and topic["unattributed"]:
+            gap = Fraction(topic["unattributed_succeeded"], topic["unattributed"]) - Fraction(
+                topic["attributed_succeeded"], topic["attributed"]
+            )
+            weighted += gap * topic["attributed"]
+            weight += topic["attributed"]
+    return bool(weight) and weighted / weight >= Fraction(WORSE_BY_POINTS, WORSE_BY_DENOMINATOR)
+
+
 def _live_findings(findings_on: bool) -> dict[str, list[dict]]:
     if not findings_on:
         return {}
@@ -161,7 +174,7 @@ def _honest(body: dict, rows: Sequence[dict], *, findings_on: bool) -> dict:
     )
     column_rows: dict[str, list[dict]] = {}
     for level in LEVELS:
-        for row in attributed:
+        for row in rows:
             if row[HEALTH_LEVELS[level]] is not None:
                 column_rows.setdefault(row[HEALTH_LEVELS[level]], []).append(row)
     findings = _live_findings(findings_on)
@@ -169,9 +182,10 @@ def _honest(body: dict, rows: Sequence[dict], *, findings_on: bool) -> dict:
     for key in ("topics", "categories", "themes"):
         for node in body[key]:
             node["comparable"] = node["attributed"] >= MIN_COMPARED and node["unattributed"] >= MIN_COMPARED
-            node["worse_with_items"] = _worse(node)
+            node_rows = column_rows.get(node["node_id"], [])
+            node["worse_with_items"] = _worse(node) and _holds_within_topics(node_rows)
             if node["worse_with_items"]:
-                ids = {i for r in column_rows.get(node["node_id"], []) for i in reached.get(_key(r), set())}
+                ids = {i for r in node_rows if r["attributed"] for i in reached.get(_key(r), set())}
                 flagged_items[node["node_id"]] = sorted(ids)
     titles = memory_items_repo().current_titles(
         sorted({i for ids in flagged_items.values() for i in ids}), reader=MemoryReader.organisation()

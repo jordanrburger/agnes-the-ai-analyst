@@ -30,7 +30,7 @@ def _activity(text: str = "hello", activity_id: str = "act-1") -> events.TeamsAc
 
 @pytest.fixture
 def outbox(monkeypatch):
-    box = SimpleNamespace(sent=[], to=[], typing=[], cards=[], accept_cards=None)
+    box = SimpleNamespace(sent=[], to=[], typing=[], cards=[], accept_cards=None, posted=[], updated=[], deleted=[])
 
     async def send_text(service_url, conversation_id, text):
         box.sent.append(text)
@@ -45,6 +45,21 @@ def outbox(monkeypatch):
         box.cards.append(activity)
         return box.accept_cards is None or len(box.cards) <= box.accept_cards
 
+    async def post_activity(service_url, conversation_id, activity):
+        box.posted.append(activity["text"])
+        return f"note-{len(box.posted)}"
+
+    async def update_activity(service_url, conversation_id, activity_id, activity):
+        box.updated.append((activity_id, activity.get("text")))
+        return True
+
+    async def delete_activity(service_url, conversation_id, activity_id):
+        box.deleted.append(activity_id)
+        return True
+
+    monkeypatch.setattr(sender, "post_activity", post_activity)
+    monkeypatch.setattr(sender, "update_activity", update_activity)
+    monkeypatch.setattr(sender, "delete_activity", delete_activity)
     monkeypatch.setattr(sender, "send_text", send_text)
     monkeypatch.setattr(sender, "send_typing", send_typing)
     monkeypatch.setattr(sender, "send_activity", send_activity)
@@ -606,9 +621,10 @@ def test_channel_mentions_answer_in_the_thread_and_keep_notices_private(outbox, 
     ]
     assert mgr.attached[0][1].conversation_id == "19:general@thread.tacv2;messageid=100"
     assert mgr.sent[-1][:2] == ("sess-1", "what is MRR?")
+    assert len(outbox.posted) == 1 and outbox.deleted == []
 
     asyncio.run(_dispatch(events.parse_activity(_shared_payload("eve", "me too", activity_id="m-2")), _app(mgr)))
-    assert len(mgr.created) == 1 and len(mgr.sent) == 1
+    assert len(mgr.created) == 1 and len(mgr.sent) == 1 and len(outbox.posted) == 1
     assert (outbox.to[-1], outbox.sent[-1]) == ("dm:29:eve", events.thread_taken_message("Agnes"))
 
     monkeypatch.setattr(events.binding, "issue_code", lambda account: "secret-code")
@@ -618,6 +634,31 @@ def test_channel_mentions_answer_in_the_thread_and_keep_notices_private(outbox, 
     asyncio.run(_dispatch(events.parse_activity(_shared_payload("zed", "hi", activity_id="m-4")), _app(mgr)))
     assert outbox.to[-1] == "19:general@thread.tacv2;messageid=100"
     assert outbox.sent[-1] == events.link_in_chat_message("Agnes")
+
+    asyncio.run(_dispatch(activity, _app(mgr)))
+    assert len(outbox.posted) == 1
+
+
+def test_a_channel_thread_shows_a_working_note_the_answer_replaces(outbox):
+    async def run():
+        conversation = "19:general@thread.tacv2;messageid=1"
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id=conversation, chat_id="c1")
+
+        def note():
+            return asyncio.ensure_future(sender.post_activity(SERVICE_URL, conversation, {"text": "working"}))
+
+        assert bridge.adopt_working(note()) and not bridge.adopt_working(note())
+        await bridge.send_json({"type": "token", "text": "he"})
+        await bridge.send_json({"type": "assistant_message", "content": "the answer"})
+        await bridge.send_json({"type": "assistant_message", "content": "more"})
+        assert bridge.adopt_working(note())
+        await bridge.send_json({"type": "done", "turn_id": "t1"})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert outbox.typing == []
+    assert outbox.updated == [("note-1", "the answer")] and outbox.sent == ["more"]
+    assert outbox.deleted == ["note-3"]
 
 
 def test_group_chat_mentions_keep_one_conversation_per_person(outbox, shared):

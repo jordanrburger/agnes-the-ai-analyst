@@ -380,6 +380,29 @@ def test_an_exact_fifteen_point_gap_is_flagged():
     assert not _worse({**node, "unattributed_succeeded": 6})
 
 
+def test_a_gap_that_only_the_topic_mix_makes_is_not_flagged():
+    from src.corporate_memory.impact import _holds_within_topics
+
+    def rows(topic, attributed, succeeded):
+        return [
+            {
+                "source": "chat",
+                "thread_id": f"{topic}{attributed}{i}",
+                "attributed": attributed,
+                "task_succeeded": i < succeeded,
+                "topic_id": topic,
+                "cluster_id": None,
+                "cluster_is_misc": False,
+            }
+            for i in range(10)
+        ]
+
+    hard_mostly_reached = rows("hard", True, 2) + rows("hard", True, 2) + rows("hard", False, 2)
+    easy_mostly_not = rows("easy", True, 9) + rows("easy", False, 9) + rows("easy", False, 9)
+    assert not _holds_within_topics(hard_mostly_reached + easy_mostly_not)
+    assert _holds_within_topics(rows("hard", True, 2) + rows("hard", False, 5))
+
+
 def test_judgement_counts_decisions_made_without_a_reviewer_apart(w):
     from src.repositories import improvement_proposals_repo
 
