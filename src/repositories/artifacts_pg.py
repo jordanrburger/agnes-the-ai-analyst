@@ -3110,6 +3110,23 @@ class ArtifactsPgRepository:
             is not None
         )
 
+    def upsert_user_grant_in(
+        self, conn: Connection, artifact_id: str, user_id: str, level: str, *, actor_id: str
+    ) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_user_grants (artifact_id, user_id, level, assigned_by, assigned_at) "
+                    "VALUES (:pid, :uid, :level, :by, current_timestamp) "
+                    "ON CONFLICT (artifact_id, user_id) DO UPDATE SET level = EXCLUDED.level, "
+                    "assigned_by = EXCLUDED.assigned_by, assigned_at = current_timestamp "
+                    "WHERE artifact_user_grants.level <> EXCLUDED.level RETURNING 1"
+                ),
+                {"pid": artifact_id, "uid": user_id, "level": level, "by": actor_id},
+            ).first()
+            is not None
+        )
+
     def replace_user_grants(
         self, conn: Connection, artifact_id: str, grants: dict[str, str], *, actor_id: str
     ) -> GrantDiff:

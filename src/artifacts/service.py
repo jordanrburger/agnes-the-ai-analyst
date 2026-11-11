@@ -192,6 +192,9 @@ MENTION_JOB_KIND = "artifact-mention-deliver"
 MENTION_JOB_ATTEMPTS = 5
 MENTION_STALE_SECONDS = 300
 _MAX_REFRESH_INTERVAL_S = 2**31 - 1
+_DATA_SETTING_FIELDS = frozenset(
+    {"data_mode", "data_identity_user_id", "refresh_min_interval_s", "remote_allowed", "public_snapshot_allowed"}
+)
 
 
 def enqueue_mention_jobs(mention_ids: list[str]) -> None:
@@ -1539,6 +1542,7 @@ class ArtifactsService:
         snapshot_cover: covers.NormalizedCover | None = None,
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         properties: Any = None,
+        data_settings: dict[str, Any] | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -1568,10 +1572,29 @@ class ArtifactsService:
         built = self._build(content, title, design_repo, self.store, media=None)
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
-        manifest = self._validate_queries(queries, remote_allowed=False)
+        data_patch = self._create_data_patch(data_settings)
+        manifest = self._validate_queries(queries, remote_allowed=bool(data_patch.get("remote_allowed")))
         sealed_actions = self._sealed_actions(self._normalize_actions(actions), manifest, actor)
 
         artifact_id = ids.new_id()
+        if data_patch:
+            self._check_data_settings_gates(
+                actor=actor,
+                artifact={
+                    "id": artifact_id,
+                    "owner_user_id": self._user_id(actor),
+                    "visibility": visibility,
+                    "instance_audience": instance_audience,
+                    "data_mode": "none",
+                    "data_identity_user_id": None,
+                    "head_version": None,
+                    "created_by_agent_id": self._agent_id(actor),
+                    "created_by_context": actor.get("context") if isinstance(actor, dict) else None,
+                },
+                patch=data_patch,
+                manifest=lambda: manifest,
+                grants=lambda: ([], []),
+            )
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
         try:
             artifact = self._create_uploaded(
@@ -1598,6 +1621,7 @@ class ArtifactsService:
                 snapshot_cover=snapshot_cover,
                 in_version_txn=in_version_txn,
                 properties=checked_properties,
+                data_patch=data_patch,
             )
         except Exception:
             if cover_key is not None:
@@ -1651,6 +1675,7 @@ class ArtifactsService:
         snapshot_cover: covers.NormalizedCover | None = None,
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         properties: dict[str, Any] | None = None,
+        data_patch: dict[str, Any] | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1677,6 +1702,10 @@ class ArtifactsService:
         # overrides a presentation setting somebody may have chosen since.
         if author_slide_count(built[0].html) is not None:
             self.repo.update_settings(artifact["id"], presentation="start")
+        if data_patch:
+            self._write_data_settings(
+                actor=actor, artifact_id=artifact["id"], patch=data_patch, manifest_of=lambda _row: manifest
+            )
         # A failure below leaves an artifact row with no live version. That
         # is deliberate: the reserved row (if it survived) is the expiry job's
         # to clean, and cascade-deleting the parent here would orphan its blob
@@ -2443,6 +2472,49 @@ class ArtifactsService:
         """
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
+        patch = self._data_settings_patch(
+            data_mode=data_mode,
+            data_identity_user_id=data_identity_user_id,
+            refresh_min_interval_s=refresh_min_interval_s,
+            remote_allowed=remote_allowed,
+            public_snapshot_allowed=public_snapshot_allowed,
+        )
+        if not patch:
+            return self.data_settings(artifact_id)
+
+        artifact = self._write_data_settings(
+            actor=actor, artifact_id=artifact_id, patch=patch, manifest_of=self._head_manifest
+        )
+        self._shared_data_became_stale(artifact_id, actor)
+        if patch.get("data_mode") == "viewer":
+            from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
+
+            if not is_chat_pin(artifact):
+                self._request_code_review(artifact_id)
+            else:
+                fresh = self._require(artifact_id)
+                version = self.repo.get_version(artifact_id, fresh.get("head_version") or 0)
+                if not owner_only_chat_live_data(fresh, version):
+                    self._request_code_review(artifact_id)
+        return self.data_settings(artifact_id)
+
+    def _create_data_patch(self, data_settings: dict[str, Any] | None) -> dict[str, Any]:
+        if not data_settings:
+            return {}
+        unknown = sorted(set(data_settings) - _DATA_SETTING_FIELDS)
+        if unknown:
+            raise InvalidContent(f"unknown data setting: {', '.join(unknown)}")
+        return self._data_settings_patch(**data_settings)
+
+    def _data_settings_patch(
+        self,
+        *,
+        data_mode: str | None = None,
+        data_identity_user_id: str | None = None,
+        refresh_min_interval_s: int | None = None,
+        remote_allowed: bool | None = None,
+        public_snapshot_allowed: bool | None = None,
+    ) -> dict[str, Any]:
         patch: dict[str, Any] = {}
         if data_mode is not None:
             patch["data_mode"] = _one_of("data_mode", data_mode, ("none", "shared", "viewer"))
@@ -2459,9 +2531,51 @@ class ArtifactsService:
             patch["remote_allowed"] = bool(remote_allowed)
         if public_snapshot_allowed is not None:
             patch["public_snapshot_allowed"] = bool(public_snapshot_allowed)
-        if not patch:
-            return self.data_settings(artifact_id)
+        return patch
 
+    def _check_data_settings_gates(
+        self,
+        *,
+        actor: Any,
+        artifact: dict,
+        patch: dict[str, Any],
+        manifest: Callable[[], Manifest | None],
+        grants: Callable[[], tuple[list[str], list[str]]],
+    ) -> None:
+        artifact_id = artifact["id"]
+        effective_mode = patch.get("data_mode", artifact.get("data_mode") or "none")
+        identity = patch.get("data_identity_user_id", artifact.get("data_identity_user_id"))
+        if effective_mode == "viewer" and (artifact.get("data_mode") or "none") != "viewer":
+            from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
+            from src.artifacts.viewer_authors import require_approved_author
+
+            if not is_chat_pin(artifact) or not owner_only_chat_live_data(
+                artifact, self.repo.get_version(artifact_id, artifact.get("head_version") or 0), data_mode="viewer"
+            ):
+                require_approved_author(self._user_id(actor, required=False))
+        if effective_mode == "shared":
+            if patch.get("data_mode") == "shared":
+                from src.artifacts.mcp_fetch_admission import require_viewer_mode
+
+                require_viewer_mode("shared", manifest())
+            if not identity:
+                raise InvalidContent(
+                    "shared data needs a backing account",
+                    hint="pick a service account with an artifact audience, or use the viewer mode",
+                )
+            groups, users = grants()
+            self._require_audience_covers(artifact, groups, users, identity, actor)
+            if "data_mode" in patch or "data_identity_user_id" in patch:
+                self._require_identity_reads(identity, manifest())
+
+    def _write_data_settings(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        patch: dict[str, Any],
+        manifest_of: Callable[[dict], Manifest | None],
+    ) -> dict:
         # Validate and write under the artifact's reach lock, against a
         # artifact re-read under it: a concurrent share that widens the
         # grants then either lands first (and this check sees it) or waits
@@ -2471,47 +2585,16 @@ class ArtifactsService:
             artifact = self._require(artifact_id)
             self._reauthorize(actor, artifact, "manage")
             self._refuse_if_trashed(artifact)
-            effective_mode = patch.get("data_mode", artifact.get("data_mode") or "none")
-            identity = patch.get("data_identity_user_id", artifact.get("data_identity_user_id"))
-            if effective_mode == "viewer" and (artifact.get("data_mode") or "none") != "viewer":
-                # Per-reader data hands each reader's rows to this artifact's
-                # script: only an approved author may switch it on.
-                from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
-                from src.artifacts.viewer_authors import require_approved_author
-
-                if not is_chat_pin(artifact) or not owner_only_chat_live_data(
-                    artifact, self.repo.get_version(artifact_id, artifact.get("head_version") or 0), data_mode="viewer"
-                ):
-                    require_approved_author(self._user_id(actor, required=False))
-            if effective_mode == "shared":
-                if patch.get("data_mode") == "shared":
-                    from src.artifacts.mcp_fetch_admission import require_viewer_mode
-
-                    require_viewer_mode("shared", self._head_manifest(artifact))
-                if not identity:
-                    raise InvalidContent(
-                        "shared data needs a backing account",
-                        hint="pick a service account with an artifact audience, or use the viewer mode",
-                    )
-                self._require_audience_covers(artifact_id, identity, actor)
-                if "data_mode" in patch or "data_identity_user_id" in patch:
-                    self._require_identity_reads(identity, self._head_manifest(artifact))
+            self._check_data_settings_gates(
+                actor=actor,
+                artifact=artifact,
+                patch=patch,
+                manifest=lambda: manifest_of(artifact),
+                grants=lambda: (self.share_group_ids(artifact_id), self.share_user_ids(artifact_id)),
+            )
             guard = self._fetch_free_head_guard(artifact_id) if patch.get("data_mode") == "shared" else None
             self.repo.set_data_settings(artifact_id, guard=guard, **patch)
-        self._shared_data_became_stale(artifact_id, actor)
-        if patch.get("data_mode") == "viewer":
-            # Viewer data reaches the author's script; it waits for the
-            # head version's security review (src/artifacts/code_review.py).
-            from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
-
-            if not is_chat_pin(artifact):
-                self._request_code_review(artifact_id)
-            else:
-                fresh = self._require(artifact_id)
-                version = self.repo.get_version(artifact_id, fresh.get("head_version") or 0)
-                if not owner_only_chat_live_data(fresh, version):
-                    self._request_code_review(artifact_id)
-        return self.data_settings(artifact_id)
+        return artifact
 
     def _check_interval(self, value: Any) -> int:
         floor = int(self.limits.get("min_refresh_interval_s", 60) or 60)
@@ -2584,7 +2667,14 @@ class ArtifactsService:
                 extra={"tables": missing},
             )
 
-    def _require_audience_covers(self, artifact_id: str, identity_user_id: str, actor: Any = None) -> None:
+    def _require_audience_covers(
+        self,
+        artifact: dict,
+        groups: list[str],
+        users: list[str],
+        identity_user_id: str,
+        actor: Any = None,
+    ) -> None:
         from src.artifacts.audience import audience_covers
         from src.repositories import users_repo
 
@@ -2596,9 +2686,6 @@ class ArtifactsService:
                 "this account may not back an artifact",
                 hint="an admin sets a service account's artifact audience in /admin/service-accounts",
             )
-        artifact = self._require(artifact_id)
-        groups = self.share_group_ids(artifact_id)
-        users = self.share_user_ids(artifact_id)
         if not audience_covers(
             artifact,
             groups,
@@ -2885,9 +2972,7 @@ class ArtifactsService:
             if self._locked(conn, artifact_id)["status"] != "trashed":
                 raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
             keys = self.repo.delete_in(conn, artifact_id)
-            self.repo.enqueue_blob_deletions(
-                conn, artifact_id, list(dict.fromkeys([*keys, *derived, *listed_assets]))
-            )
+            self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived, *listed_assets])))
         from src.repositories import resource_grants_repo
 
         resource_grants_repo().delete_by_resource("artifact", artifact_id)

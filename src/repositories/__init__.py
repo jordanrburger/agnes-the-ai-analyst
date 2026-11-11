@@ -313,6 +313,7 @@ __all__ = [
     "product_events_repo",
     "ops_export_repo",
     "artifact_access_requests_repo",
+    "artifact_ownership_transfers_repo",
     "artifact_comments_repo",
     "design_systems_repo",
     "content_system_example_imports_repo",
@@ -1241,6 +1242,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_access_requests": {
         PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
+    },
+    "artifact_ownership_transfers": {
+        PG: ("src.repositories.artifact_ownership_transfers_pg", "ArtifactOwnershipTransfersPgRepository"),
     },
     "notifications_inbox": {
         PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
@@ -2396,6 +2400,10 @@ def ops_export_repo() -> Any:
 def artifact_access_requests_repo() -> Any:
     """Artifact access requests (PG-only)."""
     return _build("artifact_access_requests")
+
+
+def artifact_ownership_transfers_repo() -> Any:
+    return _build("artifact_ownership_transfers")
 
 
 def notifications_inbox_repo() -> Any:

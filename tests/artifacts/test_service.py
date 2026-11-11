@@ -2308,6 +2308,136 @@ def test_the_viewer_mode_and_the_cadence_floor(svc, catalog, monkeypatch):
     assert svc.data_settings(pub["id"])["refresh_min_interval_s"] == 120
 
 
+_REMOTE_QUERIES = [{"name": "sessions", "sql": "SELECT * FROM web_sessions"}]
+_VIEWER_ON = {"data_mode": "viewer", "remote_allowed": True}
+
+
+def _agent_actor():
+    from app.auth.session_principal import AgentPrincipal
+
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="a1",
+        owner_user_id="u2",
+        owner_email="b@example.com",
+        intersection={},
+        caller_user_id="u1",
+        caller_email="a@example.com",
+    )
+    return {"id": "u1", "agent_id": "a1", "principal": principal}
+
+
+def test_create_allows_remote_tables_and_live_data_in_one_call(svc, store, catalog, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    reviews = []
+    monkeypatch.setattr(svc, "_request_code_review", lambda artifact_id, **kw: reviews.append(artifact_id))
+    pub = _create(svc, queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    assert pub["head_version"] == 1
+    settings = svc.data_settings(pub["id"])
+    assert settings["data_mode"] == "viewer" and settings["remote_allowed"] is True
+    assert svc.repo.get_version(pub["id"], 1)["queries_key"] in store.objects
+    assert reviews == [pub["id"]]
+
+
+@pytest.mark.parametrize("data_settings", [None, {}, {"data_mode": None, "remote_allowed": None}])
+def test_create_without_effective_data_settings_still_refuses_a_remote_table(svc, catalog, data_settings):
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, queries=_REMOTE_QUERIES, data_settings=data_settings)
+    assert exc.value.code == "invalid_queries"
+    assert svc.repo.list_all() == []
+
+
+def test_create_with_viewer_data_by_an_unapproved_author_leaves_nothing_behind(svc, store, catalog, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    assert exc.value.code == "viewer_data_author_not_approved"
+    assert svc.repo.list_all() == []
+    assert store.objects == {}
+
+
+def test_create_shared_data_whose_audience_does_not_cover_a_public_artifact_is_refused(
+    svc, store, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers({"svc_sales": ["Sales"]}), raising=False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(
+            svc,
+            queries=_QUERIES,
+            visibility="public",
+            data_settings={"data_mode": "shared", "data_identity_user_id": "svc_sales"},
+        )
+    assert exc.value.code == "audience_exceeded"
+    assert svc.repo.list_all() == []
+    assert store.objects == {}
+
+
+def test_create_shared_data_whose_account_cannot_read_the_tables_is_refused(
+    make_svc, store, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    svc = make_svc(unreadable=["orders"])
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers({"svc_sales": ["Sales"]}), raising=False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(
+            svc,
+            queries=_QUERIES,
+            visibility="instance",
+            instance_audience="shared",
+            data_settings={"data_mode": "shared", "data_identity_user_id": "svc_sales"},
+        )
+    assert exc.value.code == "identity_cannot_read"
+    assert svc.repo.list_all() == []
+    assert store.objects == {}
+
+
+def test_create_shared_data_with_a_covering_account_stores_the_backing_account(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers({"svc_sales": ["Sales"]}), raising=False)
+    pub = _create(
+        svc,
+        queries=_QUERIES,
+        visibility="instance",
+        instance_audience="shared",
+        data_settings={"data_mode": "shared", "data_identity_user_id": "svc_sales", "refresh_min_interval_s": 600},
+    )
+    settings = svc.data_settings(pub["id"])
+    assert settings["data_mode"] == "shared" and settings["data_identity_user_id"] == "svc_sales"
+    assert settings["refresh_min_interval_s"] == 600
+
+
+def test_an_agent_creating_viewer_data_is_judged_as_the_human_the_version_is_authored_by(svc, catalog, monkeypatch):
+    asked: list[str | None] = []
+
+    def approved(uid):
+        asked.append(uid)
+        return uid == "u1"
+
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", approved)
+    monkeypatch.setattr(svc, "_request_code_review", lambda artifact_id, **kw: None)
+    pub = _create(svc, actor=_agent_actor(), queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    assert svc.data_settings(pub["id"])["data_mode"] == "viewer"
+    assert set(asked) == {"u1"}
+
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, actor=_agent_actor(), queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    assert exc.value.code == "viewer_data_author_not_approved"
+    assert len(svc.repo.list_all()) == 1
+
+
+def test_data_settings_changes_do_not_need_the_head_queries_when_no_identity_check_runs(svc, store, catalog, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    monkeypatch.setattr(svc, "_request_code_review", lambda artifact_id, **kw: None)
+    pub = _create(svc, queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    del store.objects[svc.repo.get_version(pub["id"], 1)["queries_key"]]
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], refresh_min_interval_s=600)
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="none", remote_allowed=False)
+    settings = svc.data_settings(pub["id"])
+    assert settings["refresh_min_interval_s"] == 600
+    assert settings["data_mode"] == "none" and settings["remote_allowed"] is False
+
+
 def test_data_settings_default_to_off(svc):
     pub = _create(svc)
     assert svc.data_settings(pub["id"]) == {

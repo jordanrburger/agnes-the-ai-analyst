@@ -42,7 +42,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, SkipValidation
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 from starlette.concurrency import run_in_threadpool
 
 from app.api._people_search import find_people
@@ -91,7 +91,7 @@ from app.artifacts.export_response import TempFileResponse
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
-from app.instance_config import artifacts_config, get_metric_governance_enabled
+from app import instance_config
 from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
@@ -116,6 +116,10 @@ _require_owner = require_artifact_level("owner")
 #: a public link to a signed-in person, as the reader host does
 #: (``app/artifacts/access.py::agent_read_level``).
 _require_agent_read = require_agent_read_level("read")
+
+
+def artifacts_config() -> dict:
+    return instance_config.artifacts_config()
 
 
 def _service() -> Any:
@@ -182,6 +186,21 @@ def _content_of(html: str | None, markdown: str | None, markdown_source: str | N
     return {"markdown": markdown}
 
 
+class DataSettingsUpdate(BaseModel):
+    data_mode: Literal["none", "shared", "viewer"] | None = None
+    data_identity_user_id: str | None = None
+    refresh_min_interval_s: int | None = None
+    remote_allowed: bool | None = None
+    public_snapshot_allowed: bool | None = None
+
+    def fields(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if v is not None}
+
+
+class CreateDataSettings(DataSettingsUpdate):
+    model_config = ConfigDict(extra="forbid")
+
+
 class ArtifactCreate(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     html: str | None = None
@@ -217,6 +236,14 @@ class ArtifactCreate(BaseModel):
         ),
     )
     queries: list[dict] | None = None
+    data_settings: CreateDataSettings | None = Field(
+        default=None,
+        description=(
+            "Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the "
+            "same gate before the first version exists. Send remote_allowed=true with data_mode 'viewer' or "
+            "'shared' to publish queries over remote tables in one call. Omitted, null or {} changes nothing."
+        ),
+    )
     actions: list[dict] | None = Field(
         default=None,
         description=(
@@ -664,7 +691,7 @@ def list_artifacts(
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
     )
-    governed = get_metric_governance_enabled()
+    governed = instance_config.get_metric_governance_enabled()
     from app.switches import switch_value
 
     opens_for_all = bool(switch_value("open_counts"))
@@ -778,7 +805,7 @@ def list_facets(
     )
     facets = svc.repo.list_view_facets(
         uid,
-        report=report and get_metric_governance_enabled(),
+        report=report and instance_config.get_metric_governance_enabled(),
         q=q,
         status=status,
         include_trashed=include_trashed,
@@ -877,6 +904,7 @@ def create_artifact(
         current={},
     )
     actor = _actor(user)
+    data_settings = body.data_settings.fields() if body.data_settings is not None else {}
     content = None
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
     content_system = body.content_system
@@ -913,6 +941,7 @@ def create_artifact(
             keywords=body.keywords,
             properties=body.properties,
             cover=body.cover,
+            data_settings=data_settings,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -920,7 +949,7 @@ def create_artifact(
         user_id=human_id(user),
         action="artifact.create",
         resource=pub["id"],
-        params={"visibility": pub["visibility"], "source_type": pub.get("source_type")},
+        params={"visibility": pub["visibility"], "source_type": pub.get("source_type"), **data_settings},
     )
     return {**pub, "notices": publish_notices(body.html, pub)}
 
@@ -1895,17 +1924,6 @@ def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage), svc:
 # ---------------------------------------------------------------------------
 # live data (wave 2, Task 4, spec §2.1/§2.3/§6)
 # ---------------------------------------------------------------------------
-class DataSettingsUpdate(BaseModel):
-    data_mode: Literal["none", "shared", "viewer"] | None = None
-    data_identity_user_id: str | None = None
-    refresh_min_interval_s: int | None = None
-    remote_allowed: bool | None = None
-    public_snapshot_allowed: bool | None = None
-
-    def fields(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if v is not None}
-
-
 @router.get("/{artifact_id}/data-settings", response_model=ArtifactDataSettings, response_model_exclude_unset=True)
 def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
