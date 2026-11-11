@@ -424,12 +424,13 @@ def reassign(
         outcome: str,
         error: dict[str, Any] | None = None,
         locked_hidden: bool | None = None,
+        locked_title: str | None = None,
         **extra: Any,
     ) -> None:
-        title, hidden = titles.get(artifact_id, (None, False))
+        title, hidden = titles.get(artifact_id, (None, True))
         if locked_hidden is not None:
             hidden = locked_hidden
-            title = None if hidden else title
+            title = None if hidden else (locked_title if locked_title is not None else title)
         if hidden:
             extra = {"warnings": None, "workflow_handover": None}
             error = hide_private_error(error)
