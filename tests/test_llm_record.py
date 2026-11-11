@@ -89,6 +89,15 @@ def test_usage_from_openai_splits_cached_prompt_tokens():
 
     assert usage_from_openai(_Plain())["input_tokens"] == 5
 
+    reasoning_apart = {
+        "prompt_tokens": 6,
+        "completion_tokens": 5,
+        "total_tokens": 164,
+        "completion_tokens_details": {"reasoning_tokens": 153},
+    }
+    assert usage_from_openai(reasoning_apart)["output_tokens"] == 158
+    assert usage_from_openai({**reasoning_apart, "completion_tokens": 158})["output_tokens"] == 158
+
 
 # ---------------------------------------------------------------------------
 # The ledger sink — Postgres-only by construction, never fails the call
