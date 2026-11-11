@@ -103,7 +103,16 @@ export function realSignIn(r: SsoTestResult): ReactNode {
   const account = r.binding_account_email
   switch (r.binding_outcome) {
     case 'sign_in':
+      if (r.binding_rename_refusal)
+        return (
+          <>
+            sign in as {account}, which keeps its email instead of taking {r.email} (
+            <code>{r.binding_rename_refusal}</code>)
+          </>
+        )
       return `sign in as ${account} (already linked to this external identity)`
+    case 'rename':
+      return `sign in as ${account} and change the account's email to ${r.email} right after`
     case 'attach':
       return `link existing account ${account} (first SSO sign-in attaches by email)`
     case 'replace':

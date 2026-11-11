@@ -80570,6 +80570,8 @@ export interface components {
             binding_outcome?: string | null;
             /** Binding Refusal */
             binding_refusal?: string | null;
+            /** Binding Rename Refusal */
+            binding_rename_refusal?: string | null;
             /**
              * Display Name
              * @default

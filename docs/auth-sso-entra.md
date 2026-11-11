@@ -217,11 +217,23 @@ that contained:
 - **After an account links:** the identity is pinned to the validated token's
   `(tid, oid)` pair. Subject binding beats email — an email change in the
   customer tenant cannot re-target the login onto a different existing Agnes
-  account (drift is logged, never rewritten). A *different* principal
-  resolving to the same mailbox (canonically: email recycling after
-  offboarding) is **refused** with `sso_identity_conflict`; the recovery is
-  an explicit admin decision (`agnes admin sso unlink <user-id>`, or
-  deactivate the old account).
+  account. When the token asserts a different email than the linked account
+  holds, the account follows it only with the `account_email_change_and_merge`
+  switch on, and only when no other account holds the new address, neither
+  the old nor the new address grants admin rights by address
+  (`access.super_admins`, `SEED_ADMIN_EMAIL`), and the account is a person.
+  The rename runs right after the sign-in response: this sign-in completes
+  under the old email, the person's running conversations are stopped, and
+  the account carries the new email moments later (a failed rename is
+  retried at the next sign-in). Otherwise the account keeps its email and the
+  admin sees an `sso.identity.email_drift` audit row whose `reason`
+  (`email_taken`, `privileged_address`, `not_a_person`) says why;
+  `email_taken` means a second account holds the address, and the fix is to
+  merge it into this one. With the switch off the drift is only logged. A
+  *different* principal resolving to the same mailbox (canonically: email
+  recycling after offboarding) is **refused** with `sso_identity_conflict`;
+  the recovery is an explicit admin decision (`agnes admin sso unlink
+  <user-id>`, or deactivate the old account).
 
 **B2B guests** invited into the customer tenant authenticate too, and their
 `email` claim carries their external address — tenant pinning does not stop

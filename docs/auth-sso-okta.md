@@ -150,8 +150,19 @@ same shape. It follows the same rules as the Entra preset:
   the domain allowlist has passed.
 - **Every later sign-in** matches by `(provider_type, issuer, sub)` first.
   Subject binding beats email: an email change in Okta cannot re-target the
-  login onto a different existing account (drift is logged, never
-  rewritten).
+  login onto a different existing account.
+- **An email changed in Okta** is followed by the account only with the
+  `account_email_change_and_merge` switch on, and only when no other account
+  holds the new address, neither the old nor the new address grants admin
+  rights by address (`access.super_admins`, `SEED_ADMIN_EMAIL`), and the
+  account is a person. The rename runs right after the sign-in response: this
+  sign-in completes under the old email, the person's running conversations
+  are stopped, and the account carries the new email moments later (a failed
+  rename is retried at the next sign-in). Otherwise the account keeps its
+  email and the admin sees an `sso.identity.email_drift` audit row whose
+  `reason` (`email_taken`, `privileged_address`, `not_a_person`) says why;
+  `email_taken` means a second account holds the address, and the fix is to
+  merge it into this one. With the switch off the drift is only logged.
 - **A different Okta user** resolving to an already-bound mailbox is refused
   with `sso_identity_conflict` (email recycling after offboarding); recovery
   is `agnes admin sso unlink <user-id>` or deactivating the old account.

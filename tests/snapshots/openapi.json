@@ -121804,6 +121804,17 @@
             ],
             "title": "Binding Refusal"
           },
+          "binding_rename_refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Rename Refusal"
+          },
           "display_name": {
             "default": "",
             "title": "Display Name",

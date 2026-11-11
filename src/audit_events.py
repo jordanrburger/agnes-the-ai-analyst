@@ -105,6 +105,12 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A sign-in from another tenant of the bound SSO provider was refused; an admin relinks the identity.",
     ),
+    "sso.identity.email_drift": AuditEvent(
+        "sso.identity.email_drift",
+        "auth",
+        "An SSO sign-in asserted a different email than the account holds and the account kept its email; the "
+        "reason says why (email_taken: merge the other account into this one).",
+    ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
     "teams.bind": AuditEvent("teams.bind", "auth", "A Microsoft Teams account was linked to an Agnes user."),
     "teams.bind_code.read": AuditEvent(

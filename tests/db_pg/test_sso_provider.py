@@ -149,7 +149,7 @@ def _install_fake_client(monkeypatch, **kwargs) -> _FakeOAuthClient:
 # ---------------------------------------------------------------------------
 
 
-def _bind(**overrides):
+def _bind_full(**overrides):
     from app.auth.providers.sso import bind_external_identity
 
     kwargs = {
@@ -161,6 +161,10 @@ def _bind(**overrides):
     }
     kwargs.update(overrides)
     return bind_external_identity(**kwargs)
+
+
+def _bind(**overrides):
+    return _bind_full(**overrides)[:2]
 
 
 def _bind_okta(**overrides):
@@ -369,6 +373,104 @@ def test_bind_email_drift_logged_not_rewritten(sso_pg, caplog, pg_engine):
     from src.repositories import users_repo
 
     assert users_repo().get_by_id(user["id"])["email"] == "renamed@fabrikam.com"
+
+
+RENAMED = "renamed@example.com"
+
+
+def _switch_on_account_changes(client, admin_token) -> None:
+    body = {"sections": {"features": {"account_email_change_and_merge": True}}}
+    saved = client.post("/api/admin/server-config", json=body, headers=_h(admin_token))
+    assert saved.status_code == 200, saved.text
+
+
+def _link_analyst() -> None:
+    from src.repositories import user_external_identities_repo
+
+    user_external_identities_repo().link(
+        user_id="analyst1",
+        provider_type="entra_oidc",
+        tenant_id=TENANT_GUID.lower(),
+        subject="oid-1",
+        email_at_link="analyst@test.com",
+    )
+
+
+def _email_drift_rows(pg_engine) -> list[dict]:
+    import sqlalchemy as sa
+
+    with pg_engine.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT user_id, params FROM audit_log WHERE action = 'sso.identity.email_drift'")
+        ).mappings()
+        return [dict(row) for row in rows]
+
+
+def test_sso_follow_renames_on_subject_hit(sso_pg):
+    import asyncio
+
+    from starlette.requests import Request
+
+    from app.auth.providers.sso import follow_idp_email
+    from src.repositories import users_repo
+
+    client, admin_token = sso_pg
+    _switch_on_account_changes(client, admin_token)
+    _link_analyst()
+
+    user, error, follow_to = _bind_full(email=RENAMED)
+
+    assert error is None
+    assert user["id"] == "analyst1"
+    assert follow_to == RENAMED
+    asyncio.run(follow_idp_email("analyst1", follow_to, Request({"type": "http", "app": client.app, "headers": []})))
+    assert users_repo().get_by_id("analyst1")["email"] == RENAMED
+
+
+def test_sso_follow_refuses_listed_address(sso_pg, tmp_path, monkeypatch, pg_engine):
+    import yaml
+
+    from app.instance_config import reset_cache
+    from src.repositories import users_repo
+
+    monkeypatch.delenv("SEED_ADMIN_EMAIL", raising=False)
+    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump({"access": {"super_admins": [RENAMED]}}))
+    reset_cache()
+    client, admin_token = sso_pg
+    _switch_on_account_changes(client, admin_token)
+    _link_analyst()
+
+    user, error, follow_to = _bind_full(email=RENAMED)
+
+    assert error is None
+    assert user["id"] == "analyst1"
+    assert follow_to is None
+    assert users_repo().get_by_id("analyst1")["email"] == "analyst@test.com"
+    assert _email_drift_rows(pg_engine) == [{"user_id": "analyst1", "params": {"reason": "privileged_address"}}]
+
+
+def test_sso_follow_off_when_switch_off(sso_pg, pg_engine):
+    _link_analyst()
+
+    user, error, follow_to = _bind_full(email=RENAMED)
+
+    assert error is None
+    assert user["id"] == "analyst1"
+    assert follow_to is None
+    assert _email_drift_rows(pg_engine) == []
+
+
+def test_preview_binding_reports_rename(sso_pg):
+    from app.auth.providers.sso import preview_binding
+
+    client, admin_token = sso_pg
+    _switch_on_account_changes(client, admin_token)
+    _link_analyst()
+
+    preview = preview_binding(provider_type="entra_oidc", subject="oid-1", tenant_id=TENANT_GUID.lower(), email=RENAMED)
+
+    assert preview["outcome"] == "rename"
+    assert preview["account_email"] == "analyst@test.com"
 
 
 def test_bind_okta_first_login_links_sub_under_the_issuer(sso_okta_pg):

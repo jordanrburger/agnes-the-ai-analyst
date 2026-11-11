@@ -18,6 +18,13 @@ logger = logging.getLogger(__name__)
 
 MAX_EMAIL_LENGTH = 320
 EMAIL_CHANGE_KILL_REASON = "account_email_change"
+FOLLOW_REFUSAL_REASONS = {
+    "email_taken": "email_taken",
+    "privileged_address": "privileged_address",
+    "not_a_person": "not_a_person",
+    "account_merged": "not_a_person",
+    "user_not_found": "not_a_person",
+}
 
 
 @dataclass
@@ -87,6 +94,18 @@ def check_email_change(user_id: str, new_email: str) -> dict[str, Any]:
     with _engine().connect() as conn:
         person, _new = _allowed_address(conn, _account(conn, user_id, lock=False), new_email)
     return person
+
+
+def email_follow_decision(user: dict[str, Any], asserted_email: str) -> tuple[bool, str | None]:
+    from src.accounts import feature_on
+
+    if normalize_email(user.get("email")) == normalize_email(asserted_email) or not feature_on():
+        return False, None
+    try:
+        check_email_change(user["id"], asserted_email)
+    except AccountChangeRefused as refused:
+        return False, FOLLOW_REFUSAL_REASONS.get(refused.code, refused.code)
+    return True, None
 
 
 def rewrite_email_keys(conn: Connection, old: str, new: str) -> dict[str, ColumnResult]:
