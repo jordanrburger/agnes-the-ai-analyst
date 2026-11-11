@@ -137126,7 +137126,7 @@
                 "type": "null"
               }
             ],
-            "description": "With by=identity: the linked identity, e.g. entra_oidc:<tenant>.",
+            "description": "With by=identity: the linked identity, <provider type>:<the SSO provider's tenant or issuer>.",
             "title": "Identity"
           },
           "values": {

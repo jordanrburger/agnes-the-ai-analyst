@@ -85995,7 +85995,7 @@ export interface components {
             by: "id" | "email" | "identity";
             /**
              * Identity
-             * @description With by=identity: the linked identity, e.g. entra_oidc:<tenant>.
+             * @description With by=identity: the linked identity, <provider type>:<the SSO provider's tenant or issuer>.
              */
             identity?: string | null;
             /** Values */

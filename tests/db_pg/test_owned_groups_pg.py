@@ -35,7 +35,7 @@ def _job_token(account: dict, scopes: list[str]) -> dict:
     return {"Authorization": f"Bearer {minted.token}"}
 
 
-def _person(oid: str | None) -> str:
+def _person(oid: str | None, provider_type: str = "entra_oidc", realm: str = TENANT) -> str:
     from src.repositories import user_external_identities_repo, users_repo
 
     user_id = uuid.uuid4().hex
@@ -43,7 +43,7 @@ def _person(oid: str | None) -> str:
     users_repo().create(id=user_id, email=email, name=email)
     if oid:
         user_external_identities_repo().link(
-            user_id=user_id, provider_type="entra_oidc", tenant_id=TENANT, subject=oid, email_at_link=email
+            user_id=user_id, provider_type=provider_type, tenant_id=realm, subject=oid, email_at_link=email
         )
     return user_id
 
@@ -110,6 +110,25 @@ def test_the_owner_writes_its_groups_and_nobody_else_does(tmp_path, monkeypatch,
 
     assert client.delete(f"/api/own-groups/{gid}", headers=job).status_code == 204
     assert client.get("/api/own-groups", headers=job).json() == []
+
+
+def test_lookup_by_identity_takes_every_sso_provider(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    job = _job_token(_account(client, admin, "group-sync"), ["read:user-lookup"])
+    okta = _person("00uAbC", "okta_oidc", "https://example.okta.com")
+    oidc = _person("Sub-1", "generic_oidc", "https://id.example.com/realms/main")
+
+    def lookup(identity: str, values: list[str]):
+        return client.post(
+            "/api/users/lookup", json={"by": "identity", "identity": identity, "values": values}, headers=job
+        )
+
+    assert lookup("okta_oidc:https://example.okta.com/", ["00uAbC", "00uabc"]).json()["matches"] == {"00uAbC": okta}
+    assert lookup("generic_oidc:https://id.example.com/realms/main", ["Sub-1"]).json()["matches"] == {"Sub-1": oidc}
+    assert lookup(f"entra_oidc:{TENANT.upper()}", ["00uAbC"]).json()["matches"] == {}
+    for malformed in ("okta_oidc:http://example.okta.com", "entra_oidc:not-a-guid", "saml:x", "okta_oidc"):
+        refused = lookup(malformed, ["00uAbC"])
+        assert refused.status_code == 422 and refused.json()["detail"]["code"] == "identity_invalid", malformed
 
 
 def test_deleting_the_owner_asks_first_and_takes_its_groups(tmp_path, monkeypatch, pg_engine):
