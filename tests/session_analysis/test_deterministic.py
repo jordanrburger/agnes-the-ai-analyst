@@ -208,6 +208,26 @@ def test_links_on_the_public_host_or_the_internet_are_not_foreign_and_analyst_ru
     assert failure_signatures(_record(source="analyst", messages=local)) == {}
 
 
+def test_a_no_tool_claim_counts_only_in_a_turn_that_neither_searched_nor_hit_another_code():
+    claim = Message("assistant", "None of my available tools can change that.", turn_id="t1")
+    assert failure_signatures(_record(messages=(Message("user", "do it", turn_id="t1"), claim))) == {
+        "claimed_no_tool": ()
+    }
+    searched = _record(messages=(claim,), tool_results=(ToolResult("ToolSearch", "[]", turn_id="t1"),))
+    assert failure_signatures(searched) == {}
+    blocked = _record(
+        messages=(Message("assistant", "I can't open that link from here.", turn_id="t2"),),
+        tool_results=(ToolResult("Bash", "egress denied: example.org", turn_id="t2"),),
+    )
+    assert failure_signatures(blocked) == {"egress_denied": ("Bash",)}
+    searched_elsewhere = _record(messages=(claim,), tool_results=(ToolResult("ToolSearch", "[]", turn_id="t0"),))
+    assert failure_signatures(searched_elsewhere) == {"claimed_no_tool": ()}
+    needless = Message("assistant", "None of my tools are needed; here is the answer.", turn_id="t3")
+    assert failure_signatures(_record(messages=(needless,))) == {}
+    unavailable = Message("assistant", "None of my tools are available for this.", turn_id="t4")
+    assert failure_signatures(_record(messages=(unavailable,))) == {"claimed_no_tool": ()}
+
+
 def test_a_missing_upload_read_counts_only_when_the_path_is_under_uploads():
     missing = "File does not exist. Note: your current working directory is /work."
     record = _record(
