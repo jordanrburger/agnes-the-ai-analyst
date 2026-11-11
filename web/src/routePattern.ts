@@ -67,7 +67,6 @@ export type ServerRoute = {
   spa: boolean
   literal_siblings?: string[]
   chrome?: 'admin' | 'app' | 'bare'
-  app_screen?: boolean
 }
 
 // Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a
@@ -98,10 +97,6 @@ export function shellKey(routes: ServerRoute[], path: string): string {
   return chrome === 'admin' ? 'app' : chrome
 }
 
-function fullScreen(routes: ServerRoute[], path: string): boolean {
-  return serverRouteFor(routes, path.split('?')[0] ?? path)?.app_screen === true
-}
-
 export function leavesShell(
   routes: ServerRoute[],
   currentRoute: string,
@@ -111,7 +106,5 @@ export function leavesShell(
   if (!href.startsWith('/') || href.startsWith('//')) return true
   const pathname = href.split(/[?#]/)[0] ?? href
   if (!servedAsSpa(routes, pathname)) return true
-  if (embedded) return false
-  if (shellKey(routes, pathname) !== shellKey(routes, currentRoute)) return true
-  return fullScreen(routes, pathname) !== fullScreen(routes, currentRoute)
+  return !embedded && shellKey(routes, pathname) !== shellKey(routes, currentRoute)
 }
