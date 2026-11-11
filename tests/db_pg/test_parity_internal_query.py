@@ -335,3 +335,25 @@ def test_busy_internal_copy_is_refused_and_frees_its_slot_pg(_env, monkeypatch):
     assert access.execute_internal_query(**query)[1] == [(0,)]
     slots.acquire()
     slots.release()
+
+
+def test_database_error_while_copying_is_an_access_error_and_frees_its_slot_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the copy reads from Postgres only on the Postgres backend")
+    from connectors.internal import access
+    from src.db_pg import get_engine
+
+    slots = access._InternalCopySlots()
+    monkeypatch.setattr(access, "_internal_copy_slots", slots)
+    with get_engine().begin() as pg:
+        pg.exec_driver_sql(f'DROP TABLE "{access.INTERNAL_TABLES_BY_ID["agnes_audit"].source_table}" CASCADE')
+
+    with pytest.raises(access.InternalAccessError):
+        access.execute_internal_query(
+            system_db_path="",
+            user={"id": "ua", "email": "a@example.com"},
+            is_admin=False,
+            sql="SELECT COUNT(*) FROM agnes_audit",
+            limit=1,
+        )
+    assert slots._active == 0
