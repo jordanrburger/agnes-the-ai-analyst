@@ -482,8 +482,8 @@ token expires. Point them to the guide at
   live version from `artifact_versions` (CLI: `agnes artifact update ID
   --base-version N ...`). Never create a new artifact per run: only new
   versions keep the reader link.
-- Before the token expires, admins get a reminder in Needs you and, in the
-  last 7 days, the CLI writes a renewal warning to the job's log. Renewal is a
+- Before the token expires, admins get a reminder in Needs you (where
+  **Service accounts for automations** is enabled) and, in the last 7 days, the CLI writes a renewal warning to the job's log. Renewal is a
   new token in the job's secret; the artifact and its link stay.
 - A service account does not see artifacts shared with everyone. Share what
   the job must read or edit with a group the service account belongs to.
