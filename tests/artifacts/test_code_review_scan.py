@@ -382,8 +382,6 @@ def test_a_plain_static_document_has_no_active_content_markers():
     assert scan_html(html).active_markers == []
 
 
-# -- Agnes's own trusted scripts: the no-model path ------------------------------------
-
 _KPI = (
     '<!doctype html><html><head><script src="/_static/agnes-components.js"></script></head>'
     '<body><agnes-kpi query="revenue" value="value" label="Revenue"></agnes-kpi></body></html>'
