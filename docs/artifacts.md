@@ -1409,8 +1409,10 @@ approved author (no model spend on data that could not be served anyway).
   approved by the scan without a model call when its only active-content
   marker is `<script`, and every `<script` in its raw text is exactly
   `<script src="<trusted path>"></script>` (any quote style, ASCII
-  whitespace only, nothing between the tags), with no `<svg` or `<math`
-  anywhere: decided on the raw text, never on what the scan's parser made of
+  whitespace only, nothing between the tags), with no `<svg`, `<math`,
+  `<link` or `style` anywhere (author CSS can select on what a component
+  rendered, such as `:has()` on a row's `data-agnes-key`, and reveal a link
+  or load a font only for some values): decided on the raw text, never on what the scan's parser made of
   it, because the parser reads attribute separators and SVG scripts
   differently from a browser. That covers the report starter's skeleton and a page
   of `<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>` and filters. The
