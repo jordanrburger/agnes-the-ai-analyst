@@ -2009,6 +2009,25 @@ class and status of a failure, never a response body, a row or the token. A
 failed run backs off 1, 2, 4, 8 then 12 hours; after five failed runs in a row it
 is marked paused and keeps probing every 12 hours.
 
+### Reading error rates from the events table
+
+One definition, so every report of `agnes_event` reads the same:
+
+| Rate | Rows | Counts as an error | Left out |
+|---|---|---|---|
+| Agent run failure rate | `event = 'agent.run_ended'`, `status` in the `attrs` JSON | `status = 'failed'` | `needs_attention` and `cancelled` are reported as their own outcomes |
+| Tool call error rate | `event = 'tool.called'` with a known `ok` | `ok = false` | `actor_kind = 'system'` (service accounts and other non-human callers) and rows with an empty `ok` |
+
+`ok` is false for `failed`, `needs_attention` and `cancelled` runs alike, so a rate
+from `ok` alone overstates failures. `needs_attention` does not mean the run failed:
+it produced an answer, and an unattended tool approval was automatically denied
+(`app/agnes_features/pages/technical.md`, *When an unattended run needs a person*). The
+fix for those runs is the agent owner's tool pre-approvals, not a retry.
+
+A table that was filled by an earlier hand-made load as well as by the event
+backfill can hold the same action twice under different event ids. Count distinct
+people, or match rows on person, time and event, before reporting totals.
+
 ## No telemetry vendor
 
 Agnes sends nothing to a third-party analytics or error-tracking service, and
