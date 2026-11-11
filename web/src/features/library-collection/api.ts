@@ -85,7 +85,8 @@ export const collectionApi = (api: ApiClient) => ({
       }),
     )
   },
-  upload: (id: string, files: File[]) => libraryApi(api).uploadFiles(id, files),
+  upload: (id: string, files: File[], folder?: string) =>
+    libraryApi(api).uploadFiles(id, files, folder),
   searchContents: async (corpusId: string, q: string): Promise<ContentResults> =>
     toContentResults(
       await unwrap(

@@ -33,6 +33,7 @@ class CollectionFilePageResponse(BaseModel):
     source_url: str | None = None
     visibility: str
     collection_visibility: str
+    collection_shared_with: list[str] = []
     via_collection: bool
     collection_single: bool
     collection_description: str | None = None
@@ -213,6 +214,7 @@ def get_collection_file_page(
         source_url=state.get("file_source_url"),
         visibility=state["file_visibility"],
         collection_visibility=state["collection_visibility"],
+        collection_shared_with=state.get("collection_shared_with", []),
         via_collection=bool(state["via_collection"]),
         collection_single=bool(state["collection_single"]),
         collection_description=col.get("description") or None,

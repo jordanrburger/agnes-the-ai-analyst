@@ -79,6 +79,7 @@ class CollectionPageResponse(BaseModel):
     folder_reindex: CollectionFolderReindex | None = None
     owner_name: str | None = None
     visibility: str
+    shared_with: list[str] = []
     can_share: bool
     can_manage: bool
     can_edit: bool
@@ -207,6 +208,7 @@ def _page_out(state: dict[str, Any]) -> CollectionPageResponse:
         ),
         owner_name=state.get("owner_name"),
         visibility=state["collection_visibility"],
+        shared_with=state.get("collection_shared_with", []),
         can_share=bool(state["can_share"]),
         can_manage=bool(state["can_manage"]),
         can_edit=bool(state["can_edit"]),

@@ -24,8 +24,16 @@ import {
   deleteCollectionMessage,
   deleteFileMessage,
   filesCount,
+  folderName,
+  namesAlreadyHere,
   noun,
   pageTitle,
+  reopenIn,
+  replaceMessage,
+  replaceTitle,
+  sameNameTwice,
+  uploadedMessage,
+  type UploadTarget,
 } from '../../../features/library-collection/words'
 
 const FALLBACK_BACK = { href: '/library', label: 'Library' }
@@ -110,7 +118,7 @@ function CollectionRoute() {
       search: {
         q: next.q,
         status: next.status,
-        folder: next.q || next.status ? undefined : search.folder,
+        folder: search.folder,
       },
       replace: true,
     })
@@ -136,9 +144,9 @@ function CollectionRoute() {
   }, [opensAsFile, single, slug, navigate])
 
   const upload = useMutation({
-    mutationFn: (page: { id: string; files: File[] }) => client.upload(page.id, page.files),
-    onSuccess: (result) => {
-      toast(result.rejected ? 'Uploaded, some files were rejected' : 'Uploaded', 'success')
+    mutationFn: (target: UploadTarget) => client.upload(target.id, target.files, target.folder),
+    onSuccess: (result, target) => {
+      toast(uploadedMessage(target, result.rejected), 'success')
       return refresh()
     },
     onError: (error: Error) => toast(`Upload failed: ${humanError(error)}`, 'error'),
@@ -183,6 +191,23 @@ function CollectionRoute() {
   const back = detailBackFor(bootstrap, `/library/${slug}`) ?? FALLBACK_BACK
   const page = query.data
   const canUpload = (p: CollectionPage) => p.can_edit && !p.source_managed_by
+  const [replacing, setReplacing] = useState<UploadTarget | null>(null)
+  const startUpload = (p: CollectionPage, files: File[]): Promise<void> => {
+    const folder = search.q || search.status ? undefined : p.folder || undefined
+    const place = folder ? folderName(folder) : pageTitle(p)
+    const twice = sameNameTwice(files)
+    if (twice) {
+      toast(`Two files are named “${twice}”. Add them one at a time.`, 'error')
+      return Promise.resolve()
+    }
+    const replaced = folder ? namesAlreadyHere(files, p.files) : []
+    const target: UploadTarget = { id: p.id, files, folder, place, replaced }
+    if (replaced.length) {
+      setReplacing(target)
+      return Promise.resolve()
+    }
+    return upload.mutateAsync(target).then(() => undefined)
+  }
 
   const menu = (p: CollectionPage): OverflowMenuItem[] => [
     ...(p.can_share ? [{ label: 'Share…', onSelect: () => setSharing(true) }] : []),
@@ -210,7 +235,7 @@ function CollectionRoute() {
         ) : (
           filesCount(p.files_total_all)
         ),
-        back,
+        back: { href: reopenIn(back.href, p.id), label: back.label },
         kind: 'collection',
         secondaryAction: canChat ? (
           <AskButton href={chatHref(askPrompt(p))} brand={brand} />
@@ -218,7 +243,7 @@ function CollectionRoute() {
         primaryAction: canUpload(p) ? (
           <AddFilesButton
             busy={upload.isPending}
-            onFiles={(files) => upload.mutate({ id: p.id, files })}
+            onFiles={(files) => void startUpload(p, files)}
           />
         ) : undefined,
         menu: menu(p),
@@ -229,6 +254,7 @@ function CollectionRoute() {
             <FilesBody
               page={p}
               q={search.q}
+              searchedFrom={search.q && search.folder ? folderName(search.folder) : undefined}
               client={client}
               queryKey={queryKey}
               busyFileId={busyFileId}
@@ -239,7 +265,7 @@ function CollectionRoute() {
               onDelete={setDoomedFile}
               canUpload={canUpload(p)}
               uploading={upload.isPending}
-              onUpload={(files) => upload.mutateAsync({ id: p.id, files }).then(() => undefined)}
+              onUpload={(files) => startUpload(p, files)}
             />
           ),
           facts: facts.data,
@@ -298,6 +324,18 @@ function CollectionRoute() {
           tone="danger"
           onCancel={() => setDeleting(false)}
           onConfirm={() => removeCollection.mutate(page.id)}
+        />
+      )}
+      {replacing && (
+        <ConfirmAction
+          open
+          title={replaceTitle(replacing.replaced)}
+          body={replaceMessage(replacing)}
+          confirmLabel="Replace"
+          busyLabel="Replacing…"
+          busy={upload.isPending}
+          onCancel={() => setReplacing(null)}
+          onConfirm={() => void upload.mutateAsync(replacing).finally(() => setReplacing(null))}
         />
       )}
       {page && (

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
@@ -100,7 +100,7 @@ const mount = (overrides: Record<string, Handler> = {}, entry = PAGE) => {
       {
         path: '/library/{slug}',
         spa: true,
-        detail_back: { href: '/knowledge?tab=files', label: 'Knowledge' },
+        detail_back: { href: '/knowledge?tab=files&open=col_1', label: 'Knowledge' },
       },
       { path: '/library/{slug}/f/{file_id}', spa: true },
     ],
@@ -119,7 +119,7 @@ describe('/library/{slug}', () => {
     expect(await screen.findByRole('heading', { name: 'Q3 reports' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Knowledge' })).toHaveAttribute(
       'href',
-      '/knowledge?tab=files',
+      '/knowledge?tab=files&open=col_1',
     )
     expect(screen.getByText('2 files')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /plan\.pdf/ })).toHaveAttribute(
@@ -195,7 +195,7 @@ describe('/library/{slug}', () => {
       `${PAGE}?folder=Reports%2F2026`,
     )
     const trail = await screen.findByRole('navigation', { name: 'Folder' })
-    expect(within(trail).getByRole('link', { name: 'All files' })).toHaveAttribute(
+    expect(within(trail).getByRole('link', { name: 'Q3 reports' })).toHaveAttribute(
       'href',
       '/library/q3-reports',
     )
@@ -244,6 +244,102 @@ describe('/library/{slug}', () => {
       '?q=plan&status=rejected',
     )
     expect(await screen.findByText(/No other file mentions “plan”\./)).toBeInTheDocument()
+  })
+
+  it('adds dropped files to the open folder and says where they went', async () => {
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': () =>
+          json(pageBody({ folder: 'Reports/2026', folder_root: 'Reports' })),
+        'POST /api/collections/col_1/files': () => json({ uploaded: [] }, 201),
+      },
+      `${PAGE}?folder=Reports%2F2026`,
+    )
+    const search = await screen.findByRole('searchbox', { name: 'Search files' })
+    const file = new File(['a,b'], 'budget.csv', { type: 'text/csv' })
+    fireEvent.drop(search, { dataTransfer: { types: ['Files'], files: [file] } })
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST')?.body).toMatch(/Reports\/2026\/budget\.csv/),
+    )
+    expect(await screen.findByText('Added 1 file to 2026')).toBeInTheDocument()
+  })
+
+  it('asks before replacing a file with the same name in the open folder', async () => {
+    const user = userEvent.setup()
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': () =>
+          json(pageBody({ folder: 'Reports/2026', folder_root: 'Reports' })),
+        'POST /api/collections/col_1/files': () => json({ uploaded: [] }, 201),
+      },
+      `${PAGE}?folder=Reports%2F2026`,
+    )
+    const search = await screen.findByRole('searchbox', { name: 'Search files' })
+    const file = new File(['%PDF'], 'plan.pdf', { type: 'application/pdf' })
+    fireEvent.drop(search, { dataTransfer: { types: ['Files'], files: [file] } })
+    const dialog = await screen.findByRole('dialog', { name: 'Replace “plan.pdf”?' })
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    await user.click(within(dialog).getByRole('button', { name: 'Replace' }))
+    expect(await screen.findByText('Replaced 1 file in 2026')).toBeInTheDocument()
+  })
+
+  it('refuses a drop that holds two files with the same name', async () => {
+    mount({}, PAGE)
+    const search = await screen.findByRole('searchbox', { name: 'Search files' })
+    const a = new File(['a'], 'notes.md')
+    const b = new File(['b'], 'notes.md')
+    fireEvent.drop(search, { dataTransfer: { types: ['Files'], files: [a, b] } })
+    expect(
+      await screen.findByText('Two files are named “notes.md”. Add them one at a time.'),
+    ).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('keeps the open folder while searching, so clearing the search returns to it', async () => {
+    const user = userEvent.setup()
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': (req) =>
+          json(
+            new URL(req.url).searchParams.get('q')
+              ? pageBody({ q: 'plan', folder: null })
+              : pageBody({ folder: 'Reports/2026', folder_root: 'Reports' }),
+          ),
+        'GET /api/collections/search': () => json({ results: [], hint: '' }),
+      },
+      `${PAGE}?folder=Reports%2F2026`,
+    )
+    const box = await screen.findByRole('searchbox', { name: 'Search files' })
+    await user.type(box, 'plan')
+    await screen.findByRole('heading', { name: /File names/ })
+    expect(screen.getByRole('note')).toHaveTextContent('Searching all of Q3 reports, not only 2026.')
+    await user.clear(box)
+    const trail = await screen.findByRole('navigation', { name: 'Folder' })
+    expect(within(trail).getByText('2026')).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('names the groups a sharer shared with, and only a reader’s own groups to a reader', async () => {
+    mount({
+      'GET /api/library/collections/q3-reports': () =>
+        json(pageBody({ visibility: 'shared', shared_with: ['Finance team', 'Leadership'] })),
+    })
+    expect(await screen.findByText('Shared with Finance team, Leadership')).toBeInTheDocument()
+  })
+
+  it('tells a reader which of their groups gives them access', async () => {
+    mount({
+      'GET /api/library/collections/q3-reports': () =>
+        json(
+          pageBody({
+            visibility: 'shared',
+            shared_with: ['Finance team'],
+            can_share: false,
+            can_manage: false,
+            can_edit: false,
+          }),
+        ),
+    })
+    expect(await screen.findByText('You have access through Finance team')).toBeInTheDocument()
   })
 
   it('deletes a file from its row menu after confirming', async () => {

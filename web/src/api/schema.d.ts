@@ -50314,6 +50314,11 @@ export interface components {
             collection_id: string;
             /** Collection Name */
             collection_name: string;
+            /**
+             * Collection Shared With
+             * @default []
+             */
+            collection_shared_with: string[];
             /** Collection Single */
             collection_single: boolean;
             /** Collection Slug */
@@ -50492,6 +50497,11 @@ export interface components {
             owner_name?: string | null;
             /** Q */
             q: string;
+            /**
+             * Shared With
+             * @default []
+             */
+            shared_with: string[];
             /** Sharepoint Visible To */
             sharepoint_visible_to?: string[] | null;
             single_file?: components["schemas"]["CollectionPageFile"] | null;

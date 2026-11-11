@@ -1,5 +1,5 @@
 import { Upload } from '@keboola/design/icons'
-import { useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import {
   AppLink,
   DebouncedSearchInput,
@@ -18,11 +18,12 @@ import { FileRow } from './FileRow'
 import { FolderReindex } from './FolderReindex'
 import { FolderRow } from './FolderRow'
 import type { CollectionFile, CollectionPage, CollectionSearch } from './types'
-import { filesNotReady, isFileStatus, STATUS_LABEL } from './words'
+import { filesNotReady, folderName, isFileStatus, STATUS_LABEL } from './words'
 
 export interface FilesBodyProps {
   page: CollectionPage
   q: string | undefined
+  searchedFrom?: string
   client: CollectionClient
   queryKey: readonly unknown[]
   busyFileId: string | null
@@ -43,6 +44,7 @@ const STATUS_FACET = 'status'
 export const FilesBody = ({
   page,
   q,
+  searchedFrom,
   client,
   queryKey,
   busyFileId,
@@ -77,6 +79,16 @@ export const FilesBody = ({
   const trail = browsing ? folderTrail(page.folder_root, page.folder ?? '') : []
   const canDelete = page.can_edit && !page.source_managed_by
   const empty = page.files_total_all === 0
+  const listRef = useRef<HTMLDivElement>(null)
+  const openedFolder = useRef(page.folder)
+  useEffect(() => {
+    if (openedFolder.current === page.folder) return
+    openedFolder.current = page.folder
+    const list = listRef.current
+    const target =
+      list?.querySelector<HTMLElement>('[aria-current="page"]') ?? list?.querySelector('a')
+    target?.focus()
+  }, [page.folder])
 
   const dropProps = canUpload
     ? {
@@ -115,7 +127,7 @@ export const FilesBody = ({
   }
 
   return (
-    <div className="tw:relative tw:flex tw:flex-col tw:gap-3" {...dropProps}>
+    <div ref={listRef} className="tw:relative tw:flex tw:flex-col tw:gap-3" {...dropProps}>
       <div className="fbar" role="group" aria-label="Search and filter files">
         <div className="fbar__search" role="search">
           <DebouncedSearchInput
@@ -157,14 +169,14 @@ export const FilesBody = ({
           aria-label="Folder"
           className="tw:flex tw:flex-wrap tw:items-center tw:gap-1 tw:text-sm"
         >
-          <AppLink href={folderHref('')}>All files</AppLink>
+          <AppLink href={folderHref('')}>{page.name || 'All files'}</AppLink>
           {trail.map((crumb, index) => (
             <span key={crumb.path} className="tw:inline-flex tw:items-center tw:gap-1">
               <span aria-hidden="true" className="tw:text-muted-foreground">
                 /
               </span>
               {index === trail.length - 1 ? (
-                <span aria-current="page" className="tw:font-medium">
+                <span aria-current="page" tabIndex={-1} className="tw:font-medium tw:outline-none">
                   {crumb.name}
                 </span>
               ) : (
@@ -187,6 +199,11 @@ export const FilesBody = ({
           panel={page.folder_reindex}
           queryKey={queryKey}
         />
+      )}
+      {q && searchedFrom && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground" role="note">
+          Searching all of {page.name || 'this collection'}, not only {searchedFrom}.
+        </p>
       )}
       {q && (
         <h3 className="tw:m-0 tw:text-sm tw:font-semibold">
@@ -261,7 +278,10 @@ export const FilesBody = ({
           className="tw:pointer-events-none tw:absolute tw:inset-0 tw:z-10 tw:flex tw:flex-col tw:items-center tw:justify-center tw:gap-2 tw:rounded-xl tw:bg-muted tw:text-sm"
         >
           <Upload size={24} />
-          <span>Drop to add files to {page.name || 'this collection'}</span>
+          <span>
+            Drop to add files to{' '}
+            {browsing && page.folder ? folderName(page.folder) : page.name || 'this collection'}
+          </span>
         </div>
       )}
     </div>

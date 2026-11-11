@@ -126,3 +126,63 @@ const VISIBILITY_HINT: Record<string, string> = {
 
 export const sharingActionLabel = (page: CollectionPage, label: string): string =>
   `Sharing: ${label} — ${VISIBILITY_HINT[page.visibility] ?? VISIBILITY_HINT.private}. Change who can see ${pageTitle(page) || 'this item'}.`
+
+export const reopenIn = (href: string, collectionId: string): string => {
+  const [path, query = ''] = href.split('?')
+  const params = new URLSearchParams(query)
+  params.set('open', collectionId)
+  return `${path}?${params.toString()}`
+}
+
+export const folderName = (path: string): string => path.split('/').filter(Boolean).pop() ?? path
+
+export const sharedWithLine = (names: readonly string[], canShare: boolean): string => {
+  if (names.length === 0) return ''
+  const list = names.join(', ')
+  return canShare ? `Shared with ${list}` : `You have access through ${list}`
+}
+
+export interface UploadTarget {
+  id: string
+  files: File[]
+  folder?: string
+  place: string
+  replaced: string[]
+}
+
+export const sameNameTwice = (files: readonly File[]): string | undefined => {
+  const seen = new Set<string>()
+  for (const file of files) {
+    if (seen.has(file.name)) return file.name
+    seen.add(file.name)
+  }
+  return undefined
+}
+
+export const namesAlreadyHere = (
+  files: readonly File[],
+  here: readonly CollectionFile[],
+): string[] => {
+  const existing = new Set(here.map((file) => file.filename))
+  return files.map((file) => file.name).filter((name) => existing.has(name))
+}
+
+export const replaceTitle = (names: readonly string[]): string =>
+  names.length === 1 ? `Replace “${names[0]}”?` : `Replace ${filesCount(names.length)}?`
+
+export const replaceMessage = (target: UploadTarget): string => {
+  const which =
+    target.replaced.length === 1
+      ? `A file with this name is already in ${target.place}.`
+      : `${target.replaced.join(', ')} are already in ${target.place}.`
+  return `${which} Replacing keeps the same link and updates the contents your agents search.`
+}
+
+export const uploadedMessage = (target: UploadTarget, rejected: boolean): string => {
+  if (rejected) return `Added to ${target.place}, but some files were rejected`
+  const added = target.files.length - target.replaced.length
+  const replaced = target.replaced.length
+  if (!replaced) return `Added ${filesCount(added)} to ${target.place}`
+  if (!added) return `Replaced ${filesCount(replaced)} in ${target.place}`
+  return `Added ${filesCount(added)} to ${target.place} and replaced ${filesCount(replaced)}`
+}

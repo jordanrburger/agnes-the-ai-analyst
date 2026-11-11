@@ -66,7 +66,12 @@ def resolve_library_file(
 def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
-    from app.services.library_sharing import visibility_for
+    from app.services.library_sharing import (
+        current_share_group_ids,
+        visibility_for,
+        visibility_from_group_ids,
+        visible_share_group_names,
+    )
     from app.web.artifact_page_state import artifact_public_links_enabled
 
     col, row, is_admin, can_parent = resolve_library_file(slug, file_id, user, conn)
@@ -80,6 +85,8 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
 
     managing = source_managing_connection(col["id"], fail_soft=True)
     managing_name = (managing.get("name") or managing.get("id")) if managing else None
+    manages = _manages(is_admin, col.get("created_by"), user, conn)
+    collection_grants = current_share_group_ids(ResourceType.COLLECTION.value, col["id"])
     return dict(
         is_admin=is_admin,
         collection=col,
@@ -87,14 +94,17 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
         file_size_display=_human_size(size) if size else None,
         file_source_url=source_urls_for_files(url_scope, [file_id]).get(file_id),
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
-        collection_visibility=visibility_for(ResourceType.COLLECTION.value, col["id"]),
+        collection_visibility=visibility_from_group_ids(collection_grants),
+        collection_shared_with=(
+            visible_share_group_names(collection_grants, user["id"], can_share=manages) if can_parent else []
+        ),
         via_collection=can_parent,
         collection_single=can_parent and corpus_files_repo().count_for_corpus(col["id"]) == 1,
         folder_root=(
             _folder_start(corpus_files_repo(), col["id"], url_scope)[0] if can_parent and row.get("path") else ""
         ),
-        can_share=_manages(is_admin, col.get("created_by"), user, conn),
-        can_manage=_manages(is_admin, col.get("created_by"), user, conn),
+        can_share=manages,
+        can_manage=manages,
         can_edit=can_user_edit_collection(user, col["id"], conn),
         source_managed_by=managing_name,
         facts_lazy_url=(
@@ -239,7 +249,11 @@ def collection_page_state(
     from app.api.store import _resolve_owner_display
     from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
-    from app.services.library_sharing import visibility_for
+    from app.services.library_sharing import (
+        current_share_group_ids,
+        visibility_from_group_ids,
+        visible_share_group_names,
+    )
 
     col, is_admin = readable_collection_by_slug(slug, user, conn, scope)
 
@@ -338,6 +352,8 @@ def collection_page_state(
         "facts_page": facts_page_clamped,
     }
 
+    manages = _manages(is_admin, owner_id, user, conn)
+    collection_grants = current_share_group_ids(ResourceType.COLLECTION.value, col["id"])
     return dict(
         is_admin=is_admin,
         collection=col,
@@ -360,9 +376,10 @@ def collection_page_state(
         files_status_counts=status_counts,
         pager_qs=pager_qs,
         owner_name=(_resolve_owner_display(owner_id) if owner_id else None),
-        collection_visibility=visibility_for(ResourceType.COLLECTION.value, col["id"]),
-        can_share=_manages(is_admin, owner_id, user, conn),
-        can_manage=_manages(is_admin, owner_id, user, conn),
+        collection_visibility=visibility_from_group_ids(collection_grants),
+        collection_shared_with=visible_share_group_names(collection_grants, user["id"], can_share=manages),
+        can_share=manages,
+        can_manage=manages,
         can_edit=can_user_edit_collection(user, col["id"], conn),
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,

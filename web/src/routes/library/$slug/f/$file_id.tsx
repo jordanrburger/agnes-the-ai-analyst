@@ -18,6 +18,7 @@ import { ShareDialog } from '../../../../features/share-dialog/ShareDialog'
 import { AskButton } from '../../../../features/library-collection/AskButton'
 import { collectionApi } from '../../../../features/library-collection/api'
 import { pickFiles } from '../../../../features/library-collection/pickFiles'
+import { reopenIn } from '../../../../features/library-collection/words'
 import { EditDetailsDialog } from '../../../../features/library-collection/EditDetailsDialog'
 import { fileApi } from '../../../../features/library-file/api'
 import { headerActions } from '../../../../features/library-file/headerActions'
@@ -38,9 +39,6 @@ import {
 } from '../../../../features/library-file/words'
 
 const FALLBACK_BACK = { href: '/library?section=files', label: 'Library' }
-
-const withOpen = (href: string, collectionId: string) =>
-  `${href}${href.includes('?') ? '&' : '?'}open=${encodeURIComponent(collectionId)}`
 
 const validateSearch = (raw: Record<string, unknown>): { from?: string } =>
   typeof raw.from === 'string' && raw.from !== '' ? { from: raw.from } : {}
@@ -141,7 +139,7 @@ function FileRoute() {
 
   const library = detailBackFor(bootstrap, `/library/${slug}/f/${fileId}`) ?? FALLBACK_BACK
   const trail = (file: FilePage) => {
-    const back = { href: withOpen(library.href, file.collection_id), label: library.label }
+    const back = { href: reopenIn(library.href, file.collection_id), label: library.label }
     if (file.collection_single) return { back }
     const skip = file.folder_root ? file.folder_root.split('/').length : 0
     const folders = file.folder_segments.slice(skip).map((name, index) => ({
@@ -155,7 +153,6 @@ function FileRoute() {
   }
 
   const menu = (file: FilePage): OverflowMenuItem[] => [
-    { label: 'Open full screen', onSelect: () => setPreviewing(true) },
     ...(file.source_url
       ? [{ label: 'Open in source', href: file.source_url, external: true }]
       : []),

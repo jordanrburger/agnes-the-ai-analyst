@@ -34208,6 +34208,14 @@
             "title": "Collection Name",
             "type": "string"
           },
+          "collection_shared_with": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Collection Shared With",
+            "type": "array"
+          },
           "collection_single": {
             "title": "Collection Single",
             "type": "boolean"
@@ -34767,6 +34775,14 @@
           "q": {
             "title": "Q",
             "type": "string"
+          },
+          "shared_with": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared With",
+            "type": "array"
           },
           "sharepoint_visible_to": {
             "anyOf": [

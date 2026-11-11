@@ -12,7 +12,7 @@ import {
 import { StateView } from '../../patterns/StateView'
 import { FactsBody } from './FactsBody'
 import type { CollectionFacts, CollectionPage } from './types'
-import { filesNotReady, noun, shareNote, sharingActionLabel } from './words'
+import { filesNotReady, noun, sharedWithLine, shareNote, sharingActionLabel } from './words'
 
 const ICON = 16
 
@@ -91,6 +91,11 @@ export const asideSections = (page: CollectionPage, ctx: AsideSectionsContext): 
             }
             onChange={page.can_share ? ctx.onShare : undefined}
           />
+          {sharedWithLine(page.shared_with ?? [], page.can_share) && (
+            <p className="tw:m-0 tw:text-sm">
+              {sharedWithLine(page.shared_with ?? [], page.can_share)}
+            </p>
+          )}
           {page.can_share && (
             <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{shareNote(page)}</p>
           )}

@@ -66,7 +66,7 @@ export const ContentSearch = ({ client, collectionId, slug, q, shown }: ContentS
           />
         ) : hits.length === 0 ? (
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-            No other file mentions “{q}”. {query.data.hint}
+            No other file mentions “{q}”.
           </p>
         ) : (
           <ul className="tw:m-0 tw:list-none tw:p-0">

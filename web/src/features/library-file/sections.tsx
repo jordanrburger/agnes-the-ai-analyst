@@ -15,6 +15,7 @@ import { StateView } from '../../patterns/StateView'
 import { GraphCard } from './GraphCard'
 import { InlinePreview, previewUrl } from './InlinePreview'
 import type { FileGraph, FilePage } from './types'
+import { sharedWithLine } from '../library-collection/words'
 import { ownShareLabel, sharingActionLabel, statusLabel, statusTone } from './words'
 
 const ICON = 16
@@ -88,7 +89,7 @@ const access = (file: FilePage, ctx: AsideContext): ReactNode => {
   const label = SHARING_LABEL[inherited]
   if (file.collection_single) {
     return (
-      <div className="tw:flex">
+      <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
         <AccessCell
           level={inherited}
           label={label}
@@ -96,16 +97,23 @@ const access = (file: FilePage, ctx: AsideContext): ReactNode => {
           actionLabel={file.can_share ? sharingActionLabel(file, label) : undefined}
           onChange={file.can_share ? ctx.onShareCollection : undefined}
         />
+        {file.collection_shared_with && file.collection_shared_with.length > 0 && (
+          <p className="tw:m-0 tw:text-sm">
+            {sharedWithLine(file.collection_shared_with, file.can_share)}
+          </p>
+        )}
       </div>
     )
   }
   const ownLabel = ownShareLabel(file)
+  const groups = sharedWithLine(file.collection_shared_with ?? [], file.can_share)
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <AccessCell level={inherited} label={label} size="panel" />
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Through <AppLink href={collectionHref(file)}>{file.collection_name}</AppLink>
       </p>
+      {groups && <p className="tw:m-0 tw:text-sm">{groups}</p>}
       {(file.can_share || ownLabel) && (
         <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
           <span className="tw:text-sm">Shared on its own</span>
