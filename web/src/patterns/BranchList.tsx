@@ -1,10 +1,12 @@
 import {
   createContext,
   useContext,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from 'react'
 
@@ -13,26 +15,66 @@ interface TreeRoot {
   setActive: (key: string) => void
 }
 
-const TreeRootContext = createContext<TreeRoot | null>(null)
-const TreeItemContext = createContext<string | null>(null)
-
-export interface BranchTreeItem {
+export interface BranchTreeRow {
   key: string
-  label: string
   level: number
   setSize: number
   posInSet: number
   expanded?: boolean
+  groupId: string
+  tabIndex: 0 | -1
+}
+
+const TreeRootContext = createContext<TreeRoot | null>(null)
+const TreeItemContext = createContext<BranchTreeRow | null>(null)
+const TreeGroupContext = createContext<string | undefined>(undefined)
+
+export interface BranchTreeItem {
+  key: string
+  level: number
+  setSize: number
+  posInSet: number
+  expanded?: boolean
+  label?: string
+  busy?: boolean
+  onActivate?: () => void
 }
 
 const ITEM = '[role="treeitem"]'
+const WRAP = '[data-tree-key]'
 
-function itemRow(item: Element): HTMLElement | null {
-  return item.querySelector<HTMLElement>('.list-row__main')
+interface Spot {
+  key: string
+  parent: string | undefined
+  previous: string | undefined
+  index: number
+  siblings: string[]
 }
 
-function ownerItem(element: Element | null): HTMLElement | null {
-  return element?.closest<HTMLElement>(ITEM) ?? null
+function wrapOf(element: Element | null): HTMLElement | null {
+  return element?.closest<HTMLElement>(WRAP) ?? null
+}
+
+function itemOf(wrap: Element | null): HTMLElement | null {
+  if (!wrap) return null
+  if (wrap.getAttribute('role') === 'treeitem') return wrap as HTMLElement
+  return wrap.querySelector<HTMLElement>(ITEM)
+}
+
+function spotOf(root: HTMLElement, wrap: HTMLElement): Spot {
+  const all = [...root.querySelectorAll<HTMLElement>(WRAP)]
+  let previous = wrap.previousElementSibling
+  while (previous && !previous.matches(WRAP)) previous = previous.previousElementSibling
+  const parent = wrap.dataset.treeParent ?? ''
+  return {
+    key: wrap.dataset.treeKey ?? '',
+    parent: parent || undefined,
+    previous: (previous as HTMLElement | null)?.dataset.treeKey,
+    index: all.indexOf(wrap),
+    siblings: all
+      .filter((item) => item.dataset.treeParent === parent)
+      .map((item) => item.dataset.treeKey ?? ''),
+  }
 }
 
 function TreeRootList({
@@ -49,46 +91,103 @@ function TreeRootList({
   children: ReactNode
 }) {
   const box = useRef<HTMLDivElement>(null)
+  const spot = useRef<Spot | null>(null)
+  const typed = useRef({ text: '', at: 0 })
   const [active, setActive] = useState<string | undefined>(initial)
   const [seenInitial, setSeenInitial] = useState(initial)
   if (initial !== seenInitial) {
     setSeenInitial(initial)
     if (initial) setActive(initial)
   }
+  const wrapFor = (key: string | undefined) =>
+    key
+      ? box.current?.querySelector<HTMLElement>(`${WRAP}[data-tree-key="${CSS.escape(key)}"]`)
+      : null
   useLayoutEffect(() => {
     const root = box.current
     if (!root) return
-    const keyed = (key: string | undefined) =>
-      key ? root.querySelector(`${ITEM}[data-tree-key="${CSS.escape(key)}"]`) : null
-    if (keyed(active)) return
-    const first = root.querySelector<HTMLElement>(ITEM)?.dataset.treeKey
-    if (first && first !== active) setActive(first)
+    const lost = document.activeElement === document.body || !document.activeElement
+    const current = wrapFor(active)
+    if (current) {
+      if (lost && spot.current?.key === active) itemOf(current)?.focus()
+      return
+    }
+    const gone = spot.current
+    const all = [...root.querySelectorAll<HTMLElement>(WRAP)]
+    let next: HTMLElement | null | undefined = null
+    if (gone && gone.key === active) {
+      const same = all[gone.index]
+      const added = all.find(
+        (item) =>
+          item.dataset.treeParent === (gone.parent ?? '') &&
+          !gone.siblings.includes(item.dataset.treeKey ?? ''),
+      )
+      next =
+        added ??
+        (same && same.dataset.treeParent === (gone.parent ?? '') ? same : null) ??
+        wrapFor(gone.previous) ??
+        wrapFor(gone.parent)
+    }
+    next = next ?? all[0]
+    const key = next?.dataset.treeKey
+    if (!key) return
+    setActive(key)
+    if (lost && gone) {
+      spot.current = spotOf(root, next as HTMLElement)
+      itemOf(next as HTMLElement)?.focus()
+    }
   }, [active, children])
-  const items = () => [...(box.current?.querySelectorAll<HTMLElement>(ITEM) ?? [])]
-  const focusItem = (item: Element | null | undefined) => {
-    if (item) itemRow(item)?.focus()
+  const focusWrap = (wrap: Element | null | undefined) => {
+    itemOf(wrap ?? null)?.focus()
   }
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return
-    const item = ownerItem(event.target as Element)
-    if (!item || itemRow(item) !== event.target) return
-    const all = items()
-    const at = all.indexOf(item)
-    const key = item.dataset.treeKey ?? ''
+    const wrap = wrapOf(event.target as Element)
+    const item = itemOf(wrap)
+    if (!wrap || !item) return
+    const all = [...(box.current?.querySelectorAll<HTMLElement>(WRAP) ?? [])]
+    const at = all.indexOf(wrap)
+    const key = wrap.dataset.treeKey ?? ''
     const expanded = item.getAttribute('aria-expanded')
     let handled = true
-    if (event.key === 'ArrowDown') focusItem(all[at + 1])
-    else if (event.key === 'ArrowUp') focusItem(all[at - 1])
-    else if (event.key === 'Home') focusItem(all[0])
-    else if (event.key === 'End') focusItem(all[all.length - 1])
+    if (event.key === 'ArrowDown') focusWrap(all[at + 1])
+    else if (event.key === 'ArrowUp') focusWrap(all[at - 1])
+    else if (event.key === 'Home') focusWrap(all[0])
+    else if (event.key === 'End') focusWrap(all[all.length - 1])
     else if (event.key === 'ArrowRight') {
       if (expanded === 'false') onExpand(key, true)
-      else if (expanded === 'true') focusItem(item.querySelector(`[role="group"] ${ITEM}`))
+      else if (expanded === 'true') focusWrap(all[at + 1])
     } else if (event.key === 'ArrowLeft') {
       if (expanded === 'true') onExpand(key, false)
-      else focusItem(ownerItem(item.parentElement))
+      else focusWrap(wrapFor(wrap.dataset.treeParent))
+    } else if (event.key.length === 1 && /\S/.test(event.key)) {
+      const now = Date.now()
+      typed.current = {
+        text: (now - typed.current.at < 700 ? typed.current.text : '') + event.key.toLowerCase(),
+        at: now,
+      }
+      const text = typed.current.text
+      const order = [...all.slice(at + 1), ...all.slice(0, at + 1)]
+      const found = order.find((candidate) =>
+        (candidate.querySelector('.list-row__title')?.textContent ?? '')
+          .trim()
+          .toLowerCase()
+          .startsWith(text),
+      )
+      if (found) focusWrap(found)
     } else handled = false
-    if (handled) event.preventDefault()
+    if (handled) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  }
+  const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target as Element
+    if (!target.closest('.list-row__action')) return
+    const item = itemOf(wrapOf(target))
+    if (!item) return
+    event.preventDefault()
+    item.focus()
   }
   return (
     <TreeRootContext.Provider value={{ active, setActive }}>
@@ -96,12 +195,16 @@ function TreeRootList({
         ref={box}
         className={className ? `branch-list ${className}` : 'branch-list'}
         data-tree-root=""
+        data-tree=""
         role="tree"
         aria-label={label}
         onKeyDown={onKeyDown}
+        onMouseDown={onMouseDown}
         onFocus={(event) => {
-          const key = ownerItem(event.target as Element)?.dataset.treeKey
-          if (key) setActive(key)
+          const wrap = wrapOf(event.target as Element)
+          if (!wrap || !box.current) return
+          spot.current = spotOf(box.current, wrap)
+          setActive(spot.current.key)
         }}
       >
         {children}
@@ -125,6 +228,7 @@ export function BranchList({
   onExpand?: (key: string, open: boolean) => void
   children: ReactNode
 }) {
+  const groupId = useContext(TreeGroupContext)
   if (tree === 'root')
     return (
       <TreeRootList
@@ -139,6 +243,8 @@ export function BranchList({
   return (
     <div
       className={className ? `branch-list ${className}` : 'branch-list'}
+      id={tree === 'group' ? groupId : undefined}
+      data-tree={tree === 'group' ? '' : undefined}
       role="group"
       aria-label={label}
     >
@@ -158,28 +264,62 @@ export function BranchItem({
   tree?: BranchTreeItem
   children: ReactNode
 }) {
-  const body = (
+  const root = useContext(TreeRootContext)
+  const parent = useContext(TreeItemContext)
+  const groupId = useId()
+  if (!tree)
+    return (
+      <div
+        className="branch-list__item"
+        data-current={current || undefined}
+        data-through={through || undefined}
+      >
+        {children}
+      </div>
+    )
+  const tabIndex = root?.active === tree.key ? 0 : -1
+  const own = tree.onActivate !== undefined || tree.busy === true
+  const row: BranchTreeRow = {
+    key: tree.key,
+    level: tree.level,
+    setSize: tree.setSize,
+    posInSet: tree.posInSet,
+    expanded: tree.expanded,
+    groupId,
+    tabIndex,
+  }
+  return (
     <div
       className="branch-list__item"
       data-current={current || undefined}
       data-through={through || undefined}
-      data-tree-key={tree?.key}
-      role={tree ? 'treeitem' : undefined}
-      aria-label={tree?.label}
-      aria-level={tree?.level}
-      aria-setsize={tree?.setSize}
-      aria-posinset={tree?.posInSet}
-      aria-expanded={tree?.expanded}
+      data-tree-key={tree.key}
+      data-tree-parent={parent?.key ?? ''}
+      role={own ? 'treeitem' : 'none'}
+      tabIndex={own ? tabIndex : undefined}
+      aria-label={own ? tree.label : undefined}
+      aria-level={own ? tree.level : undefined}
+      aria-setsize={own ? tree.setSize : undefined}
+      aria-posinset={own ? tree.posInSet : undefined}
+      aria-busy={own && tree.busy ? true : undefined}
+      onKeyDown={
+        own && tree.onActivate
+          ? (event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              event.preventDefault()
+              tree.onActivate?.()
+            }
+          : undefined
+      }
     >
-      {children}
+      <TreeItemContext.Provider value={own ? null : row}>
+        <TreeGroupContext.Provider value={groupId}>{children}</TreeGroupContext.Provider>
+      </TreeItemContext.Provider>
     </div>
   )
-  return tree ? <TreeItemContext.Provider value={tree.key}>{body}</TreeItemContext.Provider> : body
 }
 
-export function useBranchTabIndex(): 0 | -1 | undefined {
-  const root = useContext(TreeRootContext)
-  const key = useContext(TreeItemContext)
-  if (!root || key === null) return undefined
-  return root.active === key ? 0 : -1
+export function useBranchTreeRow(): BranchTreeRow | null {
+  return useContext(TreeItemContext)
 }

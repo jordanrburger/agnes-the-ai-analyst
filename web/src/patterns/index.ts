@@ -14,7 +14,7 @@ export const ARCHETYPES = [
   'ListPanePage',
 ] as const
 
-export { BranchItem, BranchList, useBranchTabIndex, type BranchTreeItem } from './BranchList'
+export { BranchItem, BranchList, type BranchTreeItem } from './BranchList'
 export { ListPanePage, type ListPanePageProps } from './ListPanePage'
 export {
   CollapsibleList,

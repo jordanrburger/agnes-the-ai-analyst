@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { BranchItem, BranchList, useBranchTabIndex } from './BranchList'
+import { BranchItem, BranchList } from './BranchList'
 import { ListRow } from './ListRow'
 
 const TOPICS = ['Weekly revenue check', 'Churn in the CZ segment', 'Pipeline for Q4']
@@ -57,8 +57,7 @@ const ORG: Record<string, string[]> = {
 }
 
 function TreeCard({ name }: { name: string }) {
-  const tabIndex = useBranchTabIndex()
-  return <ListRow card href="#" title={name} tabIndex={tabIndex} />
+  return <ListRow card href="#" title={name} />
 }
 
 function Node({
@@ -77,9 +76,7 @@ function Node({
   const kids = ORG[name] ?? []
   const expanded = kids.length > 0 ? open.has(name) : undefined
   return (
-    <BranchItem
-      tree={{ key: name, label: name, level, setSize: size, posInSet: index + 1, expanded }}
-    >
+    <BranchItem tree={{ key: name, level, setSize: size, posInSet: index + 1, expanded }}>
       <TreeCard name={name} />
       {expanded && (
         <BranchList label={`Under ${name}`} tree="group">

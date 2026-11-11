@@ -1,6 +1,7 @@
 import { Card } from '@keboola/design'
 import type { ButtonHTMLAttributes, CSSProperties, MouseEvent, ReactNode, Ref } from 'react'
 import { AppLink } from './AppLink'
+import { useBranchTreeRow, type BranchTreeRow } from './BranchList'
 
 type Tone = 'danger'
 type NoteTone = 'danger' | 'warning'
@@ -150,6 +151,19 @@ function Shell({
   )
 }
 
+function treeAttributes(row: BranchTreeRow | null) {
+  if (!row) return {}
+  return {
+    role: 'treeitem',
+    tabIndex: row.tabIndex,
+    'aria-level': row.level,
+    'aria-setsize': row.setSize,
+    'aria-posinset': row.posInSet,
+    'aria-expanded': row.expanded,
+    'aria-owns': row.expanded ? row.groupId : undefined,
+  }
+}
+
 const dataAttributes = (props: object) =>
   Object.fromEntries(Object.entries(props).filter(([key]) => key.startsWith('data-')))
 
@@ -164,6 +178,7 @@ function LinkRow({
   ref,
   ...row
 }: ListRowLinkProps) {
+  const tree = useBranchTreeRow()
   return (
     <Shell {...row} selected={selected}>
       <AppLink
@@ -178,6 +193,7 @@ function LinkRow({
         tabIndex={tabIndex}
         title={tooltip}
         onClick={onClick}
+        {...treeAttributes(tree)}
       >
         <Body {...row} />
       </AppLink>
@@ -211,8 +227,12 @@ function ButtonRow({
   role,
   ...rest
 }: ListRowButtonProps) {
-  const state =
-    role === 'option' ? { 'aria-selected': selected ?? false } : { 'aria-pressed': selected }
+  const tree = useBranchTreeRow()
+  const state = tree
+    ? treeAttributes(tree)
+    : role === 'option'
+      ? { 'aria-selected': selected ?? false }
+      : { 'aria-pressed': selected }
   const body = (
     <Body
       title={title}
