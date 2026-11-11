@@ -75,7 +75,7 @@ class Upstream:
 
     @staticmethod
     def ok(incomplete: bool = False) -> PassthroughOutcome:
-        data = {"items": [{"id": 101, "title": "a"}, {"id": 102}], "incomplete_results": incomplete}
+        data = {"items": [{"id": 900001, "title": "zebra"}, {"id": 900002}], "incomplete_results": incomplete}
         text = json.dumps(data)
         return PassthroughOutcome(OK, "ok", source_id="src-gh", text=text, data=data, response_bytes=len(text))
 
@@ -137,12 +137,12 @@ def test_a_refresh_fetches_as_the_reader_runs_the_sql_and_serves_completeness(li
     results = _refresh(live, pub)
 
     fetched = results["open_issues"]
-    assert fetched["rows"] == [[2, 203]] and fetched["error"] is None
+    assert fetched["rows"] == [[2, 1800003]] and fetched["error"] is None
     assert [c["user"] for c in upstream.calls] == ["u2"]
     assert upstream.calls[0]["arguments"]["q"] == "is:open"
     assert results["revenue"]["rows"] == [[1]] and len(runner.calls) == 1
     snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
-    assert snapshot["rows"] == [[2, 203]]
+    assert snapshot["rows"] == [[2, 1800003]]
     assert snapshot["complete"] is True and "refusal" not in snapshot
     assert snapshot["completeness"]["fetches"]["issues"] == {"complete": True, "pages": 1, "rows": 2, "reason": None}
     manifest = live.manifest_for(pub, viewer=VIEWER)
@@ -155,9 +155,9 @@ def test_the_cache_keeps_query_outputs_and_completeness_never_fetched_rows(live,
 
     raw = cache.kv_get(live._viewer_cache_key(pub, VIEWER))
     assert raw is not None
-    assert "101" not in raw and "102" not in raw and '"title"' not in raw
+    assert "900001" not in raw and "900002" not in raw and "zebra" not in raw
     stored = json.loads(raw)["results"]["open_issues"]
-    assert stored["rows"] == [[2, 203]] and stored["completeness"]["complete"] is True
+    assert stored["rows"] == [[2, 1800003]] and stored["completeness"]["complete"] is True
 
 
 def test_an_upstream_incomplete_answer_marks_every_fetch_query_incomplete(live, pub, upstream):
@@ -165,7 +165,7 @@ def test_an_upstream_incomplete_answer_marks_every_fetch_query_incomplete(live, 
     _refresh(live, pub)
 
     snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
-    assert snapshot["rows"] == [[2, 203]]
+    assert snapshot["rows"] == [[2, 1800003]]
     assert snapshot["complete"] is False
     assert snapshot["completeness"]["reason"] == "upstream_incomplete"
 
@@ -181,7 +181,7 @@ def test_two_readers_never_share_a_cached_fetch(live, pub, upstream):
 
 def test_a_reconnect_is_a_cache_miss(live, pub, upstream):
     _refresh(live, pub)
-    assert live.snapshot(pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 203]]
+    assert live.snapshot(pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 1800003]]
 
     upstream.binding = "b2"
     assert live.snapshot(pub, "open_issues", viewer=VIEWER) is None
@@ -236,7 +236,7 @@ def test_a_transient_failure_carries_the_last_rows_forward_with_their_original_t
     upstream.answer = PassthroughOutcome(UPSTREAM_ERROR, "upstream_failed", "upstream is down", source_id="src-gh")
 
     again = _refresh(live, pub)["open_issues"]
-    assert again["rows"] == [[2, 203]]
+    assert again["rows"] == [[2, 1800003]]
     assert again["refreshed_at"] == first["refreshed_at"]
     assert again["stale"] is True and "upstream is down" in again["error"]
     snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
@@ -250,10 +250,10 @@ def test_an_exhausted_budget_is_transient_and_says_so(live, pub, upstream, monke
     upstream.budget_ok = False
 
     again = _refresh(live, pub)["open_issues"]
-    assert again["rows"] == [[2, 203]] and again["stale"] is True
+    assert again["rows"] == [[2, 1800003]] and again["stale"] is True
     snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
     assert snapshot["refusal"]["kind"] == "budget_exhausted"
-    assert snapshot["rows"] == [[2, 203]]
+    assert snapshot["rows"] == [[2, 1800003]]
 
 
 def test_an_authorization_failure_on_refresh_drops_the_last_rows(live, pub, upstream, monkeypatch):
@@ -296,7 +296,7 @@ def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream):
     second.join(30)
 
     assert len(upstream.calls) == 1
-    assert out["a"]["rows"] == out["b"]["rows"] == [[2, 203]]
+    assert out["a"]["rows"] == out["b"]["rows"] == [[2, 1800003]]
 
 
 def test_nothing_is_kept_after_the_deadline(live, pub, upstream, limits, cache):
