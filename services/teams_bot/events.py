@@ -38,12 +38,20 @@ _background_tasks: set[asyncio.Task[None]] = set()
 class _WorkingNote:
     def __init__(self, activity: TeamsActivity, brand: str) -> None:
         self._activity = activity
-        self._task = asyncio.get_running_loop().create_task(
-            sender.post_activity(
-                activity.service_url, activity.conversation_id, sender.text_activity(working_message(brand))
-            )
-        )
+        self._task = asyncio.get_running_loop().create_task(self._post(brand))
         self._adopted = False
+
+    async def _post(self, brand: str) -> str | None:
+        activity = self._activity
+        receipt = f"teams:ack:{activity.conversation_id}:{activity.activity_id}" if activity.activity_id else ""
+        holder = uuid.uuid4().hex
+        if receipt and not await _lease(receipt, holder, NEW_COMMAND_TTL_SECONDS):
+            return None
+        note = sender.text_activity(working_message(brand))
+        working_id = await sender.post_activity(activity.service_url, activity.conversation_id, note)
+        if working_id is None and receipt:
+            await _release(receipt, holder)
+        return working_id
 
     def hand_to(self, sink: TeamsSinkBridge) -> None:
         self._adopted = sink.adopt_working(self._task)
@@ -517,11 +525,7 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
         await _start_new_conversation(app, mgr, activity, email)
         return
     note = None
-    if (
-        activity.conversation_type == CHANNEL
-        and await _thread_open_to(activity, email)
-        and await _first_delivery(activity)
-    ):
+    if activity.conversation_type == CHANNEL and await _thread_open_to(activity, email):
         note = _WorkingNote(activity, get_instance_brand())
     stop = asyncio.Event()
     typing = asyncio.create_task(_keep_typing(activity, stop))
@@ -532,13 +536,6 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
         await asyncio.gather(typing, return_exceptions=True)
         if note is not None:
             await note.withdraw()
-
-
-async def _first_delivery(activity: TeamsActivity) -> bool:
-    if not activity.activity_id:
-        return True
-    receipt = f"teams:ack:{activity.conversation_id}:{activity.activity_id}"
-    return await _lease(receipt, uuid.uuid4().hex, NEW_COMMAND_TTL_SECONDS)
 
 
 async def _thread_open_to(activity: TeamsActivity, email: str) -> bool:
