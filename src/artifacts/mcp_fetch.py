@@ -1,0 +1,739 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import math
+import re
+import time
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Awaitable, Callable, Iterable
+
+OK = "ok"
+NEEDS_CONNECTION = "needs_connection"
+FORBIDDEN = "forbidden"
+THROTTLED = "throttled"
+UNAVAILABLE = "unavailable"
+UPSTREAM_ERROR = "upstream_error"
+TOO_LARGE = "too_large"
+BUDGET_EXHAUSTED = "budget_exhausted"
+DEADLINE = "deadline"
+INVALID = "invalid"
+
+COLUMN_TYPES = frozenset({"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"})
+MAX_DAYS_AGO = 36500
+MAX_CONCAT_PARTS = 16
+MAX_CONCAT_LENGTH = 2000
+BUDGET_SCOPE = "mcp_fetch_calls"
+
+_INT64_MIN = -(2**63)
+_INT64_MAX = 2**63 - 1
+_INTEGER_TEXT = re.compile(r"^[+-]?\d{1,19}$")
+_MISSING = object()
+
+_LIMIT_DEFAULTS = {
+    "max_fetch_pages": 10,
+    "max_fetch_bytes": 5 * 1024 * 1024,
+    "max_fetch_run_bytes": 20 * 1024 * 1024,
+    "max_fetch_rows": 10000,
+    "max_fetch_calls_per_day": 20000,
+    "viewer_query_concurrency_per_reader": 4,
+}
+
+
+class FetchSpecError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class FetchLimits:
+    max_pages: int = _LIMIT_DEFAULTS["max_fetch_pages"]
+    max_fetch_bytes: int = _LIMIT_DEFAULTS["max_fetch_bytes"]
+    max_run_bytes: int = _LIMIT_DEFAULTS["max_fetch_run_bytes"]
+    max_rows: int = _LIMIT_DEFAULTS["max_fetch_rows"]
+    max_calls_per_day: int = _LIMIT_DEFAULTS["max_fetch_calls_per_day"]
+    concurrency: int = _LIMIT_DEFAULTS["viewer_query_concurrency_per_reader"]
+
+
+def fetch_limits(limits: dict[str, Any] | None = None) -> FetchLimits:
+    if limits is None:
+        from app.instance_config import artifacts_limits
+
+        limits = artifacts_limits()
+
+    def value(key: str) -> int:
+        raw = limits.get(key)
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            return _LIMIT_DEFAULTS[key]
+        return raw
+
+    return FetchLimits(
+        max_pages=max(1, value("max_fetch_pages")),
+        max_fetch_bytes=value("max_fetch_bytes"),
+        max_run_bytes=value("max_fetch_run_bytes"),
+        max_rows=value("max_fetch_rows"),
+        max_calls_per_day=value("max_fetch_calls_per_day"),
+        concurrency=max(1, value("viewer_query_concurrency_per_reader")),
+    )
+
+
+@dataclass(frozen=True)
+class FetchResult:
+    name: str
+    kind: str
+    columns: tuple[tuple[str, str], ...]
+    rows: tuple[tuple[Any, ...], ...] = ()
+    complete: bool = True
+    reason: str | None = None
+    message: str = ""
+    pages: int = 0
+    bytes: int = 0
+    digest: str | None = None
+    source_id: str | None = None
+    retry_after: float | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.kind == OK
+
+    @property
+    def row_count(self) -> int:
+        return len(self.rows)
+
+
+@dataclass(frozen=True)
+class FetchRun:
+    run_date: date
+    resolved_args_digest: str
+    fetches: dict[str, FetchResult] = field(default_factory=dict)
+    deadline_hit: bool = False
+
+    @property
+    def ok(self) -> bool:
+        return all(result.ok for result in self.fetches.values())
+
+    @property
+    def complete(self) -> bool:
+        return self.ok and all(result.complete for result in self.fetches.values())
+
+
+def _relative_date(spec: Any, run_date: date) -> str:
+    if spec == "today":
+        return run_date.isoformat()
+    if not isinstance(spec, dict) or not set(spec) <= {"days_ago", "format"} or "days_ago" not in spec:
+        raise FetchSpecError("fetch_arguments_invalid", '$relative_date takes "today" or {days_ago, format}')
+    days = spec["days_ago"]
+    if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= MAX_DAYS_AGO:
+        raise FetchSpecError("fetch_arguments_invalid", f"$relative_date days_ago must be an integer 0..{MAX_DAYS_AGO}")
+    fmt = spec.get("format", "date")
+    day = run_date - timedelta(days=days)
+    if fmt == "date":
+        return day.isoformat()
+    if fmt == "datetime":
+        return f"{day.isoformat()}T00:00:00Z"
+    raise FetchSpecError("fetch_arguments_invalid", '$relative_date format must be "date" or "datetime"')
+
+
+def _concat(parts: Any, run_date: date) -> str:
+    if not isinstance(parts, list) or not 1 <= len(parts) <= MAX_CONCAT_PARTS:
+        raise FetchSpecError("fetch_arguments_invalid", f"$concat takes a list of 1..{MAX_CONCAT_PARTS} parts")
+    out: list[str] = []
+    for part in parts:
+        if isinstance(part, str):
+            out.append(part)
+        elif isinstance(part, dict) and set(part) == {"$relative_date"}:
+            out.append(_relative_date(part["$relative_date"], run_date))
+        else:
+            raise FetchSpecError("fetch_arguments_invalid", "$concat parts must be strings or $relative_date markers")
+    joined = "".join(out)
+    if len(joined) > MAX_CONCAT_LENGTH:
+        raise FetchSpecError("fetch_arguments_invalid", f"$concat result is longer than {MAX_CONCAT_LENGTH} characters")
+    return joined
+
+
+def resolve_arguments(value: Any, run_date: date) -> Any:
+    if isinstance(value, dict):
+        if len(value) == 1:
+            (key,) = value
+            if isinstance(key, str) and key.startswith("$"):
+                if key == "$relative_date":
+                    return _relative_date(value[key], run_date)
+                if key == "$concat":
+                    return _concat(value[key], run_date)
+                raise FetchSpecError("fetch_arguments_invalid", f"unknown argument operator {key!r}")
+        return {k: resolve_arguments(v, run_date) for k, v in value.items()}
+    if isinstance(value, list):
+        return [resolve_arguments(v, run_date) for v in value]
+    return value
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def fetch_digest(fetch: dict[str, Any], run_date: date) -> str:
+    resolved = resolve_arguments(fetch.get("arguments") or {}, run_date)
+    material = [
+        fetch.get("name"),
+        fetch.get("source"),
+        fetch.get("tool"),
+        resolved,
+        fetch.get("rows_path"),
+        fetch.get("columns"),
+        fetch.get("paging"),
+        fetch.get("incomplete_path"),
+        fetch.get("max_pages"),
+        fetch.get("dedupe_on"),
+    ]
+    return hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
+
+
+def _set_digest(pairs: Iterable[tuple[str, str | None]]) -> str:
+    return hashlib.sha256(_canonical(sorted(pairs, key=lambda p: str(p[0]))).encode("utf-8")).hexdigest()
+
+
+def resolved_args_digest(fetches: list[dict[str, Any]], run_date: date) -> str:
+    return _set_digest((str(f.get("name")), fetch_digest(f, run_date)) for f in fetches)
+
+
+def _at(value: Any, path: str) -> Any:
+    current = value
+    for part in path.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return _MISSING
+        current = current[part]
+    return current
+
+
+def _has_binary(value: Any) -> bool:
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return True
+    if isinstance(value, dict):
+        return any(_has_binary(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_has_binary(v) for v in value)
+    return False
+
+
+def _finite(number: float) -> float:
+    if not math.isfinite(number):
+        raise ValueError("not a finite number")
+    return number
+
+
+def _parse_datetime(text: str) -> datetime:
+    parsed = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed
+
+
+def _convert(value: Any, column_type: str) -> Any:
+    if _has_binary(value):
+        raise ValueError("binary values cannot be stored")
+    if column_type == "JSON":
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    if column_type == "VARCHAR":
+        if isinstance(value, str):
+            return value
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, int):
+            return str(value)
+        if isinstance(value, float):
+            return repr(_finite(value))
+        raise ValueError("not a scalar value")
+    if column_type == "BIGINT":
+        if isinstance(value, bool):
+            raise ValueError("a boolean is not an integer")
+        if isinstance(value, int):
+            number = value
+        elif isinstance(value, float) and math.isfinite(value) and value.is_integer():
+            number = int(value)
+        elif isinstance(value, str) and _INTEGER_TEXT.match(value.strip()):
+            number = int(value.strip())
+        else:
+            raise ValueError("not an integer")
+        if not _INT64_MIN <= number <= _INT64_MAX:
+            raise ValueError("integer out of range")
+        return number
+    if column_type == "DOUBLE":
+        if isinstance(value, bool):
+            raise ValueError("a boolean is not a number")
+        if isinstance(value, (int, float)):
+            return _finite(float(value))
+        if isinstance(value, str):
+            return _finite(float(value.strip()))
+        raise ValueError("not a number")
+    if column_type == "BOOLEAN":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
+        raise ValueError("not a boolean")
+    if column_type == "DATE":
+        if not isinstance(value, str):
+            raise ValueError("not a date string")
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return _parse_datetime(value).date()
+    if column_type == "TIMESTAMP":
+        if not isinstance(value, str):
+            raise ValueError("not a timestamp string")
+        return _parse_datetime(value)
+    raise ValueError(f"unknown type {column_type}")
+
+
+@dataclass(frozen=True)
+class _Column:
+    name: str
+    path: str
+    type: str
+    required: bool
+
+
+@dataclass(frozen=True)
+class _Spec:
+    name: str
+    source: str
+    tool: str
+    arguments: dict[str, Any]
+    rows_path: str
+    columns: tuple[_Column, ...]
+    paging: dict[str, Any] | None
+    incomplete_path: str | None
+    max_pages: int
+    dedupe_index: int | None
+
+
+def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
+    def text(key: str) -> str:
+        value = fetch.get(key)
+        if not isinstance(value, str) or not value:
+            raise FetchSpecError("fetch_spec_invalid", f"fetch field {key!r} must be a non-empty string")
+        return value
+
+    raw_columns = fetch.get("columns")
+    if not isinstance(raw_columns, list) or not raw_columns:
+        raise FetchSpecError("fetch_spec_invalid", "fetch needs a non-empty columns list")
+    columns: list[_Column] = []
+    for raw in raw_columns:
+        if not isinstance(raw, dict):
+            raise FetchSpecError("fetch_spec_invalid", "each column is an object")
+        name, path, column_type = raw.get("name"), raw.get("path"), raw.get("type")
+        if not isinstance(name, str) or not isinstance(path, str) or not path or column_type not in COLUMN_TYPES:
+            raise FetchSpecError("fetch_spec_invalid", f"column {name!r} needs a name, a path and a known type")
+        columns.append(_Column(name, path, column_type, raw.get("required") is True))
+    names = [c.name for c in columns]
+    if len(set(names)) != len(names):
+        raise FetchSpecError("fetch_spec_invalid", "column names must be unique")
+    dedupe_on = fetch.get("dedupe_on")
+    dedupe_index = None
+    if dedupe_on is not None:
+        if dedupe_on not in names:
+            raise FetchSpecError("fetch_spec_invalid", f"dedupe_on {dedupe_on!r} is not a declared column")
+        dedupe_index = names.index(dedupe_on)
+    arguments = resolve_arguments(fetch.get("arguments") or {}, run_date)
+    if not isinstance(arguments, dict):
+        raise FetchSpecError("fetch_arguments_invalid", "arguments must be an object")
+    paging = fetch.get("paging")
+    if paging is not None:
+        if not isinstance(paging, dict):
+            raise FetchSpecError("fetch_spec_invalid", "paging must be an object")
+        if "cursor_arg" in paging:
+            if not isinstance(paging.get("cursor_arg"), str) or not isinstance(paging.get("next_cursor_path"), str):
+                raise FetchSpecError("fetch_spec_invalid", "cursor paging needs cursor_arg and next_cursor_path")
+        elif "page_arg" in paging:
+            per_page_arg = paging.get("per_page_arg")
+            per_page = arguments.get(per_page_arg) if isinstance(per_page_arg, str) else None
+            if isinstance(per_page, bool) or not isinstance(per_page, int) or per_page <= 0:
+                raise FetchSpecError(
+                    "fetch_spec_invalid", "page paging needs per_page_arg naming a positive int argument"
+                )
+        else:
+            raise FetchSpecError("fetch_spec_invalid", "paging needs cursor_arg or page_arg")
+    max_pages = fetch.get("max_pages", 1 if paging is None else limits.max_pages)
+    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+        raise FetchSpecError("fetch_spec_invalid", "max_pages must be a positive integer")
+    incomplete_path = fetch.get("incomplete_path")
+    return _Spec(
+        name=text("name"),
+        source=text("source"),
+        tool=text("tool"),
+        arguments=arguments,
+        rows_path=text("rows_path"),
+        columns=tuple(columns),
+        paging=paging,
+        incomplete_path=incomplete_path if isinstance(incomplete_path, str) and incomplete_path else None,
+        max_pages=1 if paging is None else min(max_pages, limits.max_pages),
+        dedupe_index=dedupe_index,
+    )
+
+
+def _extract(spec: _Spec, rows: list[Any], offset: int) -> list[tuple[Any, ...]]:
+    out: list[tuple[Any, ...]] = []
+    for position, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise FetchSpecError("fetch_shape_changed", f"fetch {spec.name}: row {offset + position} is not an object")
+        values: list[Any] = []
+        for column in spec.columns:
+            raw = _at(row, column.path)
+            if raw is _MISSING:
+                if column.required:
+                    raise FetchSpecError(
+                        "fetch_shape_changed",
+                        f"fetch {spec.name}: required column {column.name} is missing in row {offset + position}",
+                    )
+                values.append(None)
+                continue
+            if raw is None:
+                values.append(None)
+                continue
+            try:
+                values.append(_convert(raw, column.type))
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise FetchSpecError(
+                    "fetch_type_error",
+                    f"fetch {spec.name}: column {column.name} in row {offset + position} is not {column.type} ({exc})",
+                ) from None
+        out.append(tuple(values))
+    return out
+
+
+class _Failure(Exception):
+    def __init__(
+        self,
+        kind: str,
+        reason: str,
+        message: str,
+        *,
+        source_id: str | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.reason = reason
+        self.message = message
+        self.source_id = source_id
+        self.retry_after = retry_after
+
+
+def resolve_tool_id(source_slug: str, tool_name: str) -> str | None:
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    source = mcp_sources_repo().get_by_name(source_slug)
+    if source is None:
+        return None
+    for tool in tool_registry_repo().list_for_source(source["id"]):
+        if tool.get("mode") == PASSTHROUGH and tool.get("original_name") == tool_name:
+            return tool["tool_id"]
+    return None
+
+
+class _BudgetSpent(Exception):
+    pass
+
+
+def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None) -> bool:
+    if cap <= 0:
+        return True
+    if repo is None:
+        from src.repositories import artifacts_repo
+
+        repo = artifacts_repo()
+    day = datetime.now(UTC).strftime("%Y-%m-%d")
+    try:
+        with repo.engine.begin() as conn:
+            if repo.bump_counter(conn, BUDGET_SCOPE, artifact_id, day) > cap:
+                raise _BudgetSpent
+    except _BudgetSpent:
+        return False
+    return True
+
+
+CallFn = Callable[[str, dict[str, Any], Any], Awaitable[Any]]
+BudgetFn = Callable[[str, int], bool]
+
+
+@dataclass
+class _RunState:
+    limits: FetchLimits
+    deadline: float
+    run_bytes: int = 0
+
+
+async def _default_call(tool_id: str, arguments: dict[str, Any], ctx: Any) -> Any:
+    from app.services.passthrough_call import call_passthrough
+
+    return await call_passthrough(tool_id, arguments, ctx)
+
+
+def _default_context(principal: Any, attribution: Any) -> Any:
+    from app.services.passthrough_call import reader_context
+
+    return reader_context(principal, attribution)
+
+
+async def _page(
+    spec: _Spec,
+    tool_id: str,
+    arguments: dict[str, Any],
+    ctx: Any,
+    state: _RunState,
+    fetch_bytes: int,
+    *,
+    artifact_id: str,
+    call: CallFn,
+    budget: BudgetFn,
+) -> tuple[Any, int]:
+    if time.monotonic() >= state.deadline:
+        raise _Failure(DEADLINE, "deadline", "the run reached its time limit")
+    if not await asyncio.to_thread(budget, artifact_id, state.limits.max_calls_per_day):
+        raise _Failure(
+            BUDGET_EXHAUSTED,
+            "budget_exhausted",
+            f"this artifact reached its daily limit of {state.limits.max_calls_per_day} tool calls",
+        )
+    page_cap = min(
+        state.limits.max_fetch_bytes,
+        max(0, state.limits.max_fetch_bytes - fetch_bytes),
+        max(0, state.limits.max_run_bytes - state.run_bytes),
+    )
+    outcome = await call(tool_id, arguments, replace(ctx, max_response_bytes=page_cap))
+    if outcome.kind != OK:
+        raise _Failure(
+            outcome.kind,
+            outcome.reason,
+            outcome.message,
+            source_id=outcome.source_id,
+            retry_after=outcome.retry_after,
+        )
+    size = int(getattr(outcome, "response_bytes", 0) or len((outcome.text or "").encode("utf-8")))
+    if size > page_cap:
+        raise _Failure(TOO_LARGE, "response_too_large", f"fetch {spec.name}: a page was {size} bytes, over the limit")
+    state.run_bytes += size
+    if state.run_bytes > state.limits.max_run_bytes:
+        raise _Failure(TOO_LARGE, "run_too_large", "the fetches of this run returned more data than allowed")
+    return outcome.data, size
+
+
+def _cursor_value(value: Any) -> str | int | None:
+    if value is _MISSING or value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise FetchSpecError("fetch_paging_loop", "the next cursor is not a string or an integer")
+    return value
+
+
+async def _fetch_one(
+    fetch: dict[str, Any],
+    principal: Any,
+    *,
+    run_date: date,
+    state: _RunState,
+    semaphore: asyncio.Semaphore,
+    attribution: Any,
+    call: CallFn,
+    budget: BudgetFn,
+    resolve_tool: Callable[[str, str], str | None],
+    context_factory: Callable[[Any, Any], Any],
+) -> FetchResult:
+    name = str(fetch.get("name") or "")
+    declared = _declared_columns(fetch)
+    try:
+        digest = fetch_digest(fetch, run_date)
+        spec = _spec(fetch, run_date, state.limits)
+    except (FetchSpecError, TypeError, ValueError) as exc:
+        return FetchResult(name, INVALID, declared, reason=getattr(exc, "code", "fetch_spec_invalid"), message=str(exc))
+    columns = tuple((c.name, c.type) for c in spec.columns)
+    pages = 0
+    fetch_bytes = 0
+    try:
+        async with semaphore:
+            tool_id = await asyncio.to_thread(resolve_tool, spec.source, spec.tool)
+            if tool_id is None:
+                raise _Failure(UNAVAILABLE, "tool_not_found", f"tool {spec.source}/{spec.tool} is not registered")
+            ctx = await asyncio.to_thread(context_factory, principal, attribution)
+            rows: list[tuple[Any, ...]] = []
+            seen_keys: set[Any] = set()
+            seen_cursors: set[Any] = set()
+            complete = True
+            reason: str | None = None
+            arguments = dict(spec.arguments)
+            paging = spec.paging or {}
+            if "cursor_arg" in paging and arguments.get(paging["cursor_arg"]) not in (None, ""):
+                seen_cursors.add(arguments[paging["cursor_arg"]])
+            page_number = paging.get("start", 1) if "page_arg" in paging else None
+            if page_number is not None:
+                if isinstance(page_number, bool) or not isinstance(page_number, int):
+                    raise FetchSpecError("fetch_spec_invalid", "paging start must be an integer")
+                arguments[paging["page_arg"]] = page_number
+            raw_count = 0
+            while True:
+                data, size = await _page(
+                    spec,
+                    tool_id,
+                    arguments,
+                    ctx,
+                    state,
+                    fetch_bytes,
+                    artifact_id=_artifact_id(attribution),
+                    call=call,
+                    budget=budget,
+                )
+                pages += 1
+                fetch_bytes += size
+                page_rows = _at(data, spec.rows_path)
+                if not isinstance(page_rows, list):
+                    raise FetchSpecError(
+                        "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not a list in the answer"
+                    )
+                for row in _extract(spec, page_rows, raw_count):
+                    if spec.dedupe_index is not None:
+                        key = row[spec.dedupe_index]
+                        if key is not None:
+                            if key in seen_keys:
+                                continue
+                            seen_keys.add(key)
+                    rows.append(row)
+                raw_count += len(page_rows)
+                if len(rows) > state.limits.max_rows:
+                    raise _Failure(
+                        TOO_LARGE,
+                        "fetch_too_large",
+                        f"fetch {spec.name} returned more than {state.limits.max_rows} rows",
+                    )
+                if spec.incomplete_path and _at(data, spec.incomplete_path) is True:
+                    complete, reason = False, "upstream_incomplete"
+                more, arguments = _next_page(spec, paging, data, page_rows, arguments, seen_cursors)
+                if not more:
+                    break
+                if pages >= spec.max_pages:
+                    complete, reason = False, "page_cap"
+                    break
+    except FetchSpecError as exc:
+        return FetchResult(name, INVALID, columns, reason=exc.code, message=str(exc), pages=pages, digest=digest)
+    except _Failure as exc:
+        return FetchResult(
+            name,
+            exc.kind,
+            columns,
+            reason=exc.reason,
+            message=exc.message,
+            pages=pages,
+            bytes=fetch_bytes,
+            digest=digest,
+            source_id=exc.source_id,
+            retry_after=exc.retry_after,
+        )
+    return FetchResult(
+        name,
+        OK,
+        columns,
+        rows=tuple(rows),
+        complete=complete,
+        reason=reason,
+        pages=pages,
+        bytes=fetch_bytes,
+        digest=digest,
+    )
+
+
+def _next_page(
+    spec: _Spec,
+    paging: dict[str, Any],
+    data: Any,
+    page_rows: list[Any],
+    arguments: dict[str, Any],
+    seen_cursors: set[Any],
+) -> tuple[bool, dict[str, Any]]:
+    if "cursor_arg" in paging:
+        cursor = _cursor_value(_at(data, paging["next_cursor_path"]))
+        has_more_path = paging.get("has_more_path")
+        if isinstance(has_more_path, str) and has_more_path:
+            if _at(data, has_more_path) is not True:
+                return False, arguments
+            if cursor is None:
+                raise FetchSpecError("fetch_paging_loop", f"fetch {spec.name}: more pages announced without a cursor")
+        elif cursor is None:
+            return False, arguments
+        if cursor in seen_cursors:
+            raise FetchSpecError("fetch_paging_loop", f"fetch {spec.name}: the upstream repeated a cursor")
+        seen_cursors.add(cursor)
+        return True, {**arguments, paging["cursor_arg"]: cursor}
+    if "page_arg" in paging:
+        per_page = arguments[paging["per_page_arg"]]
+        if not page_rows or len(page_rows) < per_page:
+            return False, arguments
+        return True, {**arguments, paging["page_arg"]: arguments[paging["page_arg"]] + 1}
+    return False, arguments
+
+
+def _declared_columns(fetch: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    raw = fetch.get("columns")
+    if not isinstance(raw, list):
+        return ()
+    return tuple((str(c.get("name")), str(c.get("type"))) for c in raw if isinstance(c, dict))
+
+
+def _artifact_id(attribution: Any) -> str:
+    return str(getattr(attribution, "artifact_id", None) or "")
+
+
+async def run_fetches(
+    fetches: list[dict[str, Any]],
+    principal: Any,
+    *,
+    run_date: date,
+    deadline: float,
+    attribution: Any,
+    limits: dict[str, Any] | FetchLimits | None = None,
+    call: CallFn | None = None,
+    budget: BudgetFn | None = None,
+    resolve_tool: Callable[[str, str], str | None] | None = None,
+    context_factory: Callable[[Any, Any], Any] | None = None,
+) -> FetchRun:
+    bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
+    state = _RunState(limits=bounds, deadline=deadline)
+    semaphore = asyncio.Semaphore(bounds.concurrency)
+    names = [str(f.get("name") or "") for f in fetches]
+    tasks = [
+        asyncio.create_task(
+            _fetch_one(
+                fetch,
+                principal,
+                run_date=run_date,
+                state=state,
+                semaphore=semaphore,
+                attribution=attribution,
+                call=call or _default_call,
+                budget=budget or reserve_fetch_call,
+                resolve_tool=resolve_tool or resolve_tool_id,
+                context_factory=context_factory or _default_context,
+            )
+        )
+        for fetch in fetches
+    ]
+    deadline_hit = False
+    if tasks:
+        _, pending = await asyncio.wait(tasks, timeout=max(0.0, deadline - time.monotonic()))
+        if pending:
+            deadline_hit = True
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+    results: dict[str, FetchResult] = {}
+    for fetch, name, task in zip(fetches, names, tasks):
+        if task.cancelled():
+            results[name] = FetchResult(
+                name, DEADLINE, _declared_columns(fetch), reason="deadline", message="the run reached its time limit"
+            )
+        else:
+            results[name] = task.result()
+    digest = _set_digest((name, result.digest) for name, result in results.items())
+    return FetchRun(run_date=run_date, resolved_args_digest=digest, fetches=results, deadline_hit=deadline_hit)
