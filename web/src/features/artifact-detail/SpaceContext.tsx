@@ -11,6 +11,7 @@ export function SpaceContext({
   spaceShareId,
   spacePath,
   isSpace,
+  canManage = false,
   readerUrl,
   notes = [],
 }: {
@@ -19,6 +20,7 @@ export function SpaceContext({
   spaceShareId?: string
   spacePath: string[]
   isSpace: boolean
+  canManage?: boolean
   readerUrl?: string | null
   notes?: NoteItem[]
 }) {
@@ -49,8 +51,12 @@ export function SpaceContext({
               </AppLink>
             </>
           )}
-          {' · '}
-          <AppLink href="#pd-space">Manage space</AppLink>
+          {canManage && (
+            <>
+              {' · '}
+              <AppLink href="#pd-space">Manage space</AppLink>
+            </>
+          )}
         </span>
       )}
       {parents.error && (
