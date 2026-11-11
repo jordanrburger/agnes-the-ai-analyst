@@ -430,7 +430,7 @@ RULES: tuple[Rule, ...] = (
         "removal, which is a person's decision like any other cut. "
         + TELL
         + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood, its required checks are "
-        "green and, after a failed-checks ejection, ejection-retest passed on this head (or the queue-retry label "
+        "green and, after a failed-checks ejection, ejection-retest passed on this head in a run started after the latest ejection (or the queue-retry label "
         "applies when another queued PR caused it), queue it with gh pr merge {n} --merge --match-head-commit <approved sha> (with checks "
         "pending, gh pr merge arms auto-merge instead).'",
         author_can_clear=False,
