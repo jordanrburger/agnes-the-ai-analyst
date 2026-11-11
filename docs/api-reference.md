@@ -7586,7 +7586,9 @@ field ever being non-empty.
   visibility into another of the caller's own chats (no file copy); `409` when
   that chat already has a different file of the same name
 - /api/chat/{session_id}/fork
-- /api/chat/{session_id}/invite
+- /api/chat/{session_id}/invite: `POST`, owner only; inviting your own address (in any
+  letter case) answers `422` with `detail.error: "invitee_is_you"` before the chat is
+  marked shared
 - /api/chat/{session_id}/join-ticket
 - /api/chat/{session_id}/leave
 - /api/chat/{session_id}/messages

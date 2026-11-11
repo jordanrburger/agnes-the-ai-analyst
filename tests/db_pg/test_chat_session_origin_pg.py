@@ -256,10 +256,9 @@ def test_inviting_yourself_is_refused_and_leaves_the_chat_unshared(state_backend
     resource_grants_repo().create(everyone["id"], "chat", "chat")
     client = seeded_app_both["client"]
     repo = ChatRepository(_open_duckdb(":memory:"))
-    assert repo._participants_pg is not None
+    assert repo._sessions_pg is not None
     client.app.state.chat_repo = repo
     chat = repo.create_session(user_email="analyst@test.com", surface=Surface.WEB)
-    before = repo.get_session(chat.id).origin
 
     r = client.post(
         f"/api/chat/{chat.id}/invite",
@@ -269,4 +268,4 @@ def test_inviting_yourself_is_refused_and_leaves_the_chat_unshared(state_backend
 
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["error"] == "invitee_is_you"
-    assert repo.get_session(chat.id).origin == before
+    assert repo.get_session(chat.id).origin is None
