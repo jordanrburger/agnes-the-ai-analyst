@@ -168,7 +168,9 @@ same shape. It follows the same rules as the Entra preset:
   who really owns that address is later refused with `sso_identity_conflict`
   at their first sign-in. Correct the address in Okta and rename the account
   back (`agnes admin change-email`); do not unlink it, or the owner's next
-  sign-in would attach to that account by email.
+  sign-in would attach to that account by email. Renaming back moves
+  everything stored under the contested address to the old one, including
+  anything created under it in the meantime.
 - **A different Okta user** resolving to an already-bound mailbox is refused
   with `sso_identity_conflict` (email recycling after offboarding); recovery
   is `agnes admin sso unlink <user-id>` or deactivating the old account.

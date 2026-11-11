@@ -236,7 +236,8 @@ that contained:
   `sso_identity_conflict` at their first sign-in. Correct the address in the
   tenant and rename the account back (`agnes admin change-email`); do not
   unlink it, or the owner's next sign-in would attach to that account by
-  email. A
+  email. Renaming back moves everything stored under the contested address
+  to the old one, including anything created under it in the meantime. A
   *different* principal resolving to the same mailbox (canonically: email
   recycling after offboarding) is **refused** with `sso_identity_conflict`;
   the recovery is an explicit admin decision (`agnes admin sso unlink

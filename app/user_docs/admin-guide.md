@@ -273,18 +273,24 @@ What to know before you run them:
     data apps; chat channel memberships and invitations; its participation
     in other people's conversations (in its own conversations, which move to
     the original, the original takes its place); workflow approvals and tasks
-    assigned to it; workflow deputy roles; the issues it takes part in; spending
-    mandates it may spend under or funds; wallet allowances; metric
+    assigned to it; workflow deputy roles; the issues it takes part in;
+    spending mandates it may spend under or funds; wallet allowances; metric
     ownership; and the places that name its address (other owners' agent
-    exchange allow-lists, workflow person bindings, source connections it
-    owns by address), which keep its placeholder address instead of the
-    original's. Its own connections to outside systems (data-source sign-ins
-    and MCP source tokens and secrets) stay too; the person connects them
-    again on the original. The report and the dry run list all of these by
-    type and id (`access_kept`); give the original any of them deliberately.
-    Where Admin or another group is synced from your identity provider, the
-    original's next sign-in can add synced memberships back: a merge does not
-    change group membership at the identity provider.
+    exchange allow-lists, person bindings in other owners' workflows, source
+    connections it owns by address), which keep its placeholder address
+    instead of the original's; bindings in its own workflows, which move to
+    the original paused, follow the original. Pending offers to hand an
+    artifact to it or from it are cancelled. Its own connections to outside
+    systems (data-source sign-ins and MCP source tokens and secrets) stay
+    too; the person connects them again on the original. The report and the
+    dry run list all of these by type and id (`access_kept`); give the
+    original any of them deliberately. Rights kept outside {{ brand }}'s
+    database and keyed by the address follow the address by design: with
+    `--keep-email merged`, row-level policies that compare the caller's email
+    (`eq_caller_email`) and the identity provider's group sync apply to the
+    original. Where Admin or another group is synced from your identity
+    provider, the original's next sign-in can add synced memberships back: a
+    merge does not change group membership at the identity provider.
   - Its agents move to the original but are paused (`agents_paused`); an
     admin or the person resumes them. Its default agent cannot be paused, so
     its schedules and inbound triggers are switched off

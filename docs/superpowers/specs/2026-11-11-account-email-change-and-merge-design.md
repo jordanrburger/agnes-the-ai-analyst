@@ -510,15 +510,21 @@ Where the build deviated from this design:
   `chat_channel_artifact_grants`, user-principal `data_app_collaborators`,
   `chat_channel_members`, `chat_channel_invitations`,
   `chat_session_participants` (both columns, in sessions it does not own;
-  its rows in its own sessions move with those sessions),
+  its rows in the sessions of its own that actually moved go with them, and
+  where the survivor already takes part its row is reopened and the
+  duplicate's is marked left), a pending `artifact_ownership_transfers`
+  offer to or from it (cancelled with reason `account_merged` through
+  `cancel_pending_for_user_in`, `to_user_id` kept),
   `workflow_approvals` and `workflow_human_tasks` assignees,
   `workflow_deputies`,
   `issue_participants`, user-principal `spending_mandate_spenders`,
   `spending_mandates.funding_user_id`, `wallet_allowances`, `metric_owners`),
   the rights named by its address (other owners' `agent_exchange_policies`
-  allow-lists, workflow person bindings and consents, source connection
-  owners: the address step stops at the tombstone instead of moving on to
-  the final address) and its own credentials to outside systems
+  allow-lists, person bindings and consents in workflows it does not own,
+  source connection owners: the address step stops at the tombstone instead
+  of moving on to the final address; bindings in its own workflows, which
+  move paused, follow to the final address) and its own credentials to
+  outside systems
   (`source_user_credentials`, `source_oauth_flows`, `mcp_user_oauth_tokens`,
   `mcp_user_secrets`, `mcp_oauth_flows`) stay on the deactivated account
   (excluded from the move, listed in `kept_by_policy`) and are listed by type
