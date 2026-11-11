@@ -167,8 +167,14 @@ def _stored_size(slug: str) -> str | None:
         return None
 
 
-_SERVING_SETTLE_S = 30.0
-_SERVING_POLL_S = 2.0
+_SERVING_SETTLE_S = 180.0
+_SERVING_POLL_S = 3.0
+
+
+def _is_serving(status: dict[str, Any]) -> bool:
+    if status.get("container") in ("stopped", "absent", "paused"):
+        return False
+    return bool(status.get("serving", True))
 
 
 def _serving_after_resize(slug: str) -> bool:
@@ -177,11 +183,10 @@ def _serving_after_resize(slug: str) -> bool:
     deadline = time.monotonic() + _SERVING_SETTLE_S
     while True:
         try:
-            status = _runner().status(slug, serving=True)
+            if _is_serving(_runner().status(slug, serving=True)):
+                return True
         except (RunnerUnavailable, RunnerError):
-            return True
-        if "serving" not in status or status["serving"]:
-            return True
+            logger.warning("autoscaling: could not probe %s after the resize", slug)
         if time.monotonic() >= deadline:
             return False
         time.sleep(_SERVING_POLL_S)

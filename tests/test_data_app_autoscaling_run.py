@@ -251,6 +251,40 @@ def test_an_app_that_starts_serving_within_the_settle_window_passes(monkeypatch)
     assert run._serving_after_resize("x") is True
 
 
+def test_a_container_that_stopped_after_ready_is_reported_down(monkeypatch):
+    _serving_world(monkeypatch, [{"container": "stopped", "ready": False}])
+    assert run._serving_after_resize("x") is False
+
+
+def test_a_probe_that_keeps_failing_is_not_taken_as_serving(monkeypatch):
+    import app.api.data_apps as data_apps_api
+
+    def broken():
+        raise run.RunnerUnavailable("down")
+
+    monkeypatch.setattr(data_apps_api, "_runner", broken)
+    monkeypatch.setattr(run, "_SERVING_SETTLE_S", 0.0)
+    assert run._serving_after_resize("x") is False
+
+
+def test_a_probe_that_recovers_within_the_window_passes(monkeypatch):
+    import app.api.data_apps as data_apps_api
+
+    answers = [run.RunnerUnavailable("down"), {"container": "running", "serving": True}]
+
+    class Runner:
+        def status(self, slug, serving=False):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    monkeypatch.setattr(data_apps_api, "_runner", lambda: Runner())
+    monkeypatch.setattr(run, "_SERVING_SETTLE_S", 60.0)
+    monkeypatch.setattr(run, "_SERVING_POLL_S", 0.0)
+    assert run._serving_after_resize("x") is True
+
+
 def test_a_runner_that_does_not_report_serving_is_not_a_failure(monkeypatch):
     _serving_world(monkeypatch, [{"container": "running", "ready": True}])
     assert run._serving_after_resize("x") is True
