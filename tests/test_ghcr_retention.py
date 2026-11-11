@@ -27,12 +27,15 @@ def test_old_builds_go_and_everything_a_kept_index_needs_stays():
     tagged_child_of_kept = version(10, 30, "sha-def")
     untagged_nested_index = version(11, 20)
     its_old_leaf = version(12, 20)
+    fresh_untagged_index = version(13, 2)
+    reused_by_fresh_untagged = version(14, 12)
     children = {
         rolled_back_stable.digest: {its_child.digest},
         fresh_build.digest: {fresh_child.digest, reused_old_child.digest, tagged_child_of_kept.digest},
         tagged_child_of_kept.digest: set(),
         deprecated.digest: {untagged_nested_index.digest},
         untagged_nested_index.digest: {its_old_leaf.digest},
+        fresh_untagged_index.digest: {reused_by_fresh_untagged.digest},
     }
 
     result = plan(
@@ -49,6 +52,8 @@ def test_old_builds_go_and_everything_a_kept_index_needs_stays():
             tagged_child_of_kept,
             untagged_nested_index,
             its_old_leaf,
+            fresh_untagged_index,
+            reused_by_fresh_untagged,
         ],
         POLICY,
         lambda versions: {v.digest: children.get(v.digest, set()) for v in versions},

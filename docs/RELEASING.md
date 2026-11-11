@@ -1284,8 +1284,8 @@ Cron `30 4 * * *` (04:30 UTC) + `workflow_dispatch`. Runs
   untagged children, and deleting a child breaks the index that is still
   tagged.
 
-A version that a kept version references, directly or through another index,
-is never deleted. A manifest the run cannot read stops it before anything is
+A version that a kept version or any version younger than 7 days references,
+directly or through another index, is never deleted. A manifest the run cannot read stops it before anything is
 deleted. Tagged versions go first, then untagged ones, each newest first, so an
 index is deleted before the manifests it references. Right before each
 deletion the run reads the version again; if it gained a tag since the listing,

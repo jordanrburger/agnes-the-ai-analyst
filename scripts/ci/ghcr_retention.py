@@ -70,7 +70,7 @@ def plan(
     kept = {v.id: v for v in versions if policy.keeps(v)}
     referenced: set[str] = set()
     inspected: set[int] = set()
-    pending = list(kept.values())
+    pending = [v for v in versions if v.id in kept or v.created_at >= policy.cutoff]
     while pending:
         inspected.update(v.id for v in pending)
         for digests in children_of(pending).values():
@@ -161,12 +161,27 @@ class GitHub:
             url = match.group(1) if match else ""
         return found
 
+    def _registry(self, url: str, headers: dict[str, str]) -> tuple[int, bytes]:
+        for attempt in range(1, 6):
+            status, response_headers, body = self._request("GET", url, headers)
+            if status == 429:
+                retry_after = {k.lower(): v for k, v in response_headers.items()}.get("retry-after")
+                self._wait(float(retry_after) if retry_after else 30 * attempt)
+                continue
+            if status >= 500:
+                self._wait(10 * attempt)
+                continue
+            return status, body
+        if status == 429:
+            raise BudgetExhausted(f"the registry was still rate limiting {url} after 5 attempts")
+        raise RetentionError(f"the registry still failed {url} after 5 attempts with HTTP {status}")
+
     def _registry_auth(self) -> str:
         if self.registry_token is None:
             basic = base64.b64encode(f"{self.actor}:{self.token}".encode()).decode()
             scope = f"repository:{self.org}/{self.package}:pull"
-            status, _, body = self._request(
-                "GET", f"{REGISTRY}/token?scope={scope}&service=ghcr.io", {"Authorization": f"Basic {basic}"}
+            status, body = self._registry(
+                f"{REGISTRY}/token?scope={scope}&service=ghcr.io", {"Authorization": f"Basic {basic}"}
             )
             if status != 200:
                 raise RetentionError(f"the registry refused a pull token with HTTP {status}")
@@ -175,15 +190,15 @@ class GitHub:
 
     def children(self, version: Version) -> set[str]:
         url = f"{REGISTRY}/v2/{self.org}/{self.package}/manifests/{version.digest}"
-        for _ in range(3):
+        for _ in range(2):
             headers = {"Authorization": f"Bearer {self._registry_auth()}", "Accept": MANIFEST_ACCEPT}
-            status, _, body = self._request("GET", url, headers)
+            status, body = self._registry(url, headers)
             if status == 200:
                 return {entry["digest"] for entry in json.loads(body).get("manifests", [])}
-            if status == 401:
-                self.registry_token = None
-            time.sleep(2)
-        raise RetentionError(f"could not read the manifest of version {version.id} ({version.digest})")
+            if status != 401:
+                break
+            self.registry_token = None
+        raise RetentionError(f"could not read the manifest of version {version.id} ({version.digest}): HTTP {status}")
 
     def children_of(self, versions: Iterable[Version]) -> dict[str, set[str]]:
         versions = list(versions)
