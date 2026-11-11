@@ -19,6 +19,7 @@ _ROOT = "/api/admin/session-analysis/taxonomy"
 _LIST_HINT = "Run `agnes admin session-analysis taxonomy list` to see node ids."
 _MIN_RATE_COUNT = 10
 _EVENT_KINDS = ("created", "renamed", "description_changed", "moved", "merged", "split", "dormant", "reactivated", "retired")
+_EVENT_KINDS_LIST = ", ".join(_EVENT_KINDS)
 
 
 def _plain(value: object) -> str:
@@ -96,6 +97,39 @@ def _waiting_since(stamp: str) -> str:
     if hours >= 1:
         return f"{hours} h"
     return f"{max(int(waited.total_seconds() // 60), 0)} min"
+
+
+@session_analysis_app.command("correct-refusals")
+def correct_refusals(
+    store: bool = typer.Option(False, "--store", help="Store the marks. Without it nothing is written."),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="How many unchecked failed conversations to read."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Check failed conversations for a Correct Refusal.
+
+    A Correct Refusal is a failed conversation in which the assistant rightly withheld what was asked.
+    Each conversation costs one small AI call on its stored summary. By default this is a dry run that
+    reports the labels, tokens and cost and writes nothing; `--store` saves the marks.
+    """
+    resp = api_post(
+        "/api/admin/session-analysis/correct-refusal-checks",
+        params={"dry_run": "false" if store else "true", "limit": limit},
+        timeout=600.0,
+    )
+    if resp.status_code != 200:
+        typer.echo(f"Error {resp.status_code}: {resp.text}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(body, indent=2))
+        return
+    flagged = sum(1 for row in body["results"] if row["correct_refusal"])
+    mode = "Dry run, nothing stored" if body["dry_run"] else f"Stored {body['marked']} mark(s)"
+    typer.echo(
+        f"{mode}. Read {body['checked']} conversation(s) on {body['model'] or 'unknown model'}: "
+        f"{flagged} Correct Refusal(s). {body['calls']} call(s), {body['failed_calls']} failed, "
+        f"{body['input_tokens']} input and {body['output_tokens']} output token(s), ${body['cost_usd']:.4f}."
+    )
 
 
 @session_analysis_app.command("status")
@@ -222,7 +256,7 @@ def taxonomy_show(
 def taxonomy_events(
     since: Optional[str] = typer.Option(None, "--since", help="Only events on or after this day (YYYY-MM-DD)."),
     until: Optional[str] = typer.Option(None, "--until", help="Only events before this day (YYYY-MM-DD)."),
-    kind: Optional[list[str]] = typer.Option(None, "--kind", help=f"Repeatable: {', '.join(_EVENT_KINDS)}."),
+    kind: Optional[list[str]] = typer.Option(None, "--kind", help=f"Repeatable: {_EVENT_KINDS_LIST}."),
     node: Optional[str] = typer.Option(None, "--node", help="Only events naming this node (id or prefix)."),
     limit: int = typer.Option(200, "--limit", min=1, max=1000),
     as_json: bool = typer.Option(False, "--json"),
@@ -363,6 +397,8 @@ session_analysis_app.add_typer(findings_app, name="findings")
 _FINDING_KINDS = ("low_success", "recurring_missing_knowledge", "repeated_teaching", "agent_low_success")
 _FINDING_LEVELS = ("topic", "category", "agent")
 _FINDING_STATUSES = ("open", "acted", "dismissed", "resolved")
+_FINDING_KINDS_LIST = ", ".join(_FINDING_KINDS)
+_FINDING_STATUSES_LIST = ", ".join(_FINDING_STATUSES)
 _FINDING_LIST_HINT = "Run `agnes admin session-analysis findings list` to see finding ids."
 
 
@@ -405,9 +441,9 @@ def _finding_summary(finding: dict) -> str:
 @findings_app.command("list")
 def findings_list(
     status: list[str] | None = typer.Option(
-        None, "--status", help=f"Repeatable: {', '.join(_FINDING_STATUSES)}. Default: open and acted."
+        None, "--status", help=f"Repeatable: {_FINDING_STATUSES_LIST}. Default: open and acted."
     ),
-    kind: list[str] | None = typer.Option(None, "--kind", help=f"Repeatable: {', '.join(_FINDING_KINDS)}."),
+    kind: list[str] | None = typer.Option(None, "--kind", help=f"Repeatable: {_FINDING_KINDS_LIST}."),
     level: str | None = typer.Option(None, "--level", help="topic, category or agent."),
     node: str | None = typer.Option(None, "--node", help="Only findings on this node (id or prefix)."),
     agent: str | None = typer.Option(None, "--agent", help="Only findings about this agent (id)."),

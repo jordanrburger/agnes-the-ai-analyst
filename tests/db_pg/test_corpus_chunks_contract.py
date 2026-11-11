@@ -314,7 +314,7 @@ def test_missing_embeddings_are_listed_in_id_order_and_filled_once(repo):
 def test_wrong_dim_embedding_rejected(repo):
     import pytest
 
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         repo.add_many(
             [{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "v", "embedding": [0.1, 0.2]}]
         )

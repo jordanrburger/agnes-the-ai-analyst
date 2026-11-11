@@ -18,6 +18,11 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
 - `/admin/users` — accounts: who has signed in, their groups, per-user
   detail pages (where an admin can also edit the person's display name).
 - `/admin/tokens` — API tokens (PATs) across the instance.
+- `/admin/service-accounts/{id}` — one service account (when service
+  accounts for automations is on; its name on `/admin/users` opens it): owner
+  group, purpose, its groups and grants, and its tokens with what each can do
+  and when it expires. Edit, deactivate, mint a token (read-only by default)
+  and revoke one here.
 
 ### Data
 
@@ -124,7 +129,7 @@ who receives it:
     (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
     old Conflicts and Impact paths redirect there.
   - Topic Findings (`/admin/improvement/findings`, admins only, while
-    `session_analysis.findings.enabled` is on): the Conversation Topics and
+    session analysis is on): the Conversation Topics and
     Categories a daily check found with low success, recurring missing
     knowledge or repeated teaching, open ones apart from closed ones. Dismiss
     one from its row; a finding closes itself once its condition stays clear

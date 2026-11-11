@@ -353,7 +353,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # covered in tests/test_claude_md_renderer.py, not here.
         "has_cli": True,
         "instance": {"name": "Agnes Eval", "subtitle": ""},
-        "server": {"url": "https://agnes.example.com", "hostname": "agnes.example.com"},
+        "server": {"url": "https://agnes.example.com", "hostname": "agnes.example.com", "public_url": "https://agnes.example.com"},
         "sync_interval": "1h",
         "data_source": {"type": "local", "source_types": ["local"]},
         "tables": [
@@ -376,6 +376,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "graph": {"enabled": False},
         "company_decisions": {"enabled": False},
         "cant_answer_reports": {"enabled": False},
+        "metric_governance": {"enabled": False},
         "short_answers": {"enabled": False},
         "answer_card": {"enabled": False},
         "quick_choices": {"enabled": False},

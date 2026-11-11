@@ -6,7 +6,7 @@ import {
   type PageHeaderFact,
   type PageHeaderStatus,
 } from '../../patterns'
-import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
+import { runStatus, sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import { NOT_PUBLISHED, appStatus as listStatus, isUnpublished } from '../artifacts-filters/appRows'
 import { ownerOf } from '../data-apps-index/types'
 import type { DataAppDetail } from './types'
@@ -31,6 +31,10 @@ export function appState(app: Pick<DataAppDetail, 'state' | 'state_label'>): {
   if (app.state === 'deploying') return { label: 'Deploying', tone: 'running' }
   if (app.state === 'sleeping') return { label: 'Sleeping', tone: 'paused' }
   return { label: sentenceWord(app.state_label || app.state), tone: 'draft' }
+}
+
+export function jobRunMark(status: string): { tone: StatusTone; label: string } {
+  return runStatus(status === 'timed_out' || status === 'lost' ? 'failed' : status, null)
 }
 
 export function linkedBadge(app: Pick<DataAppDetail, 'kind'>): ReactNode {

@@ -60,14 +60,22 @@ function SuccessFootnote({ summary }: { summary: Summary }) {
   )
 }
 
+function notCountedFootnote(summary: Summary): string {
+  const parts = [
+    summary.probes ? `${fmtN(summary.probes)} probe & test` : '',
+    summary.correct_refusals
+      ? pluralize(summary.correct_refusals, 'Correct Refusal', 'Correct Refusals')
+      : '',
+  ].filter(Boolean)
+  return parts.length ? `conversations · ${parts.join(', ')} not counted` : 'conversations'
+}
+
 export function headlineTiles(summary: Summary): KpiTile[] {
   return [
     {
       label: 'Analyzed',
       value: fmtN(summary.total),
-      footnote: summary.probes
-        ? `conversations · ${fmtN(summary.probes)} probe & test not counted`
-        : 'conversations',
+      footnote: notCountedFootnote(summary),
     },
     {
       label: 'Success rate',

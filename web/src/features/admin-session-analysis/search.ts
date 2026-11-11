@@ -21,7 +21,7 @@ export const FLAGS: readonly FacetFlag[] = [
   'unlabelled',
 ]
 
-export const OUTCOMES = ['succeeded', 'failed'] as const
+export const OUTCOMES = ['succeeded', 'failed', 'refused'] as const
 export type Outcome = (typeof OUTCOMES)[number]
 
 export const STARTED_BY: readonly StartedBy[] = ['person', 'automated', 'api']
@@ -156,6 +156,8 @@ export function conversationQuery(
     topic: hierarchy ? search.topic : undefined,
     q: hierarchy ? search.q : undefined,
     succeeded: search.outcome ? search.outcome === 'succeeded' : undefined,
+    correct_refusal:
+      search.outcome && search.outcome !== 'succeeded' ? search.outcome === 'refused' : undefined,
     sentiment: search.sentiment,
     failure_type: search.failure,
     signal: search.signal,

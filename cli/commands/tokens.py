@@ -2,22 +2,37 @@
 
 import json as _json
 import re
-from typing import Optional
+from datetime import UTC, datetime
 
 import typer
 
-from cli.auth_errors import classify_401, emit
-from cli.client import api_post, api_get, api_delete, error_detail, error_detail_object
+from cli.auth_errors import classify_401, emit, response_request
+from cli.client import api_delete, api_get, api_post, error_detail, error_detail_object
 
 token_app = typer.Typer(help="Personal access tokens (long-lived CLI/CI auth)")
 
 
-def _parse_ttl(ttl: Optional[str]) -> int:
+def _parse_ttl(ttl: str | None) -> int:
     """Parse "30d", "90d", "365d" → days."""
     m = re.fullmatch(r"(\d+)d", (ttl or "").lower().strip())
     if not m:
         raise typer.BadParameter(f"Invalid TTL: {ttl!r}. Use e.g. 30d, 90d or 365d; tokens expire within 365d.")
     return int(m.group(1))
+
+
+def _status(row: dict) -> str:
+    if row.get("revoked_at"):
+        return "revoked"
+    expires_at = row.get("expires_at")
+    if not expires_at:
+        return "active"
+    try:
+        expires = datetime.fromisoformat(expires_at)
+    except ValueError:
+        return "active"
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=UTC)
+    return "expired" if datetime.now(UTC) > expires else "active"
 
 
 @token_app.command("create")
@@ -42,7 +57,7 @@ def create(
     body = {"name": name, "expires_in_days": _parse_ttl(ttl), "surface": surface}
     resp = api_post("/auth/tokens", json=body)
     if resp.status_code == 401:
-        emit(classify_401({"detail": error_detail_object(resp)}), as_json=False)
+        emit(classify_401({"detail": error_detail_object(resp)}, request=response_request(resp)), as_json=False)
     if resp.status_code != 201:
         typer.echo(f"Failed: {error_detail(resp)}", err=True)
         raise typer.Exit(1)
@@ -78,11 +93,10 @@ def list_tokens(as_json: bool = typer.Option(False, "--json")):
         return
     typer.echo(f"{'ID':36s} {'NAME':20s} {'PREFIX':10s} {'EXPIRES':20s} {'LAST USED':20s} STATUS")
     for r in rows:
-        status = "revoked" if r.get("revoked_at") else "active"
         typer.echo(
             f"{r['id']:36s} {r['name']:20s} {r['prefix']:10s} "
             f"{(r.get('expires_at') or 'never'):20s} "
-            f"{(r.get('last_used_at') or '-'):20s} {status}"
+            f"{(r.get('last_used_at') or '-'):20s} {_status(r)}"
         )
 
 

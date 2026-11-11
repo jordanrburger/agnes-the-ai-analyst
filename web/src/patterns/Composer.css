@@ -295,7 +295,8 @@
   background: var(--ds-surface);
   box-shadow:
     0 0 0 1px var(--ds-border),
-    var(--ds-shadow-md);
+    var(--ds-shadow-md),
+    var(--tw-ring-shadow, 0 0 #0000);
   transition:
     border-color 0.2s ease,
     box-shadow 0.2s ease;

@@ -575,7 +575,6 @@ def _persist_materialized_inner_view(
         )
         return
 
-    safe_table = _escape_sql_string_literal(table_id)
     safe_path = _escape_sql_string_literal(str(parquet_path))
     try:
         with _pin_session_utc(duckdb.connect(str(extract_db_path), read_only=False)) as ext_conn:

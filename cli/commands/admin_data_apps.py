@@ -61,7 +61,8 @@ def transfer(
 ):
     """Move an app and its drafts to another owner.
 
-    The app is stopped and its credentials revoked, so it needs a redeploy afterwards.
+    The app is stopped and its credentials revoked, so it needs a redeploy afterwards. An app
+    that runs as a service account keeps running; only its drafts are stopped.
     """
     resp = api_post(
         f"{_API}/{slug}/transfer-ownership",
@@ -86,9 +87,42 @@ def transfer(
     if body["drafts_moved"]:
         typer.echo(f"Drafts moved: {body['drafts_moved']}")
     typer.echo(body["notice"])
-    typer.echo("The app was stopped and its credentials revoked: redeploy it to continue.")
+    if body["redeploy_required"]:
+        typer.echo("The app was stopped and its credentials revoked: redeploy it to continue.")
+    else:
+        typer.echo("The app runs as a service account and keeps running; its drafts were stopped.")
     if not body["new_owner_can_deploy"]:
         typer.echo(f"{body['new_owner_email']} cannot deploy apps yet: grant 'Build apps' in Access.")
+
+
+@admin_data_apps_app.command("autoscaling")
+def autoscaling(
+    app: str | None = typer.Option(None, "--app", help="Only this app's slug"),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="How many decisions to show"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Show what the autoscaling agent decided for hosted apps, newest first."""
+    params: dict = {"limit": limit}
+    if app:
+        params["app"] = app
+    resp = api_get(f"{_API}/autoscaling/decisions", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["decisions"]:
+        typer.echo("No autoscaling decisions yet.")
+        return
+    typer.echo(f"{'WHEN':20s} {'APP':22s} {'MODE':12s} {'ACTION':12s} {'SIZE':16s} REASON")
+    for d in body["decisions"]:
+        size = d["from_size"] + (f" -> {d['to_size']}" if d["to_size"] else "")
+        applied = " (applied)" if d["applied"] else ""
+        typer.echo(
+            f"{d['created_at'][:19]:20s} {d['slug']:22s} {d['mode']:12s} {d['action']:12s} {size:16s} "
+            f"{d['reason'].replace('_', ' ')}{applied}"
+        )
 
 
 @admin_data_apps_app.command("gc")

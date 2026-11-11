@@ -63,6 +63,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `acmeCa` Public ACME CA — Obtains TLS certificates
   - → `cdnjs` cdnjs — Browsers load the CodeMirror editor
   - → `gravatar` Gravatar — Admins' browsers load people's avatar images
+  - → `embedProviders` Embed providers — Readers' browsers frame embedded players and Google files
 - Used by:
   - ← `analyst` Data analyst — Pulls governed data, queries, publishes findings
   - ← `businessUser` Business user — Asks questions in chat, Slack or by phone; reads artifacts; gets Telegram notifications
@@ -1107,6 +1108,8 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `vertex` Google Vertex AI — Forwards the prompt with a Google access token [HTTPS]
   - → `llmDispatcher` LLM dispatcher — Forwards /v1/messages when a dispatcher is configured [HTTPS]
   - → `llmGateway` LLM gateway — Forwards Messages calls and token counts with the gateway's vault key when chat runs on a gateway [HTTPS]
+  - → `openaiCompat` OpenAI-compatible endpoint — Forwards a Copilot session's chat completions with the named provider's vault key when the agent pins one of its models [HTTPS]
+  - → `openaiApi` OpenAI API — Forwards a Copilot session's Responses calls with the named provider's vault key when the conversation runs on one of its models [HTTPS]
   - → `gitHosts` Git hosts — Git smart HTTP with the agent's git credential; mints a GitHub App installation token when the credential is an App [HTTPS]
   - → `otlpCollector` OTLP collector — Relays the engine sandbox's OTLP batches [HTTPS]
   - → `coordination` Coordination backend — Per-turn usage counters and the monthly budget cache [Redis]
@@ -1283,7 +1286,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support.
+The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
@@ -1553,7 +1556,7 @@ Analyst-workspace bootstrap: clones, validates and zips the Initial Workspace Te
 The hosted data apps control plane (deploy, readiness, app-owned tables, idle reaping), git smart HTTP for app repositories, and the /apps/\<slug> ingress that checks RBAC on every request, wakes a sleeping app and bridges HTTP and WebSocket to its container; plus the container spec, which gives an app no route out except its egress proxy. Only apps-runner touches Docker.
 
 - Uses:
-  - → `appsRunner` apps-runner — Up, stop, resume, status and logs [HTTP]
+  - → `appsRunner` apps-runner — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
   - → `dataApp` Hosted data app — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
   - → `apiConfig` Runtime configuration, switches and secrets — App secrets [in-process]
   - → `coordination` Coordination backend — Wake lease and last-request touch [Redis]
@@ -1844,7 +1847,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiVoice` Voice calls — Call presence notifications [in-process]
   - ← `gwChatManager` ChatManager — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
-  - ← `wkRuntime` Job runtime — admin-queue-notifications and sharepoint-crawl-watch [in-process]
+  - ← `wkRuntime` Job runtime — admin-queue-notifications, sharepoint-crawl-watch and service-account-token-expiry [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it [in-process]
   - ← `wkWorkflowWatcher` Workflow watcher — One in-app notification per person and batch [in-process]
@@ -2374,6 +2377,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `analytics` Analytics plane — Rebuilds master views under the rebuild mutex [DuckDB]
   - → `coordination` Coordination backend — Singleton leases for some job kinds; publishes notify:{user} [Redis]
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
+  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers [HTTP]
 - Used by:
   - ← `api` role: api — Queues jobs [job queue]
   - ← `gateway` role: gateway — Queues agent_response and agent_run jobs [job queue]
@@ -2420,7 +2424,8 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
-  - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications and sharepoint-crawl-watch [in-process]
+  - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications, sharepoint-crawl-watch and service-account-token-expiry [in-process]
+  - → `appsRunner` apps-runner — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]
   - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
   - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 - Used by:
@@ -3132,17 +3137,19 @@ The only container with the Docker socket mounted (host-side tooling such as the
   - → `sandboxMetadataGuard` Sandbox metadata guard — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
   - → `sandbox` Chat sandbox — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
   - → `api` role: api — Reports data-app container lifecycle events for the audit log [HTTP]
-  - → `dataApp` Hosted data app — Creates, wakes and sleeps the container [Docker socket]
+  - → `dataApp` Hosted data app — Creates, wakes and sleeps the container, and runs and removes the one-off containers of its jobs [Docker socket]
   - → `apiDataApps` Hosted data apps — Reports data-app container lifecycle events for the audit log [HTTP]
   - → `stateDisk` Instance data disk — Data-app config.json, kai-sandbox state records, live memory reserve and shared admission lock [File]
 - Used by:
   - ← `api` role: api — Data-app container control [HTTP]
   - ← `gateway` role: gateway — Creates the docker sandbox; stdin and frame stream [HTTP]
+  - ← `worker` role: worker — Starts, polls, stops and removes App job containers [HTTP]
   - ← `kaiAgent` kai-agent engine — E2B-compatible sandbox gateway when sandboxes run locally [HTTP]
   - ← `nativeRuntimeHost` Native runtime host operations — Recreates the pinned runner as part of the selected host topology [Docker socket]
-  - ← `apiDataApps` Hosted data apps — Up, stop, resume, status and logs [HTTP]
+  - ← `apiDataApps` Hosted data apps — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
   - ← `apiInstanceAdmin` Instance admin and operations — Support bundle probes the sidecar [HTTP]
   - ← `gwProvider` Sandbox providers — up, pause, resume, rm and stdin; NDJSON frame stream; file read and write [HTTP + bearer]
+  - ← `wkRuntime` Job runtime — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]
 
 ### egress-proxy — `egressProxy`
 
@@ -3222,7 +3229,7 @@ External turn engine deployed next to Agnes and the default chat provider: its o
 
 *Container · Docker*
 
-Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/\<slug> proxy; wakes on request and sleeps when idle. Its only route out is its egress proxy.
+Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/\<slug> proxy; wakes on request and sleeps when idle. Its jobs run as one-off containers of the same image and isolation, on a schedule or by hand, with no ports. Its only route out is its egress proxy.
 
 - Uses:
   - → `api` role: api — Agnes API with a scoped token [HTTP]
@@ -3230,7 +3237,7 @@ Analyst-authored Flask, Dash or static app next to the data, reached only throug
   - → `dataAppsEgressProxy` dataapps-egress-proxy — Every other outbound connection [CONNECT]
 - Used by:
   - ← `api` role: api — RBAC-checked proxy to /apps/\<slug> [HTTP / WebSocket]
-  - ← `appsRunner` apps-runner — Creates, wakes and sleeps the container [Docker socket]
+  - ← `appsRunner` apps-runner — Creates, wakes and sleeps the container, and runs and removes the one-off containers of its jobs [Docker socket]
   - ← `apiDataApps` Hosted data apps — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
 
 ### Coordination backend — `coordination`
@@ -3901,8 +3908,8 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
-- **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
-- **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
+- **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `apiBroker`, `wkLlmClient`.
+- **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `apiBroker`, `wkAnonymize`, `wkLlmClient`.
 - **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
 - **LLM dispatcher** — `llmDispatcher`: Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it. Linked to: `agnes`, `apiBroker`.
 - **LLM gateway** — `llmGateway`: An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `wkPersonalAgent`.
@@ -3915,6 +3922,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **OTLP backend** — `otlpBackend`: Any OpenTelemetry backend an operator points the host collector at (Dash0, Grafana Cloud, a self-hosted collector); it receives the VM's metrics and masked logs. Linked to: `hostCollector`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
 - **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
+- **Embed providers** — `embedProviders`: YouTube (www.youtube-nocookie.com), Vimeo (player.vimeo.com), Loom (www.loom.com), Figma (embed.figma.com, www.figma.com) and Google Sheets and Docs (docs.google.com): players and documents the reader's browser frames for links an author marks as embeds, only with the artifact_embeds switch on. Linked to: `agnes`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.

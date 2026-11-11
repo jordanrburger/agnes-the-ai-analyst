@@ -16,6 +16,7 @@ const SYNC_LABEL: Record<string, string> = {
   'system:google-sync': 'Synced from Google',
   'system:microsoft-sync': 'Synced from Microsoft',
   'system:okta-sync': 'Synced from Okta',
+  'system:powerbi-sync': 'Synced from Power BI',
   'system:sharepoint-acl-sync': 'Synced from SharePoint',
 }
 
@@ -24,6 +25,7 @@ const MEMBER_SOURCE: Record<string, string> = {
   google_sync: 'Synced from Google Workspace',
   microsoft_sync: 'Synced from Microsoft Entra ID',
   okta_sync: 'Synced from Okta',
+  powerbi_sync: 'Synced from Power BI',
   keboola_sync: 'Synced from Keboola',
   system_seed: 'System-managed',
   instance_yaml: 'Listed in instance.yaml',

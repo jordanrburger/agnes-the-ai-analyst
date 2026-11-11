@@ -67,7 +67,7 @@ labeled `release-cut`. Starting a release and taking it to every instance is
 the `agnes-release` skill in keboola/agnes-fleet; it is what dispatches the
 cut. It does not arm auto-merge — `release-cut-approve.yml`
 approves the PR once its content verifies and starts its parked CI run; a
-human then queues it (`gh pr merge <N> --merge`), which pins the queue entry
+human then queues it once its required checks are green (`gh pr merge <N> --merge --match-head-commit <approved sha>`), which pins the queue entry
 to that commit. Without `RELEASE_CUT_APPROVE_TOKEN` the human also approves
 it and starts the run. It cuts one at a time, but an open cut of an untagged version older
 than three days is closed by the next run and re-cut on current `main` (a released back-merge from `release-branch-cut.yml` is never closed): a
@@ -156,8 +156,8 @@ apply): for an organization member's PR a clean Devin verdict supplies it
 automatically; an outside collaborator's PR needs a human approval, and the
 cut PR is approved by `release-cut-approve.yml` (a human only while its token
 is missing). `main` no longer requires an up-to-date branch, so never merge `main` into a PR
-because `main` moved. The cut PR rides the same queue: queue it after the
-feature PRs you want in that version; a fragment merged later rides the next
+because `main` moved. The cut PR rides the same queue, queued by hand (never `--auto`) once its checks
+are green: queue it after the feature PRs you want in that version; a fragment merged later rides the next
 cut. If a cut PR of an untagged version conflicts with `main`, close it and re-dispatch
 `daily-cut.yml` rather than resolving by hand; a released back-merge is resolved by merging `main` into it, never closed. Full text:
 `docs/RELEASING.md` → *Landing PRs through the merge queue*.

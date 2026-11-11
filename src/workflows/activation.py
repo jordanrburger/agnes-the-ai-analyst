@@ -136,7 +136,7 @@ def activate(
     note: str | None = None,
     expected_active_activation_id: Any = NO_PRECONDITION,
 ) -> dict[str, Any]:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
     from src.repositories import workflow_activations_repo, workflows_repo
 
     _require_owner(user_id, artifact_id)
@@ -154,7 +154,7 @@ def activate(
         raise ActiveChanged("the active version changed since you reviewed it; review the changes again")
     if not report.ready or report.digest is None or report.authority_epoch is None:
         raise NotReady(report)
-    if not get_agent_workflows_enabled():
+    if not get_agent_workflows_works():
         raise FeatureOff("workflows were turned off while the check ran")
     borrowed_pins = report.pins.get("borrowed_agents") or {}
     prepared = _prepare_borrowed(borrowed_pins)

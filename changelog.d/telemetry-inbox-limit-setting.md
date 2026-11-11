@@ -1,2 +1,0 @@
-### Changed
-- **The telemetry inbox limit is an Instance settings value.** `session_telemetry.inbox_limit_mib` (64 to 32768 MiB, 512 by default, so nothing changes until it is set) is how much unprocessed session telemetry the store-first receiver holds before it answers `503` with `Retry-After: 1`. An admin raises it in `/admin/server-config` when the background worker cannot keep up at peak, and it applies within a few seconds without a restart.

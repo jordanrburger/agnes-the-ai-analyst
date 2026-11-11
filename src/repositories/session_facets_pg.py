@@ -37,7 +37,6 @@ _DELETE_CHUNK = 1000
 MAX_PAGE = 500
 
 
-
 _FEEDBACK_SIGNAL_SOURCES = frozenset({"explicit_feedback", "external_outcome"})
 
 UNPLACED = "__unplaced__"
@@ -104,6 +103,15 @@ def started_by_sql(facet: str) -> str:
 
 def _started_by() -> Any:
     return sa.literal_column(started_by_sql(SessionFacet.__tablename__))
+
+
+def _routed() -> Any:
+    facet = SessionFacet.__tablename__
+    return sa.literal_column(
+        f"({facet}.source = 'chat' AND (EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = {facet}.thread_id "
+        "AND m.model IN ('routed', 'mixed')) OR EXISTS (SELECT 1 FROM llm_call_intents i "
+        f"WHERE i.session_id = {facet}.thread_id)))"
+    )
 
 
 def _audience_terms(started_by: str | None, user_id: str | None, agent_id: str | None) -> list[Any]:
@@ -376,6 +384,7 @@ class SessionFacetsPgRepository:
             )
             .values(
                 **({"is_probe": False} if success_signal_source in _FEEDBACK_SIGNAL_SOURCES else {}),
+                **({"correct_refusal": None} if success_signal_source != "llm_verdict" else {}),
                 extracted_at=extracted_at,
                 task_succeeded=task_succeeded,
                 failure_type=failure_type,
@@ -512,8 +521,11 @@ class SessionFacetsPgRepository:
         def _filtered(stmt):
             return _scoped(stmt).where(*_audience_terms(started_by, user_id, agent_id))
 
-        not_probe = table.c.is_probe.is_(False)
+        not_probe = sa.and_(table.c.is_probe.is_(False), table.c.correct_refusal.isnot(True))
         probes_sum = sa.func.sum(sa.case((table.c.is_probe.is_(True), 1), else_=0))
+        refusals_sum = sa.func.sum(
+            sa.case((sa.and_(table.c.is_probe.is_(False), table.c.correct_refusal.is_(True)), 1), else_=0)
+        )
         succeeded_sum = sa.func.sum(sa.case((sa.and_(not_probe, table.c.task_succeeded.is_(True)), 1), else_=0))
         verdict_only_sum = sa.func.sum(
             sa.case((sa.and_(not_probe, table.c.success_signal_source == "llm_verdict"), 1), else_=0)
@@ -547,6 +559,7 @@ class SessionFacetsPgRepository:
                 behavioral_sum.label("behavioral"),
                 probes_sum.label("probes"),
                 verdict_only_sum.label("verdict_only"),
+                refusals_sum.label("correct_refusals"),
             )
         )
 
@@ -610,6 +623,7 @@ class SessionFacetsPgRepository:
                 "behavioral_failures": int(totals.behavioral or 0),
                 "probes": int(totals.probes or 0),
                 "verdict_only": int(totals.verdict_only or 0),
+                "correct_refusals": int(totals.correct_refusals or 0),
                 "by_theme": [_breakdown_row(r) for r in conn.execute(by_theme_stmt)],
                 "by_category": [_breakdown_row(r) for r in conn.execute(by_category_stmt)],
                 "by_failure_type": [
@@ -642,7 +656,7 @@ class SessionFacetsPgRepository:
         total = sa.func.count().label("total")
 
         def _scoped(stmt, terms: list[Any]):
-            stmt = stmt.where(_not_private(), table.c.is_probe.is_(False), *terms)
+            stmt = stmt.where(_not_private(), table.c.is_probe.is_(False), table.c.correct_refusal.isnot(True), *terms)
             if since is not None:
                 stmt = stmt.where(table.c.conversation_start >= since)
             if source:
@@ -720,6 +734,7 @@ class SessionFacetsPgRepository:
             .where(table.c.conversation_start.isnot(None))
             .where(table.c.conversation_start >= since)
             .where(table.c.is_probe.is_(False))
+            .where(table.c.correct_refusal.isnot(True))
             .where(_not_private())
             .where(*_audience_terms(started_by, user_id, agent_id))
         )
@@ -961,6 +976,7 @@ class SessionFacetsPgRepository:
         user_id: str | None = None,
         signal: str | None = None,
         memory_reached: bool = False,
+        correct_refusal: bool | None = None,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -1004,6 +1020,8 @@ class SessionFacetsPgRepository:
                     "AND ms.signal_kind = :signal_kind)"
                 ).bindparams(signal_kind=signal)
             )
+        if correct_refusal is not None:
+            terms.append(table.c.correct_refusal.is_(True) if correct_refusal else table.c.correct_refusal.isnot(True))
         if memory_reached:
             terms.append(
                 sa.text(
@@ -1044,6 +1062,7 @@ class SessionFacetsPgRepository:
         with_started_by: bool = False,
         signal: str | None = None,
         memory_reached: bool = False,
+        correct_refusal: bool | None = None,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -1079,6 +1098,7 @@ class SessionFacetsPgRepository:
             user_id=user_id,
             signal=signal,
             memory_reached=memory_reached,
+            correct_refusal=correct_refusal,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -1117,6 +1137,7 @@ class SessionFacetsPgRepository:
         user_id: str | None = None,
         signal: str | None = None,
         memory_reached: bool = False,
+        correct_refusal: bool | None = None,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -1137,6 +1158,7 @@ class SessionFacetsPgRepository:
             user_id=user_id,
             signal=signal,
             memory_reached=memory_reached,
+            correct_refusal=correct_refusal,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:
@@ -1149,19 +1171,77 @@ class SessionFacetsPgRepository:
         ``src/session_analysis/facet_text.py::compose_facet_text``), so the
         clustering path never pulls the wide row it does not need.
         """
-        stmt = sa.select(
-            SessionFacet.source,
-            SessionFacet.thread_id,
-            SessionFacet.task_label,
-            SessionFacet.task_summary,
-            SessionFacet.is_probe,
-        ).where(_not_private()).order_by(SessionFacet.source, SessionFacet.thread_id)
+        stmt = (
+            sa.select(
+                SessionFacet.source,
+                SessionFacet.thread_id,
+                SessionFacet.task_label,
+                SessionFacet.task_summary,
+                SessionFacet.is_probe,
+            )
+            .where(_not_private())
+            .order_by(SessionFacet.source, SessionFacet.thread_id)
+        )
         with self._engine.connect() as conn:
             for r in conn.execute(stmt):
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
 
-    def failing_conversations(self, failure_types: Sequence[str], since: datetime) -> list[dict[str, Any]]:
+    def pending_correct_refusal_checks(
+        self, limit: int, *, extracted_since: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        table = SessionFacet.__table__
+        since = [] if extracted_since is None else [table.c.extracted_at >= extracted_since]
+        stmt = (
+            sa.select(
+                table.c.source,
+                table.c.thread_id,
+                table.c.extracted_at,
+                table.c.task_summary,
+                table.c.failure_detail,
+            )
+            .where(
+                table.c.task_succeeded.is_(False),
+                table.c.is_technical_failure.is_(False),
+                table.c.is_probe.is_(False),
+                table.c.success_signal_source == "llm_verdict",
+                table.c.correct_refusal.is_(None),
+                _not_private(),
+                *since,
+            )
+            .order_by(sa.desc(table.c.conversation_start), table.c.thread_id)
+            .limit(max(1, limit))
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def mark_correct_refusal(self, source: str, thread_id: str, value: bool, *, extracted_at: datetime) -> bool:
+        table = SessionFacet.__table__
+        stmt = (
+            table.update()
+            .where(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                table.c.extracted_at == extracted_at,
+                table.c.correct_refusal.is_(None),
+                table.c.task_succeeded.is_(False),
+                table.c.success_signal_source == "llm_verdict",
+                _not_private(),
+            )
+            .values(correct_refusal=value)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount > 0
+
+    def failing_conversations(
+        self, failure_types: Sequence[str], since: datetime, signature_codes: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
         ended = sa.func.coalesce(SessionFacet.conversation_end, SessionFacet.conversation_start).label("ended_at")
+        counted = SessionFacet.failure_type.in_(list(failure_types))
+        if signature_codes:
+            signed = sa.cast(SessionFacet.failure_signatures, postgresql.JSONB).op("?|")(
+                postgresql.array(list(signature_codes))
+            )
+            counted = sa.or_(counted, signed)
         stmt = (
             sa.select(
                 SessionFacet.source,
@@ -1173,16 +1253,68 @@ class SessionFacetsPgRepository:
                 SessionFacet.tools_used,
                 SessionFacet.tool_error_count,
                 SessionFacet.tool_error_count_by_name,
+                SessionFacet.failure_signatures,
+                _started_by().label("started_by"),
+                _routed().label("routed"),
             )
             .select_from(_with_paths(SessionFacet.__table__))
-            .where(SessionFacet.failure_type.in_(list(failure_types)))
+            .where(counted)
             .where(_not_private())
             .where(SessionFacet.task_succeeded.is_(False))
+            .where(SessionFacet.correct_refusal.isnot(True))
             .where(ended >= since)
             .order_by(ended, SessionFacet.source, SessionFacet.thread_id)
         )
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def rows_without_failure_signatures(
+        self, source: str, after: tuple[datetime, str] | None, limit: int
+    ) -> list[dict[str, Any]]:
+        stmt = (
+            sa.select(SessionFacet.thread_id, SessionFacet.extracted_at, SessionFacet.conversation_end)
+            .where(SessionFacet.source == source)
+            .where(SessionFacet.failure_signatures.is_(None))
+            .where(_not_private())
+            .order_by(SessionFacet.extracted_at, SessionFacet.thread_id)
+            .limit(limit)
+        )
+        if after is not None:
+            stmt = stmt.where(sa.tuple_(SessionFacet.extracted_at, SessionFacet.thread_id) > sa.tuple_(*after))
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def set_failure_signatures(
+        self, source: str, thread_id: str, signatures: dict[str, list[str]], *, conversation_end: datetime | None
+    ) -> bool:
+        same_end = (
+            SessionFacet.conversation_end.is_(None)
+            if conversation_end is None
+            else SessionFacet.conversation_end == conversation_end
+        )
+        stmt = (
+            sa.update(SessionFacet)
+            .where(SessionFacet.source == source)
+            .where(SessionFacet.thread_id == thread_id)
+            .where(SessionFacet.failure_signatures.is_(None))
+            .where(same_end)
+            .values(failure_signatures=signatures)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount > 0
+
+    def failure_signature_coverage(self) -> dict[str, dict[str, int]]:
+        checked = sa.func.count(SessionFacet.failure_signatures)
+        stmt = (
+            sa.select(SessionFacet.source, sa.func.count().label("rows"), checked.label("checked"))
+            .where(_not_private())
+            .group_by(SessionFacet.source)
+        )
+        with self._engine.connect() as conn:
+            return {
+                r.source: {"rows": int(r.rows), "checked": int(r.checked), "pending": int(r.rows) - int(r.checked)}
+                for r in conn.execute(stmt)
+            }
 
     def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
         """One conversation's full facet row, or ``None``.
@@ -1242,7 +1374,7 @@ class SessionFacetsPgRepository:
 
 
 def any_flag_sql() -> str:
-    """"This conversation deserves a second look", as PostgreSQL text.
+    """ "This conversation deserves a second look", as PostgreSQL text.
 
     The sessions browser's review queue lives in another repository over
     another table (`usage_session_summary`), and that query is built as SQL

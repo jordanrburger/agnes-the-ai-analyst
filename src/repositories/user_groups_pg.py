@@ -13,6 +13,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.powerbi_sync.names import refuse_reserved
+
 # Re-export the canonical exception class from the DuckDB module so callers
 # can catch one ``SystemGroupProtected`` regardless of which backend is
 # active. Both implementations raise the same class.
@@ -62,6 +64,7 @@ class UserGroupsPgRepository:
         *,
         conn: Connection,
     ) -> str | None:
+        refuse_reserved(name, created_by)
         row = conn.execute(
             sa.text(
                 """INSERT INTO user_groups (id, name, description, is_system, created_at, created_by)
@@ -104,6 +107,7 @@ class UserGroupsPgRepository:
         created_by: Optional[str] = None,
         is_system: bool = False,
     ) -> Dict[str, Any]:
+        refuse_reserved(name, created_by)
         group_id = uuid4().hex
         with self._engine.begin() as conn:
             conn.execute(
@@ -130,6 +134,7 @@ class UserGroupsPgRepository:
         description: Optional[str] = None,
         created_by: str = "system:google-sync",
     ) -> Dict[str, Any]:
+        refuse_reserved(name, created_by)
         existing = self.get_by_name(name)
         if existing:
             return existing
@@ -169,6 +174,8 @@ class UserGroupsPgRepository:
         description: Optional[str] = None,
     ) -> None:
         existing = self.get(group_id)
+        if name is not None and (existing is None or name != existing["name"]):
+            refuse_reserved(name, None)
         if existing and existing.get("is_system") and name is not None and name != existing["name"]:
             raise SystemGroupProtected(f"group {existing.get('name')!r} is a system group and cannot be renamed")
         sets: List[str] = []

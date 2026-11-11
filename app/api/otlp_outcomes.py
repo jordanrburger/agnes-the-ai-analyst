@@ -7,14 +7,37 @@ from fastapi import HTTPException, Request
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
 
+from app.auth.dependencies import bearer_token
 from app.auth.jwt import verify_token_allow_expired
 from src.session_telemetry.inbox import InboxFull
-from src.session_telemetry.ledger import RequestTimings, record_outcome, record_rejected_token
+from src.session_telemetry.ledger import OTHER_SCHEME, RequestTimings, record_outcome, record_rejected_token
 
 REFUSAL_ATTRIBUTE = "otlp_refusal"
 TIMINGS_ATTRIBUTE = "otlp_timings"
 CLIENT_LEFT_ATTRIBUTE = "otlp_client_left"
 WATCHER_ATTRIBUTE = "otlp_client_watcher"
+MAX_USER_AGENT_CHARS = 120
+AUTH_SCHEMES = {
+    name.lower(): name
+    for name in (
+        "Basic",
+        "Bearer",
+        "Digest",
+        "DPoP",
+        "HOBA",
+        "Mutual",
+        "Negotiate",
+        "NTLM",
+        "OAuth",
+        "SCRAM-SHA-1",
+        "SCRAM-SHA-256",
+        "vapid",
+        "AWS4-HMAC-SHA256",
+        "Token",
+        "ApiKey",
+        "Api-Key",
+    )
+}
 
 
 def request_timings(request: Request) -> RequestTimings:
@@ -44,16 +67,35 @@ def classify(exc: HTTPException) -> str:
     return "failed"
 
 
+def usable_bearer(authorization: str | None) -> str:
+    return (bearer_token(authorization or "") or "").strip()
+
+
+def user_agent_label(user_agent: str | None) -> str:
+    return "".join(ch if " " <= ch <= "~" else "?" for ch in (user_agent or "")[:MAX_USER_AGENT_CHARS]).strip()
+
+
+def auth_scheme(authorization: str) -> str:
+    words = authorization.split(maxsplit=1)
+    if not words:
+        return ""
+    return AUTH_SCHEMES.get(words[0].lower()) or (OTHER_SCHEME if len(words) > 1 else "")
+
+
 def _count_refused_token(request: Request) -> None:
-    authorization = request.headers.get("authorization") or ""
-    token = authorization.removeprefix("Bearer ").strip() if authorization.startswith("Bearer ") else ""
+    agent = user_agent_label(request.headers.get("user-agent"))
+    authorization = request.headers.get("authorization")
+    token = usable_bearer(authorization)
     if not token:
-        record_rejected_token(None, None, "no_token")
+        if authorization is None:
+            record_rejected_token(None, None, "no_header", user_agent=agent)
+        else:
+            record_rejected_token(None, None, "malformed_header", scheme=auth_scheme(authorization), user_agent=agent)
         return
     payload = verify_token_allow_expired(token) or {}
     fallback = "not_account_credential" if payload else "invalid_token"
     reason = getattr(request.state, REFUSAL_ATTRIBUTE, None) or fallback
-    record_rejected_token(payload.get("jti"), payload.get("sub"), reason)
+    record_rejected_token(payload.get("jti"), payload.get("sub"), reason, user_agent=agent)
 
 
 async def _wait_for_client_to_leave(request: Request) -> None:

@@ -28,17 +28,20 @@ import {
   userRowActions,
   userRowClass,
 } from '../../features/admin-users/columns'
+import { AudienceDialog, LinkDialog, SetPasswordDialog } from '../../features/admin-users/dialogs'
+import { serviceAccountApi } from '../../features/admin-service-account/api'
 import {
-  AudienceDialog,
+  BoundAppsWarning,
   CreateServiceAccountDialog,
-  LinkDialog,
+  DeactivateAccountDialog,
   MintTokenDialog,
-  SetPasswordDialog,
-} from '../../features/admin-users/dialogs'
+  useBoundApps,
+} from '../../features/admin-service-account/dialogs'
+import type { MintRequest } from '../../features/admin-service-account/types'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
 
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
-import { refusalText } from '../../features/admin-users/refusals'
+import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
 import type {
   AdminUser,
   CreatedToken,
@@ -70,6 +73,9 @@ function countText(shown: number, total: number | undefined, narrowed: boolean):
 function AdminUsersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminUsersApi(api), [api])
+  const accountsClient = useMemo(() => serviceAccountApi(api), [api])
+  const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
+  const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
 
   const [searchText, setSearchText] = useState('')
@@ -81,10 +87,16 @@ function AdminUsersRoute() {
   const [resetting, setResetting] = useState<AdminUser | null>(null)
   const [settingPassword, setSettingPassword] = useState<AdminUser | null>(null)
   const [deleting, setDeleting] = useState<AdminUser | null>(null)
+  const [deletingSyncGroups, setDeletingSyncGroups] = useState<{
+    user: AdminUser
+    message: string
+  } | null>(null)
   const [linkResult, setLinkResult] = useState<LinkResult | null>(null)
   const [inviting, setInviting] = useState(false)
   const [inviteError, setInviteError] = useState<string | null>(null)
   const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
+  const endingPerson = deactivating ?? deleting
+  const personApps = useBoundApps(accountsClient.boundApps, endingPerson?.id ?? null)
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
@@ -187,15 +199,20 @@ function AdminUsersRoute() {
   })
 
   const remove = useMutation({
-    mutationFn: (user: AdminUser) => client.remove(user.id),
+    mutationFn: ({ user, withSyncGroups }: { user: AdminUser; withSyncGroups: boolean }) =>
+      client.remove(user.id, withSyncGroups),
     onSuccess: () => {
       setDeleting(null)
+      setDeletingSyncGroups(null)
       toast('User deleted', 'success')
       return Promise.all([invalidate('list'), invalidate('summary')])
     },
-    onError: (e: Error) => {
+    onError: (e: Error, { user, withSyncGroups }) => {
       setDeleting(null)
-      failed(e)
+      setDeletingSyncGroups(null)
+      const syncGroups = withSyncGroups ? null : syncGroupsRefusal(e)
+      if (syncGroups) setDeletingSyncGroups({ user, message: syncGroups })
+      else failed(e)
     },
   })
 
@@ -268,7 +285,7 @@ function AdminUsersRoute() {
   })
 
   const createAccount = useMutation({
-    mutationFn: client.createServiceAccount,
+    mutationFn: accountsClient.create,
     onMutate: () => setCreateError(null),
     onSuccess: () => {
       setCreatingAccount(false)
@@ -279,18 +296,11 @@ function AdminUsersRoute() {
   })
 
   const mint = useMutation({
-    mutationFn: ({
-      account,
-      name,
-      kind,
-    }: {
-      account: ServiceAccount
-      name: string
-      kind: TokenKind
-    }) => client.mintToken(account.id, name, kind),
+    mutationFn: ({ account, request }: { account: ServiceAccount; request: MintRequest }) =>
+      accountsClient.mintToken(account.id, request),
     onMutate: () => setMintError(null),
-    onSuccess: (token, { account, kind }) => {
-      setMinted({ token, kind, account })
+    onSuccess: (token, { account, request }) => {
+      setMinted({ token, kind: request.kind, account })
       return invalidate('service-accounts')
     },
     onError: (e: Error) => setMintError(refusalText(e)),
@@ -337,6 +347,7 @@ function AdminUsersRoute() {
   const googleGroups = summary.data?.google_synced_group_count ?? 0
 
   const closeMint = () => {
+    if (mint.isPending) return
     setMintAccount(null)
     setMinted(null)
     setMintError(null)
@@ -460,6 +471,7 @@ function AdminUsersRoute() {
               columns: serviceAccountColumns({
                 writing,
                 audiences,
+                linked: accountsV2,
                 onToggle: (account, active) =>
                   active
                     ? toggleAccount.mutate({ account, active })
@@ -503,9 +515,12 @@ function AdminUsersRoute() {
         }
         confirmLabel="Deactivate"
         busy={setActive.isPending}
+        confirmDisabled={personApps.blocked}
         onCancel={() => setDeactivating(null)}
         onConfirm={() => deactivating && setActive.mutate({ user: deactivating, active: false })}
-      />
+      >
+        {deactivating && <BoundAppsWarning bound={personApps} action="Deactivating" />}
+      </ConfirmAction>
       <ConfirmAction
         open={resetting !== null}
         title="Send a reset link?"
@@ -523,18 +538,28 @@ function AdminUsersRoute() {
         confirmLabel="Delete account"
         tone="danger"
         busy={remove.isPending}
+        confirmDisabled={personApps.blocked}
         onCancel={() => setDeleting(null)}
-        onConfirm={() => deleting && remove.mutate(deleting)}
-      />
+        onConfirm={() => deleting && remove.mutate({ user: deleting, withSyncGroups: false })}
+      >
+        {deleting && <BoundAppsWarning bound={personApps} action="Deleting" />}
+      </ConfirmAction>
       <ConfirmAction
-        open={deactivatingAccount !== null}
-        title="Deactivate this service account?"
-        body={
-          deactivatingAccount
-            ? `Deactivate ${deactivatingAccount.email}? Every token it holds stops authenticating immediately.`
-            : undefined
+        open={deletingSyncGroups !== null}
+        title="Delete its Power BI sync groups too?"
+        body={deletingSyncGroups?.message}
+        confirmLabel="Delete account and groups"
+        tone="danger"
+        busy={remove.isPending}
+        onCancel={() => setDeletingSyncGroups(null)}
+        onConfirm={() =>
+          deletingSyncGroups &&
+          remove.mutate({ user: deletingSyncGroups.user, withSyncGroups: true })
         }
-        confirmLabel="Deactivate"
+      />
+      <DeactivateAccountDialog
+        account={deactivatingAccount}
+        loadApps={accountsClient.boundApps}
         busy={toggleAccount.isPending}
         onCancel={() => setDeactivatingAccount(null)}
         onConfirm={() =>
@@ -563,6 +588,9 @@ function AdminUsersRoute() {
         open={creatingAccount}
         busy={createAccount.isPending}
         error={createError}
+        accountsV2={accountsV2}
+        jobsEnabled={jobsEnabled}
+        groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}
       />
@@ -570,10 +598,10 @@ function AdminUsersRoute() {
         account={minted?.account ?? mintAccount}
         busy={mint.isPending}
         error={mintError}
-        minted={minted?.token ?? null}
-        kind={minted?.kind ?? 'general'}
+        minted={minted ? { token: minted.token, kind: minted.kind } : null}
+        accountsV2={accountsV2}
         onCancel={closeMint}
-        onSubmit={(name, kind) => mintAccount && mint.mutate({ account: mintAccount, name, kind })}
+        onSubmit={(request) => mintAccount && mint.mutate({ account: mintAccount, request })}
       />
       <AudienceDialog
         account={audienceAccount}

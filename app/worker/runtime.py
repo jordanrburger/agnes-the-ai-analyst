@@ -574,19 +574,18 @@ def _maybe_continue_facts_extraction(job: dict, result: dict | None) -> None:
         )
 
 
-def _sweep_stale_scratch() -> None:
-    """Best-effort orphaned-scratch sweep, run before each HEAVY job.
+def _maybe_continue_embedding_backfill(job: dict, result: dict | None) -> None:
+    if job.get("kind") != "corpus-chunks-embed":
+        return
+    try:
+        from src.ingest.embedding_backfill import continue_backfill
 
-    Heavy jobs (``data-refresh``, ``jira-refresh`` — registered in a later
-    task) are exactly the Keboola-export workload that leaves
-    ``kbc-export-*`` / ``kbc-slice-*`` staging dirs behind when a process
-    is hard-killed mid-export (SIGKILL/OOM/container recreate) — see
-    ``connectors/keboola/storage_api.py:sweep_orphaned_scratch``'s
-    docstring for the full failure mode this prevents (unswept scratch
-    fills the data disk until every sync fails with ENOSPC). Reused as-is,
-    not reimplemented: same age-gate (``AGNES_SCRATCH_MAX_AGE_SEC``,
-    default 1h) and prefix set.
-    """
+        continue_backfill(result)
+    except Exception:
+        logger.exception("worker: corpus-chunks-embed continuation failed for job %s (non-fatal)", job.get("id"))
+
+
+def _sweep_stale_scratch() -> None:
     try:
         from connectors.keboola.storage_api import sweep_orphaned_scratch
 
@@ -899,6 +898,9 @@ async def _run_one(
                 from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
 
                 record_webhook_delivery_failed(job)
+                from src.data_apps.alerts import record_deliver_failed
+
+                record_deliver_failed(job)
         else:
             if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
                 return
@@ -936,6 +938,7 @@ async def _run_one(
                 # a duplicate facts-extraction continuation onto a job
                 # another slot already owns.
                 _maybe_continue_facts_extraction(job, handler_result)
+                _maybe_continue_embedding_backfill(job, handler_result)
                 _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
         finally:
             if not handed_off:

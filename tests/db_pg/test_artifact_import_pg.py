@@ -1939,3 +1939,22 @@ def test_the_total_revision_count_is_checked_against_the_ceiling_before_the_impo
     assert set(fake_store.objects) == keys
     monkeypatch.setattr(importer, "HISTORY_CEILING", 6)
     _import_now(c, tok, archive)
+
+
+def test_a_page_file_over_a_lowered_html_limit_is_refused_with_the_setting_named(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from app import instance_config
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post("/api/artifacts", json={"html": "<p>" + "x" * 5000 + "</p>", "title": "Big"}, headers=tok)
+    assert made.status_code == 201, made.text
+    archive = _export(c, tok, made.json()["id"])
+    monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_html_bytes", 1000)
+    refused = _post(c, tok, archive)
+    detail = refused.json()["detail"]
+    assert refused.status_code == 422 and detail["error"] == "archive_invalid"
+    assert detail["reason"] == "file_too_large"
+    assert "max_html_bytes" in detail["hint"]

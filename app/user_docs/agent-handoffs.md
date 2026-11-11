@@ -25,7 +25,7 @@ Ask your agent "how is the work you handed off going?" at any time; it reads the
 
 Where your admin turned on agent chains, your agent can also hand work to an agent someone shared with you, and an agent that got work can hand part of it on. For example, Pipeline Watch hands a deal to Deal Desk, and Deal Desk asks Finance Desk to check the pricing.
 
-- **You allow each pair once.** The first time one agent wants to hand work to another, the conversation shows "Allow Pipeline Watch to message Deal Desk?". Choose **Allow** and the work starts; after that, Pipeline Watch hands work to Deal Desk without asking. Choose **Don't allow** and nothing is handed over.
+- **You allow each pair once.** The first time one agent wants to hand work to another, the conversation shows "Allow Pipeline Watch to message Deal Desk?". Choose **Allow** and the work starts; after that, Pipeline Watch hands work to Deal Desk without asking. An agent runs at most a few handed-off pieces of work at once (three unless your admin changed it): when it is at that limit, **Allow** says so and works once some of it finishes. A request you leave unanswered stops holding a place after its wait time (12 hours unless your admin changed it). Choose **Don't allow** and nothing is handed over.
 - **You see the whole chain on one line**, such as "Pipeline Watch → Deal Desk → Finance Desk", with where it stands. Each agent you can open is a link; an agent you can't open shows its name only.
 - **Stop stops everything.** **Stop** on that line stops every agent still working in the chain, and the conversation says what was stopped.
 - **No loops.** An agent cannot hand work back to an agent already in the chain, and a chain has a limited number of agents.
