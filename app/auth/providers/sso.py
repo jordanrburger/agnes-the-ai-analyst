@@ -393,7 +393,13 @@ def _email_follow(user: dict, email: str) -> tuple[bool, str | None]:
 def _audit_email_drift(user_id: str, reason: str, email: str) -> None:
     params: dict[str, Any] = {"reason": reason}
     if reason == "email_taken":
-        holder = _repositories.users_repo().get_by_email_ci(email)
+        try:
+            holder = _repositories.users_repo().get_by_email_ci(email)
+        except Exception:
+            logger.exception(
+                "sso login email drift for user %s: could not look up the account holding the email", user_id
+            )
+            holder = None
         if holder:
             params["other_user_id"] = holder["id"]
     log_safe(user_id=user_id, action="sso.identity.email_drift", resource=f"user:{user_id}", params=params)
