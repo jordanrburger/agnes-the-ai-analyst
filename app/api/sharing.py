@@ -278,12 +278,6 @@ def _resolve_share_users(
     removal fail (PR #2961 review). A deactivated account already holding a
     grant at the requested level or higher is therefore RETAINED (or
     narrowed); only a person the request adds or raises must be active.
-
-    ``ends`` collects each person's end instruction (``{user_id: instant}``,
-    ``None`` = remove the end); an entry without ``ends_at`` leaves the
-    person out of it. One person named twice with different instructions is
-    422 ``invalid_access_end``; an instruction for the owner is 422
-    ``access_end_without_access``.
     """
     from app.artifacts.access import at_least, normalize_level
     from src.repositories import users_repo
@@ -1323,15 +1317,6 @@ def _write_access_ends(
     read_before: set[str],
     levels_before: dict[str, str],
 ) -> EndsOutcome:
-    """Write the access end dates of one sharing PUT, in its transaction.
-
-    Presence is judged on the state this request leaves behind. What the write
-    WIDENS (an elapsed end that goes live, a later end, a cleared end) is
-    judged like adding that target: a group outside the caller's own
-    groups is ``403 group_not_shareable``, and the full resulting audience
-    must stay covered by a ``shared`` data account (``409
-    audience_exceeded``). A request that only shortens ends is never refused
-    on that account."""
     from src.artifacts.audience import audience_covers, audience_gap, everyone_group_id, live_reach
 
     artifact_id = str(artifact["id"])

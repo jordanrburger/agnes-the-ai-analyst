@@ -158,14 +158,6 @@ class ArtifactAccessEndsPgRepository:
         return conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
 
     def record_ended_in(self, conn: Connection, artifact_id: str, kind: str, target_id: str = "") -> bool:
-        """Record ``artifact.access.ended`` once for an ELAPSED end.
-
-        Claims the row (``ended_recorded_at``) and writes the audit row in the
-        caller's transaction, so the claim and the event commit or roll back
-        together. A row that has not elapsed, or was already recorded,
-        returns ``False`` and writes nothing. Called before any replace or
-        delete of an end row, and by the access-end worker.
-        """
         from src.repositories.audit_pg import insert_audit_row
 
         row = (

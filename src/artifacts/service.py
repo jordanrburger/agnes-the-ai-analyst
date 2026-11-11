@@ -2058,11 +2058,6 @@ class ArtifactsService:
 
         Allowed on a ``final`` artifact — finalising freezes CONTENT, and
         the owner has to be able to reopen it (``status="draft"``) at all.
-
-        ``everyone_ends_at`` is the Everyone audience's access end date
-        (owner or Admin only): ``None`` removes it, an offset-aware ISO
-        instant in the future sets or replaces it. ``end_changes`` collects
-        what changed for the caller's audit row.
         """
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
@@ -2248,10 +2243,6 @@ class ArtifactsService:
             )
 
     def _require_owner_for_everyone_end(self, actor: Any, artifact: dict) -> None:
-        """An Editor may not change ``instance_audience`` while the Everyone
-        audience carries an end date: switching it off and on again would
-        launder an ended access back to live. Owner and Admin may. Runs under
-        the reach lock; an unchanged audience never reaches it."""
         from app.artifacts.access import access_end_rows
 
         if not any(r["target_kind"] == access_ends.EVERYONE for r in access_end_rows(str(artifact["id"]))):
@@ -2901,14 +2892,7 @@ class ArtifactsService:
         end_changes: list[dict[str, Any]] | None = None,
         widening_cleared: bool = False,
     ) -> dict:
-        """Switch between an instance-only and a public link.
-
-        ``ends_at`` is the public link's access end date: omitted leaves it
-        untouched, ``None`` removes it, an offset-aware ISO instant in the
-        future sets or replaces it. It is written in the same transaction as
-        the visibility change, under the reach lock, and removed whenever the
-        artifact stops being public. ``end_changes`` collects ``{target_kind,
-        target_id, old_ends_at, new_ends_at}`` for the caller's audit row."""
+        """Switch between an instance-only and a public link."""
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._check_visibility(visibility)

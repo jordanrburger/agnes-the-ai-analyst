@@ -1,13 +1,3 @@
-"""Writing access end dates (TEAG-1648, docs/artifacts.md "Access end dates").
-
-An end date belongs to one target of an artifact's access: its public link,
-its Everyone audience, one group or one directly shared person. Reads enforce
-an end that has passed (``src.repositories.artifact_access_ends_pg``); this
-module is the write side, shared by the sharing PUT, the visibility route and
-the settings PATCH. Every function here runs in the caller's transaction,
-under the artifact's reach lock.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -38,8 +28,6 @@ def invalid_end(message: str) -> ArtifactError:
 
 
 def parse_access_end(value: Any) -> datetime:
-    """An offset-aware ISO 8601 instant, as UTC. A date alone or a time
-    without an offset is refused: it would silently pick a zone."""
     if not isinstance(value, str) or not value.strip() or len(value) > _MAX_LEN:
         raise invalid_end("an access end must be an ISO 8601 instant with an offset")
     try:
@@ -76,10 +64,6 @@ def owner_only() -> ArtifactError:
 
 @dataclass
 class Presence:
-    """Which targets still hold stored access once the write lands. ``None``
-    means the surface does not know (it cannot change that kind), so end rows
-    of that kind are left alone."""
-
     public: bool | None = None
     everyone: bool | None = None
     groups: set[str] | None = None
@@ -129,24 +113,6 @@ def apply_ends(
     *,
     actor_id: str | None,
 ) -> EndsOutcome:
-    """Apply end instructions and drop the end of every target that no longer
-    holds access, in the caller's transaction.
-
-    ``instructions`` maps ``(kind, target_id)`` to the new instant, or to
-    ``None`` to clear it; a target absent from the map is untouched. A value
-    equal to the stored one is a no-op, so a client that echoes back what it
-    read, an ended date included, is not refused and does not restart the
-    schedule. A set or replaced end must be in the future on the database
-    clock and its target must hold stored access once the write lands.
-
-    An elapsed end is recorded as ``artifact.access.ended`` before it is
-    replaced or deleted, so the interval is never lost from the audit trail.
-    The outcome names the targets whose access this write WIDENS, judged over
-    the complete resulting target (no end counts as infinity, an elapsed end
-    as inactive): an elapsed end that becomes live, a later end, a cleared
-    end. The caller runs the same authorization checks it runs for adding
-    that target.
-    """
     from src.repositories import artifact_access_ends_repo
 
     repo = artifact_access_ends_repo()
@@ -196,7 +162,6 @@ def apply_ends(
 
 
 def everyone_grant_present(artifact_id: str) -> bool:
-    """Whether an ``everyone``-scoped read grant is stored for the artifact."""
     from src.grant_scopes import carrier_group_id, reaches_everyone
     from src.repositories import resource_grants_repo
 
