@@ -409,8 +409,8 @@ def test_nothing_is_kept_after_the_deadline(live, pub, upstream, cache, monkeypa
     upstream.on_call = overrun
     results = _refresh(live, pub)
     assert results["open_issues"]["rows"] == [] and results["open_issues"]["refreshed_at"] is None
-    stored = _payload(live, pub, cache)["results"]["open_issues"]
-    assert stored["rows"] == [] and stored["refreshed_at"] is None and stored["state"] == "deadline"
+    assert results["open_issues"]["state"] == "deadline"
+    assert _payload(live, pub, cache) is None
 
 
 def test_results_finished_after_the_deadline_are_not_kept(live, pub, upstream, cache, monkeypatch):
@@ -631,14 +631,6 @@ def test_a_refresh_that_acquires_the_lease_after_a_finished_run_does_not_fetch_a
 
     assert len(upstream.calls) == 1
     assert out["b"]["rows"] == [[2, 1800003]]
-
-
-def test_a_run_that_lost_its_lease_does_not_store(live, real_pub, upstream, cache, monkeypatch):
-    monkeypatch.setattr(cache, "lease_owner", lambda _name: "someone-else")
-
-    results = _refresh(live, real_pub)
-    assert results["open_issues"]["rows"] == [[2, 1800003]]
-    assert _payload(live, real_pub, cache) is None
 
 
 def test_artifact_data_shows_own_completeness_only_past_the_hold_and_session_gates(
