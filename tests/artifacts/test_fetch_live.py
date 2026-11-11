@@ -21,6 +21,8 @@ from app.services.passthrough_call import (
     PassthroughOutcome,
 )
 from src.artifacts.errors import ArtifactError
+from src.artifacts.fetch_live import binding as real_binding
+from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
 from tests.artifacts.test_live_data import (  # noqa: F401
     VIEWER,
     _artifact,
@@ -67,6 +69,7 @@ class Upstream:
     def __init__(self) -> None:
         self.calls: list[dict] = []
         self.answer: PassthroughOutcome = self.ok()
+        self.answers: dict[str, PassthroughOutcome] = {}
         self.hold: threading.Event | None = None
         self.entered = threading.Event()
         self.on_call = None
@@ -95,7 +98,7 @@ class Upstream:
             self.on_call()
         if self.hold is not None:
             await asyncio.to_thread(self.hold.wait, 10)
-        return self.answer
+        return self.answers.get(tool_id, self.answer)
 
 
 @pytest.fixture
@@ -133,6 +136,78 @@ def pub(svc, repos, upstream):
     return _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BUNDLE))
 
 
+TWO_FETCHES = copy.deepcopy(BUNDLE)
+TWO_FETCHES["fetches"].append({**copy.deepcopy(BUNDLE["fetches"][0]), "name": "prs", "tool": "search_prs"})
+
+
+@pytest.fixture
+def registry(repos, upstream, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.artifacts import fetch_live, mcp_fetch, mcp_fetch_admission
+    from src.repositories.mcp_sources_pg import MCPSourcePgRepository
+    from src.repositories.mcp_user_oauth_tokens_pg import MCPUserOAuthTokenPgRepository
+    from src.repositories.tool_registry_pg import ToolRegistryPgRepository
+
+    engine = repos["data"].engine
+    sources = MCPSourcePgRepository(engine)
+    tools = ToolRegistryPgRepository(engine)
+    tokens = MCPUserOAuthTokenPgRepository(engine)
+    sources.upsert(
+        id="src-gh",
+        name="github",
+        transport="http",
+        url="https://mcp.example.com/mcp",
+        auth_method="oauth",
+        scope="per_user",
+    )
+
+    def tool(name: str, enabled: bool = True) -> None:
+        tools.upsert(
+            tool_id=f"t-{name}",
+            source_id="src-gh",
+            original_name=name,
+            exposed_name=f"github_{name}",
+            mode="passthrough",
+            input_schema={"type": "object"},
+            enabled=enabled,
+        )
+
+    tool("search_issues")
+    tool("search_prs")
+    for user in ("u1", "u2"):
+        tokens.upsert("src-gh", user, f"access-{user}", refresh_token=f"refresh-{user}")
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: sources, raising=False)
+    monkeypatch.setattr("src.repositories.tool_registry_repo", lambda: tools, raising=False)
+    monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: tokens, raising=False)
+    monkeypatch.setattr(fetch_live, "binding", real_binding)
+    monkeypatch.setattr(mcp_fetch_admission, "admit_all", real_admit_all)
+    monkeypatch.setattr(
+        mcp_fetch_admission, "allowed_tools", lambda: frozenset({"github/search_issues", "github/search_prs"})
+    )
+    monkeypatch.setattr(mcp_fetch, "resolve_tool_id", lambda _source, name: f"t-{name}")
+    return SimpleNamespace(sources=sources, tools=tools, tokens=tokens, tool=tool)
+
+
+@pytest.fixture
+def real_pub(svc, repos, registry):
+    return _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BUNDLE))
+
+
+@pytest.fixture
+def two_pub(svc, repos, registry):
+    return _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(TWO_FETCHES))
+
+
+def _payload(live, pub, cache, viewer=VIEWER):
+    from src.artifacts import fetch_live
+
+    manifest = live.manifest(pub)
+    part = fetch_live.current_key_part(live, pub, manifest, viewer)
+    raw = cache.kv_get(fetch_live.cache_key(pub, manifest, viewer, part))
+    return None if raw is None else json.loads(raw)
+
+
 def _refresh(live, pub, viewer=VIEWER):
     return live.refresh_viewer(pub, viewer=viewer)["results"]
 
@@ -161,10 +236,11 @@ def test_a_refresh_fetches_as_the_reader_runs_the_sql_and_serves_completeness(li
 def test_the_cache_keeps_query_outputs_and_completeness_never_fetched_rows(live, pub, upstream, cache):
     _refresh(live, pub)
 
-    raw = cache.kv_get(live._viewer_cache_key(pub, VIEWER))
-    assert raw is not None
+    payload = _payload(live, pub, cache)
+    assert payload is not None
+    raw = json.dumps(payload) + (cache.kv_get(live._viewer_cache_key(pub, VIEWER)) or "")
     assert "900001" not in raw and "900002" not in raw and "zebra" not in raw
-    stored = json.loads(raw)["results"]["open_issues"]
+    stored = payload["results"]["open_issues"]
     assert stored["rows"] == [[2, 1800003]] and stored["completeness"]["complete"] is True
 
 
@@ -330,7 +406,7 @@ def test_nothing_is_kept_after_the_deadline(live, pub, upstream, cache, monkeypa
     upstream.on_call = overrun
     results = _refresh(live, pub)
     assert results["open_issues"]["rows"] == [] and results["open_issues"]["refreshed_at"] is None
-    stored = json.loads(cache.kv_get(live._viewer_cache_key(pub, VIEWER)))["results"]["open_issues"]
+    stored = _payload(live, pub, cache)["results"]["open_issues"]
     assert stored["rows"] == [] and stored["refreshed_at"] is None and stored["state"] == "deadline"
 
 
@@ -352,7 +428,7 @@ def test_results_finished_after_the_deadline_are_not_kept(live, pub, upstream, c
     upstream.answer = Upstream.ok(incomplete=True)
     again = _refresh(live, pub)["open_issues"]
     assert again["state"] == "deadline" and again["stale"] is True
-    stored = json.loads(cache.kv_get(live._viewer_cache_key(pub, VIEWER)))["results"]["open_issues"]
+    stored = _payload(live, pub, cache)["results"]["open_issues"]
     assert stored["completeness"]["complete"] is True
 
 
@@ -408,3 +484,187 @@ def test_filtered_runs_never_run_a_query_over_fetches(live, pub, upstream):
         FilteredRuns(live).plan(pub, "open_issues", {"state": "open"}, None, VIEWER)
     assert exc.value.code == "not_filterable"
     assert upstream.calls == []
+
+
+def test_an_authorization_failure_wins_over_a_transient_one_in_any_order(live, two_pub, upstream, monkeypatch):
+    _refresh(live, two_pub)
+    _due_now(live, monkeypatch)
+    upstream.answers = {
+        "t-search_issues": PassthroughOutcome(UPSTREAM_ERROR, "upstream_failed", "down", source_id="src-gh"),
+        "t-search_prs": PassthroughOutcome(NEEDS_CONNECTION, "upstream_auth_rejected", "sign in", source_id="src-gh"),
+    }
+
+    again = _refresh(live, two_pub)["open_issues"]
+    assert again["rows"] == [] and again["stale"] is False
+    assert again["error_connection"] == "github"
+
+
+def test_a_token_refresh_during_the_run_keeps_the_results(live, real_pub, upstream, registry):
+    upstream.on_call = lambda: registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+
+    results = _refresh(live, real_pub)
+    assert results["open_issues"]["rows"] == [[2, 1800003]]
+    assert live.snapshot(real_pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 1800003]]
+
+
+def test_a_disconnect_and_reconnect_is_a_cache_miss(live, real_pub, upstream, registry):
+    _refresh(live, real_pub)
+    registry.tokens.delete("src-gh", "u2")
+    registry.tokens.upsert("src-gh", "u2", "access-other", refresh_token="refresh-other")
+
+    assert live.snapshot(real_pub, "open_issues", viewer=VIEWER) is None
+
+
+def test_a_binding_change_keeps_catalog_rows_and_refuses_the_fetch_query_by_its_state(
+    live, real_pub, upstream, registry
+):
+    _refresh(live, real_pub)
+    registry.tool("search_issues", enabled=False)
+
+    assert live.snapshot(real_pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+    fetched = live.snapshot(real_pub, "open_issues", viewer=VIEWER)
+    assert fetched is not None and fetched["rows"] == []
+    assert fetched["refusal"]["kind"] == "forbidden"
+    entry = next(q for q in live.manifest_for(real_pub, viewer=VIEWER)["queries"] if q["name"] == "open_issues")
+    assert entry["refusal"]["kind"] == "forbidden"
+
+
+def test_a_binding_change_mid_run_does_not_strand_the_catalog_rows(live, real_pub, upstream, registry):
+    upstream.on_call = lambda: registry.tool("search_issues")
+
+    results = _refresh(live, real_pub)
+    assert results["open_issues"]["rows"] == [] and results["open_issues"]["state"] == "changed"
+    assert live.snapshot(real_pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+
+def test_ask_agnes_computes_a_catalog_query_without_dispatching_fetches(live, real_pub, upstream, runner, monkeypatch):
+    from src.artifacts import agent_access
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+    read = agent_access.read_query(real_pub, "revenue", level="read", viewer=VIEWER, live=live, schedule_review=False)
+    assert read["rows"] == [[1]] and len(runner.calls) == 1
+    assert upstream.calls == []
+
+
+def test_ask_agnes_carries_completeness_of_fetched_numbers(live, real_pub, upstream, monkeypatch):
+    from src.artifacts import agent_access
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+    upstream.answer = Upstream.ok(incomplete=True)
+    _refresh(live, real_pub)
+
+    read = agent_access.read_query(
+        real_pub, "open_issues", level="read", viewer=VIEWER, live=live, schedule_review=False
+    )
+    assert read["complete"] is False and read["completeness"]["reason"] == "upstream_incomplete"
+    assert read["stale"] is False and read["run_date"]
+
+
+def test_the_deadline_passing_during_the_store_checks_keeps_nothing_fresh(
+    live, real_pub, upstream, registry, cache, monkeypatch
+):
+    from src.artifacts import fetch_live
+
+    _refresh(live, real_pub)
+    _due_now(live, monkeypatch)
+    now = {"t": time.monotonic(), "late": False}
+    monkeypatch.setattr(fetch_live, "_clock", lambda: now["t"])
+    lookup = registry.sources.get_by_name
+
+    def slow_lookup(name):
+        if now["late"]:
+            now["t"] += 10_000
+        return lookup(name)
+
+    monkeypatch.setattr(registry.sources, "get_by_name", slow_lookup)
+    upstream.answer = Upstream.ok(incomplete=True)
+    upstream.on_call = lambda: now.update(late=True)
+
+    again = _refresh(live, real_pub)["open_issues"]
+    assert again["state"] == "deadline" and again["stale"] is True
+    assert _payload(live, real_pub, cache)["results"]["open_issues"]["completeness"]["complete"] is True
+
+
+def test_a_refresh_that_acquires_the_lease_after_a_finished_run_does_not_fetch_again(
+    live, real_pub, upstream, cache, monkeypatch
+):
+    upstream.hold = threading.Event()
+    at_acquire = threading.Event()
+    first_done = threading.Event()
+    acquire = cache.lease_acquire
+    owner = cache.lease_owner
+    lost = {"once": False}
+
+    def contended(name, holder, *, ttl_s):
+        if threading.current_thread().name == "second" and not lost["once"]:
+            lost["once"] = True
+            at_acquire.set()
+            first_done.wait(10)
+            return False
+        return acquire(name, holder, ttl_s=ttl_s)
+
+    def released(name):
+        if threading.current_thread().name == "second" and lost["once"] and first_done.is_set():
+            return None
+        return owner(name)
+
+    monkeypatch.setattr(cache, "lease_acquire", contended)
+    monkeypatch.setattr(cache, "lease_owner", released)
+    out: dict[str, dict] = {}
+
+    def refresh(tag: str) -> None:
+        out[tag] = _refresh(live, real_pub)["open_issues"]
+
+    first = threading.Thread(target=refresh, args=("a",), name="first")
+    second = threading.Thread(target=refresh, args=("b",), name="second")
+    first.start()
+    assert upstream.entered.wait(10)
+    second.start()
+    assert at_acquire.wait(10)
+    upstream.hold.set()
+    first.join(30)
+    first_done.set()
+    second.join(30)
+
+    assert len(upstream.calls) == 1
+    assert out["b"]["rows"] == [[2, 1800003]]
+
+
+def test_a_run_that_lost_its_lease_does_not_store(live, real_pub, upstream, cache, monkeypatch):
+    monkeypatch.setattr(cache, "lease_owner", lambda _name: "someone-else")
+
+    results = _refresh(live, real_pub)
+    assert results["open_issues"]["rows"] == [[2, 1800003]]
+    assert _payload(live, real_pub, cache) is None
+
+
+def test_artifact_data_shows_own_completeness_only_past_the_hold_and_session_gates(
+    live, real_pub, upstream, monkeypatch
+):
+    from app.api import artifacts as api
+    from src.source_access.refusals import SourceAccessRefusal
+
+    _refresh(live, real_pub)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+
+    def entry(request=None):
+        out = api.get_data(request=request, ctx=(VIEWER, real_pub, "read"), svc=None)
+        assert [f["name"] for f in out["fetches"]] == ["issues"]
+        return next(q for q in out["queries"] if q["name"] == "open_issues")
+
+    assert entry()["completeness"]["complete"] is True
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: {"state": "pending"})
+    held = entry()
+    assert "completeness" not in held and held["row_count"] is None
+
+    def refuse(_request, _user):
+        raise SourceAccessRefusal("principal_unresolvable")
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.auth.session_binding.request_chat_session_id", lambda _request, _user: "s1")
+    monkeypatch.setattr("src.source_access.session_origin.assert_session_reads_as_person", refuse)
+    gated = entry(object())
+    assert "completeness" not in gated and gated["row_count"] is None
