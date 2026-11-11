@@ -150,9 +150,11 @@ describe('AdminUsersPage', () => {
     owner: { id: 'u1', email: 'ada@example.com', name: 'Ada Lovelace', active: true },
     artifact_count: count,
     can_reassign: true,
-    artifacts: [],
+    data: [],
     warning_counts: {},
-    next_after: null,
+    has_more: false,
+    next_cursor: null,
+    hidden_count: 0,
   })
 
   it('shows how many artifacts a person owns before deactivating and offers to reassign them after', async () => {

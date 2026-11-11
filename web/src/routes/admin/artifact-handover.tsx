@@ -56,9 +56,9 @@ function AdminArtifactHandoverRoute() {
     queryKey: ['artifact-handover', 'owners'],
     queryFn: ({ pageParam }) => client.owners(pageParam),
     initialPageParam: null as string | null,
-    getNextPageParam: (last) => last.next_after ?? undefined,
+    getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
   })
-  const rows = useMemo(() => owners.data?.pages.flatMap((page) => page.owners), [owners.data])
+  const rows = useMemo(() => owners.data?.pages.flatMap((page) => page.data), [owners.data])
   const head = owners.data?.pages[0]
 
   return (

@@ -59,11 +59,12 @@ const OWNED = {
   owner: { ...LEAVER, active: false },
   artifact_count: 2,
   can_reassign: true,
-  artifacts: [
+  data: [
     {
       id: 'a1',
       title: 'Revenue board',
       title_hidden: false,
+      details_hidden: false,
       status: 'published',
       data_mode: 'shared',
       warnings: [{ code: 'live_data', message: 'This artifact has live data.' }],
@@ -72,25 +73,29 @@ const OWNED = {
       id: 'a2',
       title: null,
       title_hidden: true,
+      details_hidden: false,
       status: 'published',
       data_mode: 'none',
       warnings: [],
     },
   ],
   warning_counts: { live_data: 1, workflow: 1 },
-  next_after: null,
+  has_more: false,
+  next_cursor: null,
+  hidden_count: 0,
 }
 
 function mount(overrides: Record<string, Handler> = {}) {
   handlers.set('GET /api/admin/artifacts/deactivated-owners', () =>
     json({
-      owners: [
+      data: [
         { owner: LEAVER, artifact_count: 2, can_reassign: true },
         { owner: PROTECTED, artifact_count: 1, can_reassign: false },
       ],
       total_owners: 2,
       total_artifacts: 3,
-      next_after: null,
+      has_more: false,
+      next_cursor: null,
     }),
   )
   handlers.set('GET /api/admin/artifacts/owned-by/u1', () => json(OWNED))

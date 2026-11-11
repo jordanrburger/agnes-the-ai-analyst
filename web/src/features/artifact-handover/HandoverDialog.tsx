@@ -28,17 +28,20 @@ const ARTIFACT_COLUMNS: Column<OwnedArtifact>[] = [
     header: 'Artifact',
     cell: (row) => <strong>{artifactTitle(row)}</strong>,
   },
-  { id: 'status', header: 'Status', cell: (row) => row.status },
+  { id: 'status', header: 'Status', cell: (row) => (row.details_hidden ? '—' : row.status) },
   {
     id: 'data',
     header: 'Data',
-    cell: (row) => DATA_WORDS[row.data_mode] ?? row.data_mode,
+    cell: (row) =>
+      row.details_hidden || !row.data_mode ? '—' : (DATA_WORDS[row.data_mode] ?? row.data_mode),
   },
   {
     id: 'warnings',
     header: 'What changes',
     cell: (row) =>
-      row.warnings.length === 0 ? (
+      row.details_hidden || row.warnings == null ? (
+        <span className="index-cell-muted">Not visible to you</span>
+      ) : row.warnings.length === 0 ? (
         <span className="index-cell-muted">Nothing special</span>
       ) : (
         row.warnings.map((warning) => <p key={warning.code}>{warning.message}</p>)
@@ -105,13 +108,10 @@ export function HandoverDialog({
     queryKey: [...OWNED_KEY, person.id],
     queryFn: ({ pageParam }) => client.ownedBy(person.id, pageParam),
     initialPageParam: null as string | null,
-    getNextPageParam: (last) => last.next_after ?? undefined,
+    getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
     staleTime: 0,
   })
-  const rows = useMemo(
-    () => owned.data?.pages.flatMap((page) => page.artifacts) ?? [],
-    [owned.data],
-  )
+  const rows = useMemo(() => owned.data?.pages.flatMap((page) => page.data) ?? [], [owned.data])
   const head = owned.data?.pages[0]
   const total = head?.artifact_count ?? 0
   const canReassign = head?.can_reassign === true
@@ -139,9 +139,16 @@ export function HandoverDialog({
   })
 
   const scopedRows = scope === 'all' ? rows : rows.filter((row) => selected.has(row.id))
-  const lines = warningLines(
-    scope === 'all' ? (head?.warning_counts ?? {}) : countWarnings(scopedRows),
-  )
+  const hidden =
+    scope === 'all'
+      ? (head?.hidden_count ?? 0)
+      : scopedRows.filter((row) => row.details_hidden).length
+  const lines = [
+    ...warningLines(scope === 'all' ? (head?.warning_counts ?? {}) : countWarnings(scopedRows)),
+    ...(hidden > 0
+      ? [`${pluralize(hidden, 'private artifact')} whose warnings you cannot see.`]
+      : []),
+  ]
   const count = scope === 'all' ? total : selected.size
   const name = personName(person)
   const ready = newOwner !== null && newOwner.id !== person.id

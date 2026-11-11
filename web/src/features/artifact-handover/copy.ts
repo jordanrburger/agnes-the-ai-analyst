@@ -54,10 +54,11 @@ export function warningLines(counts: Record<string, number>): string[] {
   return [...known, ...other]
 }
 
-export function countWarnings(artifacts: { warnings: { code: string }[] }[]) {
+export function countWarnings(artifacts: { warnings?: { code: string }[] | null }[]) {
   const counts: Record<string, number> = {}
   for (const artifact of artifacts)
-    for (const warning of artifact.warnings) counts[warning.code] = (counts[warning.code] ?? 0) + 1
+    for (const warning of artifact.warnings ?? [])
+      counts[warning.code] = (counts[warning.code] ?? 0) + 1
   return counts
 }
 
@@ -80,12 +81,16 @@ export function outcomeText(outcome: string, error: Record<string, unknown> | nu
 
 export const PRIVATE_TITLE = 'Private artifact'
 
+export const HIDDEN_DETAILS = 'Private artifact — details hidden'
+
 export function artifactTitle(item: {
   id?: string
   artifact_id?: string
   title?: string | null
   title_hidden: boolean
+  details_hidden?: boolean
 }) {
+  if (item.details_hidden) return HIDDEN_DETAILS
   if (item.title_hidden) return PRIVATE_TITLE
   return item.title?.trim() || item.id || item.artifact_id || ''
 }

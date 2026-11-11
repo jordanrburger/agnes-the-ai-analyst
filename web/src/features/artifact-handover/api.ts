@@ -11,7 +11,7 @@ export function handoverApi(api: ApiClient) {
     owners: (after: string | null) =>
       unwrap(
         api.GET('/api/admin/artifacts/deactivated-owners', {
-          params: { query: { limit: OWNERS_PAGE, ...(after ? { after } : {}) } },
+          params: { query: { limit: OWNERS_PAGE, ...(after ? { cursor: after } : {}) } },
         }),
       ),
     ownedBy: (userId: string, after: string | null, limit = ARTIFACTS_PAGE): Promise<OwnedBy> =>
@@ -19,7 +19,7 @@ export function handoverApi(api: ApiClient) {
         api.GET('/api/admin/artifacts/owned-by/{user_id}', {
           params: {
             path: { user_id: userId },
-            query: { limit, ...(after ? { after } : {}) },
+            query: { limit, ...(after ? { cursor: after } : {}) },
           },
         }),
       ),
