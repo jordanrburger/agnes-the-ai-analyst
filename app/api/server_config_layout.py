@@ -2820,6 +2820,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
     },
+    "features.agent_workflows_engine": {
+        "label": "Workflows engine only",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Runs workflows (schedules, actions, signed triggers) while agentic workflows stay hidden: "
+        "people get 404, admins see only instance workflows. Off by default.",
+    },
     "features.workflow_shared_agents": {
         "label": "Other people's agents in workflows",
         "area": "server",

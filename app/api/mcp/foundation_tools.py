@@ -2387,9 +2387,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not skill_read_on:
         hidden.add("skill_read")
     try:
-        from app.switches import switch_value
+        from src.workflows import exposure
 
-        workflows_on = bool(switch_value("agent_workflows"))
+        workflows_on = exposure.visible()
     except Exception:  # noqa: BLE001
         workflows_on = False
     try:

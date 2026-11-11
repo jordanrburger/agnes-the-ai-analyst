@@ -102,6 +102,7 @@ from app.web.nav_availability import (
     issue_reporting_available,
     notifications_nav_enabled,
     personal_agent_conversation_agent_id,
+    workflow_authoring_available,
     workflows_available,
 )
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
@@ -329,7 +330,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
     "agent_handoff_chains": _agent_handoff_chains_available,
-    "agent_workflows": workflows_available,
+    "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
     "service_accounts_v2": service_accounts_v2_enabled,
     "open_counts": _open_counts_enabled,
@@ -340,6 +341,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
     "personal_artifact_agent": _personal_agent_available,
+    "agent_workflows": lambda _request, user: workflows_available(user),
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
@@ -354,6 +356,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "email_login",
         "data_apps",
         "agent_workflows",
+        "agent_workflows_authoring",
         "telemetry_health",
         "open_counts",
         "debug",

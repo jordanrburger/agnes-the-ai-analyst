@@ -7,7 +7,7 @@
     "spa": true,
     "title": "Workflow question",
     "chrome": "app",
-    "guard": "agent_workflows",
+    "guard": "agent_workflows_authoring",
     "admin": false,
     "entity": "workflow_task"
   }

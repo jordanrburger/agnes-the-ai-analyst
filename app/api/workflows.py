@@ -10,20 +10,36 @@ from app.api.artifacts import _actor, _service, _translate
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
-from app import instance_config
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
+from src.workflows import exposure
 from src.workflows import service as workflows
 from src.workflows.validator import ValidationResult
 
 
-def require_workflows_enabled(user: Any = Depends(get_current_user)) -> None:
-    if not instance_config.get_agent_workflows_enabled():
-        raise HTTPException(status_code=404, detail={"error": "feature_disabled"})
+def _feature_disabled() -> HTTPException:
+    return HTTPException(status_code=404, detail={"error": "feature_disabled"})
+
+
+def require_workflows_surface(request: Request, user: Any = Depends(get_current_user)) -> None:
+    if not exposure.surfaces_on_for(user):
+        raise _feature_disabled()
+    pub_access.ensure_artifacts_enabled()
+    artifact_id = request.path_params.get("artifact_id")
+    if artifact_id is not None and not exposure.visible():
+        from src.repositories import workflows_repo
+
+        if not exposure.can_see(user, workflows_repo().get(artifact_id)):
+            raise _feature_disabled()
+
+
+def require_workflows_authoring(user: Any = Depends(get_current_user)) -> None:
+    if not exposure.visible():
+        raise _feature_disabled()
     pub_access.ensure_artifacts_enabled()
 
 
-router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
 
 _require_read = require_artifact_level("read")
 
@@ -214,13 +230,13 @@ def _not_a_workflow() -> HTTPException:
     return HTTPException(status_code=404, detail={"error": "not_a_workflow"})
 
 
-@router.get("/dsl", response_model=DslOut)
+@router.get("/dsl", response_model=DslOut, dependencies=[Depends(require_workflows_authoring)])
 def get_dsl(user: Any = Depends(get_current_user)) -> dict:
     """The workflow language: its JSON Schema and the action contracts a call step may use."""
     return workflows.dsl_description()
 
 
-@router.post("/validate", response_model=ValidationOut)
+@router.post("/validate", response_model=ValidationOut, dependencies=[Depends(require_workflows_authoring)])
 def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user)) -> dict:
     """Check a definition without saving it. Returns every problem, each with a code and a path."""
     try:
@@ -237,6 +253,8 @@ def list_workflows(
 ) -> dict:
     """The workflows you can open, newest change first; `truncated` is true when the list may be incomplete."""
     rows, truncated = workflows.list_visible_workflows(user, limit)
+    shown = exposure.workflow_filter(user)
+    rows = [row for row in rows if shown(row)]
     people = people_info([row["owner_user_id"] for row in rows])
     return {
         "truncated": truncated,
@@ -251,7 +269,7 @@ def list_workflows(
     }
 
 
-@router.post("", status_code=201, response_model=WorkflowSaved)
+@router.post("", status_code=201, response_model=WorkflowSaved, dependencies=[Depends(require_workflows_authoring)])
 def create_workflow(body: WorkflowCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Save a new workflow as an Artifact. The definition is validated first; nothing is activated."""
     from app.auth.session_principal import AgentPrincipal

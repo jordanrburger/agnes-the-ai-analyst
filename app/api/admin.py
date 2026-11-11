@@ -9703,7 +9703,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agentic workflows: processes written in a declarative language, stored as a workflow "
                 "Artifact and validated before they can run, with /api/workflows*, `agnes workflow` and "
                 "the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. OFF by "
-                "default. Off: every workflow surface answers 404. Read on every request."
+                "default. Off: every workflow surface answers 404, unless agent_workflows_engine is on. "
+                "Read on every request."
+            ),
+        },
+        "agent_workflows_engine": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_workflows_engine", False),
+            "hint": (
+                "Workflows work without being visible: the engine, schedules, actions and signed "
+                "triggers run while agent_workflows is off. Non-admins get 404 on every workflow "
+                "surface; admins see only instance workflows and cannot create one. OFF by default. "
+                "Read on every request."
             ),
         },
         "workflow_rework_loops": {

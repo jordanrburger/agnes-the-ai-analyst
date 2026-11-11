@@ -207,9 +207,9 @@ def test_the_run_console_lists_origins_only_while_workflows_are_on(monkeypatch):
     from src.workflows.engine import console
 
     definition = {"do": [{"post": {"call": "slack.post_message", "input": {"channel": "#c", "text": "t"}}}]}
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: False)
     assert console._field_origins(definition) == {}
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: True)
     assert list(console._field_origins(definition)) == ["post"]
 
 
