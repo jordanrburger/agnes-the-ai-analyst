@@ -1315,12 +1315,13 @@ read-only. Anyone opening the report through a public link sees no numbers.
 
 What the document menu may tell you:
 
-- **Connect <source>.** You have not connected that tool yet, or your
-  connection expired. The link opens [Connections](/settings/connections);
-  connect, come back and reload the report.
-- **No access to <source>.** The tool, your access to it, or the report's
-  permission to use it was turned off. Connecting again does not help; ask
-  the report's author or your admin.
+- **Connect** and the tool's name. You have not connected that tool yet,
+  or your connection expired. The link opens
+  [Connections](/settings/connections); connect, come back and reload the
+  report.
+- **No access to** and the tool's name. The tool, your access to it, or the
+  report's permission to use it was turned off. Connecting again does not
+  help; ask the report's author or your admin.
 - **Numbers may be incomplete.** The tool returned more results than the
   report reads, or said itself that its answer was incomplete. The numbers
   shown are real but may undercount.

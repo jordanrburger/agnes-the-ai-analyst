@@ -1732,9 +1732,9 @@ fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
 
 | `refusal.kind` | Cause | Prior rows | Reader chrome |
 |---|---|---|---|
-| `needs_connection` | the reader has no sign-in to the source, or it expired | dropped | "Connect <source>" with a link to the connection page |
-| `forbidden` | the reader lacks a grant; the tool left the allowlist, was disabled or lost its read-only flag; the source was disabled; the argument policy or egress refused the call; or access could not be verified | dropped | "No access to <source>" (never a Connect link) |
-| `unavailable` | the feature was switched off, or the tool or source is no longer found | dropped | "No access to <source>" |
+| `needs_connection` | the reader has no sign-in to the source, or it expired | dropped | "Connect *source*" with a link to the connection page |
+| `forbidden` | the reader lacks a grant; the tool left the allowlist, was disabled or lost its read-only flag; the source was disabled; the argument policy or egress refused the call; or access could not be verified | dropped | "No access to *source*" (never a Connect link) |
+| `unavailable` | the feature was switched off, or the tool or source is no longer found | dropped | "No access to *source*" |
 | `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | "Daily limit reached; showing numbers from …" |
 
 A throttled call, an upstream error, the deadline or an SQL failure is
