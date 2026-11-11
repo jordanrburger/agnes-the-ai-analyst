@@ -17,7 +17,6 @@ const SYNC_LABEL: Record<string, string> = {
   'system:microsoft-sync': 'Synced from Microsoft',
   'system:okta-sync': 'Synced from Okta',
   'system:sharepoint-acl-sync': 'Synced from SharePoint',
-  'system:account-sync': 'Synced by a service account',
 }
 
 export const OWNED_TERM = 'Owned'
@@ -27,7 +26,7 @@ const MEMBER_SOURCE: Record<string, string> = {
   google_sync: 'Synced from Google Workspace',
   microsoft_sync: 'Synced from Microsoft Entra ID',
   okta_sync: 'Synced from Okta',
-  account_sync: 'Synced by a service account',
+  owner: 'Added by the group owner',
   keboola_sync: 'Synced from Keboola',
   system_seed: 'System-managed',
   instance_yaml: 'Listed in instance.yaml',
