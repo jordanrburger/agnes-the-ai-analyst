@@ -7,6 +7,8 @@ import { findUnit, flattenUnits, unitParam } from '../../features/people/model'
 import { UnitDetail, type UnitDisplay } from '../../features/people/UnitDetail'
 import { UnitTreePane } from '../../features/people/UnitTreePane'
 import { PeopleTabs } from '../../features/people/PeopleTabs'
+import { OutsideDirectory } from '../../features/people/OutsideDirectory'
+import { NOT_IN_DIRECTORY_PARAM } from '../../features/people/UnitTreePane'
 
 type UnitsSearch = { unit?: string; q?: string; display?: 'tree' }
 
@@ -75,7 +77,9 @@ function UnitsRoute() {
         />
       }
       pane={
-        picked && units && units.length > 0 ? (
+        picked === NOT_IN_DIRECTORY_PARAM ? (
+          <OutsideDirectory backHref={backHref} />
+        ) : picked && units && units.length > 0 ? (
           <UnitDetail
             api={api}
             param={picked}

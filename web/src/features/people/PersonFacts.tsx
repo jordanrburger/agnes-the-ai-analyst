@@ -1,16 +1,30 @@
-import { Fragment } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { AppLink, FactList, Timestamp, type DetailSection, type Fact } from '../../patterns'
 import { personHref, personName, unitHref, type DirectoryPerson } from './model'
 
-const SOURCE_WORDS: Record<string, string> = {
-  import: 'HR export',
-  sync: 'Directory sync',
-  admin: 'Admin edit',
-  self: 'Self',
+const SYNC_PROVIDERS: Record<string, string> = {
+  entra: 'Microsoft Entra ID',
+  okta: 'Okta',
+  google: 'Google Workspace',
 }
 
-export function sourceWord(source: string): string {
-  return SOURCE_WORDS[source] ?? source
+export function fieldSourceWord(source: string): string {
+  if (source === 'admin') return 'an admin edit'
+  if (source.startsWith('sync:')) {
+    const provider = source.slice('sync:'.length)
+    return `${SYNC_PROVIDERS[provider] ?? provider} sync`
+  }
+  return `the ${source} import`
+}
+
+function Sourced({ children, source }: { children: ReactNode; source?: string }) {
+  if (!source) return <>{children}</>
+  return (
+    <>
+      {children}
+      {` · from ${fieldSourceWord(source)}`}
+    </>
+  )
 }
 
 export function UnitLinks({ path }: { path: readonly string[] }) {
@@ -30,26 +44,36 @@ function facts(person: DirectoryPerson): Fact[] {
   if (!person.in_directory) return [{ label: 'Directory', value: 'Not in the directory' }]
   const path = person.unit_path ?? (person.unit ? [person.unit] : [])
   const list: Fact[] = []
-  if (path.length > 0) list.push({ label: 'Unit', value: <UnitLinks path={path} /> })
+  const sources = person.field_sources ?? {}
+  if (path.length > 0)
+    list.push({
+      label: 'Unit',
+      value: (
+        <Sourced source={sources.unit}>
+          <UnitLinks path={path} />
+        </Sourced>
+      ),
+    })
+  if (person.title)
+    list.push({
+      label: 'Title',
+      value: <Sourced source={sources.title}>{person.title}</Sourced>,
+    })
+  if (person.manager)
+    list.push({
+      label: 'Reports to',
+      value: (
+        <Sourced source={sources.manager_email}>
+          <AppLink href={personHref(person.manager.email)}>{personName(person.manager)}</AppLink>
+        </Sourced>
+      ),
+    })
   list.push({
     label: 'Email',
     value: <AppLink href={`mailto:${person.email}`}>{person.email}</AppLink>,
   })
-  if (person.source)
-    list.push({
-      label: 'Source',
-      value: (
-        <>
-          {sourceWord(person.source)}
-          {person.updated_at && (
-            <>
-              {' · '}
-              <Timestamp value={person.updated_at} />
-            </>
-          )}
-        </>
-      ),
-    })
+  if (person.updated_at)
+    list.push({ label: 'Last changed', value: <Timestamp value={person.updated_at} /> })
   if (person.backup)
     list.push({
       label: 'Backup for their agents',

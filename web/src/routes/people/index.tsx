@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
-import { IndexPage, type FacetSelection } from '../../patterns'
+import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { PEOPLE_PAGE, peopleApi, peopleKey, unitsKey } from '../../features/people/api'
 import {
@@ -11,14 +11,16 @@ import {
   emptyMessage,
   emptyAdminAction,
   peopleFacets,
-  viewFromLabel,
+  PEOPLE_VIEWS,
+  peopleViewHref,
+  viewCount,
   type PeopleSearch,
 } from '../../features/people/PeopleIndex'
 import { peopleColumns, rowHref } from '../../features/people/PeopleTable'
 import { PeopleTabs } from '../../features/people/PeopleTabs'
 import { personHref, type PeopleSearchRow } from '../../features/people/model'
 
-const VIEWS = ['my_unit', 'leads'] as const
+const VIEWS = ['my_unit', 'leads', 'agents'] as const
 
 function validateSearch(raw: Record<string, unknown>): PeopleSearch {
   const view = VIEWS.find((value) => value === raw.view)
@@ -51,7 +53,7 @@ function PeopleRoute() {
     q: search.q,
     view: search.view,
     unit: search.unit,
-    includeAgents: search.agents === true,
+    includeAgents: search.agents === true || search.view === 'agents',
   }
   const list = useInfiniteQuery({
     queryKey: peopleKey(query),
@@ -77,7 +79,6 @@ function PeopleRoute() {
       replace: true,
       search: (prev) => ({
         ...prev,
-        view: viewFromLabel(next.view?.[0]),
         unit: next.unit?.[0] ?? undefined,
         agents: (next.agents ?? []).length > 0 ? true : undefined,
       }),
@@ -97,6 +98,28 @@ function PeopleRoute() {
           : undefined
       }
       notice={directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined}
+      views={
+        directoryEmpty ? undefined : (
+          <ViewTabs
+            views={PEOPLE_VIEWS.map((view) => ({
+              id: view.id,
+              label: view.label,
+              href: peopleViewHref(search, view.id),
+              count: viewCount(first?.view_counts, view.id),
+            }))}
+            activeId={search.view ?? 'everyone'}
+            onSelect={(id) =>
+              void navigate({
+                resetScroll: false,
+                search: (prev) => ({
+                  ...prev,
+                  view: VIEWS.find((value) => value === id),
+                }),
+              })
+            }
+          />
+        )
+      }
       chrome={nobody ? 'none' : undefined}
       search={{
         label: 'Search people',

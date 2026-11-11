@@ -82,7 +82,31 @@ export function directorySourceRows(
   const providers = sync?.providers ?? []
   const synced = providers.filter((row) => row.configured).map(syncRow)
   const offered = providers.filter((row) => !row.configured).map(syncRow)
-  const ranked = [...admin, ...imports, ...synced].map((row, index) => ({
+  const adminRows =
+    admin.length > 0
+      ? admin
+      : [
+          {
+            key: 'admin',
+            name: 'Admin edits',
+            what: 'manager, unit or title set by hand, from a correction report',
+            knows: 'Nobody yet',
+            updated: null,
+          },
+        ]
+  const importRows =
+    imports.length > 0
+      ? imports
+      : [
+          {
+            key: 'import',
+            name: 'HR export',
+            what: 'a CSV or JSON file, imported with Import a file or the CLI',
+            knows: 'Not imported yet',
+            updated: null,
+          },
+        ]
+  const ranked = [...adminRows, ...importRows, ...synced].map((row, index) => ({
     ...row,
     precedence: index + 1,
   }))

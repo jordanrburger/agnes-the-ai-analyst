@@ -20,11 +20,16 @@ no unit and no manager.
 ## People, Units and Reporting lines
 
 Three tabs sit under the page title. **People** is the list of everyone.
-**Units** lists the company's units beside the one you open. **Reporting
-lines** shows who reports to whom as one tree, from the top of the company
-down, with each person's card beside it; **People and agents** adds each
-agent under the person who answers for it. **My card** in the header opens
-your own card.
+**Units** lists the company's units beside the one you open, with **Find a
+unit** above them and **Not in the directory** at the end for the accounts the
+directory does not know yet. **Reporting lines** shows who reports to whom as a
+tree of cards from the top; **Show their reporting line** in the ⋯ of a lead's
+card starts it from them, and **From the top** goes back. **Expand all** and
+**Collapse all** open or close every branch, and the **People and agents** view adds
+each agent under the person who answers for it and each agent-led unit under
+the agent that leads it. A card opens the person's page; a wrong line is fixed
+with **Report a correction** there. **My card** in the header opens your own
+card.
 
 ## Finding someone
 
@@ -33,10 +38,10 @@ answers for. Case and accents do not matter, and every word has to match. When
 a word matches a line of someone's Job Description, that person comes first and
 the matching line is highlighted on their row.
 
-Everyone is listed until you narrow it. In the Filter, **Show** keeps **My
-unit** (the people in your own unit) or **Leads** (everyone who is somebody's
-manager), **Unit** narrows the list to one unit and the units below it, and
-**Show agents** adds the agents
+The views pick who is listed, each with how many match: **Everyone**, **My
+unit** (the people in your own unit), **Leads** (everyone who is somebody's
+manager) and **Agents** (the agents you may run or own). The Filter narrows the
+list to one unit and the units below it, and **Show agents** adds the agents
 you may run or own to the same list, each with the Agent mark, what it does,
 and the person who answers for it.
 
@@ -63,12 +68,17 @@ ninety days. Below it:
   under another agent, which one. Agents only they can use are counted, not
   named.
 
-The facts column holds their unit, email, where the directory learned about
-them and when, and the backup for their agents.
+The list shows what each person answers for and how many agents they run in
+their own columns; resting on a face shows their title, unit, manager and
+Responsibilities without opening the card. A search for an agent-led unit's
+name finds the person who answers for it, and with agents shown, its agents.
 
-**Ask ‹agent›** starts a chat with an agent of theirs that is shared with a
-group you are in. **Report a correction**, in the header of anyone else's card
-(and under ⋯ on your own), sends the admins a wrong manager, unit or title with
+The facts column holds their unit, title and manager, each with the source it
+came from (an import, an admin edit or the directory sync), their email, when
+the directory last changed them, and the backup for their agents.
+
+**Ask ‹agent›** starts a chat with one of their agents you may run. **Report a
+correction**, in the header of every card, sends the admins a wrong manager, unit or title with
 the value you think is right; you hear back in your Inbox when they apply or
 decline it. You can send ten reports a day. A card with no Job Description says
 so under **Answers for**.

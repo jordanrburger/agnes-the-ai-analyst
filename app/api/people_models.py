@@ -88,6 +88,13 @@ class PeopleSearchRow(BaseModel):
     )
 
 
+class PeopleViewCounts(BaseModel):
+    everyone: int
+    my_unit: int | None = None
+    leads: int
+    agents: int
+
+
 class PeopleSearchResponse(BaseModel):
     items: list[PeopleSearchRow]
     total: int
@@ -95,6 +102,10 @@ class PeopleSearchResponse(BaseModel):
     offset: int
     directory_empty: bool = Field(description="No directory source has been imported yet.")
     view_unavailable: Literal["not_in_directory"] | None = None
+    view_counts: PeopleViewCounts | None = Field(
+        default=None,
+        description="How many match the search in each view: people for `everyone`, `my_unit` (null when the directory does not know you) and `leads`, agents you may run or own for `agents`.",
+    )
 
 
 class UnitNode(BaseModel):

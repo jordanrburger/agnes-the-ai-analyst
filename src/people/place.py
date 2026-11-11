@@ -259,6 +259,27 @@ def _validated_backup(backup_id: str, owner_id: str) -> None:
         raise _place_error("agent_backup_invalid", "backup_is_owner", "The owner cannot be the agent's own backup.")
 
 
+def resolved_parent(value: str, owner_id: str) -> str:
+    found = agents_repo().get_by_id(value)
+    if found is not None and found.get("deleted_at") is None:
+        return value
+    wanted = value.strip().casefold()
+    named = [
+        a
+        for a in agents_repo().list_for_user(owner_id)
+        if a.get("deleted_at") is None and str(a.get("name") or "").strip().casefold() == wanted
+    ]
+    if len(named) == 1:
+        return str(named[0]["id"])
+    if len(named) > 1:
+        raise _place_error(
+            "agent_parent_invalid",
+            "parent_ambiguous",
+            f"{len(named)} of your agents are called {value.strip()!r}; pass the id of the one you mean.",
+        )
+    raise _place_error("agent_parent_invalid", "parent_not_found", "There is no agent of yours with that id or name.")
+
+
 def validated_place(agent: dict[str, Any], requested: dict[str, Any], owner_id: str) -> dict[str, Any]:
     values: dict[str, Any] = {}
     current_parent = (agent_place_repo().places([agent["id"]]).get(agent["id"]) or {}).get("parent_agent_id")
@@ -266,6 +287,7 @@ def validated_place(agent: dict[str, Any], requested: dict[str, Any], owner_id: 
     if "parent_agent_id" in requested:
         parent_id = requested["parent_agent_id"] or None
         if parent_id is not None:
+            parent_id = resolved_parent(str(parent_id), owner_id)
             _validated_parent(agent, parent_id, owner_id)
         values["parent_agent_id"] = parent_id
         parent_after = parent_id

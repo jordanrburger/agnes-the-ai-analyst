@@ -109,12 +109,12 @@ def search(
         "directory_empty": not directory.has_any_source(),
         "view_unavailable": None,
     }
+    caller_path = attributes_unit_path(attributes.get(caller_email))
     own_path: list[str] | None = None
     if view == "my_unit":
-        own_path = attributes_unit_path(attributes.get(caller_email))
+        own_path = caller_path
         if not own_path:
             response["view_unavailable"] = "not_in_directory"
-            return response
 
     agents = _visible_agents(caller_id) if agents_visible else []
     agent_count: dict[str, int] = {}
@@ -123,6 +123,7 @@ def search(
             agent_count[a["owner_user_id"]] = agent_count.get(a["owner_user_id"], 0) + 1
 
     hidden = hidden_people()
+    agent_units, accountable_units = _agent_led_names()
     rows: list[dict[str, Any]] = []
     for email in sorted(set(attributes) | set(accounts)):
         if email in hidden:
@@ -139,6 +140,7 @@ def search(
                 email.split("@", 1)[0],
                 (attrs or {}).get("title") or "",
                 " / ".join(path or []),
+                *accountable_units.get(user_id or "", []),
                 *(f"{r.get('text') or ''} {r.get('note') or ''}" for r in responsibilities),
             ]
         )
@@ -166,7 +168,7 @@ def search(
             }
         )
 
-    if include_agents and view != "leads":
+    if agents_visible:
         hidden_ids = set(hidden.values())
         listed = [a for a in agents if a.get("owner_user_id") == caller_id or a.get("owner_user_id") not in hidden_ids]
         places = accountability_for(listed, caller_id)
@@ -204,6 +206,8 @@ def search(
                                 a.get("role") or "",
                                 a.get("description") or "",
                                 owner.get("name") or "",
+                                " / ".join(place.get("unit_path") or []),
+                                *agent_units.get(a["id"], []),
                             ]
                         )
                     ),
@@ -215,19 +219,47 @@ def search(
 
     if capabilities_enabled():
         _with_capabilities(rows, caller_id, wanted)
-    matched = [r for r in rows if all(term in r["_haystack"] for term in wanted)]
-    if view == "leads":
-        matched = [r for r in matched if r["_lead"]]
-    if own_path:
-        matched = [r for r in matched if _starts_with(r["_path"], own_path)]
+    found = [r for r in rows if all(term in r["_haystack"] for term in wanted)]
     if unit:
-        matched = [r for r in matched if _starts_with(r["_path"], unit)]
+        found = [r for r in found if _starts_with(r["_path"], unit)]
+    people = [r for r in found if r["kind"] == "person"]
+    agent_rows = [r for r in found if r["kind"] == "agent"]
+    response["view_counts"] = {
+        "everyone": len(people),
+        "my_unit": sum(1 for r in people if _starts_with(r["_path"], caller_path)) if caller_path else None,
+        "leads": sum(1 for r in people if r["_lead"]),
+        "agents": len(agent_rows),
+    }
+    if view == "agents":
+        matched = agent_rows
+    elif view == "leads":
+        matched = [r for r in people if r["_lead"]]
+    elif view == "my_unit" and not own_path:
+        matched = []
+    else:
+        matched = people + agent_rows if include_agents else people
+        if own_path:
+            matched = [r for r in matched if _starts_with(r["_path"], own_path)]
     matched.sort(key=lambda r: (_tier(r), fold(r["name"] or r["email"] or r["key"]), r["key"]))
     page = matched[offset : offset + limit]
     _needs(page, caller_id)
     response["total"] = len(matched)
     response["items"] = [{k: v for k, v in r.items() if not k.startswith("_")} for r in page]
     return response
+
+
+def _agent_led_names() -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    from src.people.agent_units import unit_records
+
+    by_agent: dict[str, list[str]] = {}
+    by_person: dict[str, list[str]] = {}
+    for record in unit_records():
+        for agent_id in [record["lead"]["id"], *record["members"]]:
+            by_agent.setdefault(agent_id, []).append(record["name"])
+        accountable = record["accountable"].get("user_id")
+        if accountable:
+            by_person.setdefault(accountable, []).append(record["name"])
+    return by_agent, by_person
 
 
 def _holder(row: dict[str, Any]) -> tuple[str, str] | None:

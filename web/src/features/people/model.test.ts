@@ -85,7 +85,7 @@ describe('buildOrgTree', () => {
     expect(roots.map((node) => node.key)).toContain('a:stray')
   })
 
-  it('places the agents under a lead inside its agent-led unit, which sits under the lead’s unit', () => {
+  it('places the agents under a lead inside its agent-led unit, which sits under its lead agent', () => {
     const desk: UnitNode = {
       name: 'Refunds desk',
       unit_path: ['Finance', 'Refunds desk'],
@@ -98,12 +98,13 @@ describe('buildOrgTree', () => {
       accountable: tomas,
     }
     const roots = buildOrgTree(rows, [desk])
-    const unit = roots.find((node) => node.key === 'u:unit-1')
     const tomasNode = roots[0]?.children.find((child) => child.key === 'p:tomas@example.com')
     const monitor = tomasNode?.children.find((child) => child.key === 'a:refund-monitor')
-    expect(childKeys(unit)).toEqual(['a:refund-checker'])
+    const unit = monitor?.children.find((child) => child.key === 'u:unit-1')
+    expect(roots.some((node) => node.key === 'u:unit-1')).toBe(false)
     expect(childKeys(tomasNode)).toEqual(['a:refund-monitor'])
-    expect(childKeys(monitor)).toEqual([])
+    expect(childKeys(monitor)).toEqual(['u:unit-1'])
+    expect(childKeys(unit)).toEqual(['a:refund-checker'])
   })
 })
 

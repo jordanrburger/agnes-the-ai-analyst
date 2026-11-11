@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { defaultStringifySearch } from '@tanstack/react-router'
 import { AppLink, Note, type Facet, type FacetSelection, type StateMessage } from '../../patterns'
 import {
   flattenUnits,
@@ -6,6 +7,7 @@ import {
   type PeopleSearchResponse,
   type PeopleSearchRow,
   type PeopleView,
+  type PeopleViewCounts,
   type UnitNode,
 } from './model'
 
@@ -26,36 +28,37 @@ export const ACCOUNTS_ONLY =
 
 export const SHOW_AGENTS = 'Show agents'
 
-export const SHOW_LABEL = 'Show'
+export const PEOPLE_VIEWS: readonly { id: PeopleView; label: string }[] = [
+  { id: 'everyone', label: 'Everyone' },
+  { id: 'my_unit', label: 'My unit' },
+  { id: 'leads', label: 'Leads' },
+  { id: 'agents', label: 'Agents' },
+]
 
-const VIEW_LABELS: Record<Exclude<PeopleView, 'everyone'>, string> = {
-  my_unit: 'My unit',
-  leads: 'Leads',
+export function peopleViewHref(search: PeopleSearch, view: PeopleView): string {
+  return (
+    PEOPLE_PATH +
+    defaultStringifySearch({ ...search, view: view === 'everyone' ? undefined : view })
+  )
 }
 
-export function viewFromLabel(label: string | undefined): PeopleSearch['view'] {
-  if (label === VIEW_LABELS.my_unit) return 'my_unit'
-  if (label === VIEW_LABELS.leads) return 'leads'
-  return undefined
+export function viewCount(
+  counts: PeopleViewCounts | null | undefined,
+  view: PeopleView,
+): number | undefined {
+  const value = counts?.[view]
+  return typeof value === 'number' ? value : undefined
 }
 
 export function peopleFacets(
   units: readonly UnitNode[],
   search: PeopleSearch,
 ): { list: Facet<PeopleSearchRow>[]; selection: FacetSelection } {
-  const viewSelection = search.view ? [VIEW_LABELS[search.view]] : []
   const unitSelection = search.unit ? [search.unit] : []
   const agentSelection = search.agents ? [SHOW_AGENTS] : []
   const options = flattenUnits(units).map((unit) => unitParam(unit.unit_path))
   return {
     list: [
-      {
-        key: 'view',
-        label: SHOW_LABEL,
-        values: () => viewSelection,
-        options: [VIEW_LABELS.my_unit, VIEW_LABELS.leads],
-        single: true,
-      },
       {
         key: 'unit',
         label: 'Unit',
@@ -63,16 +66,19 @@ export function peopleFacets(
         options: options.length > 0 ? options : unitSelection,
         single: true,
       },
-      {
-        key: 'agents',
-        label: SHOW_AGENTS,
-        values: () => agentSelection,
-        options: [SHOW_AGENTS],
-        toggle: true,
-      },
+      ...(search.view === 'agents' || search.view === 'leads'
+        ? []
+        : [
+            {
+              key: 'agents',
+              label: SHOW_AGENTS,
+              values: () => agentSelection,
+              options: [SHOW_AGENTS],
+              toggle: true,
+            } satisfies Facet<PeopleSearchRow>,
+          ]),
     ],
     selection: {
-      ...(viewSelection.length > 0 && { view: viewSelection }),
       ...(unitSelection.length > 0 && { unit: unitSelection }),
       ...(agentSelection.length > 0 && { agents: agentSelection }),
     },

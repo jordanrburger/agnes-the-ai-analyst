@@ -66,7 +66,14 @@ export interface PeopleSearchRow {
   matched_capability?: number | null
 }
 
-export type PeopleView = 'everyone' | 'my_unit' | 'leads'
+export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents'
+
+export interface PeopleViewCounts {
+  everyone: number
+  my_unit: number | null
+  leads: number
+  agents: number
+}
 
 export interface PeopleSearchResponse {
   items: PeopleSearchRow[]
@@ -75,6 +82,7 @@ export interface PeopleSearchResponse {
   offset: number
   directory_empty: boolean
   view_unavailable: 'not_in_directory' | null
+  view_counts?: PeopleViewCounts | null
 }
 
 export interface UnitNode {
@@ -118,6 +126,7 @@ export interface DirectoryPersonCard {
   title: string | null
   source: string | null
   updated_at: string | null
+  field_sources?: Record<string, string> | null
 }
 
 export interface DirectoryPerson extends DirectoryPersonCard {
@@ -398,6 +407,11 @@ export function agentLedUnits(units: readonly UnitNode[]): UnitNode[] {
   return flattenUnits(units).filter((unit) => isAgentLed(unit) && unit.lead)
 }
 
+function leadKey(unit: Pick<UnitNode, 'lead'>, present: ReadonlySet<string>): string | null {
+  const key = unit.lead ? `a:${unit.lead.id}` : null
+  return key && present.has(key) ? key : null
+}
+
 function accountableKey(
   unit: Pick<UnitNode, 'accountable'>,
   present: ReadonlySet<string>,
@@ -409,7 +423,6 @@ function accountableKey(
 export function buildOrgTree(
   rows: readonly PeopleSearchRow[],
   agentLed: readonly UnitNode[] = [],
-  { underAccountable = false }: { underAccountable?: boolean } = {},
 ): OrgNode[] {
   const nodes = new Map<string, OrgNode>()
   const ledBy = new Map<string, string>()
@@ -432,8 +445,9 @@ export function buildOrgTree(
     parents.set(
       node.key,
       node.kind === 'agent_led'
-        ? (unitByPath.get(unitParam(node.unit.unit_path.slice(0, -1))) ??
-            (underAccountable ? accountableKey(node.unit, present) : null))
+        ? (leadKey(node.unit, present) ??
+            unitByPath.get(unitParam(node.unit.unit_path.slice(0, -1))) ??
+            accountableKey(node.unit, present))
         : parentKey(node.row, present, ledBy),
     )
   const loops = (key: string): boolean => {
@@ -463,6 +477,40 @@ export function buildOrgTree(
 }
 
 export type ExpandState = Readonly<Record<string, boolean>>
+
+export function expandedEverywhere(roots: readonly OrgNode[], open: boolean): ExpandState {
+  const state: Record<string, boolean> = {}
+  const walk = (nodes: readonly OrgNode[]) => {
+    for (const node of nodes) {
+      if (node.children.length > 0) state[node.key] = open
+      walk(node.children)
+    }
+  }
+  walk(roots)
+  return state
+}
+
+export function findOrgNode(roots: readonly OrgNode[], key: string): OrgNode | undefined {
+  for (const node of roots) {
+    if (node.key === key) return node
+    const found = findOrgNode(node.children, key)
+    if (found) return found
+  }
+  return undefined
+}
+
+export function orgLeads(roots: readonly OrgNode[]): OrgNode[] {
+  const out: OrgNode[] = []
+  const walk = (nodes: readonly OrgNode[]) => {
+    for (const node of nodes) {
+      if (node.kind === 'person' && node.children.some((child) => child.kind === 'person'))
+        out.push(node)
+      walk(node.children)
+    }
+  }
+  walk(roots)
+  return out
+}
 
 export function defaultExpanded(kind: OrgNodeKind): boolean {
   return kind === 'person' || kind === 'agent_led'

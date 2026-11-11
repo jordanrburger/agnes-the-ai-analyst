@@ -2,7 +2,7 @@
   "list-quick-filter": {
     "features/admin-directory/DirectorySettings.tsx": {
       "kind": "bounded",
-      "reason": "One row per People setting the directory page shows (who is left out of People, help counts), so the section never holds more than two rows."
+      "reason": "Three short lists of fixed rows: the two People settings, three facts about agents in the directory and the four directory switches, so no section holds more than four rows."
     },
     "features/improvement/HelpingSections.tsx": {
       "kind": "bounded",

@@ -114,6 +114,15 @@ Without the CLI, **Import a file** on [Admin → Directory](/admin/directory)
 takes the same CSV or JSON file and a source name, and replaces that source the
 same way.
 
+The Sources table lists every source in its precedence even before the first
+import: Admin edits, then the HR export ("Not imported yet" until the first
+file), then the directory sync of each identity provider. Under it,
+**Settings** (who is left out of People, help counts), **Agents in the
+directory** (how many agents sit in units, the agent-led units, what happens
+to the agents of a person who leaves) and **Switches** (Directory, People,
+Directory sync, Capabilities) show what is on, with **Change** to Admin →
+Settings → Privacy.
+
 The command reports what it stored:
 
 ```text

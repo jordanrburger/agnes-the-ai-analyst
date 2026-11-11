@@ -53,11 +53,18 @@ export function personMeta(person: DirectoryPerson): string {
   return parts.join(' · ')
 }
 
+export function askTarget(person: DirectoryPerson): { id: string; name: string } | null {
+  if (person.ask_agent) return person.ask_agent
+  const ready = person.agents.find((agent) => agent.status === 'ready')
+  return ready ? { id: ready.id, name: ready.name } : null
+}
+
 function PrimaryAction({ person }: { person: DirectoryPerson }) {
-  if (!person.ask_agent) return null
+  const agent = askTarget(person)
+  if (!agent) return null
   return (
     <Button asChild variant="primary">
-      <AppLink href={askHref(person.ask_agent)}>{`Ask ${person.ask_agent.name}`}</AppLink>
+      <AppLink href={askHref(agent)}>{`Ask ${agent.name}`}</AppLink>
     </Button>
   )
 }
@@ -77,18 +84,24 @@ export function personHeader(person: DirectoryPerson, actions: PersonActions): D
       ) : undefined,
     back: { href: '/people', label: 'People' },
     primaryAction: <PrimaryAction person={person} />,
-    secondaryAction: person.is_self ? (
-      <Button variant="secondary" onClick={actions.onEditJobDescription}>
-        Edit job description
-      </Button>
-    ) : (
+    secondaryAction: (
       <Button variant="secondary" onClick={actions.onReportCorrection}>
         Report a correction
       </Button>
     ),
-    menu: person.is_self
-      ? [{ label: 'Report a correction', onSelect: actions.onReportCorrection }]
-      : undefined,
+    menu: [
+      ...(person.is_self
+        ? [{ label: 'Edit job description', onSelect: actions.onEditJobDescription }]
+        : []),
+      ...(person.reports.length > 0
+        ? [
+            {
+              label: 'Show their reporting line',
+              href: `/people/reporting-lines?from=${encodeURIComponent(person.email)}`,
+            },
+          ]
+        : []),
+    ],
   }
 }
 
@@ -183,6 +196,11 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
     sections.push({
       id: 'answers-for',
       title: `Answers for · written by ${first}`,
+      actions: person.is_self ? (
+        <Button variant="inline" onClick={actions.onEditJobDescription}>
+          Edit job description
+        </Button>
+      ) : undefined,
       frame: false,
       body: <Responsibilities person={person} />,
     })
@@ -216,12 +234,17 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
     onDialog: actions.onCapabilityDialog,
   })
   if (capabilities) sections.push(capabilities)
-  if (person.also_owns.length > 0)
-    sections.push({
-      id: 'also-owns',
-      title: 'Also owns in Agnes',
-      frame: false,
-      body: (
+  sections.push({
+    id: 'also-owns',
+    title: 'Also owns in Agnes',
+    frame: false,
+    body:
+      person.also_owns.length === 0 ? (
+        <StateView
+          state="empty"
+          message={`Nothing else in Agnes names ${first} as its owner yet.`}
+        />
+      ) : (
         <>
           {person.also_owns.map((item) => (
             <ResourceChip
@@ -235,7 +258,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
           ))}
         </>
       ),
-    })
+  })
   if (person.manager || person.reports.length > 0)
     sections.push({
       id: 'team',

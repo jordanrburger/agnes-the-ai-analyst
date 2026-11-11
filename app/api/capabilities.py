@@ -42,8 +42,7 @@ def _reach(user: Any) -> tuple[dict[str, Any], set[str] | None]:
     acting = acting_user_id(user)
     caller = (users_repo().get_by_id(acting) if acting else None) or {}
     if isinstance(user, AgentPrincipal):
-        own = visible_agent_ids(str(caller.get("id") or "")) if caller else set()
-        return caller, {user.agent_id} & own
+        return caller, visible_agent_ids(str(caller.get("id") or "")) if caller else set()
     return caller, set()
 
 
@@ -135,7 +134,7 @@ def find_capabilities(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_capabilities),
 ) -> dict:
-    """Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees people's and its own. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`."""
+    """Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`."""
     caller, visible = _reach(user)
     return caps.find(
         caller,

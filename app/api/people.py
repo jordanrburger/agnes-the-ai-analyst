@@ -41,8 +41,9 @@ def _job_description(user_id: str, row: dict[str, Any] | None) -> dict[str, Any]
 @router.get("/people", response_model=PeopleSearchResponse)
 def search_people(
     q: str = Query(default="", max_length=200, description="Words to find in a name, title, unit or Responsibility."),
-    view: Literal["everyone", "my_unit", "leads"] = Query(
-        default="everyone", description="`my_unit` keeps your own unit and below it; `leads` keeps managers."
+    view: Literal["everyone", "my_unit", "leads", "agents"] = Query(
+        default="everyone",
+        description="`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own.",
     ),
     unit: str = Query(default="", max_length=4000, description="A unit path with ` / ` between the levels."),
     include_agents: bool = Query(default=False, description="Also list the agents you may run or own."),
@@ -51,7 +52,7 @@ def search_people(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: "not_in_directory"` when the directory does not know you; `view=leads` keeps the people someone reports to. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    """Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: "not_in_directory"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
     return people_search.search(
         _caller(user),
         q=q,

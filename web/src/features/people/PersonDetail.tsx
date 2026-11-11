@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { DetailPage, StateView, type DetailHeader, type DetailSection } from '../../patterns'
+import { StateView, type DetailHeader, type DetailSection } from '../../patterns'
 import { peopleApi, personKey } from './api'
 import { useMyCapabilities } from './CapabilitiesSection'
 import { CapabilityDialog, type CapabilityDialogMode } from './CapabilityDialog'
@@ -56,26 +56,4 @@ export function usePersonDetail(id: string, back?: { href: string; label: string
     </>
   )
   return { query, header, sections, aside: personFacts, dialogs }
-}
-
-export function PersonDetail({
-  id,
-  back,
-}: {
-  id: string
-  back?: { href: string; label: string } | null
-}) {
-  const detail = usePersonDetail(id, back)
-  return (
-    <DetailPage<DirectoryPerson>
-      query={{ ...detail.query, refetch: () => void detail.query.refetch() }}
-      header={detail.header}
-      sections={detail.sections}
-      aside={detail.aside}
-      loading={PERSON_LOADING}
-      notFound={PERSON_NOT_FOUND}
-    >
-      {detail.dialogs}
-    </DetailPage>
-  )
 }

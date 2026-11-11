@@ -52,6 +52,10 @@ class DirectoryPersonCard(BaseModel):
     title: str | None = None
     source: str | None = None
     updated_at: datetime | None = None
+    field_sources: dict[str, str] | None = Field(
+        default=None,
+        description="Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider.",
+    )
 
 
 class DirectoryPerson(DirectoryPersonCard):

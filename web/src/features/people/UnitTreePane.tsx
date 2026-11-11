@@ -1,17 +1,14 @@
 import { Badge, Button } from '@keboola/design'
 import type { MouseEvent } from 'react'
 import { humanError } from '../../api/errorMessages'
-import {
-  BranchItem,
-  BranchList,
-  ListRow,
-  QUICK_FILTER_THRESHOLD,
-  StateView,
-  matchesAllTerms,
-} from '../../patterns'
+import { BranchItem, BranchList, ListRow, StateView, matchesAllTerms } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { pluralize } from '../../patterns/pluralize'
-import { flattenUnits, isAgentLed, unitHref, unitParam, type UnitNode } from './model'
+import { isAgentLed, unitHref, unitParam, type UnitNode } from './model'
+
+export const NOT_IN_DIRECTORY = 'Not in the directory'
+
+export const NOT_IN_DIRECTORY_PARAM = '!outside'
 
 export function AgentLedBadge() {
   return (
@@ -114,6 +111,29 @@ function UnitBranch({
   )
 }
 
+function OutsideRow({
+  selected,
+  onOpen,
+}: {
+  selected: string | undefined
+  onOpen: (param: string) => void
+}) {
+  return (
+    <ListRow
+      href={`/people/units?unit=${encodeURIComponent(NOT_IN_DIRECTORY_PARAM)}`}
+      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+        if (!plainClick(event)) return
+        event.preventDefault()
+        onOpen(NOT_IN_DIRECTORY_PARAM)
+      }}
+      selected={selected === NOT_IN_DIRECTORY_PARAM}
+      title={NOT_IN_DIRECTORY}
+      sub="Accounts the directory does not know yet"
+      clamp={1}
+    />
+  )
+}
+
 export interface UnitTreePaneProps {
   units: UnitNode[] | undefined
   pending: boolean
@@ -140,23 +160,19 @@ export function UnitTreePane({
   phone,
 }: UnitTreePaneProps) {
   const all = units ?? []
-  const filtering = flattenUnits(all).length > QUICK_FILTER_THRESHOLD
-  const shown = filtering ? filterUnits(all, term) : all
+  const shown = filterUnits(all, term)
+  const outsideShown = term.trim() === '' || matchesAllTerms(NOT_IN_DIRECTORY, term)
   return (
     <div className="split-view__list">
       <ListPaneHeader
         title="Units"
         phone={phone}
-        search={
-          filtering
-            ? {
-                label: 'Search units',
-                placeholder: 'Search by unit name…',
-                value: term,
-                onChange: onTerm,
-              }
-            : undefined
-        }
+        search={{
+          label: 'Find a unit',
+          placeholder: 'Find a unit…',
+          value: term,
+          onChange: onTerm,
+        }}
       />
       <div className="split-view__rows">
         {pending ? (
@@ -167,20 +183,28 @@ export function UnitTreePane({
             message={`The units could not be loaded. ${humanError(error)}`}
             action={<Button onClick={onRetry}>Try again</Button>}
           />
-        ) : all.length === 0 ? (
-          <StateView
-            state="empty"
-            title="Nobody is in the directory yet"
-            message="An admin imports an HR export."
-          />
-        ) : shown.length === 0 ? (
+        ) : shown.length === 0 && !outsideShown ? (
           <StateView
             state="nothing_found"
             message={`No unit matches “${term}”.`}
             action={<Button onClick={() => onTerm('')}>Clear search</Button>}
           />
+        ) : all.length === 0 ? (
+          <>
+            {term.trim() === '' && (
+              <StateView
+                state="empty"
+                title="Nobody is in the directory yet"
+                message="An admin imports an HR export."
+              />
+            )}
+            <OutsideRow selected={selected} onOpen={onOpen} />
+          </>
         ) : (
-          <UnitRows units={shown} selected={selected} onOpen={onOpen} />
+          <>
+            <UnitRows units={shown} selected={selected} onOpen={onOpen} />
+            {outsideShown && <OutsideRow selected={selected} onOpen={onOpen} />}
+          </>
         )}
       </div>
     </div>

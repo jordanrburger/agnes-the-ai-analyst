@@ -1,4 +1,5 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { Card } from '@keboola/design'
 import { ChevronDown, ChevronRight } from '@keboola/design/icons'
 import { useMemo, useState, type MouseEvent } from 'react'
 import { BranchItem, BranchList, IconButton, ListRow, StatusMark } from '../../patterns'
@@ -63,87 +64,96 @@ function Branch({
   state,
   onToggle,
   opener,
+  cards = false,
 }: {
   node: OrgNode
   state: ExpandState
   onToggle: (node: OrgNode) => void
   opener?: OrgTreeOpen
+  cards?: boolean
 }) {
   const email = personEmail(node)
   const name = orgName(node)
   const open = isExpanded(state, node)
   const hasChildren = node.children.length > 0
+  const row = (
+    <ListRow
+      size="large"
+      href={
+        node.kind === 'agent_led'
+          ? unitHref(node.unit.unit_path)
+          : email && opener
+            ? opener.href(email)
+            : rowHref(node.row)
+      }
+      onClick={
+        email && opener
+          ? (event: MouseEvent<HTMLAnchorElement>) => {
+              if (!plainClick(event)) return
+              event.preventDefault()
+              opener.onPerson(email)
+            }
+          : undefined
+      }
+      selected={email !== undefined && opener?.selected === email}
+      mark={
+        node.kind === 'agent_led' ? (
+          <UnitMark node={node} />
+        ) : node.kind === 'agent' ? (
+          <AgentAvatar seed={node.row.key} size={32} outline={node.row.agent?.status === 'draft'} />
+        ) : (
+          <PersonFace person={{ name: node.row.name, email: node.row.email ?? node.row.key }} />
+        )
+      }
+      title={
+        node.kind === 'agent_led' ? (
+          <>
+            {name} <AgentLedBadge />
+          </>
+        ) : node.kind === 'agent' ? (
+          <>
+            {name} <AgentBadge /> <NodeMark node={node} />
+          </>
+        ) : (
+          name
+        )
+      }
+      sub={nodeSub(node)}
+      action={
+        hasChildren ? (
+          <IconButton
+            variant="invisible"
+            size="icon"
+            label={open ? `Hide who is under ${name}` : `Show who is under ${name}`}
+            aria-expanded={open}
+            onClick={() => onToggle(node)}
+          >
+            {open ? <ChevronDown aria-hidden size={16} /> : <ChevronRight aria-hidden size={16} />}
+          </IconButton>
+        ) : undefined
+      }
+    />
+  )
   return (
     <>
-      <ListRow
-        size="large"
-        href={
-          node.kind === 'agent_led'
-            ? unitHref(node.unit.unit_path)
-            : email && opener
-              ? opener.href(email)
-              : rowHref(node.row)
-        }
-        onClick={
-          email && opener
-            ? (event: MouseEvent<HTMLAnchorElement>) => {
-                if (!plainClick(event)) return
-                event.preventDefault()
-                opener.onPerson(email)
-              }
-            : undefined
-        }
-        selected={email !== undefined && opener?.selected === email}
-        mark={
-          node.kind === 'agent_led' ? (
-            <UnitMark node={node} />
-          ) : node.kind === 'agent' ? (
-            <AgentAvatar
-              seed={node.row.key}
-              size={32}
-              outline={node.row.agent?.status === 'draft'}
-            />
-          ) : (
-            <PersonFace person={{ name: node.row.name, email: node.row.email ?? node.row.key }} />
-          )
-        }
-        title={
-          node.kind === 'agent_led' ? (
-            <>
-              {name} <AgentLedBadge />
-            </>
-          ) : node.kind === 'agent' ? (
-            <>
-              {name} <AgentBadge /> <NodeMark node={node} />
-            </>
-          ) : (
-            name
-          )
-        }
-        sub={nodeSub(node)}
-        action={
-          hasChildren ? (
-            <IconButton
-              variant="invisible"
-              size="icon"
-              label={open ? `Hide who is under ${name}` : `Show who is under ${name}`}
-              aria-expanded={open}
-              onClick={() => onToggle(node)}
-            >
-              {open ? (
-                <ChevronDown aria-hidden size={16} />
-              ) : (
-                <ChevronRight aria-hidden size={16} />
-              )}
-            </IconButton>
-          ) : undefined
-        }
-      />
+      {cards ? (
+        <Card bordered padding="none">
+          {row}
+        </Card>
+      ) : (
+        row
+      )}
       {hasChildren && open && (
         <BranchList label={`Under ${name}`}>
           {node.children.map((child) => (
             <BranchItem key={child.key}>
-              <Branch node={child} state={state} onToggle={onToggle} opener={opener} />
+              <Branch
+                node={child}
+                state={state}
+                onToggle={onToggle}
+                opener={opener}
+                cards={cards}
+              />
             </BranchItem>
           ))}
         </BranchList>
@@ -152,21 +162,34 @@ function Branch({
   )
 }
 
+export function OrgChart({
+  roots,
+  state,
+  onToggle,
+}: {
+  roots: readonly OrgNode[]
+  state: ExpandState
+  onToggle: (node: OrgNode) => void
+}) {
+  return (
+    <>
+      {roots.map((node) => (
+        <Branch key={node.key} node={node} state={state} onToggle={onToggle} cards />
+      ))}
+    </>
+  )
+}
+
 export function OrgTree({
   rows,
   agentLed,
   opener,
-  underAccountable = false,
 }: {
   rows: readonly PeopleSearchRow[]
   agentLed?: readonly UnitNode[]
   opener?: OrgTreeOpen
-  underAccountable?: boolean
 }) {
-  const roots = useMemo(
-    () => buildOrgTree(rows, agentLed, { underAccountable }),
-    [rows, agentLed, underAccountable],
-  )
+  const roots = useMemo(() => buildOrgTree(rows, agentLed), [rows, agentLed])
   const [state, setState] = useState<ExpandState>({})
   const toggle = (node: OrgNode) => setState((prev) => toggleExpanded(prev, node))
   return (

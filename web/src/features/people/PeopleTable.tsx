@@ -1,8 +1,17 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { Badge } from '@keboola/design'
+import { Badge, HoverCard } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
-import { AppLink, ResourceName, StatusMark, TagChip, type Column } from '../../patterns'
+import {
+  AppLink,
+  FactList,
+  ResourceName,
+  StatusMark,
+  TagChip,
+  type Column,
+  type Fact,
+} from '../../patterns'
+import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import {
   agentHref,
@@ -58,19 +67,44 @@ function Chip({ chip }: { chip: RowChip }) {
   return <TagChip active={chip.matched}>{chip.text}</TagChip>
 }
 
-function PersonMeta({ row }: { row: PeopleSearchRow }) {
-  const chips = rowChips(row)
-  const count = row.agent_count > 0
-  if (!row.title && chips.length === 0 && !count) return null
+function AnswersFor({ row }: { row: PeopleSearchRow }) {
+  const chips = rowChips(row, 3)
+  if (chips.length === 0) return null
   return (
     <>
-      {row.title}
-      {row.title && (chips.length > 0 || count) ? ' · ' : null}
       {chips.map((chip) => (
         <Chip key={chip.key} chip={chip} />
       ))}
-      {count && <TagChip>{pluralize(row.agent_count, 'agent')}</TagChip>}
     </>
+  )
+}
+
+function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
+  const facts: Fact[] = []
+  if (row.title) facts.push({ label: 'Title', value: row.title })
+  const unit = unitLabel(row.unit_path) || row.unit
+  facts.push({ label: 'Unit', value: unit || 'Not in the directory' })
+  if (row.manager) facts.push({ label: 'Reports to', value: personName(row.manager) })
+  const chips = rowChips(row, 3)
+  if (chips.length > 0)
+    facts.push({ label: 'Answers for', value: chips.map((chip) => chip.text).join(', ') })
+  if (row.agent_count > 0)
+    facts.push({ label: 'Agents', value: pluralize(row.agent_count, 'agent') })
+  return <FactList facts={facts} label={`About ${rowName(row)}`} />
+}
+
+function PersonPreview({ row }: { row: PeopleSearchRow }) {
+  return (
+    <HoverCard openDelay={300} closeDelay={120}>
+      <HoverCard.Trigger asChild>
+        <span>
+          <PersonFace person={{ name: row.name, email: row.email ?? row.key }} />
+        </span>
+      </HoverCard.Trigger>
+      <HoverCard.Content align="start" sideOffset={8} collisionPadding={16}>
+        <PersonCardPreview row={row} />
+      </HoverCard.Content>
+    </HoverCard>
   )
 }
 
@@ -120,10 +154,10 @@ function NameCell({ row }: { row: PeopleSearchRow }) {
   }
   return (
     <ResourceName
-      mark={<PersonFace person={{ name: row.name, email: row.email ?? row.key }} />}
+      mark={<PersonPreview row={row} />}
       title={rowName(row)}
       href={href}
-      meta={<PersonMeta row={row} />}
+      meta={row.title ?? undefined}
     />
   )
 }
@@ -141,17 +175,32 @@ export function peopleColumns(): Column<PeopleSearchRow>[] {
       cell: (row) => <NameCell row={row} />,
     },
     {
+      id: 'answers_for',
+      header: 'Answers for',
+      cell: (row) => <AnswersFor row={row} />,
+      col: { width: '280px' },
+      compact: 'hide',
+    },
+    {
       id: 'unit',
       header: 'Unit',
       cell: (row) => unitLabel(row.unit_path) || row.unit || '',
-      col: { width: '240px' },
+      col: { width: '200px' },
       compact: 'hide',
     },
     {
       id: 'reports_to',
       header: 'Reports to',
       cell: (row) => <ReportsTo row={row} />,
-      col: { width: '200px' },
+      col: { width: '180px' },
+      compact: 'hide',
+    },
+    {
+      id: 'agents',
+      header: 'Agents',
+      cell: (row) =>
+        row.kind === 'person' && row.agent_count > 0 ? formatNumber(row.agent_count) : null,
+      col: { width: '90px' },
       compact: 'hide',
     },
   ]

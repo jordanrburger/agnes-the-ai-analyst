@@ -53,7 +53,19 @@ def _person_view(email: str, attrs: dict[str, Any] | None, account: dict[str, An
     }
     for field in _PERSON_FIELDS:
         view[field] = (attrs or {}).get(field)
+    view["field_sources"] = _field_sources(attrs)
     return view
+
+
+def _field_sources(attrs: dict[str, Any] | None) -> dict[str, str] | None:
+    if not attrs or not attrs.get("source"):
+        return None
+    filled = attrs.get("filled_from") or {}
+    return {
+        field: str(filled.get(field) or attrs["source"])
+        for field in ("unit", "manager_email", "title")
+        if attrs.get(field) or (field == "unit" and attrs.get("unit_path"))
+    }
 
 
 def _account(email: str) -> dict[str, Any] | None:

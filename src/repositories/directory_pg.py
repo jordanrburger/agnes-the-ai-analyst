@@ -217,7 +217,7 @@ class DirectoryPgRepository:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text(f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes WHERE email = :email"),
+                    sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email"),
                     {"email": email},
                 )
                 .mappings()
