@@ -86,8 +86,9 @@ function AdminDirectoryRoute() {
   )
   const { available: canSync, sync } = useSyncNow(directorySync.data)
   const rows = useMemo(
-    () => (sources.data ? directorySourceRows(sources.data, directorySync.data) : undefined),
-    [sources.data, directorySync.data],
+    () =>
+      sources.data ? directorySourceRows(sources.data, directorySync.data, peopleOn) : undefined,
+    [sources.data, directorySync.data, peopleOn],
   )
   const sourceRows = { ...sources, data: rows }
 

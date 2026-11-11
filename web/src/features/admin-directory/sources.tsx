@@ -73,6 +73,7 @@ function syncRow(row: DirectorySyncProvider): Omit<SourceRow, 'precedence'> {
 export function directorySourceRows(
   sources: readonly DirectorySource[],
   sync: DirectorySyncStatus | null | undefined,
+  corrections = true,
 ): SourceRow[] {
   const admin = sources.filter((source) => source.kind === 'admin').map(adminRow)
   const imports = sources
@@ -83,7 +84,7 @@ export function directorySourceRows(
   const synced = providers.filter((row) => row.configured).map(syncRow)
   const offered = providers.filter((row) => !row.configured).map(syncRow)
   const adminRows =
-    admin.length > 0
+    admin.length > 0 || !corrections
       ? admin
       : [
           {
