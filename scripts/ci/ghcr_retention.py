@@ -224,7 +224,14 @@ class GitHub:
     def children_of(self, versions: Iterable[Version]) -> dict[str, set[str]]:
         versions = list(versions)
         with ThreadPoolExecutor(max_workers=8) as pool:
-            return dict(zip((v.digest for v in versions), pool.map(self.children, versions), strict=True))
+            futures = [pool.submit(self.children, version) for version in versions]
+        errors = [future.exception() for future in futures if future.exception() is not None]
+        for error in errors:
+            if not isinstance(error, BudgetExhausted):
+                raise error
+        if errors:
+            raise errors[0]
+        return {version.digest: future.result() for version, future in zip(versions, futures, strict=True)}
 
     def current_tags(self, version: Version) -> tuple[str, ...] | None:
         status, _, body = self._api("GET", f"/orgs/{self.org}/packages/container/{self.package}/versions/{version.id}")
@@ -324,9 +331,9 @@ def main(argv: list[str] | None = None) -> int:
         for attempted, version in enumerate([*result.delete_tagged, *result.delete_untagged]):
             if attempted >= args.max_deletes:
                 raise BudgetExhausted(f"reached the limit of {args.max_deletes} deletions per run")
+            print(f"deleting {version.id} {version.digest} {','.join(version.tags) or '<untagged>'}", flush=True)
             if github.delete(version):
                 deleted += 1
-                print(f"deleted {version.id} {version.digest} {','.join(version.tags) or '<untagged>'}")
     except BudgetExhausted as stop:
         summarize([*lines, f"deleted: {deleted}", f"stopped early: {stop}; the next run continues"])
         return 0

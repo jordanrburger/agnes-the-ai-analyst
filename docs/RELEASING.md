@@ -1325,8 +1325,8 @@ gh workflow run ghcr-retention.yml --repo keboola/agnes-the-ai-analyst -f dry_ru
 A deleted version can be restored for 30 days with
 `gh api -X POST /orgs/keboola/packages/container/agnes-the-ai-analyst/versions/<id>/restore`.
 An image is pullable again only when its index and the manifests it references
-are all restored. The run log lists every deletion as `deleted <id> <digest>
-<tags>`: restore the index, read its child digests with
+are all restored. The run log lists every version it tried to delete as
+`deleting <id> <digest> <tags>`, written before the DELETE: restore the index, read its child digests with
 `docker buildx imagetools inspect --raw ghcr.io/keboola/agnes-the-ai-analyst@<index digest>`,
 and restore the versions the log lists with those digests.
 
