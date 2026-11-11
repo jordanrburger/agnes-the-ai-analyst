@@ -28,6 +28,7 @@ AUTHORIZATION_KINDS = frozenset({NEEDS_CONNECTION, FORBIDDEN, UNAVAILABLE, CHANG
 REFUSAL_KINDS = frozenset({NEEDS_CONNECTION, FORBIDDEN, UNAVAILABLE, BUDGET_EXHAUSTED})
 LEASE_PREFIX = "artfetch-run"
 LEASE_MARGIN_S = 30
+ENTRY_MAX_TTL_S = 8 * 86400
 WAIT_RECHECK_S = 1.0
 SQL_TRANSIENT = frozenset(
     {"sql_timeout", "sql_resource_limit", "sql_output_too_large", "sql_isolation_unavailable", "sql_child_failed"}
@@ -609,7 +610,7 @@ class Batch:
             "fence": ctx.fence,
             "results": entries,
         }
-        live.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=max(1, ctx.ttl_s))
+        live.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=max(1, min(ctx.ttl_s, ENTRY_MAX_TTL_S)))
         return entries
 
     def release(self) -> None:
@@ -693,7 +694,7 @@ def run(
             return _busy(ctx)
     batch = Batch({}, ctx, store=True, lease=lease)
     try:
-        ctx.fence = int(cache.permit_add(_fence_key(lease), ttl_s=ttl_s + timeout + LEASE_MARGIN_S))
+        ctx.fence = int(cache.permit_add(_fence_key(lease), ttl_s=ENTRY_MAX_TTL_S + timeout + LEASE_MARGIN_S))
         done = _completed(ctx)
         if done is not None:
             batch.release()

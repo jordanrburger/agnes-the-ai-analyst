@@ -738,3 +738,34 @@ def test_the_deadline_passing_while_waiting_for_the_store_lock_keeps_nothing_fre
     assert again["state"] == "deadline"
     monkeypatch.setattr(cache, "kv_get", read)
     assert _payload(live, real_pub, cache)["results"]["open_issues"]["completeness"]["complete"] is True
+
+
+def test_a_shorter_refresh_interval_never_strands_fresh_results_behind_an_old_fence(
+    svc, repos, live, upstream, registry, cache, limits, monkeypatch
+):
+    from src.artifacts import fetch_live
+
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BUNDLE), refresh_min_interval_s=None)
+    store_clock = {"t": time.monotonic()}
+    monkeypatch.setattr(cache, "_now", lambda: store_clock["t"])
+    _due_now(live, monkeypatch)
+    limits["default_refresh_interval_s"] = 30 * 86400
+    _refresh(live, pub)
+    _refresh(live, pub)
+    assert _payload(live, pub, cache)["fence"] == 2
+
+    limits["default_refresh_interval_s"] = 3600
+    run_clock = {"t": time.monotonic()}
+    monkeypatch.setattr(fetch_live, "_clock", lambda: run_clock["t"])
+    upstream.on_call = lambda: run_clock.update(t=run_clock["t"] + 10_000)
+    _refresh(live, pub)
+    assert _payload(live, pub, cache)["fence"] == 2
+
+    store_clock["t"] += 3 * 3600
+    monkeypatch.setattr(fetch_live, "_clock", time.monotonic)
+    upstream.on_call = None
+    upstream.answer = Upstream.ok(incomplete=True)
+    _refresh(live, pub)
+    stored = _payload(live, pub, cache)
+    assert stored["fence"] == 4
+    assert stored["results"]["open_issues"]["completeness"]["complete"] is False
