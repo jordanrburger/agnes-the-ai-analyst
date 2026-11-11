@@ -111,7 +111,9 @@ class RunnerClient:
     def resume(self, slug: str) -> dict:
         return self._request("POST", f"/apps/{slug}/resume")
 
-    def status(self, slug: str) -> dict:
+    def status(self, slug: str, serving: bool = False) -> dict:
+        if serving:
+            return self._request("GET", f"/apps/{slug}/status", params={"serving": "true"})
         return self._request("GET", f"/apps/{slug}/status")
 
     def stats(self, slug: str) -> dict:

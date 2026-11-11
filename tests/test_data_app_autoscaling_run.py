@@ -211,3 +211,77 @@ def test_an_apply_that_raises_after_the_resize_keeps_the_reservation(world, monk
     run.run_once(runner)
     crit = next(d for d in decisions.added if d["app_id"] == "a1")
     assert crit["applied"] is True
+
+
+class FakeStatusRunner:
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+        self.calls = []
+
+    def status(self, slug, serving=False):
+        self.calls.append(serving)
+        return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+
+
+def _serving_world(monkeypatch, statuses):
+    import app.api.data_apps as data_apps_api
+
+    runner = FakeStatusRunner(statuses)
+    monkeypatch.setattr(data_apps_api, "_runner", lambda: runner)
+    monkeypatch.setattr(run, "_SERVING_SETTLE_S", 0.0)
+    monkeypatch.setattr(run, "_SERVING_POLL_S", 0.0)
+    return runner
+
+
+def test_an_app_that_never_serves_after_the_resize_is_reported_down(monkeypatch):
+    runner = _serving_world(monkeypatch, [{"container": "running", "ready": True, "serving": False}])
+    assert run._serving_after_resize("x") is False
+    assert runner.calls == [True]
+
+
+def test_an_app_that_starts_serving_within_the_settle_window_passes(monkeypatch):
+    _serving_world(
+        monkeypatch,
+        [
+            {"container": "running", "ready": True, "serving": False},
+            {"container": "running", "ready": True, "serving": True},
+        ],
+    )
+    monkeypatch.setattr(run, "_SERVING_SETTLE_S", 60.0)
+    assert run._serving_after_resize("x") is True
+
+
+def test_a_runner_that_does_not_report_serving_is_not_a_failure(monkeypatch):
+    _serving_world(monkeypatch, [{"container": "running", "ready": True}])
+    assert run._serving_after_resize("x") is True
+
+
+def test_an_app_that_does_not_serve_after_the_resize_is_rolled_back(world, monkeypatch):
+    apps, _decisions, _inbox, _runner = world
+    import app.api.data_apps as data_apps_api
+
+    class Repo:
+        def __init__(self):
+            self.sizes = []
+
+        def get_by_slug(self, slug):
+            return apps.rows[0]
+
+        def set_size(self, slug, value):
+            self.sizes.append(value)
+
+        def set_state(self, app_id, state, message=None):
+            pass
+
+    repo = Repo()
+    import src.repositories as repos
+
+    restored = []
+    monkeypatch.setattr(repos, "data_apps_repo", lambda: repo)
+    monkeypatch.setattr(data_apps_api, "redeploy_current", lambda row: None)
+    monkeypatch.setattr(data_apps_api, "_await_container_ready", lambda slug, budget: "ready")
+    monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 1.0)
+    monkeypatch.setattr(run, "_serving_after_resize", lambda slug: False)
+    monkeypatch.setattr(run, "_restore", lambda repo_, fresh, previous: restored.append(previous))
+    assert run._apply(apps.rows[0], "small", "xsmall", 1) == (False, "app_not_serving")
+    assert restored == ["xsmall"]
