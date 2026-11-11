@@ -473,7 +473,7 @@ labels:
     origin: existing
   - name: "release-cut"
     color: "0e8a16"
-    description: "Daily version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it"
+    description: "Version bump + CHANGELOG rename — approved by release-cut-approve.yml; queued, never auto-merged"
     origin: existing
   - name: "rich-extras"
     color: "0e8a16"

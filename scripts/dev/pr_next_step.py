@@ -645,8 +645,8 @@ RULES: tuple[Rule, ...] = (
         State.RELEASE_CUT_TO_QUEUE,
         Verdict.ESCALATE,
         lambda s, now: s.release_cut and s.auto_merge_since is None and s.queued_since is None,
-        "A release cut, approved and green. Queue it with gh pr merge {n} --merge once the approval names the "
-        "current head, never armed auto-merge. The release orchestrator (agnes-release) queues a back-merge from "
+        "A release cut, approved and green. Queue it with gh pr merge {n} --merge --match-head-commit <approved sha> "
+        "once the approval names the current head, never armed auto-merge. The release orchestrator (agnes-release) queues a back-merge from "
         "release-branch-cut.yml itself; a person queues any other cut: "
         + TELL
         + "'Release cut PR #{n} is ready; queue it with gh pr merge {n} --merge.'",
