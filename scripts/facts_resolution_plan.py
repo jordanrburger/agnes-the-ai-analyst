@@ -139,6 +139,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     keys = plan.pop("keys")
+    if args.write_keys and not ontology_read:
+        print("error: --write-keys needs the ontology's identity flags; no plan or key was written", file=sys.stderr)
+        return 2
     if args.redact:
         plan = redact_plan(plan, _redactor(True, secrets.token_bytes(16)))
     try:
@@ -157,9 +160,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     for suggestion in plan["identifier_suggestions"]:
         print(f"suggest identity: {suggestion['type']}.{suggestion['attr']} on {suggestion['nodes']} node(s)")
-    if args.write_keys and not ontology_read:
-        print("error: --write-keys needs the ontology's identity flags; nothing was written", file=sys.stderr)
-        return 2
     if args.write_keys:
         try:
             print(f"{_write_keys(args.dsn, keys)} key(s) written")
