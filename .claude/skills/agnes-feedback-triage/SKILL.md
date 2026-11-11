@@ -148,6 +148,8 @@ who can actually act; get it wrong and the item sits with someone who cannot.
 
 **Decide is not a task.** An item whose real content is "we have not chosen
 yet" gets a decider and a date, never an assignee who will "look into it".
+In Linear it is set to the `Needs decision` state, which is where every issue
+waiting on a decision sits; `Needs human` and `In Review` are not used for it.
 
 ---
 
