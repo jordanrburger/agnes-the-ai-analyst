@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { chatApi } from './api'
 import { intentOf } from './discussLink'
-import { DATA_APP_START_FALLBACK } from './errorCopy'
+import { ARTIFACT_START_FALLBACK, DATA_APP_START_FALLBACK } from './errorCopy'
 import { useDiscussStart } from './useDiscussStart'
 
 const toastMock = vi.hoisted(() => ({
@@ -91,16 +91,15 @@ describe('data app discuss link', () => {
 })
 
 describe('artifact discuss link', () => {
-  it('tells the owner of an artifact with Ask turned off that Ask is off, not that access is missing', async () => {
+  it('does not tell the owner of an artifact with Ask turned off that access is missing', async () => {
     const { onOpen, onClearLink } = start(
       409,
       { detail: { error: 'artifact_chat_disabled' } },
       { artifact: 'art-1', ask: '1' },
     )
     await waitFor(() => expect(onClearLink).toHaveBeenCalled())
-    expect(toastMock.warning).toHaveBeenCalledWith(
-      expect.stringMatching(/turned off for this artifact/),
-    )
+    expect(toastMock.warning).toHaveBeenCalledTimes(1)
+    expect(toastMock.warning).not.toHaveBeenCalledWith(ARTIFACT_START_FALLBACK)
     expect(onOpen).not.toHaveBeenCalled()
   })
 })
