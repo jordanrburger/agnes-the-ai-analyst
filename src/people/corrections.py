@@ -31,6 +31,13 @@ def current_value(field: str, attrs: dict[str, Any] | None) -> str | None:
     return None
 
 
+def current_source(field: str, attrs: dict[str, Any] | None) -> str | None:
+    if not attrs:
+        return None
+    column = CORRECTED_FIELD.get(field)
+    return ((attrs.get("filled_from") or {}).get(column) if column else None) or attrs.get("source")
+
+
 def _account_ref(user_id: str | None) -> dict[str, Any] | None:
     if not user_id:
         return None
@@ -54,7 +61,7 @@ def correction_out(row: dict[str, Any], attrs: dict[str, Any] | None = None) -> 
         "about": _email_ref(row["about_email"]),
         "field": row["field"],
         "current": current_value(row["field"], attrs),
-        "current_source": (attrs or {}).get("source"),
+        "current_source": current_source(row["field"], attrs),
         "proposed": row["proposed"],
         "note": row.get("note"),
         "state": row["state"],

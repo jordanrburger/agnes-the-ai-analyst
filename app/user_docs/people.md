@@ -267,8 +267,11 @@ two things that need an admin:
 - **N correction reports · Review.** Review shows each report with the current
   value and where it came from ("from the hr import", "an admin edit"), the
   proposed value, the reporter and their note. **Apply** writes the value as an
-  admin edit for that one person, which a later import neither overwrites nor
-  deletes; **Decline** closes the report. The reporter hears back in their Inbox
+  admin edit of that one field for that one person, which a later import or
+  sync never overwrites. Their other fields keep their source and keep
+  updating, and when the import that supplied the person no longer lists them,
+  they leave the directory with the correction; a person an admin added by
+  hand stays. **Decline** closes the report. The reporter hears back in their Inbox
   either way. A report about "other" cannot be applied: change it in the source
   and decline the report.
 - **N agents have no active accountable person · Transfer.** When a person's account is

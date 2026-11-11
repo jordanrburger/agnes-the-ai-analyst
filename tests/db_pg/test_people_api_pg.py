@@ -534,7 +534,8 @@ class TestCorrectionsAndOrphans:
         assert r.status_code == 200, r.text
         assert r.json()["state"] == "applied"
         card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(ann)).json()
-        assert (card["manager_email"], card["source"], card["title"]) == ("carol@test.com", "admin", "Analyst")
+        assert (card["manager_email"], card["title"]) == ("carol@test.com", "Analyst")
+        assert card["field_sources"] == {"unit": "hr", "manager_email": "admin", "title": "hr"}
         again = client.post(
             f"/api/admin/directory/corrections/{report['id']}/decide",
             json={"decision": "decline"},
@@ -542,12 +543,17 @@ class TestCorrectionsAndOrphans:
         )
         assert again.json()["detail"]["error"] == "directory_correction_decided"
 
+        hr_rows[0] = {"email": "analyst@test.com", "unit": "Sales", "manager_email": "bob@test.com", "title": "Lead"}
         hr_rows[1] = {"email": "dan@test.com", "unit": "Data", "title": "Staff Engineer"}
         assert _import(client, admin_token, hr_rows).status_code == 200
         card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(ann)).json()
-        assert (card["manager_email"], card["source"]) == ("carol@test.com", "admin")
+        assert (card["manager_email"], card["unit"], card["title"]) == ("carol@test.com", "Sales", "Lead")
         dan = client.get("/api/directory/person", params={"email": "dan@test.com"}, headers=_auth(ann)).json()
         assert (dan["title"], dan["source"]) == ("Staff Engineer", "hr")
+
+        assert _import(client, admin_token, hr_rows[1:]).status_code == 200
+        card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(ann)).json()
+        assert (card["in_directory"], card["manager_email"]) == (False, None)
 
         kinds = [n["kind"] for n in notifications_inbox_repo().list_for_user("analyst1")]
         assert "directory_correction_decided" in kinds

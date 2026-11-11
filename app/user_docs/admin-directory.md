@@ -217,8 +217,10 @@ People who never sign in are not read; import them if you need them listed.
 An admin edit and an import win, field by field. The sync fills only what they
 leave empty, so a unit from your HR import stays even when the identity
 provider says otherwise, and a correction an admin applied is never
-overwritten. When a later import drops a field, the synced value comes back by
-itself. Several providers on one instance: Entra before Okta before Google.
+overwritten. A correction pins only the field it corrected: the person's other
+fields keep their source and keep updating, and a person who leaves the import
+that supplied them leaves the directory, correction and all. When a later
+import drops a field, the synced value comes back by itself. Several providers on one instance: Entra before Okta before Google.
 
 Each provider needs one read permission, besides what its Group Source has:
 

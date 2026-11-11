@@ -136,7 +136,12 @@ class DirectoryPgRepository:
                     sa.text("SELECT email FROM user_org_attributes WHERE source = :source"), {"source": source}
                 ).all()
             }
-            conn.execute(sa.text("DELETE FROM user_org_attributes WHERE source = :source"), {"source": source})
+            conn.execute(
+                sa.text(
+                    "DELETE FROM user_org_attributes WHERE source = :source AND NOT (email = ANY(CAST(:emails AS text[])))"
+                ),
+                {"source": source, "emails": sorted({r["email"] for r in rows})},
+            )
             if rows:
                 conn.execute(
                     sa.text(
@@ -145,12 +150,21 @@ class DirectoryPgRepository:
                            VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now())
                            ON CONFLICT (email) DO UPDATE SET
                              source = EXCLUDED.source,
-                             unit = EXCLUDED.unit,
-                             unit_path = EXCLUDED.unit_path,
-                             manager_email = EXCLUDED.manager_email,
-                             title = EXCLUDED.title,
+                             unit = CASE WHEN user_org_attributes.filled_from ->> 'unit' = 'admin'
+                                         THEN user_org_attributes.unit ELSE EXCLUDED.unit END,
+                             unit_path = CASE WHEN user_org_attributes.filled_from ->> 'unit' = 'admin'
+                                              THEN user_org_attributes.unit_path ELSE EXCLUDED.unit_path END,
+                             manager_email = CASE WHEN user_org_attributes.filled_from ->> 'manager_email' = 'admin'
+                                                  THEN user_org_attributes.manager_email
+                                                  ELSE EXCLUDED.manager_email END,
+                             title = CASE WHEN user_org_attributes.filled_from ->> 'title' = 'admin'
+                                          THEN user_org_attributes.title ELSE EXCLUDED.title END,
                              updated_at = EXCLUDED.updated_at,
-                             filled_from = NULL
+                             filled_from = (
+                               SELECT jsonb_object_agg(pinned.key, pinned.value)
+                               FROM jsonb_each(user_org_attributes.filled_from) AS pinned
+                               WHERE pinned.value = to_jsonb('admin'::text)
+                             )
                            WHERE user_org_attributes.source <> 'admin'"""
                     ),
                     [
@@ -199,13 +213,19 @@ class DirectoryPgRepository:
     def attributes_by_email(self, emails: list[str] | None = None) -> dict[str, dict[str, Any]]:
         with self._engine.connect() as conn:
             if emails is None:
-                rows = conn.execute(sa.text(f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes")).mappings().all()
+                rows = (
+                    conn.execute(sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes"))
+                    .mappings()
+                    .all()
+                )
             elif not emails:
                 return {}
             else:
                 rows = (
                     conn.execute(
-                        sa.text(f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes WHERE email = ANY(:emails)"),
+                        sa.text(
+                            f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = ANY(:emails)"
+                        ),
                         {"emails": list(emails)},
                     )
                     .mappings()
@@ -310,20 +330,24 @@ class DirectoryPgRepository:
                 .first()
             )
             wanted_values = {"unit": unit, "unit_path": unit_path, "manager_email": manager_email, "title": title}
+            owner = ADMIN_SOURCE
             kept: dict[str, str] = {}
             if previous is not None:
                 old_row = _row(previous)
                 provenance = dict(old_row.get("filled_from") or {})
-                if str(old_row["source"]).startswith(SYNC_PREFIX):
+                if old_row["source"] != ADMIN_SOURCE:
+                    owner = str(old_row["source"])
+                    kept = provenance
                     for field in SYNC_FIELDS:
-                        if _field_value(old_row, field) is not None:
-                            provenance.setdefault(field, str(old_row["source"]))
-                for field, source in provenance.items():
-                    if field == corrected:
-                        continue
-                    value = _field_value(old_row, field)
-                    if value is not None and value == _field_value(wanted_values, field):
-                        kept[field] = source
+                        if field == corrected or _field_value(old_row, field) != _field_value(wanted_values, field):
+                            kept[field] = ADMIN_SOURCE
+                else:
+                    for field, source in provenance.items():
+                        if field == corrected:
+                            continue
+                        value = _field_value(old_row, field)
+                        if value is not None and value == _field_value(wanted_values, field):
+                            kept[field] = source
             row = (
                 conn.execute(
                     sa.text(
@@ -343,7 +367,7 @@ class DirectoryPgRepository:
                     ),
                     {
                         "email": email,
-                        "source": ADMIN_SOURCE,
+                        "source": owner,
                         "unit": unit,
                         "unit_path": json.dumps(unit_path) if unit_path else None,
                         "manager_email": manager_email,
@@ -430,6 +454,7 @@ class DirectoryPgRepository:
             chosen = best[email]
             picks = picked[email]
             old = visible.get(email)
+            pinned = [f for f, s in ((old or {}).get("filled_from") or {}).items() if s == ADMIN_SOURCE]
             if old is None or str(old["source"]).startswith(SYNC_PREFIX):
                 new_values = {
                     "unit": picks["unit"].get("unit"),
@@ -438,17 +463,24 @@ class DirectoryPgRepository:
                     "title": picks["title"].get("title"),
                 }
                 new_source = chosen["source"]
-                filled: dict[str, str] | None = {
+                filled_picks = {
                     field: pick["source"]
                     for field, pick in picks.items()
                     if pick["source"] != new_source and _field_value(pick, field) is not None
-                } or None
+                }
+                for field in pinned:
+                    for column in ("unit", "unit_path") if field == "unit" else (field,):
+                        new_values[column] = (old or {}).get(column)
+                    filled_picks[field] = ADMIN_SOURCE
+                filled: dict[str, str] | None = filled_picks or None
             else:
                 previous_filled = old.get("filled_from") or {}
                 new_values = {f: old.get(f) for f in ("unit", "unit_path", "manager_email", "title")}
                 new_source = old["source"]
-                filled_map: dict[str, str] = {}
+                filled_map: dict[str, str] = {field: ADMIN_SOURCE for field in pinned}
                 for field in SYNC_FIELDS:
+                    if field in pinned:
+                        continue
                     if _field_value(old, field) is not None and field not in previous_filled:
                         continue
                     pick = picks[field]
@@ -640,8 +672,9 @@ class DirectoryPgRepository:
             bucket = stale if pair["stale_since"] is not None else people
             bucket[source] = bucket.get(source, 0) + 1
             visible_source = pair["visible_source"]
-            if visible_source is None or str(visible_source).startswith(SYNC_PREFIX):
+            if visible_source is None:
                 continue
+            synced_row = str(visible_source).startswith(SYNC_PREFIX)
             reported = _row({f: pair[f] for f in ("unit", "unit_path", "manager_email", "title")})
             shown = _row(
                 {
@@ -656,7 +689,7 @@ class DirectoryPgRepository:
             if any(
                 _field_value(reported, f) is not None
                 and _field_value(reported, f) != _field_value(shown, f)
-                and f not in provenance
+                and (provenance.get(f) == ADMIN_SOURCE or (f not in provenance and not synced_row))
                 for f in SYNC_FIELDS
             ):
                 shadowed[source] = shadowed.get(source, 0) + 1
