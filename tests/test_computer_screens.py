@@ -160,6 +160,18 @@ class _Guest:
         return self.code, b"", b""
 
 
+def test_a_computer_whose_agent_is_not_answering_yet_is_unknown_and_checked_again(monkeypatch):
+    guest = _Guest(screens.AGENT_NOT_ANSWERING)
+    monkeypatch.setattr(screens, "_browser_checks", {})
+    monkeypatch.setattr("src.computers.config.browser_enabled", lambda: True)
+    monkeypatch.setattr("src.computers.runner_client.runner_client", lambda: guest)
+    computer = {**COMPUTER, "status": "running", "image": "agnes-computer/new"}
+    assert screens.image_has_browser(computer) is None
+    guest.code = 0
+    assert screens.image_has_browser(computer) is True
+    assert guest.calls == 2
+
+
 @pytest.mark.parametrize(("code", "expected"), [(0, True), (1, False)])
 def test_an_image_without_the_browser_is_reported_and_checked_once_per_image(monkeypatch, code, expected):
     guest = _Guest(code)

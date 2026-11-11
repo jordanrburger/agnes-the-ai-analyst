@@ -94,6 +94,7 @@ def screens_for(computer: dict) -> list[dict[str, Any]]:
 
 BROWSER_CHECK_TTL_SECONDS = 30.0
 BROWSER_PRESENT_TTL_SECONDS = 600.0
+AGENT_NOT_ANSWERING = 75
 _browser_checks: dict[tuple[str, str, bool, bool], tuple[bool, float]] = {}
 
 
@@ -101,11 +102,15 @@ def browser_check_command() -> list[str]:
     from src.computers.config import logins_enabled, screens_enabled
 
     parts = ["{ command -v playwright-mcp || command -v mcp-server-playwright; } >/dev/null"]
-    if screens_enabled():
-        parts.append(f"curl -fsS --max-time 3 {GUEST_SCREENS_URL} >/dev/null")
     if logins_enabled():
         parts.append("test -d /usr/local/lib/agnes-vault-extension")
-    return ["/bin/sh", "-c", " && ".join(parts)]
+    script = " && ".join(parts)
+    if screens_enabled():
+        script = (
+            f"{{ {script}; }} || exit 1; "
+            f"curl -fsS --max-time 3 {GUEST_SCREENS_URL} >/dev/null || exit {AGENT_NOT_ANSWERING}"
+        )
+    return ["/bin/sh", "-c", script]
 
 
 def forget_browser_check(computer_id: str) -> None:
@@ -131,6 +136,8 @@ def image_has_browser(computer: dict) -> bool | None:
         code, _, _ = _guest(computer, browser_check_command(), LIST_TIMEOUT_SECONDS + 4)
     except Exception:
         logger.warning("computer %s: the image's browser could not be checked", computer.get("id"), exc_info=True)
+        return None
+    if code == AGENT_NOT_ANSWERING:
         return None
     present = code == 0
     _browser_checks[key] = (present, now)

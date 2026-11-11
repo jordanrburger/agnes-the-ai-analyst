@@ -52,6 +52,7 @@ def main():
     args = [
         executable,
         f"--user-data-dir={PROFILE}",
+        "--no-sandbox",
         f"--disable-extensions-except={EXTENSION_DIR}",
         f"--load-extension={EXTENSION_DIR}",
         "--no-first-run",
