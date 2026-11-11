@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 from urllib.parse import unquote_to_bytes
 
+from config.loader import InstanceConfigNotFoundError
 from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.agent_findings import (
@@ -332,7 +333,6 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     # Static base — strict validation lives in config.loader.
     base: dict = {}
     try:
-        from config.loader import InstanceConfigNotFoundError
         from config.loader import load_instance_config as _load
 
         base = normalize_renamed_feature_keys(_load() or {})

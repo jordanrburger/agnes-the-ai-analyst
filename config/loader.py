@@ -105,13 +105,12 @@ def load_instance_config() -> dict[str, Any]:
     if not path.exists():
         # Fallback to local config dir
         path = Path("./config/instance.yaml")
-
-    if not path.exists():
-        raise InstanceConfigNotFoundError(
-            "Instance configuration not found. "
-            "Copy config/instance.yaml.example to config/instance.yaml "
-            "and fill in your values."
-        )
+        if not path.exists():
+            raise InstanceConfigNotFoundError(
+                "Instance configuration not found. "
+                "Copy config/instance.yaml.example to config/instance.yaml "
+                "and fill in your values."
+            )
 
     with open(path) as f:
         config = yaml.safe_load(f)
