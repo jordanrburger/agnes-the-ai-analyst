@@ -30,6 +30,7 @@ NEW_COMMAND_TTL_SECONDS = 86400
 CREATE_LOCK_TTL_SECONDS = 30
 CREATE_LOCK_WAIT_SECONDS = 10.0
 LIVE_WAIT_SECONDS = 120.0
+SEAT_WAIT_SECONDS = 10.0
 PREPARING_TYPING_MAX_SECONDS = LIVE_WAIT_SECONDS
 NEW_COMMANDS = frozenset({"new", "/new"})
 _background_tasks: set[asyncio.Task[None]] = set()
@@ -492,10 +493,19 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: s
         brand=get_instance_brand(),
     )
     schedule(mgr.attach(chat_id, sink))
-    if not await mgr.wait_until_live(chat_id, timeout=LIVE_WAIT_SECONDS):
+    if not await mgr.wait_until_live(chat_id, timeout=LIVE_WAIT_SECONDS) or not await _seated(mgr, chat_id, sink):
         await _tell(activity, starting_message(get_instance_brand()))
         return None
     return sink
+
+
+async def _seated(mgr: Any, chat_id: str, sink: TeamsSinkBridge) -> bool:
+    deadline = time.monotonic() + SEAT_WAIT_SECONDS
+    while not any(s is sink for s in _teams_sinks(mgr, chat_id)):
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.05)
+    return True
 
 
 async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> None:
