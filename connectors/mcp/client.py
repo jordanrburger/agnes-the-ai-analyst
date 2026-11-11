@@ -116,10 +116,45 @@ class ToolCallResult:
     too_large: bool = False
 
 
-def _response_size(text: str, structured: Optional[Any]) -> int:
+def _lower_bound_over(value: Any, limit: int) -> Optional[int]:
+    total = 0
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (str, bytes, bytearray)):
+            total += len(item)
+        elif isinstance(item, dict):
+            total += len(item)
+            if total <= limit:
+                for key, child in item.items():
+                    stack.append(key)
+                    stack.append(child)
+        elif isinstance(item, (list, tuple)):
+            total += len(item)
+            if total <= limit:
+                stack.extend(item)
+        else:
+            total += 1
+        if total > limit:
+            return total
+    return None
+
+
+def response_size(text: str, structured: Optional[Any], limit: Optional[int] = None) -> int:
+    if limit is not None and len(text) > limit:
+        return len(text)
     size = len(text.encode("utf-8"))
+    if structured is not None and limit is not None:
+        over = _lower_bound_over(structured, limit)
+        if over is not None:
+            return max(size, over)
     if structured is not None:
-        size = max(size, len(json.dumps(structured, default=str).encode("utf-8")))
+        total = 0
+        for chunk in json.JSONEncoder(default=str).iterencode(structured):
+            total += len(chunk.encode("utf-8"))
+            if limit is not None and total > limit:
+                break
+        size = max(size, total)
     return size
 
 
@@ -162,7 +197,7 @@ def _to_call_result(
             text_parts.append(t)
     text = "\n".join(text_parts)
 
-    size = _response_size(text, structured) if max_text_bytes is not None else None
+    size = response_size(text, structured, max_text_bytes) if max_text_bytes is not None else None
     if size is not None and max_text_bytes is not None and size > max_text_bytes:
         return ToolCallResult(
             text="",
@@ -951,6 +986,19 @@ _MIN_SCRUBBED_LENGTH = 4
 TOOL_ERROR_TEXT_LIMIT = 300
 
 
+def _normalize_result(result: Any, secrets: List[str], max_text_bytes: Optional[int]) -> "ToolCallResult":
+    outcome = _to_call_result(
+        result.content,
+        structured=result.structured_content,
+        is_error=bool(result.is_error),
+        max_text_bytes=max_text_bytes,
+    )
+    if outcome.is_error and not outcome.too_large:
+        outcome.error_text = _scrubbed_error_text(outcome.text, secrets)
+        outcome.error_document = _scrubbed_error_document(outcome, secrets)
+    return outcome
+
+
 def _scrubbed_error_text(text: str, secrets: List[str]) -> str:
     from src.redaction import scrub
 
@@ -1331,15 +1379,10 @@ async def call_tool_async(
                     raise
                 raise _pinned_rpc_failure(exc.code, exc.message) from None
             probe.phase = "response"
-            outcome = _to_call_result(
-                result.content,
-                structured=result.structured_content,
-                is_error=bool(result.is_error),
-                max_text_bytes=max_text_bytes,
-            )
-            if outcome.is_error and not outcome.too_large:
-                outcome.error_text = _scrubbed_error_text(outcome.text, probe.secrets)
-                outcome.error_document = _scrubbed_error_document(outcome, probe.secrets)
+            if max_text_bytes is None:
+                outcome = _normalize_result(result, probe.secrets, None)
+            else:
+                outcome = await asyncio.to_thread(_normalize_result, result, list(probe.secrets), max_text_bytes)
     except BaseException as exc:
         leaf = _single_leaf(exc)
         if isinstance(leaf, _CallerAbort):

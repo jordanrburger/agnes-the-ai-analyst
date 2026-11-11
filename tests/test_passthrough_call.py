@@ -456,3 +456,65 @@ def test_a_refused_call_spends_no_budget(seeded_app, monkeypatch):
     assert reserved == []
     upstream.assert_not_called()
     assert seed["source_id"]
+
+
+def test_a_source_grant_revoked_between_pages_is_seen_inside_an_active_request_memo(seeded_app, monkeypatch):
+    from app.services.passthrough_call import Attribution
+    from src.artifacts.mcp_fetch import run_fetches
+    from src.repositories import resource_grants_repo
+    from src.request_memo import request_memo
+
+    seed = _seed(source_id="src_reader_memo", name="reader-memo")
+    _connect(monkeypatch, seed["source_id"])
+    conn = get_system_db()
+    other = UserGroupsRepository(conn).create(name="reader-memo-other", description=None)
+    conn.close()
+    pages = [
+        _result(data={"items": [{"id": 1}], "next": "c2"}),
+        _result(data={"items": [{"id": 2}], "next": None}),
+    ]
+
+    async def upstream(*args, **kwargs):
+        page = pages.pop(0)
+        resource_grants_repo().ensure_grant(
+            group_id=other["id"], resource_type="mcp_source", resource_id=seed["source_id"]
+        )
+        return page
+
+    fetch = {
+        "name": "issues",
+        "source": "reader-memo",
+        "tool": "search",
+        "arguments": {},
+        "rows_path": "items",
+        "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+        "paging": {"cursor_arg": "cursor", "next_cursor_path": "next"},
+        "max_pages": 5,
+    }
+    with request_memo(), patch("app.services.passthrough_call.call_tool_async", new=upstream):
+        run = asyncio.run(
+            run_fetches(
+                [fetch],
+                ANALYST,
+                run_date=date(2026, 11, 11),
+                deadline=time.monotonic() + 30,
+                attribution=Attribution("art1", 1, "run1"),
+                budget=lambda artifact_id, cap: True,
+                admit=lambda fetch: None,
+            )
+        )
+    result = run.fetches["issues"]
+    assert (result.kind, result.reason, result.pages) == ("forbidden", "grant_denied", 1)
+
+
+def test_a_huge_scalar_is_refused_without_being_encoded(monkeypatch):
+    import json
+
+    import connectors.mcp.client as client
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("encoded a payload that was already over the cap")
+
+    monkeypatch.setattr(json.JSONEncoder, "iterencode", refuse)
+    size = client.response_size("", {"blob": "x" * 8_000_000}, limit=1024)
+    assert size > 1024
