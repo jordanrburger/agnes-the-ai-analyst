@@ -1640,6 +1640,16 @@ one runs nginx + supervisord, which write to `/var/run`, `/var/log` and
 on only after booting your image with it and extending that list from the real
 failures, or every app crash-loops.
 
+**Jobs.** With the `data_app_jobs` switch on, an app runs the commands its
+`agnes-config/jobs.json` declares in one-off containers through the same
+`apps-runner`, with the same hardening and memory admission as its web
+container; no other service or profile is needed. The `data-app-jobs-due`
+worker job starts and reaps them every minute, so on a role split the worker
+needs the app's `APPS_RUNNER_TOKEN` (and `APPS_RUNNER_URL` when the runner is
+not `http://apps-runner:8600`) and a route to the runner; the shipped Compose
+files give it both through `.env`. A run's time limit is enforced inside its
+container as well, so a run still ends when no worker is running.
+
 **Subdomain routing (optional).** By default apps are reached at
 `/apps/<slug>/` on the main host. Setting `data_apps.subdomain_base` (e.g.
 `apps.example.com`) additionally serves each app at `<slug>.apps.example.com`

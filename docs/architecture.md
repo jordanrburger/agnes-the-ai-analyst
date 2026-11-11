@@ -1116,6 +1116,75 @@ app (the new
 or MCP `data_app_set_data_identity`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Full rationale:
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
+**Jobs** (`agnes-config/jobs.json`, rollout switch `data_app_jobs`, Postgres-only
+tables `data_app_jobs` and `data_app_job_runs` from Alembic `0521_data_app_jobs`,
+`data_app_jobs_repo`, `app/services/data_app_jobs.py`): a prod deploy of an
+internal-repo app reads the file at the deployed sha next to `tables.json`
+(`apply_jobs_file`) and replaces the app's job rows with the ones it declares,
+also while the switch is off; an invalid file is a note in the deploy answer and
+leaves no job, and a rollback re-reads the file at the sha it rolls back to.
+Definitions are rows of their own table rather than a column of `data_apps`, so
+the feature stays Postgres-only without a DuckDB sibling, and a job keeps its
+`defined_at`, the anchor of its schedule before its first run, across deploys
+that leave its schedule alone. The scheduler row `data-app-jobs-due` runs every
+minute on every Postgres instance, whatever the switch says, and enqueues the
+worker kind of the same name under a fixed idempotency key, so a tick still
+running dedupes the next. Each tick reaps first: an exited container's run is
+recorded (`succeeded` for exit 0, `timed_out` for 124, `failed` otherwise) with
+its exit code, last line and the last 64 KiB of output, and the container is
+removed with its config directory; a container still running two minutes past
+`timeout_s` is stopped and recorded `timed_out`; one the runner no longer has,
+once the runner's `up` budget has passed, is `lost`; and a job container with
+no running row is removed. Only while the switch is on does it then start every
+job whose schedule is due since its last run, or since `defined_at`, on a prod
+app that is deployed and `running`, `sleeping` or `deploying`. With the switch
+off the tick still reaps the runs already running, so they are recorded,
+stopped at their time limit and removed with their tokens; a manual start
+answers `409 data_app_jobs_disabled`. A manual start is also refused with
+`409 data_app_not_running` while the app is stopped or failed. The worker never
+waits on a container: the minute tick is the poll, so no worker slot is held for
+a job's lifetime and a restarted worker loses nothing. The run row is written
+before the container exists, under a partial unique index that admits one
+`running` run per job (`409 data_app_job_running`).
+A run's container (`POST /apps/{slug}/jobs/{run_id}/up` on the apps-runner, with
+`status`, `logs`, `stop` and `rm`) is `agnes-dataapp-<slug>_job-<run_id>`,
+labelled with the app, the job and the run, so `GET /apps` reports it as
+`kind: job`. The runner sets the isolation itself whatever the spec asks: the
+internal app network (created internal, refused when it exists and is not), every
+capability dropped, no new privileges, a bounded pids limit, memory under the same
+host memory admission as the web container, no ports, no restart policy, no
+health check, an init process, `config.json` mounted read-only at `/data` from
+`apps/.jobs/<run_id>`, and the app's cache volume. Its entrypoint
+(`src/data_apps/spec.py::build_job_spec`) is `timeout --kill-after=30 <timeout_s>`
+around the runtime image's own steps (`export_secrets`, `hooks/bootstrap-app.sh`,
+which clones `agnes-live`, then the app's `keboola-config/setup.sh`) and
+`exec sh -c "$AGNES_JOB_COMMAND"` in `/app`, so the time limit holds while no
+worker runs. Each run gets its own `AGNES_TOKEN` and git credential, minted at
+start like the web container's (`mint_job_credentials`): for an app bound to a
+service account they belong to the account; any other app's run gets the owner's,
+with the normal data-app token limits, and a viewer-mode app's job has no viewer
+and reads as the owner, like the web container's own calls. They are named
+`data-app-job:<slug>` and `data-app-git:<slug> (job <run_id>)`, live `timeout_s`
+plus ten minutes, and their ids are stored on the run row. They are deleted when
+the run is recorded, when the start fails, when the app is stopped or deleted, on
+owner transfer, when the app's identity changes (bind, unbind, rebind) and when
+its service account is deactivated; a run is marked finished only once its
+tokens are deleted, so a failed delete is retried on the next tick. Each start
+writes the audit event `data_app.job_run` with the job, the run, who or what
+started it, the deployment id, the deployed sha, the data identity and, for a
+bound app, the service account id. For an app bound to a service account, a
+`failed`, `timed_out` or `lost` last finished run of a job is a service problem
+(source `job:<slug>`, one problem per job) in every admin's inbox; the job's next
+good run, removing the job, unbinding the app or deleting it closes it. An
+unbound app's jobs report nothing to admins. The service-account detail
+(`GET /api/admin/service-accounts/{id}`) lists the apps bound to the account
+with each job's last run. Egress goes through the data-apps egress proxy
+like the web container's. The proxy cannot tell which app a connection comes
+from: it reads only the request line and the target, never a
+`Proxy-Authorization` header or the peer address, and the data-apps instance
+runs with a static `EGRESS_ALLOW_HOSTS=*`, so a per-app host list is not enforced
+and the instance-wide allowlist is the bound.
+
 With a BigQuery table in `passthrough` enforcement mode, a viewer-identity
 app's reads of it run inside Agnes under the viewer's own delegated Google
 credential (`connectors/bigquery/delegated.py`); the credential never reaches the

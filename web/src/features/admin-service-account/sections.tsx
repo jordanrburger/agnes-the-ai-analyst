@@ -10,6 +10,7 @@ import {
   StatusMark,
   Timestamp,
   TitleCell,
+  relativeAgo,
   type Column,
   type DetailSection,
   type OverflowMenuItem,
@@ -18,10 +19,13 @@ import {
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { pluralize } from '../../patterns/pluralize'
 import { accessHref, membershipSourceLabel } from '../admin-user-detail/sections'
+import { appState, jobRunMark } from '../data-app-detail/present'
 import { TOKEN_STATUS, computeStatus } from '../tokens/status'
 import type { TokenStatus } from '../tokens/types'
 import {
   READ_DATA_SCOPE,
+  type AccountAppJob,
+  type AccountBoundApp,
   type AccountGroup,
   type AccountRight,
   type AccountToken,
@@ -237,6 +241,46 @@ function countMeta(count: number, one: string, many: string): string | undefined
   return count > 0 ? pluralize(count, one, many) : undefined
 }
 
+function AppJobs({ jobs }: { jobs: AccountAppJob[] }) {
+  if (jobs.length === 0) return <span className="tw:text-sm tw:text-muted-foreground">No jobs</span>
+  const now = new Date()
+  return (
+    <span className="tw:flex tw:flex-col tw:gap-1">
+      {jobs.map((job) => (
+        <span key={job.name} className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
+          <span>{job.name}</span>
+          {job.last_run_status ? (
+            <>
+              <StatusMark {...jobRunMark(job.last_run_status)} />
+              <span className="tw:text-muted-foreground">{relativeAgo(job.last_run_at, now)}</span>
+            </>
+          ) : (
+            <StatusMark tone="scheduled" />
+          )}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+const appColumns: Column<AccountBoundApp>[] = [
+  {
+    id: 'app',
+    header: 'App',
+    cell: (app) => <TitleCell href={`/apps/detail/${app.slug}`} title={app.name} />,
+  },
+  {
+    id: 'state',
+    header: 'State',
+    cell: (app) => <StatusMark quiet {...appState(app)} />,
+  },
+  {
+    id: 'jobs',
+    header: 'Last job runs',
+    cell: (app) => <AppJobs jobs={app.jobs ?? []} />,
+  },
+]
+
 export interface SectionInputs {
   account: ServiceAccountDetail
   now: number
@@ -255,6 +299,7 @@ export function accountSections({
   const groups = account.groups ?? []
   const grants = account.rights ?? []
   const tokens = account.tokens ?? []
+  const apps = account.bound_apps ?? []
   return [
     {
       id: 'groups',
@@ -343,6 +388,28 @@ export function accountSections({
                     },
                   ],
           }}
+        />
+      ),
+    },
+    {
+      id: 'apps',
+      title: 'Apps',
+      meta: countMeta(apps.length, 'app', 'apps'),
+      description:
+        'The hosted apps bound to this account. They and their jobs run with its grants.',
+      body: (
+        <RelatedTable
+          noun="apps"
+          rows={apps}
+          columns={appColumns}
+          rowKey={(app) => app.slug}
+          searchText={(app) => [app.name, app.slug]}
+          empty={
+            <StateView
+              state="empty"
+              message="No app runs as this account. An admin binds an app to it on the app's page."
+            />
+          }
         />
       ),
     },

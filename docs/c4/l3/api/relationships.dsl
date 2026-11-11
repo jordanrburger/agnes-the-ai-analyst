@@ -410,7 +410,7 @@ apiWorkspaceTemplates -> gitHosts "Clones the template repository" "git"
 apiWorkspaceTemplates -> appState "Template overrides and sync state" "SQL"
 apiWorkspaceTemplates -> apiSemanticApi "Readable semantic models listed in CLAUDE.md" "in-process"
 
-apiDataApps -> appsRunner "Up, stop, resume, status and logs" "HTTP"
+apiDataApps -> appsRunner "Up, stop, resume, status and logs; starts an App job run by hand" "HTTP"
 apiDataApps -> dataApp "Proxies /apps/<slug> and bridges WebSockets" "HTTP / WebSocket"
 apiDataApps -> apiConfig "App secrets" "in-process"
 apiDataApps -> coordination "Wake lease and last-request touch" "Redis"

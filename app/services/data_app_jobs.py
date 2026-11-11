@@ -439,7 +439,7 @@ def _report_app(row: dict) -> None:
 def _report(slug: str, name: str, problems: list) -> None:
     from app.services.service_problems import report_problems
 
-    report_problems(problem_source(slug), problems, complete=True, label=f"App {name} jobs", url=f"/data-apps/{slug}")
+    report_problems(problem_source(slug), problems, complete=True, label=f"App {name} jobs", url=f"/apps/detail/{slug}")
 
 
 def revoke_running_run_credentials(row: dict) -> None:

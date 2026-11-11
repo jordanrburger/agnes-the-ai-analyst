@@ -8633,6 +8633,9 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/files
 - /api/data-apps/{slug}/files/{path}
 - /api/data-apps/{slug}/git-credential
+- /api/data-apps/{slug}/jobs
+- /api/data-apps/{slug}/jobs/{name}/runs
+- /api/data-apps/{slug}/jobs/{name}/runs/{run_id}
 - /api/data-apps/{slug}/logs
 - /api/data-apps/{slug}/preview-grant
 - /api/data-apps/{slug}/readiness
@@ -8738,6 +8741,45 @@ on these routes. CLI: `agnes app deployments ls|show|approve|unapprove|note|roll
 `data_app_deployment_approve`, `data_app_deployment_unapprove`,
 `data_app_deployment_note`,
 `data_app_deployment_rollback` (requires `confirm_sha`, the target sha prefix).
+
+**Jobs (Postgres-backed instances only, rollout switch `data_app_jobs`).** The
+jobs of an app are what the `agnes-config/jobs.json` of its deployed version
+declares (`[{"name", "command", "schedule", "timeout_s"}]`, at most 20; a deploy
+answers how it applied the file under `jobs`: `status` `applied`, `skipped` or
+`error` with the refused check, the jobs, which were `added`, `changed`,
+`removed` and `unchanged`, and `enabled`). `GET /{slug}/jobs` answers
+`{data: [{name, command, schedule, schedule_words, timeout_s, deployment_id,
+defined_at, next_run_at, last_run}], has_more, next_cursor, enabled}`.
+`POST /{slug}/jobs/{name}/runs` starts one run now and answers `202` with the run
+(`status: running`); `409 data_app_job_running` while a run of the job runs,
+`409 data_app_jobs_disabled` (with `setting_href`) while the switch is off,
+`409 data_app_not_deployed` before the first deploy, `409
+data_app_not_running` while the app is stopped or failed, `409
+service_account_unavailable` for an app bound to a deactivated account, `409
+data_app_owner_inactive` when the owner is deactivated, `404
+data_app_job_not_found`, and `502 runner_unavailable` or `502 runner_error: …`
+when the apps-runner cannot start it (the run is then recorded `failed`). Audited
+as `data_app.job_run` (params `job`, `run_id`, `triggered_by`, `deployment_id`,
+`sha` (the deployed commit), `data_identity`, `service_account_id` for an app
+bound to a service account, and `outcome`); the scheduler's starts write the same action with
+`triggered_by: schedule` and no user. `GET /{slug}/jobs/{name}/runs?limit=&cursor=`
+(default 20, max 50, newest first, the last 50 runs of a job are kept) answers
+`{data: [{id, job, status, started_at, finished_at, exit_code, summary,
+triggered_by, triggered_by_email, deployment_id, timeout_s}], has_more,
+next_cursor}`; `status` is `running`, `succeeded`, `failed`, `timed_out` or
+`lost`. `GET /{slug}/jobs/{name}/runs/{run_id}` adds `log_tail` (the last 64 KiB
+the run printed) and `container_name`, audited as `data_app.job_run_read`; `404
+data_app_job_run_not_found`. All four are for the owner, Collaborators and
+Admins; anyone else gets `403`, and an app's own token is refused
+(`401 pat_scope_forbidden`). A DuckDB-backed instance answers `501
+requires_postgres_backend`. CLI: `agnes app jobs list|run|runs|show`. MCP:
+`data_app_jobs_list`, `data_app_job_run`, `data_app_job_runs` (with `run_id`,
+one run with its `log_tail`). Each run gets its own runtime token and clone
+token, minted at start for the app's data identity (the bound service account,
+otherwise the owner) and living `timeout_s` plus 10 minutes; they are deleted
+when the run is recorded, and the run shows as finished only after that. With
+the switch off a run already running is still recorded, stopped at its time
+limit and removed with its tokens.
 
 `POST /{slug}/deploy` fast-forwards the app's internal git repo's
 `agnes-live` branch, mints a fresh PAT scoped to `data-app:<slug>` (revoking

@@ -6,6 +6,8 @@ export type ServiceAccountDetail = Schemas['ServiceAccountDetailResponse']
 export type AccountGroup = Schemas['ServiceAccountGroup']
 export type AccountRight = Schemas['ServiceAccountRight']
 export type AccountToken = Schemas['ServiceAccountToken']
+export type AccountBoundApp = Schemas['ServiceAccountBoundApp']
+export type AccountAppJob = Schemas['ServiceAccountAppJob']
 export type AccountChange = Schemas['UpdateServiceAccountRequest']
 export type NewServiceAccount = Schemas['CreateServiceAccountRequest']
 

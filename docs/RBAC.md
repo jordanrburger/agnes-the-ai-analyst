@@ -363,7 +363,12 @@ collaborator, system groups (`Admin`, `Everyone`) cannot be one, and on an app
 in `owner` data identity adding a collaborator needs
 `confirm_owner_data_access` because their code runs with the owner's data
 access (audited as `data_app.collaborator_add`). A collaborator also reads the
-app's own tables, below.
+app's own tables, below, and, like the owner and an Admin, lists the app's
+jobs, starts a run of one and reads what a run printed
+(`/api/data-apps/{slug}/jobs*`, `403` for anyone the app is only shared with);
+the app's own token reaches none of those routes, and a run executes with the
+app's data identity (the bound service account, otherwise the owner), not with
+the identity of whoever started it.
 
 ### App-owned tables: a `data_app` grant does not carry to its tables
 
@@ -1425,7 +1430,8 @@ Behind the rollout switch `service_accounts_v2` (default off):
   was off.
 - **Detail.** `GET /api/admin/service-accounts/{id}` (`agnes admin
   service-account show`) lists the owner, purpose, groups, every grant those
-  groups hold and the tokens with their token scopes.
+  groups hold, the tokens with their token scopes, and the apps bound to
+  the account with the last run of each of their jobs.
 
 #### Token scopes
 

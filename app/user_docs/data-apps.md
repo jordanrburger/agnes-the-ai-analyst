@@ -290,6 +290,75 @@ is shared with, the tables it collected, and the files the app cached under `~/.
 creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
 
+## Running jobs on a schedule
+
+When your admin has turned on **App jobs**, an app can also run commands on
+its own, without anyone having it open: a nightly import from another
+system into one of its tables, a report rebuilt every morning, a cleanup
+every hour. You
+declare them in the app's repository, in `agnes-config/jobs.json`:
+
+```json
+[
+  {"name": "sync", "command": "python sync.py", "schedule": "daily 05:00", "timeout_s": 1800},
+  {"name": "rebuild", "command": "python rebuild.py", "schedule": "manual"}
+]
+```
+
+Each job has a `name` (lowercase letters, digits, `-` and `_`, starting with a
+letter), the `command` to run, a `schedule`, and how long it may take
+(`timeout_s`, from 30 seconds to 6 hours; one hour if you leave it out). The
+schedule is written the way table refreshes are: `every 15m` or `every 2h`
+(never more often than every 5 minutes), `daily 05:00` or `daily 07:00,19:00`
+(UTC), a `cron` expression such as `cron 0 6 * * 1-5`, or `manual` for a job
+you only start by hand. An app can have up to 20 jobs.
+
+The jobs come with the code: each deploy reads the file of the version it
+deploys and replaces the app's jobs with the ones it lists, and rolling back
+brings back the jobs of the version you roll back to. A file {{ brand }} cannot
+use (broken JSON, a schedule more often than every 5 minutes, two jobs with one
+name) is reported when you deploy, and the app then has no jobs until a deploy
+fixes it; the deploy itself still goes ahead. An app with jobs still needs its
+web page, which is also a good place to show what its jobs did.
+
+Each run starts its own container from the app's deployed code, with the
+app's secrets and tokens made for that run only, under the same limits as the
+app. The tokens stop working at the run's time limit plus 10 minutes, and
+{{ brand }} deletes them as soon as the run ends. A job of an app an admin
+bound to a [service account](/documentation/service-accounts) works with that
+account's grants. Any other app runs its jobs as its owner, with the owner's
+grants, also when the app shows each viewer their own data, because a job has
+no viewer. The command runs in the app's code
+directory after the app's
+`keboola-config/setup.sh`. A run reaches the internet only through the same
+proxy as the app, which allows any public host and refuses private networks;
+a list of hosts for one app is not available yet.
+
+A job runs on its schedule while the app is running or asleep, not while it
+is stopped or failed, and **Run now** is refused then too. A new job first
+runs at its first scheduled time after the deploy that added it. Only one run of a job runs at a time, and a
+run that takes longer than its `timeout_s` is stopped and shows as **Failed**,
+stopped at its time limit.
+
+The **Jobs** section of the app's page lists the jobs with their last run
+(when, how it ended and the last line it printed, or why it was stopped) and
+a **Run now** button, and each job's runs show the exit code and the last
+64 KiB the run printed.
+The owner, collaborators and admins see them and start runs; people the app
+is only shared with do not. {{ brand }} keeps the last 50 runs of each job.
+The page of a service account shows the last run of the jobs of every app
+bound to it.
+
+When the last finished run of a job of an app bound to a service account
+failed, hit its time limit or lost its container, every admin gets a
+notification in their inbox, one per job. It closes when the job next runs
+well, when the job is removed from the file, when the app is moved off the
+account, or when the app is deleted. Jobs of other apps do not notify admins;
+check their runs on the app's page.
+
+If your admin turns **App jobs** off again, no new run starts, but a run that
+is already running finishes or is stopped at its time limit as usual.
+
 ## Query speed
 
 When an app runs the same query again for the same reader while the data it reads is
@@ -564,6 +633,10 @@ agnes app set-identity <slug> viewer            # or: owner
 agnes app set-identity <slug> service_account:sync-hr   # admin: run it as a service account
 agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
+agnes app jobs list <slug>                      # the app's jobs and their last run
+agnes app jobs run <slug> <job> --wait          # run one now and wait until it ends
+agnes app jobs runs <slug> <job>                # its recent runs
+agnes app jobs show <slug> <job> <run-id> --log # what one run printed
 agnes app files ls <slug>                       # the files the app stores
 agnes app files put <slug> logo.png --as brand/logo.png
 agnes app files rm <slug> brand/logo.png        # owner, collaborator or admin
