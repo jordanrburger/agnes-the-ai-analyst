@@ -426,6 +426,15 @@ class TestAgentPlace:
         own = world.client.get(f"/api/v1/agents/{ids['B']}", headers=_auth(world.owner)).json()
         assert (shared["parent_agent_id"], own["parent_agent_id"]) == (None, ids["A"])
 
+        from src.repositories import agents_repo, user_group_members_repo, users_repo
+
+        users_repo().create(id="nobody1", email="nobody@test.com", name="Nobody")
+        user_group_members_repo().add_member("nobody1", everyone, source="system_seed")
+        agents_repo().create(id="ag_nobody", owner_user_id="nobody1", name="Stray", slug="stray", status="ready")
+        nobody = create_access_token("nobody1", "nobody@test.com")
+        stray = world.client.put("/api/v1/agents/ag_nobody", json={"leads_unit": "Nowhere"}, headers=_auth(nobody))
+        self._refused(stray, "agent_unit_lead_invalid", "owner_without_unit")
+
     def test_place_keys_are_refused_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         world = self._world(tmp_path, monkeypatch, pg_engine)
         _set_people_switch(tmp_path, False)

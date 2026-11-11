@@ -378,6 +378,13 @@ def _validated_inside_owner_unit(agent: dict[str, Any], values: dict[str, Any], 
         values.get("unit_path", held.get("unit_path")) or None,
     )
     own = owner_unit(owner_id)
+    leads = values["leads_unit"] if "leads_unit" in values else held.get("leads_unit")
+    if leads and not own:
+        raise _place_error(
+            "agent_unit_lead_invalid",
+            "owner_without_unit",
+            "An agent leads a unit only when the directory places its owner in a unit; an admin can make it lead one.",
+        )
     if path and not (own and path[: len(own)] == own):
         raise _place_error(
             "agent_unit_outside_owner_unit",

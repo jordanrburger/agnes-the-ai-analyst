@@ -149,7 +149,9 @@ To start one, ask the agent in chat ("let the refund monitor lead a unit called
 Refunds desk"), or set **Leads unit** in the agent's Place section. A new name
 renames the unit; clearing it removes the unit and leaves the agents where they
 were, under the agent. The Personal agent cannot lead a unit, and two units in
-the same unit cannot share a name.
+the same unit cannot share a name. An agent leads a unit only when the
+directory places its owner in a unit, so a unit always sits under the person
+who answers for it; an admin can make any agent lead one.
 
 To add an agent, put it under the lead. A unit led by an agent cannot be picked
 for an agent directly. When an agent joins, the lead is told in its own
