@@ -8,6 +8,6 @@
   private-session path after `session_analysis.sensitivity.not_saved_hold_days`
   (default 7). `GET /api/admin/session-analysis/sensitivity` reports the counts, the
   held-back sessions and how many sessions are still unclassified, and a super admin
-  can override one session's decision. Categories, definitions, actions and
+  can override one session's decision. The Session analysis page has a Sensitivity view with the same counts, the held-back sessions and the override. Categories, definitions, actions and
   thresholds are set in `session_analysis.sensitivity` in `instance.yaml`. Sessions
   analysed with it on are re-analysed once.

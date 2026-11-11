@@ -19,6 +19,9 @@ export type FacetPage = Schemas['FacetPage']
 export type Audit = Schemas['SessionAnalysisAudit']
 export type ToolUsageRow = Schemas['ToolUsageRow']
 export type Status = Schemas['SessionAnalysisStatus']
+export type SensitivityReport = Schemas['SensitivityReport']
+export type HeldSession = Schemas['HeldSession']
+export type SensitivityDecision = 'normal' | 'restricted' | 'not_saved'
 export type RunResult = Schemas['RunResult']
 export type RunEstimate = Schemas['BackfillEstimate']
 export type PromptDisclosure = Schemas['PromptDisclosure']
@@ -112,6 +115,15 @@ export function sessionAnalysisApi(api: ApiClient) {
       unwrap(
         api.GET('/api/admin/session-analysis/audit', {
           params: { query: { days, source: corpusParam(corpus) } },
+        }),
+      ),
+    sensitivity: (days: number): Promise<SensitivityReport> =>
+      unwrap(api.GET('/api/admin/session-analysis/sensitivity', { params: { query: { days } } })),
+    overrideSensitivity: (source: string, threadId: string, decision: SensitivityDecision | null) =>
+      unwrap(
+        api.PUT('/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override', {
+          params: { path: { source, thread_id: threadId } },
+          body: { decision },
         }),
       ),
     facets: (query: FacetQuery): Promise<FacetPage> =>

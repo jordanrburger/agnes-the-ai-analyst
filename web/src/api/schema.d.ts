@@ -8512,6 +8512,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/sensitivity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sensitivity Report */
+        get: operations["sensitivity_report_api_admin_session_analysis_sensitivity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Override */
+        put: operations["set_override_api_admin_session_analysis_sensitivity__source___thread_id__override_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/status": {
         parameters: {
             query?: never;
@@ -59480,6 +59514,41 @@ export interface components {
              */
             state: "refusing" | "missing_events" | "near_limit" | "ok";
         };
+        /** HeldSession */
+        HeldSession: {
+            /** Classified At */
+            classified_at?: string | null;
+            /** Decision */
+            decision: string;
+            /** Override At */
+            override_at?: string | null;
+            /** Override By */
+            override_by?: string | null;
+            /** Override Decision */
+            override_decision?: string | null;
+            /** Purged At */
+            purged_at?: string | null;
+            /**
+             * Reasons
+             * @default {}
+             */
+            reasons: {
+                [key: string]: string;
+            };
+            /**
+             * Scores
+             * @default {}
+             */
+            scores: {
+                [key: string]: number;
+            };
+            /** Source */
+            source: string;
+            /** Thread Id */
+            thread_id: string;
+            /** User Id */
+            user_id?: string | null;
+        };
         /**
          * HistoryChange
          * @description One line of an entry: the sentence, its area, and the setting it changed (to link to).
@@ -68446,6 +68515,20 @@ export interface components {
              */
             type: string;
         };
+        /** OverrideBody */
+        OverrideBody: {
+            /** Decision */
+            decision?: ("normal" | "restricted" | "not_saved") | null;
+        };
+        /** OverrideResult */
+        OverrideResult: {
+            /** Override Decision */
+            override_decision?: string | null;
+            /** Source */
+            source: string;
+            /** Thread Id */
+            thread_id: string;
+        };
         /** OverviewDelivery */
         OverviewDelivery: {
             /** Auto People */
@@ -75895,6 +75978,27 @@ export interface components {
             new_senders: number;
             /** Sent */
             sent: number;
+        };
+        /** SensitivityReport */
+        SensitivityReport: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Days */
+            days: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Held */
+            held: components["schemas"]["HeldSession"][];
+            /** Overridden */
+            overridden: number;
+            /** Purged */
+            purged: number;
+            /** Thresholds Version */
+            thresholds_version?: number | null;
+            /** Unclassified */
+            unclassified: number;
         };
         /** SentimentRow */
         SentimentRow: {
@@ -105815,6 +105919,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sensitivity_report_api_admin_session_analysis_sensitivity_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensitivityReport"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_override_api_admin_session_analysis_sensitivity__source___thread_id__override_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverrideBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverrideResult"];
                 };
             };
             /** @description Not authenticated */

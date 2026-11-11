@@ -29,6 +29,7 @@ import {
 } from './api'
 import { attentionSection, type AttentionContext } from './attention'
 import { AuditTiles, CheckTabs, FlaggedTable, useAudit } from './audit'
+import { sensitivitySections, useSensitivity } from './sensitivity'
 import {
   AudienceChips,
   AudienceFilter,
@@ -97,6 +98,7 @@ const VIEW_LABELS: Record<View, string> = {
   overview: 'Overview',
   conversations: 'Conversations',
   audit: 'Audit',
+  sensitivity: 'Sensitivity',
 }
 
 export interface PageContext {
@@ -113,6 +115,7 @@ export interface PageContext {
   startedBy: boolean
   conversations: ReturnType<typeof useConversations>
   audit: ReturnType<typeof useAudit>
+  sensitivity: ReturnType<typeof useSensitivity>
   topics: ReturnType<typeof useTopics>
   openKey: string | null
   onOpen: (row: FacetRow) => void
@@ -305,7 +308,7 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
         {ctx.startedBy && <AudienceChips filters={ctx.audience} />}
         <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={4} />
         <ViewTabs
-          views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
+          views={(['overview', 'conversations', 'audit', 'sensitivity'] as View[]).map((view) => ({
             id: view,
             label: VIEW_LABELS[view],
             href: hrefFor({
@@ -645,6 +648,8 @@ export function sessionAnalysisSections(summary: Summary, ctx: PageContext): Det
       ? conversationSections(ctx)
       : ctx.resolved.view === 'audit'
         ? auditSections(ctx)
-        : overviewSections(summary, ctx)
+        : ctx.resolved.view === 'sensitivity'
+          ? sensitivitySections(ctx)
+          : overviewSections(summary, ctx)
   return [windowSection(summary, ctx), ...rest]
 }

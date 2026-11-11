@@ -23,40 +23,71 @@ class OverrideBody(BaseModel):
     decision: Literal["normal", "restricted", "not_saved"] | None = None
 
 
+class HeldSession(BaseModel):
+    source: str
+    thread_id: str
+    user_id: str | None = None
+    decision: str
+    scores: dict[str, float] = {}
+    reasons: dict[str, str] = {}
+    classified_at: str | None = None
+    override_decision: str | None = None
+    override_by: str | None = None
+    override_at: str | None = None
+    purged_at: str | None = None
+
+
+class SensitivityReport(BaseModel):
+    enabled: bool
+    days: int
+    thresholds_version: int | None = None
+    counts: dict[str, int]
+    overridden: int
+    purged: int
+    unclassified: int
+    held: list[HeldSession]
+
+
+class OverrideResult(BaseModel):
+    source: str
+    thread_id: str
+    override_decision: str | None = None
+
+
 def _iso(value: Any) -> Any:
     return value.isoformat() if isinstance(value, datetime) else value
 
 
-@router.get("")
+@router.get("", response_model=SensitivityReport)
 def sensitivity_report(
     days: int = Query(default=30, ge=1, le=365),
     _user: dict = Depends(require_transcript_access),
-) -> dict:
+) -> SensitivityReport:
     config = get_session_sensitivity_config()
     data = session_classification_repo().report(window_since(days), HELD_LIMIT)
     held = [
         {**row, **{key: _iso(row[key]) for key in ("classified_at", "override_at", "purged_at")}}
         for row in data["held"]
     ]
-    return {
-        "enabled": config is not None,
-        "days": days,
-        "thresholds_version": config.version if config else None,
-        "counts": {decision: int(data["counts"].get(decision, 0)) for decision in DECISIONS},
-        "overridden": int(data["overridden"]),
-        "purged": int(data["purged"]),
-        "unclassified": int(data["unclassified"]),
-        "held": held,
-    }
+    return SensitivityReport(
+        enabled=config is not None,
+        days=days,
+        thresholds_version=config.version if config else None,
+        counts={decision: int(data["counts"].get(decision, 0)) for decision in DECISIONS},
+        overridden=int(data["overridden"]),
+        purged=int(data["purged"]),
+        unclassified=int(data["unclassified"]),
+        held=[HeldSession(**row) for row in held],
+    )
 
 
-@router.put("/{source}/{thread_id}/override")
+@router.put("/{source}/{thread_id}/override", response_model=OverrideResult)
 def set_override(
     source: str,
     thread_id: str,
     body: OverrideBody,
     user: dict = Depends(require_admin),
-) -> dict:
+) -> OverrideResult:
     guard_super_admin_change(user)
     if source != "analyst":
         raise HTTPException(status_code=400, detail="only analyst sessions are classified")
@@ -68,4 +99,4 @@ def set_override(
         resource=f"{source}/{thread_id}",
         params={"decision": body.decision},
     )
-    return {"source": source, "thread_id": thread_id, "override_decision": body.decision}
+    return OverrideResult(source=source, thread_id=thread_id, override_decision=body.decision)

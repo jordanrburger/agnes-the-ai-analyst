@@ -1431,7 +1431,8 @@ how many decisions were overridden or purged, how many analysed sessions are sti
 unclassified, and the 100 most recent held-back sessions with scores and reasons.
 `PUT /api/admin/session-analysis/sensitivity/analyst/{thread_id}/override` (super
 admin only, audited as `session_analysis.sensitivity_override`) sets or clears
-(`{"decision": null}`) the decision that applies instead of the model's.
+(`{"decision": null}`) the decision that applies instead of the model's. Both are
+reached from the Sensitivity view of the Session analysis page (`?view=sensitivity`).
 
 ## Known limitations
 
