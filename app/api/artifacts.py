@@ -42,7 +42,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, SkipValidation
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 from starlette.concurrency import run_in_threadpool
 
 from app.api._people_search import find_people
@@ -186,6 +186,21 @@ def _content_of(html: str | None, markdown: str | None, markdown_source: str | N
     return {"markdown": markdown}
 
 
+class DataSettingsUpdate(BaseModel):
+    data_mode: Literal["none", "shared", "viewer"] | None = None
+    data_identity_user_id: str | None = None
+    refresh_min_interval_s: int | None = None
+    remote_allowed: bool | None = None
+    public_snapshot_allowed: bool | None = None
+
+    def fields(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if v is not None}
+
+
+class CreateDataSettings(DataSettingsUpdate):
+    model_config = ConfigDict(extra="forbid")
+
+
 class ArtifactCreate(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     html: str | None = None
@@ -221,6 +236,14 @@ class ArtifactCreate(BaseModel):
         ),
     )
     queries: list[dict] | None = None
+    data_settings: CreateDataSettings | None = Field(
+        default=None,
+        description=(
+            "Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the "
+            "same gate before the first version exists. Send remote_allowed=true with data_mode 'viewer' or "
+            "'shared' to publish queries over remote tables in one call. Omitted, null or {} changes nothing."
+        ),
+    )
     actions: list[dict] | None = Field(
         default=None,
         description=(
@@ -881,6 +904,7 @@ def create_artifact(
         current={},
     )
     actor = _actor(user)
+    data_settings = body.data_settings.fields() if body.data_settings is not None else {}
     content = None
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
     content_system = body.content_system
@@ -917,6 +941,7 @@ def create_artifact(
             keywords=body.keywords,
             properties=body.properties,
             cover=body.cover,
+            data_settings=data_settings,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -924,7 +949,7 @@ def create_artifact(
         user_id=human_id(user),
         action="artifact.create",
         resource=pub["id"],
-        params={"visibility": pub["visibility"], "source_type": pub.get("source_type")},
+        params={"visibility": pub["visibility"], "source_type": pub.get("source_type"), **data_settings},
     )
     return {**pub, "notices": publish_notices(body.html, pub)}
 
@@ -979,7 +1004,7 @@ def get_cover(
 ) -> Response:
     """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
 
-    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.
     """
     _user, pub, _level = ctx
     try:
@@ -988,11 +1013,14 @@ def get_cover(
         raise _translate(exc) from exc
     if w == covers.THUMBNAIL_WIDTH:
         data = covers.thumbnail(data)
+    from app.artifacts.access import access_end_rows
+
+    cache = "private, no-store" if access_end_rows(str(pub["id"])) else "private, max-age=300"
     return Response(
         content=data,
         media_type=content_type,
         headers={
-            "cache-control": "private, max-age=300",
+            "cache-control": cache,
             "x-content-type-options": "nosniff",
             "content-security-policy": "default-src 'none'; sandbox",
         },
@@ -1899,17 +1927,6 @@ def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage), svc:
 # ---------------------------------------------------------------------------
 # live data (wave 2, Task 4, spec §2.1/§2.3/§6)
 # ---------------------------------------------------------------------------
-class DataSettingsUpdate(BaseModel):
-    data_mode: Literal["none", "shared", "viewer"] | None = None
-    data_identity_user_id: str | None = None
-    refresh_min_interval_s: int | None = None
-    remote_allowed: bool | None = None
-    public_snapshot_allowed: bool | None = None
-
-    def fields(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if v is not None}
-
-
 @router.get("/{artifact_id}/data-settings", response_model=ArtifactDataSettings, response_model_exclude_unset=True)
 def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx

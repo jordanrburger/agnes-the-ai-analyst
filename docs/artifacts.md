@@ -544,6 +544,55 @@ invalid_level`). The server reconciles `artifact_grants` to exactly that
 end state, so removing a group also clears any Commenter/Editor role it
 held. The group picker offers the groups the caller may share into.
 
+### Access end dates
+
+One way into an artifact can carry an **access end date**: its public link,
+the Everyone audience, one group, or one person it is shared with. Table
+`artifact_access_ends` (Postgres, one row per target) holds the dates; the
+grant tables are not changed. This is not "Valid until" (`expires_at`), which
+says how long the content stays valid.
+
+Writes arrive in a follow-up: this version enforces and reads back the dates,
+and has no surface that sets one.
+
+Enforcement is read-time only. A date that has passed on the database clock
+(`clock_timestamp()`, never the transaction-start `now()`) makes its target
+grant nothing on every read path, with no worker involved, so a late or
+stopped job can never extend access. No job ever changes a grant, the
+visibility or the audience: an ended share stays listed, marked ended, until
+its owner removes it or sets a new date.
+
+- **Public link.** When it ends the artifact behaves as not public: anonymous
+  readers and signed-in readers without a grant lose access, grants keep
+  working. A stored `instance_audience: everyone` stays dormant while the
+  visibility is `public`, as before, and does not wake up when the link ends.
+- **Everyone.** One date governs both stored forms (the audience setting and
+  the `everyone`-scoped grant), including an `everyone`-scoped grant that also
+  matches one of the caller's groups.
+- **Group.** One date governs both layers: the plain read grant and the
+  Commenter or Editor level.
+- **Person.** The date governs the direct share.
+- **Other ways stay open.** Ending one way does not end a person's other ways
+  in (another group, a direct share, Everyone, the public link), so the pages
+  say "this access ends", never "this person loses access".
+- **The owner** is never affected. Admin reach follows its existing rules
+  (narrowed credentials, super-admin mode, restricted principals), with no
+  new shortcut.
+
+What "stops" means: new access stops at the date. A request authorized before
+it may finish. Content already delivered (downloads, chat history, sent
+notifications, a cover cached up to five minutes earlier) is not withdrawn;
+while any end date is set on an artifact its cover is served `private,
+no-store`. A watch agent's answer is not relayed if its recipient can no longer
+read every artifact the run was given. During a mixed-version deploy an old
+process ignores the dates; that is accepted.
+
+Reads report the dates: the sharing state lists `ends_at` and `ended` per
+person and per group (`group_ends`, with `everyone` for the Everyone
+audience), and the artifact carries `public_link_ends_at`, `everyone_ends_at`
+and their `_ended` flags. The artifacts list's access label and the access
+summary count only targets that have not ended.
+
 ### Focused settings and live lifecycle
 
 With `features.artifact_settings_redesign` enabled, the artifact menu opens a focused Settings panel for Lifecycle, For readers and Ask Agnes. Each form keeps its own explicit Save and closing or switching a dirty section requires discarding its pending edits. Share links to the spacious inline Sharing section: audience, people and groups form one draft with one Save sharing action. Adding a recipient preserves the audience and all other grants; narrowing the audience is an independent explicit choice. The sidebar describes saved access while the form previews proposed access. Copy feedback identifies the saved audience when edits are pending. Comment rules remain in a separate Comment settings section.
@@ -1074,7 +1123,14 @@ only by the instance's `data_source.bigquery.query_timeout_ms` (default
 
 Routes: `GET`/`PUT /api/artifacts/{id}/data-settings` (manage) reads/writes
 `data_mode`, `data_identity_user_id`, `refresh_min_interval_s`,
-`remote_allowed`, `public_snapshot_allowed`; `GET /api/artifacts/{id}/data`
+`remote_allowed`, `public_snapshot_allowed`; `POST /api/artifacts` accepts the
+same five fields as `data_settings` (also `artifact_create` and
+`agnes artifact create --mode/--identity/--cadence/--remote/--public-snapshot`),
+so a first publish whose queries read remote tables works in one call. The gate
+is the one `PUT` applies (`ArtifactsService._write_data_settings`); it runs
+before anything is written, the settings are stored before the first version
+exists, and a refusal leaves no live version. Omitted, `null` or `{}` changes
+nothing, so remote queries are still refused (`422 invalid_queries`); `GET /api/artifacts/{id}/data`
 (read) returns the manifest plus current snapshots for scripts (CLI/MCP —
 `viewer` mode has nothing to show here, since there is no single reader
 identity outside a live request); `POST /api/artifacts/{id}/data/refresh`
@@ -6402,6 +6458,8 @@ agnes artifact purge <id> --yes
 agnes artifact data <id> [--refresh]
 agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-id>] \
     [--cadence N] [--remote/--no-remote]
+agnes artifact create ... --queries q.json [--mode none|shared|viewer] [--identity <user-id>] \
+    [--cadence N] [--remote/--no-remote] [--public-snapshot/--no-public-snapshot]
 agnes artifact code-review <id> [--version N] [--rerun]   # viewer data: the per-version security check
 agnes artifact reads <id>
 agnes artifact visits <id> [--include-uninteracted] [--limit N] [--offset N]
@@ -6495,7 +6553,7 @@ in `src/artifacts/viewer_authors.py`.
 
 - **ART-1 — Data settings change only through the service.** Data mode, data
   identity and the other live-data settings are written only by
-  `ArtifactsService.set_data_settings`, which is where switching to `viewer`
+  `ArtifactsService.set_data_settings` (and the create path, through the shared `_write_data_settings`), which is where switching to `viewer`
   requires an approved author (the `Artifact live-data authors` group or an
   Admin) and `shared` requires an audience-covering account. A new surface — an
   MCP tool, a CLI command, a bulk or clone endpoint — calls that method, never
@@ -6585,6 +6643,14 @@ in `src/artifacts/viewer_authors.py`.
   levels deep, inside one artifact, and never under the homepage; a trashed page's parent is
   only a memory of where it was. The shared checks live in `src/artifacts/page_tree.py`.
   *Check:* `tests/db_pg/test_artifact_page_tree_pg.py`.
+
+- **ART-8 — An ended access target grants nothing on any read path; enforcement
+  is read-time, no worker revokes.** Every check that lets someone in through the
+  public link, Everyone, a group or a direct share (the list and search
+  queries, the level checks, the reader host's anonymous gates, the agent and
+  Space paths, the workflow authority check, the watch relay) applies the end
+  date of that target on the database clock. *Check:*
+  `tests/db_pg/test_artifact_access_ends_pg.py`.
 
 ## Security model
 
