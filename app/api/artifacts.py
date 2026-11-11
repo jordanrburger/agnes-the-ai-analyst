@@ -682,8 +682,10 @@ def list_artifacts(
     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
     With Spaces on, ``space`` keeps the members of one space (each still under
     its own access) and ``is_space`` keeps or drops spaces; each row adds
-    ``is_space``, ``space_member_count``, ``space_preview`` (the titles of a
-    space's first three members the caller can read, in the space's order) and
+    ``is_space``, ``space_member_count`` (every member that isn't trashed,
+    including the ones the caller can't open), ``space_locked_count`` (how many
+    of those the caller can't open), ``space_preview`` (the titles of a space's
+    first three members the caller can read, in the space's order) and
     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
     """
     route_wall = time.perf_counter()
@@ -811,8 +813,10 @@ def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
 
     for row in rows:
         row["is_space"] = row["id"] in summary["spaces"]
-        opened = [member for member in summary["counts"].get(row["id"], []) if readable(member)]
-        row["space_member_count"] = len(opened) if row["is_space"] else None
+        members = [member for member in summary["counts"].get(row["id"], []) if member in live]
+        opened = [member for member in members if readable(member)]
+        row["space_member_count"] = len(members) if row["is_space"] else None
+        row["space_locked_count"] = len(members) - len(opened) if row["is_space"] else None
         row["space_preview"] = (
             [str(live[member].get("title") or "Untitled artifact") for member in opened[:SPACE_PREVIEW_SIZE]]
             if row["is_space"]
