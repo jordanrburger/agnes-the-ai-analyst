@@ -3,7 +3,7 @@
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, cast
 
 import duckdb
 from argon2 import PasswordHasher
@@ -153,13 +153,17 @@ class UserResponse(BaseModel):
     merged_into: str | None = None
 
 
-def _merged_into(user_id: str) -> str | None:
+def _merged_into_many(user_ids: list[str]) -> dict[str, str]:
     from src.repositories import RequiresPostgresBackend, account_merges_repo
 
     try:
-        return account_merges_repo().merged_into(user_id)
+        return account_merges_repo().merged_into_many(user_ids)
     except RequiresPostgresBackend:
-        return None
+        return {}
+
+
+def _merged_into(user_id: str) -> str | None:
+    return _merged_into_many([user_id]).get(user_id)
 
 
 def _resolve_role(u: dict, conn: duckdb.DuckDBPyConnection | None = None) -> str:
@@ -375,7 +379,11 @@ def list_users(
     with ensure_request_memo():
         _prime_page(rows)
         pkg_grants = _data_package_grants_by_group()
-        return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]
+        merged = _merged_into_many([u["id"] for u in rows])
+        return [
+            _to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super, merged_into=merged.get(u["id"]))
+            for u in rows
+        ]
 
 
 @router.get("/summary", response_model=UsersSummaryResponse)
@@ -548,13 +556,14 @@ async def update_user(
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     target_is_admin = is_user_admin(target["id"], conn)
+    merged_into = _merged_into(target["id"])
 
     updates: dict = {}
     if payload.name is not None:
         updates["name"] = normalize_display_name(payload.name)
 
     if payload.active is not None:
-        if payload.active and _merged_into(target["id"]):
+        if payload.active and merged_into:
             raise HTTPException(
                 status_code=409,
                 detail={"code": "account_merged", "message": "this account was merged into another account"},
@@ -591,7 +600,9 @@ async def update_user(
             revoke_account_credentials(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
-    return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
+    return _to_response(
+        repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn), merged_into=merged_into
+    )
 
 
 def _sync_owned_agent_declines(user_id: str) -> None:
@@ -757,7 +768,7 @@ def _disarm_wallet(user_id: str, actor_id: str) -> None:
 
 async def stop_user_sessions(
     request,
-    conn: duckdb.DuckDBPyConnection,
+    conn: duckdb.DuckDBPyConnection | None,
     user_id: str,
     user_email: str,
     *,
@@ -772,9 +783,10 @@ async def stop_user_sessions(
     from app.api.chat import fence_runs_before_teardown, tear_down_for_purge
     from app.chat.persistence import ChatRepository
 
-    chat_ids = [
-        s.id for s in ChatRepository(conn).list_sessions(user_email, include_archived=True, include_profiled=True)
-    ]
+    sessions = ChatRepository(cast(duckdb.DuckDBPyConnection, conn)).list_sessions(
+        user_email, include_archived=True, include_profiled=True
+    )
+    chat_ids = [s.id for s in sessions]
     await asyncio.to_thread(
         fence_runs_before_teardown, chat_ids, user_id=user_id if fence_user_runs else None, canceller=canceller
     )

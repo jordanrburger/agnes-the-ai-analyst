@@ -55,6 +55,16 @@ class AccountMergesPgRepository:
                 {"id": user_id},
             ).scalar()
 
+    def merged_into_many(self, user_ids: list[str]) -> dict[str, str]:
+        if not user_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT merged_user_id, survivor_user_id FROM account_merges WHERE merged_user_id = ANY(:ids)"),
+                {"ids": list(user_ids)},
+            ).all()
+        return {row.merged_user_id: row.survivor_user_id for row in rows}
+
     def set_files(self, merged_user_id: str, status: str, files_report: dict[str, Any], *, duration_ms: int) -> None:
         with self._engine.begin() as conn:
             conn.execute(

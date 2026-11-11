@@ -432,3 +432,31 @@ def test_pat_row_not_moved_to_the_survivor_stays_refused(env):
         conn.execute(sa.text("UPDATE personal_access_tokens SET user_id = 'dup1'"))
 
     assert env.client.get("/api/me", headers=pat).status_code == 401
+
+
+def test_replayed_merge_through_the_api_revokes_and_stops_nothing_again(env, monkeypatch):
+    import app.api.users as users_api
+
+    _switch_on(env)
+    stopped = []
+    original = users_api.stop_user_sessions
+
+    async def counting(request, conn, user_id, *args, **kwargs):
+        stopped.append(user_id)
+        return await original(request, conn, user_id, *args, **kwargs)
+
+    monkeypatch.setattr(users_api, "stop_user_sessions", counting)
+    first = _api_merge(env, keep_email="merged")
+    assert first.status_code == 200, first.text
+    assert sorted(stopped) == ["analyst1", "dup1"]
+    revoked = _scalar(env, "SELECT session_revoked_before FROM users WHERE id = 'dup1'")
+    survivor_revoked = _scalar(env, "SELECT session_revoked_before FROM users WHERE id = 'analyst1'")
+    stopped.clear()
+
+    replay = _api_merge(env, keep_email="merged")
+
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["replay"] is True
+    assert stopped == []
+    assert _scalar(env, "SELECT session_revoked_before FROM users WHERE id = 'dup1'") == revoked
+    assert _scalar(env, "SELECT session_revoked_before FROM users WHERE id = 'analyst1'") == survivor_revoked

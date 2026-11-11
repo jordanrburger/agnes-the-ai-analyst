@@ -1892,9 +1892,10 @@ def change_email(
         raise typer.Exit(1)
     body = resp.json()
     verb = "Would change" if body["dry_run"] else "Changed"
-    typer.echo(f"{verb} {body['old_email']} -> {body['new_email']}")
+    suffix = " (preview, nothing was changed)" if body["dry_run"] else ""
+    typer.echo(f"{verb} {body['old_email']} -> {body['new_email']}{suffix}")
     for column, counts in sorted(body["rewritten"].items()):
-        if counts["before"] or counts["moved"] or counts["kept_conflict"]:
+        if counts["before"] or counts["moved"] or counts["kept_conflict"] or counts.get("kept_invalid", 0):
             typer.echo(
                 f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}, "
                 f"invalid {counts.get('kept_invalid', 0)}"
@@ -1916,11 +1917,20 @@ def change_email(
 
 
 def _echo_merge_report(body: dict) -> None:
-    verb = "Would merge" if body["dry_run"] else "Merged"
-    typer.echo(f"{verb} {body['merged_id']} into {body['survivor_id']}; the account ends with {body['final_email']}")
+    replay = bool(body.get("replay"))
+    if replay:
+        typer.echo(
+            f"{body['merged_id']} was already merged into {body['survivor_id']}; "
+            f"the account has {body['final_email']}. Counts below are from the original merge."
+        )
+    else:
+        verb = "Would merge" if body["dry_run"] else "Merged"
+        typer.echo(
+            f"{verb} {body['merged_id']} into {body['survivor_id']}; the account ends with {body['final_email']}"
+        )
     for column, counts in sorted(body["moved"].items()):
         typer.echo(
-            f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}, "
+            f"  {column}{' (original merge)' if replay else ''}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}, "
             f"invalid {counts.get('kept_invalid', 0)}"
         )
     for table, outcome in sorted(body["identity_swaps"].items()):
@@ -1929,8 +1939,12 @@ def _echo_merge_report(body: dict) -> None:
         typer.echo(f"  field {field}: {outcome}")
     for column, count in sorted(body["unhandled_json"].items()):
         typer.echo(f"  unhandled mention in {column}: {count}")
+    if replay and body["files"]:
+        typer.echo("Moved by this run:")
     for path, outcome in sorted(body["files"].items()):
         typer.echo(f"  file {path}: {outcome}")
+    if replay and not body["files"] and not body["dry_run"]:
+        typer.echo("  this run moved no files")
     if not body["dry_run"] and body["files_status"] != "done":
         typer.echo(
             f"Files step {body['files_status']}: finish it with "
