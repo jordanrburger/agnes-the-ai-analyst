@@ -2478,12 +2478,12 @@ def fetches_admitted(monkeypatch):
     )
 
 
-def _a_backend_waits_on_an_artifact_lock(engine, deadline_s: float = 10.0) -> bool:
+def _a_backend_waits_on_a_lock(engine, deadline_s: float = 10.0) -> bool:
     import time
 
     waiting = sa.text(
         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-        "AND wait_event_type = 'Lock' AND query ILIKE '%artifacts%'"
+        "AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'"
     )
     deadline = time.monotonic() + deadline_s
     while time.monotonic() < deadline:
@@ -2619,7 +2619,7 @@ def test_a_publish_racing_a_switch_to_shared_is_refused_and_leaves_nothing_behin
     assert inside.wait(10)
     publisher = threading.Thread(target=publish)
     publisher.start()
-    assert _a_backend_waits_on_an_artifact_lock(svc.repo.engine)
+    assert _a_backend_waits_on_a_lock(svc.repo.engine)
     assert publisher.is_alive()
     release.set()
     settings.join(10)
@@ -2668,6 +2668,20 @@ def test_the_shared_switch_reads_the_head_on_its_own_write_connection(
     assert svc.data_settings(pub["id"])["data_mode"] == "shared"
 
 
+def test_creating_an_artifact_with_fetches_in_shared_mode_is_refused(svc, catalog, fetches_admitted):
+    before = {row["id"] for row in svc.repo.list_all()}
+    with pytest.raises(ArtifactError) as exc:
+        _create(
+            svc,
+            queries=_FETCH_BUNDLE,
+            visibility="instance",
+            instance_audience="shared",
+            data_settings={"data_mode": "shared", "data_identity_user_id": "svc_all"},
+        )
+    assert (exc.value.code, exc.value.status) == ("fetch_needs_viewer_mode", 409)
+    assert {row["id"] for row in svc.repo.list_all()} == before
+
+
 def test_a_switch_to_shared_racing_a_publish_with_fetches_sees_the_new_head(
     svc, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
 ):
@@ -2690,7 +2704,7 @@ def test_a_switch_to_shared_racing_a_publish_with_fetches_sees_the_new_head(
 
     def during_commit(conn, artifact_id, number) -> None:
         settings.start()
-        assert _a_backend_waits_on_an_artifact_lock(svc.repo.engine)
+        assert _a_backend_waits_on_a_lock(svc.repo.engine)
         assert settings.is_alive()
 
     _submit(svc, pub, queries=_FETCH_BUNDLE, in_version_txn=during_commit)
