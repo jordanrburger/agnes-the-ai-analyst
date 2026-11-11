@@ -27,7 +27,7 @@ The client id and secret are env-only (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRE
 Two different log lines, with different consequences:
 
 - **A recommended field is missing** — `instance.yaml is missing recommended field(s): …`. Advisory only: the rest of the parsed file is used as-is, so a missing `instance.name` does not erase a configured `auth.allowed_domain`. It matters for sign-in only when the missing field IS `auth.allowed_domain`: the allowlist is then empty and **every verified Google account can sign in**.
-- **The file cannot be loaded at all** (absent, invalid YAML, empty) — `Could not load static instance.yaml — serving BUILT-IN DEFAULTS for every section the writable overlay does not cover`. Every section the `/admin/server-config` overlay does not set falls back to its default, including an empty `auth.allowed_domain` — so again **every verified Google account can sign in** unless the overlay pins the domain.
+- **The file cannot be loaded at all** (invalid YAML, empty, or absent with no writable overlay) — `Could not load static instance.yaml …`, logged as ERROR. An absent file next to an overlay is the normal shape of a fleet instance and is logged at INFO (`No static instance.yaml; configuration comes from the writable overlay …`). Either way, every section the `/admin/server-config` overlay does not set falls back to its default, including an empty `auth.allowed_domain` — so again **every verified Google account can sign in** unless the overlay pins the domain; the Google provider's own boot warning names that case.
 
 Grep the runtime log for both after a config change: the app keeps serving in either case by design (resilience over strictness), which makes both easy to miss.
 

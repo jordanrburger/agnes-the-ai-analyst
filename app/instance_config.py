@@ -337,6 +337,21 @@ def _load_instance_config(*, strict: bool = False) -> dict:
         base = normalize_renamed_feature_keys(_load() or {})
         _static_config_error = None
         logger.info("Loaded instance.yaml base from config/")
+    except FileNotFoundError as e:
+        _static_config_error = str(e)
+        if overlay_path.exists():
+            logger.info(
+                "No static instance.yaml; configuration comes from the writable overlay at %s "
+                "and built-in defaults for every section it does not cover",
+                overlay_path,
+            )
+        else:
+            logger.error(
+                "Could not load static instance.yaml and there is no writable overlay at %s — "
+                "serving BUILT-IN DEFAULTS for every section: %s",
+                overlay_path,
+                e,
+            )
     except Exception as e:
         # ERROR, not WARNING: the app keeps serving, but on built-in
         # defaults — wrong instance name, wrong data source, wrong auth
