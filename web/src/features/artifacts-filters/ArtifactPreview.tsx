@@ -213,7 +213,7 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
   const doc = next && isDocument(row)
   const frameWidth = doc ? DOC_WIDTH : FRAME_WIDTH
   const { dark } = useMotionEnv()
-  const scheme = useRef(dark ? 'dark' : 'light')
+  const scheme = dark ? 'dark' : 'light'
   const box = useRef<HTMLDivElement | null>(null)
   const sheet = useRef<HTMLSpanElement | null>(null)
   const [frameHeight, setFrameHeight] = useState(FRAME_HEIGHT)
@@ -314,7 +314,7 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
             return
           }
           setSrc(
-            `${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}&inert=1&scheme=${scheme.current}`,
+            `${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}&inert=1&scheme=${scheme}`,
           )
         })
         .catch(() => {
@@ -328,7 +328,7 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
       release.current?.()
       release.current = null
     }
-  }, [live, dead, previewable, version, row.id, row.url, api])
+  }, [live, dead, previewable, version, row.id, row.url, api, scheme])
 
   useEffect(() => {
     if (!src) return

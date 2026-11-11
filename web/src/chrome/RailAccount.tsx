@@ -5,7 +5,7 @@ import { RailFooter } from './RailFooter'
 import type { RailCards } from './RailCards'
 import { Glyphs, MenuIcon, ThemeGlyphs } from './railIcons'
 import type { useRailMenu } from './useRailMenu'
-import { PersonAvatar } from '../patterns/PersonAvatar'
+import { initialsAvatarsOn, PersonAvatar } from '../patterns/PersonAvatar'
 
 type Menus = ReturnType<typeof useRailMenu>
 type ThemeChoice = 'light' | 'dark' | 'system'
@@ -163,11 +163,19 @@ export function RailAccount({
           aria-controls="userMenuPanel"
           {...account.trigger}
         >
-          <PersonAvatar
-            aria-hidden
-            user={{ name: user.name, email: user.email, picture: user.picture }}
-            size={24}
-          />
+          {initialsAvatarsOn() ? (
+            <PersonAvatar
+              aria-hidden
+              user={{ name: user.name, email: user.email, picture: user.picture }}
+              size={24}
+            />
+          ) : user.picture ? (
+            <img src={user.picture} alt="" className="app-avatar-img" />
+          ) : (
+            <span className="app-avatar" aria-hidden="true">
+              {who.slice(0, 2).toUpperCase()}
+            </span>
+          )}
           <span className="rail-user-txt">
             <span className="rail-user-name">
               <b>{who}</b>

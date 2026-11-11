@@ -1,6 +1,7 @@
 import { StatusMark, type Column } from '../../patterns'
-import { TOKEN_STATUS, computeStatus, fmtAbs, relTime, statusTooltip } from './status'
+import { TOKEN_STATUS, computeStatus, fmtAbs, initialsFor, relTime, statusTooltip } from './status'
 import {
+  AVATAR,
   CARD_BODY,
   CARD_STATUS,
   CHIP_MONO,
@@ -20,7 +21,7 @@ import {
   USAGE_SUB,
 } from './styles'
 import type { AdminToken, TokenStatus } from './types'
-import { PersonAvatar } from '../../patterns/PersonAvatar'
+import { initialsAvatarsOn, PersonAvatar } from '../../patterns/PersonAvatar'
 
 export function ownerEmailOf(t: AdminToken): string {
   return t.user_email || 'Deleted user'
@@ -34,7 +35,13 @@ function Owner({ t }: { t: AdminToken }) {
   const email = ownerEmailOf(t)
   return (
     <span className="token-main" style={TOKEN_MAIN}>
-      <PersonAvatar aria-hidden user={{ email: t.user_email }} size={32} />
+      {initialsAvatarsOn() ? (
+        <PersonAvatar aria-hidden user={{ email: t.user_email }} size={32} />
+      ) : (
+        <span className="avatar-sm" style={AVATAR} aria-hidden="true">
+          {initialsFor(t.user_email)}
+        </span>
+      )}
       <span
         className="owner-email"
         style={t.revoked_at ? { ...OWNER_EMAIL, ...STRUCK } : OWNER_EMAIL}

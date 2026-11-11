@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from html.parser import HTMLParser
+
 from tests.artifacts import reader_fixtures as _fx
 
 HOST = _fx.HOST
@@ -20,13 +22,40 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "app" / "web" / "static" / "artifacts" / "preview-scheme.js"
 
 
+class _Scripts(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.scripts: list[dict[str, str | None]] = []
+        self.text_seen = False
+        self.before_text: list[dict[str, str | None]] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            found = dict(attrs)
+            self.scripts.append(found)
+            if not self.text_seen:
+                self.before_text.append(found)
+
+    def handle_data(self, data):
+        if data.strip():
+            self.text_seen = True
+
+
+def _scheme_pins(body: str) -> tuple[list[str | None], list[str | None]]:
+    parser = _Scripts()
+    parser.feed(body)
+    pins = [s.get("data-scheme") for s in parser.scripts if s.get("src") == "/_static/preview-scheme.js"]
+    early = [s.get("data-scheme") for s in parser.before_text if s.get("src") == "/_static/preview-scheme.js"]
+    return pins, early
+
+
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_an_inert_preview_is_pinned_to_the_requested_scheme(reader_client, scheme):
     response = reader_client.get(f"/p/{SHARE}/v/1/embed?inert=1&scheme={scheme}")
     assert response.status_code == 200
-    tag = f'<script src="/_static/preview-scheme.js" data-scheme="{scheme}"></script>'
-    assert tag in response.text
-    assert response.text.index(tag) < response.text.index("Hello world")
+    pins, early = _scheme_pins(response.text)
+    assert pins == [scheme]
+    assert early == [scheme]
 
 
 @pytest.mark.parametrize(
@@ -36,12 +65,12 @@ def test_an_inert_preview_is_pinned_to_the_requested_scheme(reader_client, schem
 def test_the_scheme_pin_needs_an_inert_preview_and_a_known_scheme(reader_client, query):
     response = reader_client.get(f"/p/{SHARE}/v/1/embed?{query}")
     assert response.status_code == 200
-    assert "preview-scheme.js" not in response.text
+    assert _scheme_pins(response.text)[0] == []
 
 
 def test_the_reading_page_never_carries_the_scheme_pin(reader_client):
     response = reader_client.get(f"/p/{SHARE}/v/1?inert=1&scheme=light")
-    assert "preview-scheme.js" not in response.text
+    assert _scheme_pins(response.text)[0] == []
 
 
 def test_the_scheme_script_is_served_from_the_reader_host(reader_client):

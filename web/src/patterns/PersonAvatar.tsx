@@ -1,4 +1,6 @@
+import { Avatar } from '@keboola/design'
 import { useEffect, useState, type ComponentProps, type CSSProperties } from 'react'
+import { readBootstrap } from '../bootstrap'
 import { AGENT_COLORS, identityFor, type IdentityColor } from './identityColors'
 import './PersonAvatar.css'
 
@@ -43,6 +45,15 @@ export function personColor(user: PersonAvatarUser): IdentityColor {
   return identityFor(personSeed(user), AGENT_COLORS)
 }
 
+export function initialsAvatarsOn(): boolean {
+  if (typeof document === 'undefined') return false
+  try {
+    return readBootstrap().switches?.person_initials_avatars === true
+  } catch {
+    return false
+  }
+}
+
 async function gravatarUrl(email: string, size: number): Promise<string | null> {
   if (typeof crypto === 'undefined' || !crypto.subtle) return null
   const bytes = new TextEncoder().encode(email.trim().toLowerCase())
@@ -51,9 +62,9 @@ async function gravatarUrl(email: string, size: number): Promise<string | null> 
   return `https://secure.gravatar.com/avatar/${hash}?s=${size * 3}&d=404`
 }
 
-function usePhoto(user: PersonAvatarUser, size: number): string | null {
+function usePhoto(user: PersonAvatarUser, size: number, on: boolean): string | null {
   const [gravatar, setGravatar] = useState<string | null>(null)
-  const email = user.email?.includes('@') ? user.email : null
+  const email = on && user.email?.includes('@') ? user.email : null
   useEffect(() => {
     if (user.picture || !email) {
       setGravatar(null)
@@ -71,9 +82,20 @@ function usePhoto(user: PersonAvatarUser, size: number): string | null {
 }
 
 export function PersonAvatar({ user, size = 32, className, style, ...rest }: PersonAvatarProps) {
+  const on = initialsAvatarsOn()
   const color = personColor(user)
-  const photo = usePhoto(user, size)
+  const photo = usePhoto(user, size, on)
   const [shown, setShown] = useState<string | null>(null)
+  if (!on && !user.picture)
+    return (
+      <Avatar
+        {...rest}
+        className={className}
+        style={style}
+        user={{ name: user.name ?? undefined, email: user.email ?? undefined }}
+        size={size}
+      />
+    )
   const label = rest['aria-hidden'] ? undefined : user.name || user.email || undefined
   return (
     <span
