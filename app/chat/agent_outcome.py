@@ -131,7 +131,11 @@ def job_error(outcome: AgentOutcome) -> str:
         SCHEMA_VALIDATION_FAILED: kinds.SCHEMA_VALIDATION_ERROR_PREFIX,
         EVALUATOR_UNAVAILABLE: kinds.EVALUATOR_UNAVAILABLE_ERROR_PREFIX,
     }[outcome.failure or ""]
-    return f"{prefix}{json.dumps(failure_body(outcome))}"
+    body = failure_body(outcome)
+    if outcome.unattended_denials:
+        body["unattended_denials"] = outcome.unattended_denials
+        body["unattended_denied_tool"] = outcome.unattended_denied_tool
+    return f"{prefix}{json.dumps(body)}"
 
 
 def job_terms(outcome: AgentOutcome) -> tuple[str, dict | None, str | None]:

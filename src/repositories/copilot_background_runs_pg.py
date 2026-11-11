@@ -26,6 +26,16 @@ def _updated_prompt(prompt: str, instructions: list[str]) -> str:
     )
 
 
+def _failed_job_denials(error: Any) -> dict[str, Any]:
+    text = error if isinstance(error, str) else ""
+    start = text.find("{")
+    try:
+        body = json.loads(text[start:]) if start >= 0 else {}
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 def _denied_step_note(result: dict[str, Any]) -> str:
     if not result.get("unattended_denials"):
         return ""
@@ -796,7 +806,7 @@ class CopilotBackgroundRunsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT j.status,j.payload_json,r.status AS run_status FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
+                        "SELECT j.status,j.payload_json,j.error,r.status AS run_status FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
                     ),
                     {"j": job_id, "r": binding["run_id"]},
                 )
@@ -806,7 +816,7 @@ class CopilotBackgroundRunsPgRepository:
             if row is None or row["status"] not in ("done", "failed"):
                 raise BackgroundRunRefused("background_result_not_terminal")
             payload = json.loads(row["payload_json"]) if isinstance(row["payload_json"], str) else row["payload_json"]
-            outcome = payload.get("result") or {}
+            outcome = payload.get("result") or _failed_job_denials(row["error"])
             answer = outcome.get("answer")
             content = (
                 answer
