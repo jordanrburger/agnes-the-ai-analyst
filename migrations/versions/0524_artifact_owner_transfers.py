@@ -1,6 +1,6 @@
 """artifact_ownership_transfers: an owner's offer to hand an artifact to another person, pending until they accept.
 
-Revision ID: 0524_artifact_ownership_transfers
+Revision ID: 0524_artifact_owner_transfers
 Revises: 0523_data_app_jobs
 Create Date: 2026-11-11
 """
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0524_artifact_ownership_transfers"
+revision: str = "0524_artifact_owner_transfers"
 down_revision: str | Sequence[str] | None = "0523_data_app_jobs"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
