@@ -894,8 +894,7 @@ def _group_to_response(
 def _owner_label(owner_id: str | None) -> str | None:
     if not owner_id:
         return None
-    owner = users_repo().get_by_id(owner_id)
-    return (owner.get("name") or owner.get("email")) if owner else owner_id
+    return users_repo().get_by_ids([owner_id]).get(owner_id, owner_id)
 
 
 def _single_group_response(g: dict, user: dict) -> GroupResponse:
