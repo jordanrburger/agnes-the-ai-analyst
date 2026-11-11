@@ -117,7 +117,7 @@ take `artifact_id`; those targeting a page also require `page_id`.
 | `artifact_page_move(page_id=PAGE, parent_page_id=PARENT or null, position=N?)` | `page move ID PAGE --parent PARENT\|home [--position N]` | `POST /pages/{page_id}/move`, body `{parent_page_id, position?}` |
 | `artifact_space_set(enabled=True)` | `space enable ID` / `space disable ID` | `PUT /space`, body `{enabled}` |
 | `artifact_space_members()` | `space members ID [--json]` | `GET /space-members` |
-| `artifact_space_member_add(member_id=MEMBER, position=N)` | `space add ID MEMBER [--position N]` | `PUT /space-members/{member_id}`, body `{position}` |
+| `artifact_space_member_add(member_id=MEMBER, position=N, group_label=G)` | `space add ID MEMBER [--position N] [--group-label G]` | `PUT /space-members/{member_id}`, body `{position, group_label}` |
 | `artifact_space_member_remove(member_id=MEMBER)` | `space remove ID MEMBER` | `DELETE /space-members/{member_id}` |
 | `artifact_spaces()` | `space parents ID [--json]` | `GET /spaces` |
 | `artifact_agent_content_grants()` | `agent-access list ID [--json]` | `GET /agent-content-grants` |

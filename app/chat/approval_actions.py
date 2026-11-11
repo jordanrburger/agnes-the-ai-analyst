@@ -1678,6 +1678,8 @@ def _space_member_add(ctx: _Ctx) -> None:
         "Position",
         str(position) if position is not None else "Append a new member; preserve an existing member's position",
     )
+    label = ctx.get("group_label")
+    ctx.fact("Group", str(label) if isinstance(label, str) and label.strip() else "Keep the current group")
     ctx.note("Membership does not grant access to the member artifact. Its sharing stays independent.")
 
 
