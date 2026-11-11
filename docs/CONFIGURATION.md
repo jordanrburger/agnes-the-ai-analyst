@@ -898,6 +898,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 | Under `approval_policy: auto`, settle proposals whose checks show no gain | `corporate_memory_v2.settle_unproven` | `false` | `get_memory_config()` |
+| Flag memory checks that may give their answer away, let a reliable neighbouring-item check fail a proposal only by the margin, hold proposals whose only evidence was withdrawn | `corporate_memory_v2.check_fair_scoring` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach or correct, where the written-down description of the data is

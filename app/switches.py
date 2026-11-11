@@ -2111,6 +2111,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_check_fair_scoring",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-10",
+        config_keys=("corporate_memory_v2", "check_fair_scoring"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Makes a memory check's verdict mean what it says. Checks are drafted with a rule against questions "
+            "that state their own answer, and a check whose question holds most of its answer is flagged. A "
+            "neighbouring item's check fails a proposal only when it got worse by at least the margin and last "
+            "passed cleanly with its own item; one that did not is left out and its item re-checked, and a "
+            "proposal verified that way waits for the re-check to pass before automatic approval applies it. The "
+            "proposal's own checks still fail on any drop. A waiting proposal whose only evidence was withdrawn "
+            "says so and is never approved automatically; under `approval_policy: auto` it closes after 7 days "
+            "without live evidence. Needs `corporate_memory_v2` on. Off: checks are drafted, scored and shown "
+            "as before."
+        ),
+    ),
+    Switch(
         name="memory_proposal_merge",
         purpose="rollout",
         issue=3258,

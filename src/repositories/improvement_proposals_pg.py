@@ -513,6 +513,49 @@ class ImprovementProposalsPgRepository:
         )
         return {row[0] for row in conn.execute(stmt)}
 
+    def evidence_withdrawn_at(
+        self, proposal_ids: Sequence[str], *, reader: MemoryReader, conn: Connection | None = None
+    ) -> dict[str, datetime]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return {}
+        stmt = self._withdrawn_support().where(
+            self._evidence.c.proposal_id.in_(wanted), self._evidence.c.proposal_id.in_(self._admitted(reader))
+        )
+        if conn is not None:
+            return {row[0]: row[1] for row in conn.execute(stmt)}
+        with self._engine.connect() as own:
+            return {row[0]: row[1] for row in own.execute(stmt)}
+
+    def open_with_withdrawn_evidence(self, *, before: datetime, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        withdrawn = self._withdrawn_support().subquery()
+        stmt = (
+            sa.select(proposals.c.id)
+            .join(withdrawn, withdrawn.c.proposal_id == proposals.c.id)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status.in_(OPEN_STATUSES),
+                proposals.c.id.in_(self._admitted(reader)),
+                withdrawn.c.withdrawn_at <= before,
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [row[0] for row in conn.execute(stmt)]
+
+    def _withdrawn_support(self) -> sa.Select:
+        evidence = self._evidence
+        support = evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS)
+        return (
+            sa.select(evidence.c.proposal_id, sa.func.max(evidence.c.withdrawn_at).label("withdrawn_at"))
+            .where(support)
+            .group_by(evidence.c.proposal_id)
+            .having(sa.func.count().filter(evidence.c.withdrawn_at.is_(None)) == 0)
+        )
+
     def has_open_for_target(
         self,
         *,

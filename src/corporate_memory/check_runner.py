@@ -27,7 +27,7 @@ from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
 from src.corporate_memory.check_judge import ClaimJudge, Judge, JudgeError
 from src.corporate_memory.check_recovery import recover, recovery_on
-from src.corporate_memory.checks import requeue_budget_waiting, requeue_now_checkable
+from src.corporate_memory.checks import request_item_rechecks, requeue_budget_waiting, requeue_now_checkable
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
     ARM_CANDIDATE,
@@ -47,9 +47,15 @@ from src.corporate_memory.check_scoring import (
 )
 from src.corporate_memory.check_sessions import check_audience, not_checkable_reason, runner_domain_ids
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
+from src.corporate_memory.neighbour_checks import FAIR_SCORED, SKIPPED_UNRELIABLE, unstable_checks
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
-from src.corporate_memory.policy import redrafts_unproven, settles_unproven
-from src.corporate_memory.review import auto_apply_if_allowed, close_already_known, sweep_verified
+from src.corporate_memory.policy import fair_scoring, redrafts_unproven, settles_unproven
+from src.corporate_memory.review import (
+    auto_apply_if_allowed,
+    close_already_known,
+    close_evidence_withdrawn,
+    sweep_verified,
+)
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import CHECKABLE_TARGET_KINDS, STATUS_EVALUATING
@@ -408,6 +414,7 @@ def _draft(proposal: Mapping, extractor, catalog: Catalog, *, deadline: float) -
         known_tables=catalog.tables,
         known_metrics=catalog.metrics,
         timeout_s=_draft_timeout(deadline),
+        fair=fair_scoring(get_memory_config()),
     )
 
 
@@ -613,6 +620,8 @@ def _close_runs(
     *,
     partial: bool,
     stopped_early: bool = False,
+    skipped: Collection[str] = (),
+    fair: bool = False,
 ) -> tuple[list[ArmResult], float]:
     repo = memory_checks_repo()
     roles = {(check["id"], arm): role for check, role, _, arm in plan}
@@ -630,7 +639,12 @@ def _close_runs(
             verdict=run_verdict(passes, len(counted), 0) if counted or not partial else None,
             passes=passes,
             attempts=len(counted),
-            detail={"errors": _run_errors(attempts), **({STOPPED_EARLY: True} if stopped_early else {})},
+            detail={
+                "errors": _run_errors(attempts),
+                **({STOPPED_EARLY: True} if stopped_early else {}),
+                **({SKIPPED_UNRELIABLE: True} if check_id in skipped else {}),
+                **({FAIR_SCORED: True} if fair else {}),
+            },
             retrieval_set=sorted({i for a in counted for i in (a.get("detail") or {}).get("delivered_ids") or []}),
             attempts_detail=[
                 {"session_id": a["session_id"], "ordinal": a["ordinal"], "status": a["status"]} for a in attempts
@@ -651,12 +665,21 @@ def _close(
     positions_failed: bool = False,
     futile: bool = False,
 ) -> str:
-    results, total = _close_runs(evaluation, plan, runs, partial=futile, stopped_early=futile)
+    fair = fair_scoring(get_memory_config())
+    skipped = _unreliable_neighbours(evaluation, plan) if fair and not futile else set()
+    results, total = _close_runs(
+        evaluation, plan, runs, partial=futile, stopped_early=futile, skipped=skipped, fair=fair and not futile
+    )
     revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
     verdict = (
         futile_verdict(results, margin=float(evaluation["margin"]), revised=revised)
         if futile
-        else score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
+        else score_evaluation(
+            [r for r in results if r.check_id not in skipped],
+            margin=float(evaluation["margin"]),
+            revised=revised,
+            fair=fair,
+        )
     )
     if futile and settles_unproven(get_memory_config()):
         verdict = proven_verdict(results, verdict, margin=float(evaluation["margin"]), revised=revised)
@@ -679,6 +702,24 @@ def _close(
         if _settle_without_review(proposal_id, verdict.status, reason) is None:
             file_for_proposal(proposal_id)
     return FINISHED
+
+
+def _unreliable_neighbours(evaluation: Mapping, plan: Sequence[Step]) -> set[str]:
+    neighbours = {check["id"]: check.get("item_id") for check, role, _, _ in plan if role == ROLE_REGRESSION}
+    if not neighbours:
+        return set()
+    unstable = unstable_checks(neighbours, before=_started_at(evaluation))
+    if unstable:
+        request_item_rechecks(sorted({str(neighbours[c]) for c in unstable if neighbours[c]}))
+    return unstable
+
+
+def _started_at(evaluation: Mapping) -> datetime:
+    started = evaluation.get("started_at")
+    if started is None:
+        stored = memory_checks_repo().get_evaluation(evaluation["id"], reader=MemoryReader.organisation()) or {}
+        started = stored.get("started_at")
+    return started or datetime.now(UTC)
 
 
 def _settled_reason(proposal_id: str, verdict: Verdict) -> str:
@@ -717,6 +758,14 @@ def _sweep_verified() -> int:
         return sweep_verified()["applied"]
     except Exception:
         logger.exception("memory checks: re-applying verified proposals failed; they wait for the next tick")
+        return 0
+
+
+def _close_evidence_withdrawn(moment: datetime) -> int:
+    try:
+        return close_evidence_withdrawn(moment)
+    except Exception:
+        logger.exception("memory checks: closing proposals whose evidence was withdrawn failed; next tick retries")
         return 0
 
 
@@ -1013,6 +1062,7 @@ def _tick(
     stats["stale"] = _sweep_stale(moment, owner) + _close_decided_waits()
     stats["orphaned"] = _requeue_orphans(moment)
     stats["auto_applied"] = _sweep_verified()
+    stats["evidence_withdrawn_closed"] = _close_evidence_withdrawn(moment)
     if not _room_for_an_attempt(deadline):
         return stats
     budget = CheckBudget(config)

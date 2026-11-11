@@ -8269,6 +8269,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and without it are drafted again once before the proposal waits for a person."
             ),
         },
+        "check_fair_scoring": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Flag checks whose question may give away its answer, fail a proposal on a neighbouring item's "
+                "check only when that check is reliable and got worse by at least the margin, and hold proposals "
+                "whose only evidence was withdrawn."
+            ),
+        },
         "proposal_merge": {
             "kind": "bool",
             "default": False,

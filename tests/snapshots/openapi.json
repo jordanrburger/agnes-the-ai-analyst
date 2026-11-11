@@ -75641,6 +75641,12 @@
               }
             ]
           },
+          "may_give_away_answer": {
+            "default": false,
+            "description": "Most of what a right answer says already appears in the question, so the check may pass with or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the check or changes its verdict.",
+            "title": "May Give Away Answer",
+            "type": "boolean"
+          },
           "must_not_say": {
             "description": "Phrases only a wrong answer would assert.",
             "items": {
@@ -75791,6 +75797,12 @@
               }
             ],
             "title": "Item Id"
+          },
+          "may_give_away_answer": {
+            "default": false,
+            "description": "Most of what a right answer says already appears in the question, so the check may pass with or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the check or changes its verdict.",
+            "title": "May Give Away Answer",
+            "type": "boolean"
           },
           "must_not_say": {
             "description": "Phrases only a wrong answer would assert.",
@@ -76475,6 +76487,22 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "worse_from": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own",
+                  "neighbour"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `regression`: `own` when one of the proposal's own checks got worse, `neighbour` when only a neighbouring item's check did. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+            "title": "Worse From"
           }
         },
         "required": [
@@ -78052,6 +78080,18 @@
               }
             ]
           },
+          "evidence_withdrawn_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the proposal's last live evidence was withdrawn, while it has none left; such a proposal is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+            "title": "Evidence Withdrawn At"
+          },
           "evidence_withheld": {
             "default": false,
             "description": "True when the caller reviews this finding as its metric owner: `evidence` is empty and `evidence_summary` says how much evidence there is, from how many people and when.",
@@ -78534,6 +78574,18 @@
             "description": "How many people the live evidence comes from; the same count `evidence_summary.people` gives.",
             "title": "Evidence People",
             "type": "integer"
+          },
+          "evidence_withdrawn_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the proposal's last live evidence was withdrawn, while it has none left; such a proposal is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+            "title": "Evidence Withdrawn At"
           },
           "failing_check": {
             "anyOf": [
@@ -79964,6 +80016,35 @@
             "title": "Margin",
             "type": "number"
           },
+          "neighbour_hold": {
+            "anyOf": [
+              {
+                "enum": [
+                  "recheck_pending",
+                  "unreliable",
+                  "recheck_missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a verified result reached by leaving out an unreliable neighbouring check whose item is still active: `recheck_pending` while that check's re-check has not settled, `unreliable` when the re-check did not pass cleanly, `recheck_missing` when no re-check ran within 3 days. Automatic approval waits in every case; after `unreliable` or `recheck_missing` the proposal waits for a person.",
+            "title": "Neighbour Hold"
+          },
+          "neighbour_margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far a neighbouring item's check must drop to fail the proposal (the evaluation's margin); null while the `memory_check_fair_scoring` switch is off, when any drop fails.",
+            "title": "Neighbour Margin"
+          },
           "reason": {
             "anyOf": [
               {
@@ -79999,6 +80080,14 @@
             "description": "The check stopped once the proposal could no longer pass, so the remaining runs were not paid for. A null `baseline_rate` or `candidate_rate` is an arm whose runs did not finish.",
             "title": "Stopped Early",
             "type": "boolean"
+          },
+          "unstable_checks": {
+            "description": "Neighbouring items' checks left out of the verdict because they did not pass cleanly with their own item before this evaluation; each item is re-checked. Empty while the `memory_check_fair_scoring` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryWorseCheckOut"
+            },
+            "title": "Unstable Checks",
+            "type": "array"
           },
           "worse_checks": {
             "description": "Checks that got more answers wrong with the proposal than without it.",
@@ -100204,6 +100293,17 @@
           "stuck_on_budget": {
             "$ref": "#/components/schemas/ReviewBucketOut",
             "description": "Memory proposals whose checks stopped because the daily check budget ran out. Age is since that run stopped."
+          },
+          "stuck_on_neighbour_recheck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewBucketOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Memory proposals that would be applied automatically but wait for a neighbouring item's re-check first, at most 3 days; one that needs a person anyway stays in waiting_on_person. Age is since their checks finished. Null while fair check scoring is off."
           },
           "stuck_unchecked": {
             "$ref": "#/components/schemas/ReviewBucketOut",

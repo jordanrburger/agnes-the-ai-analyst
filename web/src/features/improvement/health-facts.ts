@@ -28,6 +28,15 @@ function bucketValue(bucket: Bucket, now: Date): string {
 
 export function reviewWorkFacts(work: ReviewWork, now: Date = new Date()): StripFact[] {
   const parts = openParts(work)
+  const neighbourRecheck: StripFact[] = work.stuck_on_neighbour_recheck
+    ? [
+        {
+          label: 'Stuck: waiting for a neighbour re-check',
+          value: bucketValue(work.stuck_on_neighbour_recheck, now),
+          hint: "Memory proposals that would be applied automatically but are not yet: a neighbouring item's check was left out of their score because it has not passed reliably with its own item, and that item is re-checked first. After 3 days without a result they wait on a person.",
+        },
+      ]
+    : []
   return [
     {
       label: 'Proposals to review',
@@ -49,6 +58,7 @@ export function reviewWorkFacts(work: ReviewWork, now: Date = new Date()): Strip
       value: bucketValue(work.stuck_unchecked, now),
       hint: 'Memory proposals with no checks and none queued. They are queued once more, then go to a person.',
     },
+    ...neighbourRecheck,
   ]
 }
 

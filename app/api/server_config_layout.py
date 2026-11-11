@@ -6759,6 +6759,15 @@ FIELDS: dict[str, _Field] = {
         "checks again once when they fail with and without it.",
         "control": "toggle",
     },
+    "corporate_memory_v2.check_fair_scoring": {
+        "label": "Score memory checks fairly",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Flag checks that may give their answer away, let a reliable neighbouring item's check fail a "
+        "proposal only when it clearly got worse, and hold proposals whose only evidence was withdrawn.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",
