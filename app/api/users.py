@@ -587,6 +587,25 @@ def _sync_owned_agent_declines(user_id: str) -> None:
         logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
 
 
+def _pending_offer_ids(user_id: str) -> list[str]:
+    try:
+        from src.artifacts.ownership_offers import pending_ids_for_user
+
+        return pending_ids_for_user(user_id)
+    except Exception:
+        logger.warning("users: could not list ownership offers of %s", user_id, exc_info=True)
+        return []
+
+
+def _resolve_deleted_offer_notices(offer_ids: list[str]) -> None:
+    try:
+        from src.artifacts.ownership_offers import resolve_notices_of_deleted
+
+        resolve_notices_of_deleted(offer_ids)
+    except Exception:
+        logger.warning("users: could not resolve ownership offer notices", exc_info=True)
+
+
 def _cancel_ownership_offers(user_id: str) -> None:
     try:
         from src.artifacts.ownership_offers import cancel_for_user
@@ -841,14 +860,15 @@ async def delete_user(
         await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
     if sync_group_count:
         sync_groups.delete_all_for_owner(target["id"], user["id"])
+    offer_ids = _pending_offer_ids(user_id)
     try:
-        _cancel_ownership_offers(user_id)
         repo.delete(user_id)
     except sa_exc.IntegrityError:
         owned = _owned_content(target["id"])
         if not owned:
             raise
         raise _owned_content_conflict(owned) from None
+    _resolve_deleted_offer_notices(offer_ids)
     _audit(conn, user["id"], "user.delete", user_id, {"email": target_email})
 
     if hard:

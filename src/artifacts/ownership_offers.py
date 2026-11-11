@@ -466,3 +466,27 @@ def cancel_for_user(user_id: str, reason: str) -> list[str]:
         return []
     settle_closed(ids, reason)
     return ids
+
+
+def pending_ids_for_user(user_id: str) -> list[str]:
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        transfers = _transfers()
+    except RequiresPostgresBackend:
+        return []
+    ids: list[str] = []
+    for column in ("to_user_id", "from_user_id"):
+        offset = 0
+        while True:
+            rows = transfers.list_pending(**{column: user_id}, limit=200, offset=offset)
+            ids += [row["id"] for row in rows]
+            if len(rows) < 200:
+                break
+            offset += 200
+    return list(dict.fromkeys(ids))
+
+
+def resolve_notices_of_deleted(transfer_ids: list[str]) -> None:
+    for transfer_id in transfer_ids:
+        resolve_offer_notice(transfer_id, _DEFAULT_CLOSE_OUTCOME, None)

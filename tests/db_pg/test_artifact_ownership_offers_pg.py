@@ -227,7 +227,10 @@ def test_trash_closes_the_offer_for_good_and_restore_does_not_reopen_it(env):
     assert row["status"] == "cancelled" and row["close_reason"] == "trashed"
     assert c.post(f"/api/artifacts/{env['pid']}/restore", headers=env["h"]["owner"]).status_code == 200
     assert _error(_act(env, "accept", tid, "bob1")) == "transfer_closed"
-    assert c.get("/api/me/artifact-ownership-transfers", headers=env["h"]["bob1"]).json() == {"items": [], "has_more": False}
+    assert c.get("/api/me/artifact-ownership-transfers", headers=env["h"]["bob1"]).json() == {
+        "items": [],
+        "has_more": False,
+    }
     assert len(_audit(env, "artifact.ownership.offer_close")) == 1
 
 
@@ -579,3 +582,21 @@ def test_concurrent_accept_and_trash_leave_one_consistent_outcome(env):
     else:
         assert out["accept"].status_code == 409 and _error(out["accept"]) == "transfer_closed"
         assert row["status"] == "cancelled" and row["close_reason"] == "trashed" and owner == env["owner"]
+
+
+def test_a_failed_user_delete_leaves_offers_pending_and_logs_no_close(env, monkeypatch):
+    from sqlalchemy import exc as sa_exc
+
+    tid = _offer(env).json()["id"]
+
+    def refuse(self, user_id):
+        raise sa_exc.IntegrityError("delete", {}, Exception("owns content"))
+
+    monkeypatch.setattr("src.repositories.users_pg.UsersPgRepository.delete", refuse)
+    with pytest.raises(sa_exc.IntegrityError):
+        env["c"].delete("/api/users/bob1", headers=env["h"]["admin"])
+    assert _row(tid)["status"] == "pending"
+    assert _audit(env, "artifact.ownership.offer_close") == []
+    assert _notices("bob1", "artifact_ownership_offer") == [] or all(
+        n["resolved_at"] is None for n in _notices("bob1", "artifact_ownership_offer")
+    )
