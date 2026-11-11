@@ -80,6 +80,20 @@ def usage_from_openai(usage: Any) -> dict[str, int]:
     }
 
 
+def usage_from_openai_responses(usage: Any) -> dict[str, int]:
+    if usage is None:
+        return dict.fromkeys(TOKEN_KINDS, 0)
+    total = _int(_get(usage, "input_tokens"))
+    details = _get(usage, "input_tokens_details")
+    cached = _int(_get(details, "cached_tokens")) if details is not None else 0
+    return {
+        "input_tokens": max(total - cached, 0),
+        "output_tokens": _int(_get(usage, "output_tokens")),
+        "cache_read_tokens": cached,
+        "cache_creation_tokens": 0,
+    }
+
+
 def priced_as_for(
     model: str | None, *, batch: bool = False, external_rates: bool = False, long_prompt: bool = False
 ) -> dict[str, Any]:

@@ -17064,6 +17064,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/broker/openai/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Responses
+         * @description Forward one Responses call of a Copilot chat session to the OpenAI named provider that lists its model.
+         */
+        post: operations["broker_openai_responses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/otlp/v1/{signal}": {
         parameters: {
             query?: never;
@@ -123330,6 +123350,40 @@ export interface operations {
         };
     };
     broker_openai_chat_completions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's completion, passed through as it arrives */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    broker_openai_responses: {
         parameters: {
             query?: never;
             header?: never;

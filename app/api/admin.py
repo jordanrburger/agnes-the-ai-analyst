@@ -782,7 +782,7 @@ def _provider_host_refusal(field: str) -> HTTPException:
 
 
 def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None:
-    from app.chat.copilot_providers import PROVIDER_EFFORTS
+    from app.chat.copilot_providers import PROVIDER_EFFORTS, WIRE_BY_KIND
     from connectors.llm.providers import PROVIDER_KINDS, PROVIDER_NAME, SECRET_KEYS
     from connectors.llm.runtime import RUNTIME_ONLY_PROVIDERS, SWITCH
     from connectors.llm.vertex_provider import invalid_vertex_setting
@@ -845,11 +845,26 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             "ai_provider_incomplete", f"{path}.models", "models must list the model ids this provider serves"
         )
     if kind != "openai_compat":
-        for key in ("base_url", "structured_output", "verify_ssl", "reasoning_effort"):
+        for key in ("base_url", "structured_output", "verify_ssl"):
             if key in block:
                 raise _ai_routing_refusal(
                     "ai_provider_invalid", f"{path}.{key}", f"{key} applies to an openai_compat provider only"
                 )
+    if "reasoning_effort" in block:
+        effort = block["reasoning_effort"]
+        if kind not in WIRE_BY_KIND:
+            raise _ai_routing_refusal(
+                "ai_provider_invalid",
+                f"{path}.reasoning_effort",
+                "reasoning_effort applies to an openai or openai_compat provider only",
+            )
+        if not isinstance(effort, str) or effort not in PROVIDER_EFFORTS:
+            raise _ai_routing_refusal(
+                "ai_provider_invalid",
+                f"{path}.reasoning_effort",
+                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}; leave it out for a model that "
+                "takes no reasoning effort",
+            )
     if kind != "vertex" and "vertex" in block:
         raise _ai_routing_refusal("ai_provider_invalid", f"{path}.vertex", "vertex applies to a vertex provider only")
     if kind == "openai_compat":
@@ -879,14 +894,6 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             )
         if not isinstance(block.get("verify_ssl", True), bool):
             raise _ai_routing_refusal("ai_provider_invalid", f"{path}.verify_ssl", "verify_ssl is true or false")
-        effort = block.get("reasoning_effort")
-        if "reasoning_effort" in block and (not isinstance(effort, str) or effort not in PROVIDER_EFFORTS):
-            raise _ai_routing_refusal(
-                "ai_provider_invalid",
-                f"{path}.reasoning_effort",
-                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}; leave it out for a model that "
-                "takes no reasoning effort",
-            )
     if kind == "vertex":
         vertex = block.get("vertex")
         vertex = vertex if isinstance(vertex, dict) else {}
@@ -3860,11 +3867,17 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 
 def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
-    from app.chat.copilot_policy import ANTHROPIC_WIRE, select_model_policy, select_routing_policy
+    from app.chat.copilot_policy import (
+        ANTHROPIC_WIRE,
+        OPENAI_RESPONSES_WIRE,
+        select_model_policy,
+        select_routing_policy,
+    )
     from app.chat.copilot_providers import SWITCH as PROVIDERS_SWITCH
     from app.chat.copilot_providers import provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
+    from connectors.llm.runtime import SWITCH as RUNTIME_SWITCH
     from src.repositories import agents_repo, use_pg
 
     names = ("copilot_conversations", "chat_durable_turns", "agent_job_durable_runs", "agent_run_cancel")
@@ -3874,13 +3887,19 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         features = features if isinstance(features, dict) else {}
         return {name: coerce_flag_value(features.get(name), get_switch(name).default) for name in names}
 
-    def providers_on(config: dict) -> bool:
+    def switches_on(config: dict, *switches: str) -> bool:
         features = config.get("features")
         features = features if isinstance(features, dict) else {}
         return all(
             coerce_flag_value(features.get(get_switch(name).config_keys[-1]), get_switch(name).default)
-            for name in (PROVIDERS_SWITCH, "llm_model_routing")
+            for name in switches
         )
+
+    def providers_on(config: dict) -> bool:
+        return switches_on(config, PROVIDERS_SWITCH, "llm_model_routing")
+
+    def provider_switches(config: dict) -> tuple[bool, bool]:
+        return providers_on(config), switches_on(config, RUNTIME_SWITCH)
 
     previous = before.get("chat")
     previous = previous if isinstance(previous, dict) else {}
@@ -3896,7 +3915,10 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     activation = (
         (not old_controls["copilot_conversations"] and new_controls["copilot_conversations"])
         or (new_controls["copilot_conversations"] and selected and selection != old_selection)
-        or (will_be_active and (not was_active or policy_changed or providers_on(before) != providers_on(prospective)))
+        or (
+            will_be_active
+            and (not was_active or policy_changed or provider_switches(before) != provider_switches(prospective))
+        )
     )
     if not activation:
         return
@@ -3925,7 +3947,8 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
             raise TypeError("Copilot configuration must be an object")
         served = provider_models(_ai_block(prospective))
         for purpose in ("conversation", "work"):
-            if select_model_policy(settings, purpose=purpose, provider_models=served).wire == ANTHROPIC_WIRE:
+            wire = select_model_policy(settings, purpose=purpose, provider_models=served).wire
+            if wire == ANTHROPIC_WIRE:
                 continue
             if not providers_on(prospective):
                 refuse(
@@ -3934,6 +3957,14 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                     "This model comes from a named provider, which Copilot chat uses only while "
                     + PROVIDERS_SWITCH
                     + " and llm_model_routing are on; turn them on in the same save or set a Claude model.",
+                )
+            if wire == OPENAI_RESPONSES_WIRE and not switches_on(prospective, RUNTIME_SWITCH):
+                refuse(
+                    "copilot_model_providers_required",
+                    "chat.copilot." + purpose + ".model",
+                    "This model comes from an openai named provider, which exists only while "
+                    + RUNTIME_SWITCH
+                    + " is on; turn it on in the same save or set another model.",
                 )
         select_routing_policy(settings.get("routing", {}))
         budget = settings.get("background_run_budget_usd", 0.25)

@@ -2449,6 +2449,9 @@ ai:
       base_url: https://llm.example.internal/v1
       models: [qwen-3-coder]
       reasoning_effort: low    # optional
+    openai:
+      provider: openai         # needs features.inprocess_llm_runtime_enabled
+      models: [gpt-5-mini]
 chat:
   copilot:
     conversation:
@@ -2458,8 +2461,8 @@ chat:
 ```
 
 - **Which conversations.** An agent whose pinned model (`agents.model`) a
-  named provider of kind `openai_compat` lists. The agent's conversations and
-  its agent API runs then go to that provider.
+  named provider of kind `openai_compat` or `openai` lists. The agent's
+  conversations and its agent API runs then go to that provider.
 - **A model for every conversation with no pinned model.** Set
   `chat.copilot.conversation.model` to such a model and every interactive
   conversation whose agent pins no model runs on it; `chat.copilot.work.model`
@@ -2477,13 +2480,19 @@ chat:
   runs. So does a pinned Claude model the engine serves itself, even when a
   named provider lists the same id, and a model two providers list is served
   by neither.
-- **The wire.** It follows the provider's kind: an `openai_compat` provider is
-  spoken to with the OpenAI Chat Completions API. The in-sandbox Copilot
-  runtime sends `POST /chat/completions` to the loopback relay's `/openai`
-  prefix; the relay adds the session's `main` ticket and the broker route
-  `POST /api/broker/openai/chat/completions` forwards the call to the
-  provider's `base_url` + `/chat/completions`. No other path exists on that
-  route.
+- **The wire.** It follows the provider's kind; an admin does not choose it.
+  An `openai_compat` provider is spoken to with the OpenAI Chat Completions
+  API: the in-sandbox Copilot runtime sends `POST /chat/completions` to the
+  loopback relay's `/openai` prefix, the relay adds the session's `main`
+  ticket and the broker route `POST /api/broker/openai/chat/completions`
+  forwards the call to the provider's `base_url` + `/chat/completions`. An
+  `openai` provider is spoken to with the OpenAI Responses API: the runtime
+  sends `POST /responses` to the same prefix and the broker route
+  `POST /api/broker/openai/responses` forwards the call to OpenAI's own
+  address, `https://api.openai.com/v1/responses`; such a provider has no
+  `base_url`. Each route serves only the models of its own kind of provider
+  (`403 model_not_allowed` for the other kind's), and no other path exists
+  under that prefix.
 - **The key.** The provider's own vault row, `ai/providers/<name>/api_key`
   (`agnes admin ai-key set --provider <name>` or the provider's card), read by
   the broker on every call and sent as a bearer token. The sandbox holds a
@@ -2495,24 +2504,34 @@ chat:
   monthly token budget and run budget, as on the Claude path. A conversation
   held to a named provider's model is also refused on the Claude path
   (`403 model_not_allowed`), so it cannot reach another provider. The broker
-  turns on `stream_options.include_usage` for a streamed call, so the tokens
-  are always reported.
+  turns on `stream_options.include_usage` for a streamed Chat Completions
+  call, so the tokens are always reported. On the Responses route it sets
+  `store: false` on every call, so OpenAI keeps no copy of the response for
+  later retrieval; the Copilot runtime sends the whole conversation with each
+  call and needs none.
 - **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
   `high`) is sent with every call for its models. Leave it out for a model
   that takes no reasoning effort; the call then carries a temperature instead.
   A model that requires one of the two refuses the other, and the provider's
-  refusal reaches the chat as the turn's error.
+  refusal reaches the chat as the turn's error. For a model id it knows, the
+  Copilot runtime asks for reasoning even with the setting left out: a
+  reasoning summary on the Responses API, a default effort on Chat
+  Completions. OpenAI refuses that (`400`) for its models without reasoning,
+  such as the GPT-4.1 family, on either kind of provider, so list OpenAI's
+  reasoning models.
 - **No fallback.** With either switch off, no key, a `base_url` whose host is
-  not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, or `verify_ssl: false` on the
-  provider, the broker answers `503` with a code naming the cause
+  not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, `verify_ssl: false` on the
+  provider, or an `openai` provider while `inprocess_llm_runtime` is off, the
+  broker answers `503` with a code naming the cause
   (`copilot_model_providers_disabled`, `chat_provider_key_missing`,
-  `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`)
-  and nothing goes to another provider.
-- **What is recorded.** One `llm_calls` row per call with `provider`
-  `openai_compat` and the provider's name in `upstream`, priced with
-  `ai.prices` or the bundled price snapshot; a model neither knows is priced at
-  the most expensive tier. The call counts in the turn's usage and the
-  agent's budgets.
+  `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`,
+  `chat_provider_runtime_off`) and nothing goes to another provider.
+- **What is recorded.** One `llm_calls` row per call with the provider's kind
+  in `provider` (`openai_compat` or `openai`) and the provider's name in
+  `upstream`, priced with `ai.prices` or the bundled price snapshot; a model
+  neither knows is priced at the most expensive tier. Cached input the
+  provider reports is recorded as cache reads. The call counts in the turn's
+  usage and the agent's budgets.
 - **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
   model it does not know and compacts the conversation before that.
 - **Rollout.** The sandbox image must be of the same release as the server: an
@@ -2524,7 +2543,9 @@ chat:
   refused when it would leave `chat.copilot.conversation.model` or
   `chat.copilot.work.model` on a named provider's model that chat cannot use:
   with `copilot_model_providers` or `llm_model_routing` off
-  (`copilot_model_providers_required`), on a model no provider lists
+  (`copilot_model_providers_required`), with `inprocess_llm_runtime` off
+  while the model comes from an `openai` provider (the same code), on a model
+  no provider lists
   (`copilot_policy_invalid`), or by removing the model from its provider
   (`ai_provider_model_still_default`). An instance file edited by hand into
   that state still starts chat, and every turn with no pinned model then fails

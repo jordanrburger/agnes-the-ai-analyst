@@ -1433,9 +1433,10 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Copilot conversations on a named provider's models. On, together with `llm_model_routing`, an agent "
-            "on the Copilot chat engine that pins a model an `openai_compat` named provider lists in "
+            "on the Copilot chat engine that pins a model an `openai_compat` or `openai` named provider lists in "
             "`ai.providers` runs its conversations on that provider: the broker sends each call to the "
-            "provider's `base_url` with the provider's own key from the vault, checks the agent's budgets and "
+            "provider's `base_url`, or to OpenAI for an `openai` provider (which also needs "
+            "`inprocess_llm_runtime`), with the provider's own key from the vault, checks the agent's budgets and "
             "records the call in `llm_calls` under the provider's name. A provider's optional `reasoning_effort` "
             "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
             "The same holds for every conversation with no pinned model once `chat.copilot.conversation.model` "
