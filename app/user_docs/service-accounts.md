@@ -139,7 +139,8 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
   only it changes, set their members and delete them. It can take any free
   group name, and directory syncs skip its groups.
 - **Find users** (`read:user-lookup`): find the user id of a person by exact
-  id, email or linked identity, and nothing else about them.
+  id, email or linked identity, and nothing else about them. Someone who has
+  never signed in is not found until their first SSO sign-in.
 - **Report service problems** (`write:service-problems`): tell every admin
   in their inbox about a problem the job cannot fix itself.
 

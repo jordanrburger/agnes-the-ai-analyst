@@ -1317,6 +1317,10 @@ Audited as `user.lookup` with the counts, never the values.
 
 Writes are audited per group as `user_group.*` actions with `source: owner`; a
 write made with a job run token adds `data_app_slug` and `job_run_id`.
+A person who has never signed in has no account yet, so the lookup cannot find
+them and they cannot be added; they join at the job's first run after their
+first SSO sign-in.
+
 `DELETE /api/users/{user_id}` of an account that owns groups is `409
 owns_groups` (with `group_count`) unless `delete_owned_groups=true`, which
 deletes the groups, their members and grants first.
@@ -1328,8 +1332,10 @@ whose token carries the `write:service-problems` token scope; anything else is
 `403 token_scope_required`. Agnes puts that scope only on the token of a job
 run of an app bound to a service account that has it as a job right
 (`job_scopes`): the hand-mint path refuses it with `422 token_scope_invalid`. Needs the
-`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
-and Postgres app-state.
+`data_app_jobs` switch (`409 data_app_jobs_disabled` while it is off)
+and Postgres app-state. Problems are kept per job (`service-account:<account
+id>:<app slug>:<job>`), so a complete report from one job never closes another
+job's problems on the same account.
 
 - `PUT /api/service-problems` — body `{problems: [{key, title, body?}],
   complete}`. Every admin gets one **Service problem** item in Needs you per

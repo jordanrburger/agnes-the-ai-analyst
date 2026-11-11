@@ -191,7 +191,9 @@ ID or an email), attach an access policy to the table.
   Grant an owned group tables as usual. Row rules name groups by name, so
   when an integration deletes its groups it must remove its rules. Deleting
   an account that owns groups deletes them too, with their members and the
-  table grants on them, after you confirm it.
+  table grants on them, after you confirm it. A person who has never signed
+  in cannot be added by an integration yet; they join at its first run after
+  their first SSO sign-in.
 - **Require a linked identity.** A policy can also refuse everyone whose
   {{ brand }} account was never signed in with SSO for your Entra tenant:
   `agnes admin update-table <table> --require-identity entra_oidc:<tenant
