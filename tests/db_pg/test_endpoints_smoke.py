@@ -567,7 +567,11 @@ class TestApprovalLevelSmoke:
 
 class TestPeopleAndCapabilitiesSmoke:
     def test_round_trip(self, seeded_app_both):
-        c, admin, analyst = seeded_app_both["client"], _admin_headers(seeded_app_both), _analyst_headers(seeded_app_both)
+        c, admin, analyst = (
+            seeded_app_both["client"],
+            _admin_headers(seeded_app_both),
+            _analyst_headers(seeded_app_both),
+        )
         switches = {"sections": {"features": {"directory": True, "people": True, "capabilities": True}}}
         assert c.post("/api/admin/server-config", json=switches, headers=admin).status_code == 200
         reads = {
