@@ -224,6 +224,8 @@ def test_a_no_tool_claim_counts_only_in_a_turn_that_neither_searched_nor_hit_ano
     assert failure_signatures(searched_elsewhere) == {"claimed_no_tool": ()}
     needless = Message("assistant", "None of my tools are needed; here is the answer.", turn_id="t3")
     assert failure_signatures(_record(messages=(needless,))) == {}
+    unavailable = Message("assistant", "None of my tools are available for this.", turn_id="t4")
+    assert failure_signatures(_record(messages=(unavailable,))) == {"claimed_no_tool": ()}
 
 
 def test_a_missing_upload_read_counts_only_when_the_path_is_under_uploads():

@@ -303,8 +303,8 @@ _NO_TOOL_RE = re.compile(
     r"|nevidím (?:\w+ )?nástroj"
     r"|nástroj\w* (?:[\w-]+ ){0,4}(?:není|nejsou) (?:k dispozici|dostupn)"
     r"|nástroj\w* (?:[\w-]+ ){0,4}v mém seznamu (?:není|nejsou)"
-    r"|none of (?:my|the) (?:[\w-]+ ){0,2}tools? (?:can|could|lets?|allows?|supports?|handles?|touch(?:es)?"
-    r"|covers?|reach(?:es)?|does|do|offers?|provides?|works?)\b"
+    r"|none of (?:my|the) (?:[\w-]+ ){0,2}tools? (?:(?:is|are) (?:able|available|enabled|connected)|can|could"
+    r"|lets?|allows?|supports?|handles?|touch(?:es)?|covers?|reach(?:es)?|does|do|offers?|provides?|works?)\b"
     r"|(?:can't|cannot|can’t) open (?:that|this|the) link from here\b"
     r")",
     re.IGNORECASE,
