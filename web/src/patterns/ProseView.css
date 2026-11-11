@@ -73,7 +73,7 @@
 }
 
 .prose-view__nav a[aria-current='page'] {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
   background: var(--ds-surface-dim);
   font-weight: var(--fw-600, 600);
 }
@@ -106,7 +106,7 @@
 }
 
 .prose-view__toc a:hover {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .prose-view__toc-sub {
