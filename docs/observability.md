@@ -2016,17 +2016,23 @@ One definition, so every report of `agnes_event` reads the same:
 | Rate | Rows | Counts as an error | Left out |
 |---|---|---|---|
 | Agent run failure rate | `event = 'agent.run_ended'`, `status` in the `attrs` JSON | `status = 'failed'` | `needs_attention` and `cancelled` are reported as their own outcomes |
-| Tool call error rate | `event = 'tool.called'` with a known `ok` | `ok = false` | `actor_kind = 'system'` (service accounts and other non-human callers) and rows with an empty `ok` |
+| Tool call error rate, people | `event = 'tool.called'`, `actor_kind = 'person'`, with a known `ok` | `ok = false` | rows with an empty `ok`; calls by `actor_kind = 'system'` (service accounts) or `'agent'` are reported as their own rates |
 
 `ok` is false for `failed`, `needs_attention` and `cancelled` runs alike, so a rate
 from `ok` alone overstates failures. `needs_attention` does not mean the run failed:
 it produced an answer, and an unattended tool approval was automatically denied
 (`app/agnes_features/pages/technical.md`, *When an unattended run needs a person*). The
-fix for those runs is the agent owner's tool pre-approvals, not a retry.
+fix for a denied tool call is the agent owner's tool pre-approvals, not a retry; a plan
+approval is never auto-approved, so a run that asks for one ends `needs_attention`
+whatever the pre-approvals say.
 
 A table that was filled by an earlier hand-made load as well as by the event
-backfill can hold the same action twice under different event ids. Count distinct
-people, or match rows on person, time and event, before reporting totals.
+backfill can hold the same action twice under different event ids. A people metric
+(active people, retention) is unaffected, because it counts distinct `person_id`.
+For a count of actions, drop the row with the earlier `captured_at` when two rows of
+one `instance` share `person_id`, `occurred_at` and `event`; two genuinely
+simultaneous actions by one person can still collapse into one, which is rare at
+millisecond resolution.
 
 ## No telemetry vendor
 
