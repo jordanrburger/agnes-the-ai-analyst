@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.artifacts_admin import hide_private_error, transfer_ownership_locked
-from app.artifacts.access import effective_levels, human_id
+from app.artifacts.access import effective_level, effective_levels, human_id
 from app.auth.access import require_admin, require_admin_not_agent_token
 from app.auth.super_admin import guard_ownership_transfer, guard_protected_account
 from src.artifacts.handover_warnings import Lookups, safe_handover_warnings, warning_context
@@ -228,7 +228,7 @@ def _warning_counts(repo: Any, actor: Any, owner_id: str, lookups: Lookups) -> t
         rows = repo.owned_artifact_rows(owner_id, after=cursor, limit=1000)
         views = _title_view(repo, actor, [r["id"] for r in rows])
         for row in rows:
-            if views.get(row["id"], (None, False))[1]:
+            if views.get(row["id"], (None, True))[1]:
                 hidden += 1
                 continue
             for warning in safe_handover_warnings(row, lookups):
@@ -263,7 +263,7 @@ def owned_by(
     titles = _title_view(repo, user, [r["id"] for r in page])
     artifacts = []
     for row in page:
-        title, hidden = titles.get(row["id"], (row.get("title"), False))
+        title, hidden = titles.get(row["id"], (None, True))
         if hidden:
             artifacts.append(OwnedArtifactOut(id=row["id"], title_hidden=True, details_hidden=True))
             continue
@@ -308,6 +308,7 @@ def _transfer_one(
 
     def check(pub: dict) -> None:
         seen["pub"] = pub
+        seen["unreadable"] = effective_level(actor, pub) is None
         try:
             seen["context"] = warning_context(repo, artifact_id)
         except Exception:
@@ -402,8 +403,17 @@ def reassign(
     stopped_early = False
     inactive_stop = False
 
-    def add(artifact_id: str, outcome: str, error: dict[str, Any] | None = None, **extra: Any) -> None:
+    def add(
+        artifact_id: str,
+        outcome: str,
+        error: dict[str, Any] | None = None,
+        locked_hidden: bool | None = None,
+        **extra: Any,
+    ) -> None:
         title, hidden = titles.get(artifact_id, (None, False))
+        if locked_hidden is not None:
+            hidden = locked_hidden
+            title = None if hidden else title
         if hidden:
             extra = {"warnings": None, "workflow_handover": None}
             error = hide_private_error(error)
@@ -440,7 +450,7 @@ def reassign(
         warnings = safe_handover_warnings(seen.get("context"), lookups) if "pub" in seen else None
         if outcome == "moved":
             counts["moved"] += 1
-            add(artifact_id, "moved", None, warnings=warnings, workflow_handover=handover)
+            add(artifact_id, "moved", None, seen.get("unreadable"), warnings=warnings, workflow_handover=handover)
             log_safe(
                 user_id=human_id(user),
                 action="artifact.ownership.transfer",
@@ -453,7 +463,7 @@ def reassign(
                 },
             )
             continue
-        add(artifact_id, outcome, error, warnings=warnings)
+        add(artifact_id, outcome, error, seen.get("unreadable"), warnings=warnings)
         if outcome == "already_owned":
             counts["already_owned"] += 1
         elif outcome in ("owner_changed", "trashed"):

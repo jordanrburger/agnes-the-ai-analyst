@@ -538,3 +538,40 @@ def test_a_content_admin_gets_no_audience_gap_for_an_artifact_they_cannot_read(c
     single = w["c"].post(f"{BASE}/{b}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
     assert single.status_code >= 400 and single.json()["detail"]["details_hidden"] is True
     assert "gap" not in single.json()["detail"]
+
+
+def test_read_access_revoked_before_the_locked_step_hides_the_result(content_admin_mode, monkeypatch):
+    from app.api import artifacts_handover as mod
+    from src.repositories import artifacts_repo
+
+    w = content_admin_mode
+    (a,) = w["make"](1)
+    with artifacts_repo().engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, a, {"admin1": "read"}, actor_id="analyst1")
+    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda pub, **kw: False)
+    real = mod.transfer_ownership_locked
+
+    def revoke_first(*args, **kwargs):
+        with artifacts_repo().engine.begin() as conn:
+            artifacts_repo().replace_user_grants(conn, a, {}, actor_id="analyst1")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "transfer_ownership_locked", revoke_first)
+    result = _reassign(w, [a]).json()["results"][0]
+    assert result["details_hidden"] is True and result["title"] is None
+    assert result["error"]["details_hidden"] is True and "gap" not in result["error"]
+
+
+def test_an_artifact_missing_from_the_readability_lookup_is_treated_as_hidden(world, monkeypatch):
+    world["make"](2)
+    monkeypatch.setattr("app.api.artifacts_handover._title_view", lambda *args, **kwargs: {})
+    owned = world["c"].get(f"{BASE}/owned-by/analyst1", headers=world["admin"]).json()
+    assert [row["details_hidden"] for row in owned["data"]] == [True, True]
+    assert owned["warning_counts"] == {} and owned["hidden_count"] == 2
+
+
+def test_the_cli_continuation_hint_quotes_a_cursor_with_a_pipe(capsys):
+    from cli.commands.admin_artifacts import _more_hint
+
+    _more_hint({"has_more": True, "next_cursor": "2026-01-01T00:00:00+00:00|abc"})
+    assert "--cursor '2026-01-01T00:00:00+00:00|abc'" in capsys.readouterr().out

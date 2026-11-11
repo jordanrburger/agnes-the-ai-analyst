@@ -163,17 +163,18 @@ def transfer_ownership(
         if not is_user_admin(human_id(user)):
             raise HTTPException(status_code=403, detail={"error": "forbidden", "message": "admin access required"})
 
-    def check(pub: dict) -> None:
-        guard_ownership_transfer(user, str(pub.get("owner_user_id") or ""), new_owner)
-
     from app.artifacts.access import at_least, effective_level
 
-    before = repo.get(artifact_id)
-    unreadable = before is not None and effective_level(user, before) is None
+    locked: dict[str, bool] = {}
+
+    def check(pub: dict) -> None:
+        locked["unreadable"] = effective_level(user, pub) is None
+        guard_ownership_transfer(user, str(pub.get("owner_user_id") or ""), new_owner)
+
     try:
         transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
     except HTTPException as exc:
-        if unreadable and isinstance(exc.detail, dict):
+        if locked.get("unreadable", True) and isinstance(exc.detail, dict):
             raise HTTPException(status_code=exc.status_code, detail=hide_private_error(exc.detail)) from exc
         raise
     updated = repo.get(artifact_id)

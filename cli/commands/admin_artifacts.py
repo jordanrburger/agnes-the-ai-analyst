@@ -12,6 +12,7 @@ Thin wrappers over `app/api/artifacts_admin.py` (usage, transfer-ownership),
 from __future__ import annotations
 
 import json
+import shlex
 
 import typer
 
@@ -112,7 +113,7 @@ def _get_page(path: str, limit: int, cursor: str | None) -> dict:
 
 def _more_hint(body: dict) -> None:
     if body.get("has_more"):
-        typer.echo(f"More results: repeat with --cursor {body.get('next_cursor')}")
+        typer.echo(f"More results: repeat with --cursor {shlex.quote(str(body.get('next_cursor')))}")
 
 
 @admin_artifacts_app.command("deactivated-owners", rich_help_panel=_PANEL_OWNERSHIP)
