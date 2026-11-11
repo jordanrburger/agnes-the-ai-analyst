@@ -988,9 +988,9 @@ def get_cover(
         raise _translate(exc) from exc
     if w == covers.THUMBNAIL_WIDTH:
         data = covers.thumbnail(data)
-    from src.repositories import artifact_access_ends_repo
+    from app.artifacts.access import access_end_rows
 
-    cache = "private, no-store" if artifact_access_ends_repo().has_any(str(pub["id"])) else "private, max-age=300"
+    cache = "private, no-store" if access_end_rows(str(pub["id"])) else "private, max-age=300"
     return Response(
         content=data,
         media_type=content_type,

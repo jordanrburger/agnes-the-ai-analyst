@@ -286,13 +286,10 @@ def _resolve_share_users(
 
 def _share_users(resource_id: str) -> list[dict[str, Any]]:
     """The direct grants as the Share dialog shows them."""
-    from src.repositories import artifact_access_ends_repo, artifacts_repo
+    from app.artifacts.access import access_end_rows
+    from src.repositories import artifacts_repo
 
-    ends = {
-        row["target_id"]: row
-        for row in artifact_access_ends_repo().list_for(resource_id)
-        if row["target_kind"] == "user"
-    }
+    ends = {row["target_id"]: row for row in access_end_rows(resource_id) if row["target_kind"] == "user"}
     return [
         {
             "user_id": g["user_id"],
@@ -307,14 +304,14 @@ def _share_users(resource_id: str) -> list[dict[str, Any]]:
 
 
 def _share_group_ends(resource_id: str) -> dict[str, dict[str, Any]]:
-    from src.repositories import artifact_access_ends_repo
+    from app.artifacts.access import access_end_rows
 
     return {
         (EVERYONE_TARGET_ID if row["target_kind"] == "everyone" else row["target_id"]): {
             "ends_at": row["ends_at"],
             "ended": bool(row["ended"]),
         }
-        for row in artifact_access_ends_repo().list_for(resource_id)
+        for row in access_end_rows(resource_id)
         if row["target_kind"] in ("everyone", "group")
     }
 

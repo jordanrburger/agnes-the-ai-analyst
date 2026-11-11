@@ -159,6 +159,15 @@ def _target_ended(artifact: dict, flag: str, at_key: str, kind: str) -> bool:
         return False
 
 
+def access_end_rows(artifact_id: str) -> list[dict]:
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
+
+    try:
+        return artifact_access_ends_repo().list_for(artifact_id)
+    except RequiresPostgresBackend:
+        return []
+
+
 def public_link_ended(artifact: dict) -> bool:
     return _target_ended(artifact, "public_link_ended", "public_link_ends_at", "public_link")
 
