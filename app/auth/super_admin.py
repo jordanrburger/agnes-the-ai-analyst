@@ -299,16 +299,21 @@ def guard_protected_account(target_user_id: str, actor: dict, conn: Any = None) 
         _refuse(SUPER_ADMIN_REQUIRED)
 
 
-def guard_ownership_transfer(actor: dict, locked_owner_id: str, new_owner_id: str, conn: Any = None) -> None:
+def owner_is_deactivated(user_id: str) -> bool:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(str(user_id)) if user_id else None
+    return bool(row) and (not bool(row.get("active", True)) or bool(row.get("deactivated_at")))
+
+
+def guard_ownership_transfer(actor: dict, locked_owner_id: str, conn: Any = None) -> None:
     guard_protected_account(locked_owner_id, actor, conn)
-    if admin_reaches_private_content(actor, conn):
+    if admin_reaches_private_content(actor, conn) or owner_is_deactivated(locked_owner_id):
         return
-    actor_id = actor.get("id") if isinstance(actor, dict) else None
-    if actor_id and str(actor_id) == str(new_owner_id):
-        raise super_admin_refusal(
-            "With super admin mode on, only a super admin may hand an artifact to themselves; "
-            "choose another owner or ask a super admin."
-        )
+    raise super_admin_refusal(
+        "With super admin mode on, only a super admin hands over an artifact of a person who is still active; "
+        "a content admin hands over a deactivated person's artifacts."
+    )
 
 
 def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:

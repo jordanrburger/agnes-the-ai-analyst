@@ -275,18 +275,6 @@ def content_admin_mode(world, super_admin_on):
     return world
 
 
-def test_a_content_admin_may_hand_an_ordinary_persons_artifact_to_someone_else_but_never_to_themselves(
-    content_admin_mode,
-):
-    w = content_admin_mode
-    (a,) = w["make"](1)
-    to_self = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "admin1"}, headers=w["admin"])
-    assert to_self.status_code == 403 and to_self.json()["detail"]["error"] == "super_admin_required"
-    assert _outcomes(_reassign(w, [a], to="admin1")) == {a: "forbidden"}
-    elsewhere = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
-    assert elsewhere.status_code == 200 and elsewhere.json()["owner_user_id"] == "new1"
-
-
 def test_a_protected_owners_artifacts_need_a_super_admin_but_the_list_still_loads(content_admin_mode):
     w = content_admin_mode
     (a,) = w["make"](1)
@@ -300,19 +288,6 @@ def test_a_protected_owners_artifacts_need_a_super_admin_but_the_list_still_load
         f"{BASE}/reassign", json={"from_user_id": "analyst1", "new_owner_user_id": "new1"}, headers=w["root"]
     )
     assert allowed.status_code == 200 and allowed.json()["moved"] == 1
-
-
-def test_titles_of_artifacts_a_content_admin_cannot_read_are_hidden(content_admin_mode):
-    w = content_admin_mode
-    created = w["c"].post(
-        "/api/artifacts", json={"markdown": "# Secret plan", "title": "Secret plan"}, headers=w["owner"]
-    )
-    a = created.json()["id"]
-    owned = w["c"].get(f"{BASE}/owned-by/analyst1", headers=w["admin"]).json()["data"]
-    assert owned[0]["title_hidden"] is True and owned[0]["title"] is None
-    moved = _reassign(w, [a]).json()["results"][0]
-    assert moved["title_hidden"] is True and moved["title"] is None
-    assert "Secret plan" not in str(moved)
 
 
 def test_cli_deactivate_with_an_unknown_or_inactive_target_deactivates_nobody(world, cli_client_both):
@@ -366,17 +341,6 @@ def test_the_request_budget_is_capped_at_sixty_seconds(monkeypatch):
 
     monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: 999)
     assert mod._budget_s() == 60.0
-
-
-def test_a_content_admin_gets_no_title_back_from_the_single_transfer(content_admin_mode):
-    w = content_admin_mode
-    created = w["c"].post(
-        "/api/artifacts", json={"markdown": "# Secret plan", "title": "Secret plan"}, headers=w["owner"]
-    )
-    a = created.json()["id"]
-    response = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
-    assert response.status_code == 200
-    assert response.json() == {"id": a, "owner_user_id": "new1", "title": None, "title_hidden": True}
 
 
 def test_a_trashed_refusal_from_the_transfer_core_is_a_trashed_outcome(monkeypatch):
@@ -433,18 +397,6 @@ def test_viewer_author_approval_follows_activity_and_the_authors_group(world):
     user_group_members_repo().add_member("new1", group, source="admin", added_by="test")
     users_repo().update(id="new1", active=False, deactivated_at=datetime.now(UTC))
     assert Lookups().author_approved("new1") is False
-
-
-def test_a_content_admin_with_only_read_access_gets_no_full_row_from_the_single_transfer(content_admin_mode):
-    from src.repositories import artifacts_repo
-
-    w = content_admin_mode
-    (a,) = w["make"](1)
-    with artifacts_repo().engine.begin() as conn:
-        artifacts_repo().replace_user_grants(conn, a, {"admin1": "read"}, actor_id="analyst1")
-    response = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
-    assert response.status_code == 200
-    assert "chat_agent_id" not in response.json() and response.json()["owner_user_id"] == "new1"
 
 
 def test_results_for_artifacts_never_reached_carry_no_warning_list(world, monkeypatch):
@@ -506,64 +458,6 @@ def test_cli_reassign_of_named_artifacts_succeeds_while_others_remain_with_the_s
     assert everything.exit_code == 0, everything.output
 
 
-def test_a_content_admin_sees_private_artifacts_by_id_only_everywhere(content_admin_mode):
-    w = content_admin_mode
-    (a,) = w["make"](1)
-    owned = w["c"].get(f"{BASE}/owned-by/analyst1", headers=w["admin"]).json()
-    assert owned["data"] == [
-        {
-            "id": a,
-            "title": None,
-            "title_hidden": True,
-            "details_hidden": True,
-            "status": None,
-            "data_mode": None,
-            "warnings": None,
-        }
-    ]
-    assert owned["warning_counts"] == {} and owned["hidden_count"] == 1
-    moved = _reassign(w, [a]).json()["results"][0]
-    assert moved["outcome"] == "moved" and moved["details_hidden"] is True
-    assert moved["warnings"] is None and moved["workflow_handover"] is None
-
-
-def test_a_content_admin_gets_no_audience_gap_for_an_artifact_they_cannot_read(content_admin_mode, monkeypatch):
-    w = content_admin_mode
-    a, b = w["make"](2)
-    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda pub, **kw: False)
-    error = _reassign(w, [a]).json()["results"][0]["error"]
-    assert error == {
-        "error": "audience_exceeded",
-        "message": "the artifact's backing account does not cover the new owner",
-        "details_hidden": True,
-    }
-    single = w["c"].post(f"{BASE}/{b}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
-    assert single.status_code >= 400 and single.json()["detail"]["details_hidden"] is True
-    assert "gap" not in single.json()["detail"]
-
-
-def test_read_access_revoked_before_the_locked_step_hides_the_result(content_admin_mode, monkeypatch):
-    from app.api import artifacts_handover as mod
-    from src.repositories import artifacts_repo
-
-    w = content_admin_mode
-    (a,) = w["make"](1)
-    with artifacts_repo().engine.begin() as conn:
-        artifacts_repo().replace_user_grants(conn, a, {"admin1": "read"}, actor_id="analyst1")
-    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda pub, **kw: False)
-    real = mod.transfer_ownership_locked
-
-    def revoke_first(*args, **kwargs):
-        with artifacts_repo().engine.begin() as conn:
-            artifacts_repo().replace_user_grants(conn, a, {}, actor_id="analyst1")
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(mod, "transfer_ownership_locked", revoke_first)
-    result = _reassign(w, [a]).json()["results"][0]
-    assert result["details_hidden"] is True and result["title"] is None
-    assert result["error"]["details_hidden"] is True and "gap" not in result["error"]
-
-
 def test_an_artifact_missing_from_the_readability_lookup_is_treated_as_hidden(world, monkeypatch):
     world["make"](2)
     monkeypatch.setattr("app.api.artifacts_handover._title_view", lambda *args, **kwargs: {})
@@ -577,3 +471,84 @@ def test_the_cli_continuation_hint_quotes_a_cursor_with_a_pipe(capsys):
 
     _more_hint({"has_more": True, "next_cursor": "2026-01-01T00:00:00+00:00|abc"})
     assert "--cursor '2026-01-01T00:00:00+00:00|abc'" in capsys.readouterr().out
+
+
+def _deactivate(user_id: str) -> None:
+    from src.repositories import users_repo
+
+    users_repo().update(id=user_id, active=False, deactivated_at=datetime.now(UTC))
+
+
+def test_a_content_admin_hands_a_deactivated_owners_artifact_to_themselves_and_sees_everything(
+    content_admin_mode, monkeypatch
+):
+    w = content_admin_mode
+    a, b, c = sorted(w["make"](3))
+    _deactivate("analyst1")
+    single = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "admin1"}, headers=w["admin"])
+    assert single.status_code == 200 and single.json()["owner_user_id"] == "admin1"
+    assert single.json()["title"] and "title_hidden" not in single.json()
+
+    listed = w["c"].get(f"{BASE}/owned-by/analyst1", headers=w["admin"]).json()
+    assert listed["can_reassign"] is True and listed["hidden_count"] == 0
+    assert all(row["details_hidden"] is False and row["title"] and row["status"] for row in listed["data"])
+
+    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda pub, **kw: pub["id"] != c)
+    results = {r["artifact_id"]: r for r in _reassign(w, to="admin1").json()["results"]}
+    assert results[b]["outcome"] == "moved" and results[b]["title"] and results[b]["warnings"] == []
+    assert results[c]["outcome"] == "failed" and results[c]["error"]["error"] == "audience_exceeded"
+    assert "details_hidden" not in results[c]["error"] and results[c]["title"]
+
+
+def test_a_content_admin_is_refused_an_active_owners_artifact_single_and_bulk(content_admin_mode):
+    w = content_admin_mode
+    a, b = w["make"](2)
+    single = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
+    assert single.status_code == 403 and single.json()["detail"]["error"] == "super_admin_required"
+    bulk = _reassign(w, [b]).json()
+    assert bulk["moved"] == 0 and bulk["results"][0]["outcome"] == "forbidden"
+    assert bulk["results"][0]["title_hidden"] is True and bulk["results"][0]["details_hidden"] is True
+    listing = w["c"].get(f"{BASE}/owned-by/analyst1", headers=w["admin"]).json()
+    assert listing["can_reassign"] is False and listing["hidden_count"] == 2
+    assert all(row["details_hidden"] and row["status"] is None and row["warnings"] is None for row in listing["data"])
+    allowed = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["root"])
+    assert allowed.status_code == 200
+
+
+def test_an_owner_reactivated_between_items_makes_the_rest_forbidden(content_admin_mode, monkeypatch):
+    from app.api import artifacts_handover as mod
+    from src.repositories import users_repo
+
+    w = content_admin_mode
+    ids = sorted(w["make"](3))
+    _deactivate("analyst1")
+    real = mod.transfer_ownership_locked
+
+    def reactivate_after_first(*args, **kwargs):
+        out = real(*args, **kwargs)
+        users_repo().update(id="analyst1", active=True, deactivated_at=None)
+        return out
+
+    monkeypatch.setattr(mod, "transfer_ownership_locked", reactivate_after_first)
+    outcomes = _outcomes(_reassign(w, ids, to="admin1"))
+    assert outcomes == {ids[0]: "moved", ids[1]: "forbidden", ids[2]: "forbidden"}
+
+
+def test_read_access_revoked_before_the_locked_step_hides_a_forbidden_result(content_admin_mode, monkeypatch):
+    from app.api import artifacts_handover as mod
+    from src.repositories import artifacts_repo
+
+    w = content_admin_mode
+    (a,) = w["make"](1)
+    with artifacts_repo().engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, a, {"admin1": "read"}, actor_id="analyst1")
+    real = mod.transfer_ownership_locked
+
+    def revoke_first(*args, **kwargs):
+        with artifacts_repo().engine.begin() as conn:
+            artifacts_repo().replace_user_grants(conn, a, {}, actor_id="analyst1")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "transfer_ownership_locked", revoke_first)
+    result = _reassign(w, [a]).json()["results"][0]
+    assert result["outcome"] == "forbidden" and result["details_hidden"] is True and result["title"] is None

@@ -1609,9 +1609,11 @@ artifacts are not counted), `GET /api/admin/artifacts/owned-by/{user_id}` lists
 one person's, and `POST /api/admin/artifacts/reassign` moves them to another
 active owner (`agnes admin artifacts reassign`, `agnes admin deactivate
 --reassign-artifacts-to`, the `admin_artifacts_*` MCP tools). Any admin may do
-it; with super admin mode on, a content admin may not hand an artifact to
-themselves and may not move a protected account's artifacts, and sees no title
-for an artifact they cannot read.
+it; with super admin mode on, a content admin hands over only the artifacts of
+a deactivated owner (to anyone, themselves included, with full details), is
+refused for an active owner's (`403 super_admin_required`, checked under the
+lock) and for a protected account's, and sees no title for an active owner's
+artifact they cannot read.
 
 Each artifact is moved by the single-transfer core (`transfer_ownership_locked`)
 under its own reach lock and its own transaction; there is no batch
@@ -1655,7 +1657,7 @@ What moves and what does not:
   checked individually, so a Space whose members the new owner cannot open
   stays hard to curate. A personal Home pin may lose its owner-only data (a database-only check of the pin's provenance that may over-report; no warning helper reads the object store).
 
-With super admin mode on, an artifact the caller cannot read is reported by id
+With super admin mode on, an artifact of an active owner that the caller cannot read is reported by id
 only (`details_hidden: true`: no title, status, data mode, warnings, lifecycle
 counts or audience gap), counted in `hidden_count`, and left out of
 `warning_counts`; the same holds for the single transfer's error body.

@@ -8,10 +8,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.api.artifacts_admin import hide_private_error, transfer_ownership_locked
-from app.artifacts.access import effective_level, effective_levels, human_id
+from app.api.artifacts_admin import handover_details_visible, hide_private_error, transfer_ownership_locked
+from app.artifacts.access import effective_levels, human_id
 from app.auth.access import require_admin, require_admin_not_agent_token
-from app.auth.super_admin import guard_ownership_transfer, guard_protected_account
+from app.auth.super_admin import guard_ownership_transfer
 from src.artifacts.handover_warnings import Lookups, safe_handover_warnings, warning_context
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
@@ -128,7 +128,7 @@ def _is_active(user: dict | None) -> bool:
 
 def _may_reassign_from(actor: Any, owner_id: str) -> bool:
     try:
-        guard_protected_account(owner_id, actor)
+        guard_ownership_transfer(actor, owner_id)
     except HTTPException:
         return False
     return True
@@ -155,10 +155,24 @@ def _budget_s() -> float:
 
 
 def _title_view(repo: Any, actor: Any, artifact_ids: list[str]) -> dict[str, tuple[str | None, bool]]:
+    from app.auth.super_admin import is_protected_account, owner_is_deactivated
+
     pubs = repo.get_many(artifact_ids)
     levels = effective_levels(actor, pubs, repo=repo)
+    leaver: dict[str, bool] = {}
+
+    def of_a_leaver(owner: str) -> bool:
+        if owner not in leaver:
+            leaver[owner] = owner_is_deactivated(owner) and not is_protected_account(owner)
+        return leaver[owner]
+
     return {
-        aid: ((pub.get("title"), False) if levels.get(aid) is not None else (None, True)) for aid, pub in pubs.items()
+        aid: (
+            (pub.get("title"), False)
+            if levels.get(aid) is not None or of_a_leaver(str(pub.get("owner_user_id") or ""))
+            else (None, True)
+        )
+        for aid, pub in pubs.items()
     }
 
 
@@ -308,7 +322,7 @@ def _transfer_one(
 
     def check(pub: dict) -> None:
         seen["pub"] = pub
-        seen["unreadable"] = effective_level(actor, pub) is None
+        seen["unreadable"] = not handover_details_visible(actor, pub)
         try:
             seen["context"] = warning_context(repo, artifact_id)
         except Exception:
@@ -323,7 +337,7 @@ def _transfer_one(
                 "owner_changed",
                 {"error": "owner_changed", "message": "the artifact is no longer owned by the source person"},
             )
-        guard_ownership_transfer(actor, owner, new_owner)
+        guard_ownership_transfer(actor, owner)
 
     try:
         handover = transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)

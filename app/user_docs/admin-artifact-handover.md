@@ -21,7 +21,7 @@ agnes admin artifacts owned-by <person>
 
 `deactivated-owners` lists deactivated people who still own at least one
 artifact and how many (trashed artifacts are not counted). `owned-by` lists one
-person's artifacts with the warnings below. Artifacts you cannot read (with super admin mode on, someone else's private ones) are listed by id only, without title, status or warnings. A person who holds the super admin
+person's artifacts with the warnings below. With super admin mode on, a content admin sees a deactivated person's artifacts in full and can hand them over, to anyone including themselves; for a person who is still active the artifacts they cannot read are listed by id only, without title, status or warnings, and only a super admin can hand them over. A person who holds the super admin
 or an internal-data right is a protected account: when super admin mode is on,
 only a super admin can move their artifacts.
 

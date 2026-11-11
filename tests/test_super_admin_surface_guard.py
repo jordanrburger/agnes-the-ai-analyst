@@ -175,8 +175,8 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/agents_admin.py:set_agent_scope": "owner-only write",
     "app/api/agents_admin.py:caller_admin": "the cached flag; disclosure uses caller_reaches",
     "app/api/artifacts.py:rerun_code_review": "re-runs a review on an artifact the caller manages",
-    "app/api/artifacts_admin.py:transfer_ownership": "re-check under the lock; guard_ownership_transfer keeps a "
-    "content admin from taking a private artifact for themselves",
+    "app/api/artifacts_admin.py:transfer_ownership": "re-check under the lock; guard_ownership_transfer limits a "
+    "content admin to a deactivated owner's artifacts",
     "app/api/artifacts_admin.py:precheck": "the same re-check under the lock, moved into the shared transfer helper",
     "app/api/artifacts_handover.py:_transfer_one": "moves through guard_ownership_transfer and returns an outcome, an error and warning codes, never a title; titles come from the read-aware title view",
     "app/api/artifacts_handover.py:precheck": "the same re-check under the lock for each artifact of a bulk reassign",

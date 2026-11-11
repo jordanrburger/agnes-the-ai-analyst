@@ -291,8 +291,9 @@ With it on:
   anyone else does: as its owner, through a share, or as a collaborator. They
   cannot share or grant such a thing to a group, add a table made from it to a
   data package, or grant the curation of a memory domain; a super admin can. A
-  Content admin can hand an ordinary person's artifact to someone else, but
-  not to themselves and not an artifact of a protected account. Things owned by a service account or the platform stay manageable
+  Content admin can hand over the artifacts of a deactivated person, to anyone
+  including themselves, but not those of a person who is still active or of a
+  protected account. Things owned by a service account or the platform stay manageable
   by every admin.
 - **Transcript access** lets someone read other people's conversations and
   what is derived from them: [Analyst sessions](/admin/sessions), session

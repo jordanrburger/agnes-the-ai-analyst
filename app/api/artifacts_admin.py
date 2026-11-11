@@ -129,6 +129,16 @@ def transfer_ownership_locked(
             return handover_in(conn, artifact_id, new_owner, expected_workflow_owner)
 
 
+def handover_details_visible(actor: Any, pub: dict) -> bool:
+    from app.artifacts.access import effective_level
+    from app.auth.super_admin import is_protected_account, owner_is_deactivated
+
+    if effective_level(actor, pub) is not None:
+        return True
+    owner = str(pub.get("owner_user_id") or "")
+    return owner_is_deactivated(owner) and not is_protected_account(owner)
+
+
 def hide_private_error(error: dict | None) -> dict | None:
     if isinstance(error, dict) and error.get("error") == "audience_exceeded":
         return {
@@ -168,8 +178,10 @@ def transfer_ownership(
     locked: dict[str, bool] = {}
 
     def check(pub: dict) -> None:
-        locked["unreadable"] = effective_level(user, pub) is None
-        guard_ownership_transfer(user, str(pub.get("owner_user_id") or ""), new_owner)
+        visible = handover_details_visible(user, pub)
+        locked["unreadable"] = not visible
+        locked["leaver"] = visible and effective_level(user, pub) is None
+        guard_ownership_transfer(user, str(pub.get("owner_user_id") or ""))
 
     try:
         transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
@@ -184,7 +196,7 @@ def transfer_ownership(
         resource=artifact_id,
         params={"new_owner_user_id": new_owner, "actor_is_admin": True},
     )
-    if not at_least(effective_level(user, updated), "manage"):
+    if not (at_least(effective_level(user, updated), "manage") or locked.get("leaver")):
         return JSONResponse({"id": artifact_id, "owner_user_id": new_owner, "title": None, "title_hidden": True})
     return updated
 
