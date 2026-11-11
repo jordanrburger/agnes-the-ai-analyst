@@ -309,105 +309,120 @@ class DirectoryPgRepository:
         title: str | None,
         imported_by: str | None,
         corrected: str | None = None,
+        conn: sa.Connection | None = None,
     ) -> dict[str, Any]:
-        with self._engine.begin() as conn:
+        values = {"unit": unit, "unit_path": unit_path, "manager_email": manager_email, "title": title}
+        if conn is not None:
+            return self._upsert_admin(conn, email, values, imported_by=imported_by, corrected=corrected)
+        with self._engine.begin() as own:
+            return self._upsert_admin(own, email, values, imported_by=imported_by, corrected=corrected)
+
+    def _upsert_admin(
+        self,
+        conn: sa.Connection,
+        email: str,
+        wanted_values: dict[str, Any],
+        *,
+        imported_by: str | None,
+        corrected: str | None,
+    ) -> dict[str, Any]:
+        unit_path = wanted_values["unit_path"]
+        conn.execute(
+            sa.text(
+                """INSERT INTO org_sources
+                     (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
+                      kind)
+                   VALUES (:source, now(), now(), :imported_by, 0, 0, 0, 'admin')
+                   ON CONFLICT (source) DO NOTHING"""
+            ),
+            {"source": ADMIN_SOURCE, "imported_by": imported_by},
+        )
+        previous = (
+            conn.execute(
+                sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email"),
+                {"email": email},
+            )
+            .mappings()
+            .first()
+        )
+        owner = ADMIN_SOURCE
+        kept: dict[str, str] = {}
+        if previous is not None:
+            old_row = _row(previous)
+            provenance = dict(old_row.get("filled_from") or {})
+            if old_row["source"] != ADMIN_SOURCE:
+                owner = str(old_row["source"])
+                kept = provenance
+                for field in SYNC_FIELDS:
+                    if field == corrected or _field_value(old_row, field) != _field_value(wanted_values, field):
+                        kept[field] = ADMIN_SOURCE
+            else:
+                for field, source in provenance.items():
+                    if field == corrected:
+                        continue
+                    value = _field_value(old_row, field)
+                    if value is not None and value == _field_value(wanted_values, field):
+                        kept[field] = source
+        row = (
             conn.execute(
                 sa.text(
-                    """INSERT INTO org_sources
-                         (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
-                          kind)
-                       VALUES (:source, now(), now(), :imported_by, 0, 0, 0, 'admin')
-                       ON CONFLICT (source) DO NOTHING"""
+                    f"""INSERT INTO user_org_attributes
+                         (email, source, unit, unit_path, manager_email, title, updated_at, filled_from)
+                       VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now(),
+                               CAST(:filled_from AS jsonb))
+                       ON CONFLICT (email) DO UPDATE SET
+                         source = :source,
+                         unit = EXCLUDED.unit,
+                         unit_path = EXCLUDED.unit_path,
+                         manager_email = EXCLUDED.manager_email,
+                         title = EXCLUDED.title,
+                         updated_at = now(),
+                         filled_from = EXCLUDED.filled_from
+                       RETURNING {_ATTRIBUTE_COLUMNS}"""
                 ),
-                {"source": ADMIN_SOURCE, "imported_by": imported_by},
+                {
+                    "email": email,
+                    "source": owner,
+                    "unit": wanted_values["unit"],
+                    "unit_path": json.dumps(unit_path) if unit_path else None,
+                    "manager_email": wanted_values["manager_email"],
+                    "title": wanted_values["title"],
+                    "filled_from": json.dumps(kept) if kept else None,
+                },
             )
-            previous = (
-                conn.execute(
-                    sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email"),
-                    {"email": email},
-                )
-                .mappings()
-                .first()
-            )
-            wanted_values = {"unit": unit, "unit_path": unit_path, "manager_email": manager_email, "title": title}
-            owner = ADMIN_SOURCE
-            kept: dict[str, str] = {}
-            if previous is not None:
-                old_row = _row(previous)
-                provenance = dict(old_row.get("filled_from") or {})
-                if old_row["source"] != ADMIN_SOURCE:
-                    owner = str(old_row["source"])
-                    kept = provenance
-                    for field in SYNC_FIELDS:
-                        if field == corrected or _field_value(old_row, field) != _field_value(wanted_values, field):
-                            kept[field] = ADMIN_SOURCE
-                else:
-                    for field, source in provenance.items():
-                        if field == corrected:
-                            continue
-                        value = _field_value(old_row, field)
-                        if value is not None and value == _field_value(wanted_values, field):
-                            kept[field] = source
-            row = (
-                conn.execute(
-                    sa.text(
-                        f"""INSERT INTO user_org_attributes
-                             (email, source, unit, unit_path, manager_email, title, updated_at, filled_from)
-                           VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now(),
-                                   CAST(:filled_from AS jsonb))
-                           ON CONFLICT (email) DO UPDATE SET
-                             source = :source,
-                             unit = EXCLUDED.unit,
-                             unit_path = EXCLUDED.unit_path,
-                             manager_email = EXCLUDED.manager_email,
-                             title = EXCLUDED.title,
-                             updated_at = now(),
-                             filled_from = EXCLUDED.filled_from
-                           RETURNING {_ATTRIBUTE_COLUMNS}"""
-                    ),
-                    {
-                        "email": email,
-                        "source": owner,
-                        "unit": unit,
-                        "unit_path": json.dumps(unit_path) if unit_path else None,
-                        "manager_email": manager_email,
-                        "title": title,
-                        "filled_from": json.dumps(kept) if kept else None,
-                    },
-                )
-                .mappings()
-                .one()
-            )
-            self._merge(conn, [email])
-            row = (
-                conn.execute(
-                    sa.text(f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes WHERE email = :email"),
-                    {"email": email},
-                )
-                .mappings()
-                .one()
-            )
+            .mappings()
+            .one()
+        )
+        self._merge(conn, [email])
+        row = (
             conn.execute(
-                sa.text(
-                    """UPDATE org_sources SET
-                         imported_at = now(),
-                         imported_by = :imported_by,
-                         row_count = counts.total,
-                         matched_count = counts.matched,
-                         unmatched_count = counts.total - counts.matched
-                       FROM (
-                         SELECT count(*) AS total,
-                                count(*) FILTER (
-                                  WHERE EXISTS (
-                                    SELECT 1 FROM users u WHERE lower(u.email) = a.email
-                                  )
-                                ) AS matched
-                         FROM user_org_attributes a WHERE a.source = :source
-                       ) AS counts
-                       WHERE org_sources.source = :source"""
-                ),
-                {"source": ADMIN_SOURCE, "imported_by": imported_by},
+                sa.text(f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes WHERE email = :email"),
+                {"email": email},
             )
+            .mappings()
+            .one()
+        )
+        conn.execute(
+            sa.text(
+                """UPDATE org_sources SET
+                     imported_at = now(),
+                     imported_by = :imported_by,
+                     row_count = counts.total,
+                     matched_count = counts.matched,
+                     unmatched_count = counts.total - counts.matched
+                   FROM (
+                     SELECT count(*) AS total,
+                            count(*) FILTER (
+                              WHERE EXISTS (
+                                SELECT 1 FROM users u WHERE lower(u.email) = a.email
+                              )
+                            ) AS matched
+                     FROM user_org_attributes a WHERE a.source = :source
+                   ) AS counts
+                   WHERE org_sources.source = :source"""
+            ),
+            {"source": ADMIN_SOURCE, "imported_by": imported_by},
+        )
         return _row(row)
 
     def _merge(self, conn: sa.Connection, emails: list[str]) -> dict[str, list[str]]:

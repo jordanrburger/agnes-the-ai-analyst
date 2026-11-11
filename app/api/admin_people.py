@@ -147,18 +147,25 @@ def decide_directory_correction(
             raise HTTPException(
                 status_code=409, detail={"error": "correction_not_applicable", "message": str(exc)}
             ) from exc
-    row = repo.decide(correction_id, state="applied" if applied else "declined", decided_by=admin_id)
-    if row is None:
-        raise _decided()
-    if applied:
-        directory = directory_repo()
-        values = corrections.applied_attributes(row["field"], row["proposed"], directory.get(row["about_email"]))
+    directory = directory_repo()
+
+    def write(conn: Any, decided: dict[str, Any]) -> None:
+        values = corrections.applied_attributes(
+            decided["field"], decided["proposed"], directory.get(decided["about_email"])
+        )
         directory.upsert_admin(
-            row["about_email"],
+            decided["about_email"],
             **values,
             imported_by=admin_id,
-            corrected=corrections.CORRECTED_FIELD.get(str(row["field"])),
+            corrected=corrections.CORRECTED_FIELD.get(str(decided["field"])),
+            conn=conn,
         )
+
+    row = repo.decide(
+        correction_id, state="applied" if applied else "declined", decided_by=admin_id, then=write if applied else None
+    )
+    if row is None:
+        raise _decided()
     out = corrections.correction_out(row)
     log_safe(
         user_id=admin_id,

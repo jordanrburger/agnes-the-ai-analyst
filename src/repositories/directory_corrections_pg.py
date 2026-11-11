@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -67,7 +68,14 @@ class DirectoryCorrectionsPgRepository:
                 conn.execute(sa.text("SELECT count(*) FROM directory_corrections WHERE state = 'open'")).scalar() or 0
             )
 
-    def decide(self, id: str, *, state: str, decided_by: str) -> dict[str, Any] | None:
+    def decide(
+        self,
+        id: str,
+        *,
+        state: str,
+        decided_by: str,
+        then: Callable[[sa.Connection, dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             row = (
                 conn.execute(
@@ -80,7 +88,10 @@ class DirectoryCorrectionsPgRepository:
                 .mappings()
                 .first()
             )
-        return dict(row) if row is not None else None
+            decided = dict(row) if row is not None else None
+            if decided is not None and then is not None:
+                then(conn, decided)
+        return decided
 
     def list(self, state: str | None) -> builtins.list[dict[str, Any]]:
         where = "WHERE state = :state " if state else ""
