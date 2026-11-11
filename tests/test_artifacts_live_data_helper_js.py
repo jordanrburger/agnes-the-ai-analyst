@@ -131,6 +131,22 @@ async function followRun(Agnes) {
 }
 
 const scenarios = {
+  async fetch_completeness() {
+    routes = {
+      'GET /': [[200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
+        {name: 'a', over: 'fetches', complete: false, completeness: {complete: false, reason: 'page_cap'}},
+        {name: 'b', over: 'fetches', complete: false, stale: true, refusal: {kind: 'needs_connection', source: 'github',
+          connect_url: 'https://agnes.example.com/settings/connections?source=s1'}},
+      ]}]],
+      'GET /a': [[200, {rows: [[1]], complete: false, completeness: {complete: false, reason: 'page_cap'}}]],
+    };
+    const Agnes = load();
+    await settle();
+    const fresh = Agnes.freshness();
+    const body = await Agnes.data('a');
+    return {incomplete: fresh.incomplete, stale: fresh.stale, refusals: fresh.refusals, complete: body.complete,
+      reason: body.completeness.reason};
+  },
   async parallel_cold_panels() {
     let refreshed = false;
     routes = {'GET /': [MANIFEST], 'POST /refresh': [[200, {refreshed: true, generation: 1}]]};
@@ -612,3 +628,18 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
     # A rebind to another query without a key drops the earlier key.
     assert result["stale"] == {"data-agnes-query": "revenue_by_region"}
     assert result["nothing"] is True
+
+
+def test_freshness_reports_incomplete_numbers_and_who_must_connect():
+    result = _run("fetch_completeness")
+    assert result["incomplete"] is True and result["stale"] is True
+    assert result["refusals"] == [
+        {
+            "query": "b",
+            "kind": "needs_connection",
+            "source": "github",
+            "connect_url": "https://agnes.example.com/settings/connections?source=s1",
+            "refreshed_at": None,
+        }
+    ]
+    assert result["complete"] is False and result["reason"] == "page_cap"
