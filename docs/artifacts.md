@@ -3890,7 +3890,7 @@ endpoint refuses.
 
 **Being shown is the reader's choice.** A per-person preference, the same for
 every artifact (`user_preferences.artifact_live_cursors`, migration
-`0527_artifact_live_cursors`): unset, `visible` or `hidden`. Unset and hidden
+`0528_artifact_live_cursors`): unset, `visible` or `hidden`. Unset and hidden
 readers connect receive-only: they see others, are not in anyone's roster and
 their cursor frames are dropped. An unset reader sees a one-time notice "Show
 your cursor and name to others reading the same page? This applies to every
