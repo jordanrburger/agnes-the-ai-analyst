@@ -1,0 +1,594 @@
+from __future__ import annotations
+
+import asyncio
+import math
+import time
+from datetime import date, datetime
+
+import pytest
+
+from app.api.mcp_policy import CallerAuthority
+from app.services.passthrough_call import Attribution, PassthroughContext, PassthroughOutcome
+from src.artifacts.mcp_fetch import (
+    FetchLimits,
+    fetch_digest,
+    reserve_fetch_call,
+    resolve_arguments,
+    resolved_args_digest,
+    run_fetches,
+)
+
+RUN_DATE = date(2026, 3, 1)
+COLUMNS = [
+    {"name": "id", "path": "id", "type": "BIGINT", "required": True},
+    {"name": "login", "path": "user.login", "type": "VARCHAR"},
+]
+
+
+def _ctx(principal, attribution):
+    return PassthroughContext(
+        authority=CallerAuthority(user_id=principal["id"]), reader_credential_only=True, attribution=attribution
+    )
+
+
+def _ok(data, text: str | None = None) -> PassthroughOutcome:
+    body = text if text is not None else "x" * 10
+    return PassthroughOutcome("ok", "ok", text=body, data=data, response_bytes=len(body))
+
+
+class Upstream:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls: list[tuple[str, dict, PassthroughContext]] = []
+
+    async def __call__(self, tool_id, arguments, ctx, before_dispatch=None):
+        if before_dispatch is not None:
+            held = before_dispatch()
+            if held is not None:
+                return held
+        self.calls.append((tool_id, dict(arguments), ctx))
+        answer = self.answers.pop(0)
+        return answer(arguments) if callable(answer) else answer
+
+
+def _fetch(**overrides) -> dict:
+    fetch = {
+        "name": "issues",
+        "source": "github",
+        "tool": "search_issues",
+        "arguments": {"q": "repo:x"},
+        "rows_path": "items",
+        "columns": COLUMNS,
+    }
+    fetch.update(overrides)
+    return fetch
+
+
+def _admit_all(fetch):
+    return None
+
+
+def _run(
+    fetches,
+    upstream,
+    *,
+    limits=None,
+    budget=None,
+    deadline_s: float = 30.0,
+    run_date: date = RUN_DATE,
+    admit=_admit_all,
+    resolve_tool=None,
+):
+    return asyncio.run(_runner(fetches, upstream, limits, budget, deadline_s, run_date, admit, resolve_tool))
+
+
+def _runner(fetches, upstream, limits, budget, deadline_s, run_date, admit, resolve_tool):
+    return run_fetches(
+        fetches,
+        {"id": "u1"},
+        run_date=run_date,
+        deadline=time.monotonic() + deadline_s,
+        attribution=Attribution("art1", 2, "run1"),
+        limits=limits or FetchLimits(),
+        call=upstream,
+        budget=budget or (lambda artifact_id, cap: True),
+        admit=admit,
+        resolve_tool=resolve_tool or (lambda source, tool: f"{source}.{tool}"),
+        context_factory=_ctx,
+    )
+
+
+def _cursor_fetch(**overrides):
+    fields = {"paging": {"cursor_arg": "after", "next_cursor_path": "next", "has_more_path": "more"}, "max_pages": 5}
+    return _fetch(**{**fields, **overrides})
+
+
+def test_cursor_pages_are_followed_until_upstream_says_done():
+    upstream = Upstream(
+        _ok({"items": [{"id": 1, "user": {"login": "a"}}], "next": "c2", "more": True}),
+        _ok({"items": [{"id": 2}], "next": None, "more": False}),
+    )
+    result = _run([_cursor_fetch()], upstream).fetches["issues"]
+    assert result.kind == "ok" and result.complete
+    assert result.rows == ((1, "a"), (2, None))
+    assert result.columns == (("id", "BIGINT"), ("login", "VARCHAR"))
+    assert [call[1].get("after") for call in upstream.calls] == [None, "c2"]
+    assert result.pages == 2 and result.row_count == 2
+
+
+def test_a_repeated_cursor_fails_the_fetch_as_a_loop():
+    upstream = Upstream(
+        _ok({"items": [{"id": 1}], "next": "c2", "more": True}),
+        _ok({"items": [{"id": 2}], "next": "c2", "more": True}),
+    )
+    result = _run([_cursor_fetch()], upstream).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_paging_loop")
+    assert result.rows == ()
+
+
+def test_more_pages_without_a_cursor_fails_the_fetch_as_a_loop():
+    upstream = Upstream(_ok({"items": [{"id": 1}], "more": True}))
+    result = _run([_cursor_fetch()], upstream).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_paging_loop")
+
+
+def test_a_page_failing_midway_fails_the_whole_fetch_with_its_outcome():
+    upstream = Upstream(
+        _ok({"items": [{"id": 1}], "next": "c2", "more": True}),
+        PassthroughOutcome("upstream_error", "upstream_failed", "boom"),
+    )
+    result = _run([_cursor_fetch()], upstream).fetches["issues"]
+    assert (result.kind, result.reason) == ("upstream_error", "upstream_failed")
+    assert result.rows == ()
+
+
+def test_the_page_cap_keeps_rows_and_marks_the_fetch_incomplete():
+    upstream = Upstream(*[_ok({"items": [{"id": n}], "next": f"c{n}", "more": True}) for n in range(1, 4)])
+    result = _run([_cursor_fetch(max_pages=2)], upstream).fetches["issues"]
+    assert result.kind == "ok"
+    assert (result.complete, result.reason) == (False, "page_cap")
+    assert result.rows == ((1, None), (2, None))
+    assert len(upstream.calls) == 2
+
+
+def test_the_instance_page_limit_caps_the_declared_max_pages():
+    upstream = Upstream(*[_ok({"items": [{"id": n}], "next": f"c{n}", "more": True}) for n in range(1, 6)])
+    result = _run([_cursor_fetch(max_pages=5)], upstream, limits=FetchLimits(max_pages=3)).fetches["issues"]
+    assert (result.complete, result.reason, result.pages) == (False, "page_cap", 3)
+
+
+def test_an_upstream_incomplete_flag_marks_the_fetch_incomplete():
+    upstream = Upstream(_ok({"items": [{"id": 1}], "incomplete_results": True}))
+    result = _run([_fetch(incomplete_path="incomplete_results")], upstream).fetches["issues"]
+    assert result.kind == "ok"
+    assert (result.complete, result.reason) == (False, "upstream_incomplete")
+
+
+def test_page_paging_stops_on_a_short_page():
+    upstream = Upstream(
+        _ok({"items": [{"id": 1}, {"id": 2}]}),
+        _ok({"items": [{"id": 3}]}),
+    )
+    fetch = _fetch(
+        arguments={"q": "x", "perPage": 2},
+        paging={"page_arg": "page", "start": 1, "per_page_arg": "perPage"},
+        max_pages=10,
+    )
+    result = _run([fetch], upstream).fetches["issues"]
+    assert result.complete and result.row_count == 3
+    assert [call[1]["page"] for call in upstream.calls] == [1, 2]
+
+
+def test_relative_dates_resolve_once_from_the_frozen_run_date():
+    seen = []
+
+    def answer(arguments):
+        seen.append(arguments["since"])
+        return _ok(
+            {"items": [{"id": len(seen)}], "next": f"c{len(seen)}" if len(seen) < 2 else None, "more": len(seen) < 2}
+        )
+
+    fetch = _cursor_fetch(arguments={"since": {"$relative_date": {"days_ago": 1}}})
+    run = _run([fetch], Upstream(answer, answer), run_date=date(2026, 1, 1))
+    assert seen == ["2025-12-31", "2025-12-31"]
+    assert run.resolved_args_digest == resolved_args_digest([fetch], date(2026, 1, 1))
+    assert run.resolved_args_digest != resolved_args_digest([fetch], date(2026, 1, 2))
+
+
+def test_the_resolver_never_reads_the_clock(monkeypatch):
+    import src.artifacts.mcp_fetch as module
+
+    class Midnight(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 2, 0, 0, 1, tzinfo=tz)
+
+    monkeypatch.setattr(module, "datetime", Midnight)
+    marker = {"$relative_date": {"days_ago": 0, "format": "datetime"}}
+    assert resolve_arguments({"a": marker, "b": [{"$relative_date": "today"}]}, date(2026, 1, 1)) == {
+        "a": "2026-01-01T00:00:00Z",
+        "b": ["2026-01-01"],
+    }
+
+
+def test_concat_joins_strings_and_dates():
+    resolved = resolve_arguments(
+        {"q": {"$concat": ["repo:x updated:>", {"$relative_date": {"days_ago": 7}}]}}, date(2026, 3, 8)
+    )
+    assert resolved == {"q": "repo:x updated:>2026-03-01"}
+
+
+def test_a_literal_today_is_left_alone():
+    assert resolve_arguments({"q": "today", "n": ["today"]}, RUN_DATE) == {"q": "today", "n": ["today"]}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"q": {"$now": {}}},
+        {"q": {"$relative_date": {"days_ago": -1}}},
+        {"q": {"$relative_date": {"days_ago": True}}},
+        {"q": {"$concat": ["a", 1]}},
+        {"q": {"$concat": ["a" * 2001]}},
+    ],
+)
+def test_bad_argument_operators_fail_the_fetch_without_a_call(arguments):
+    upstream = Upstream()
+    result = _run([_fetch(arguments=arguments)], upstream).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_arguments_invalid")
+    assert upstream.calls == []
+
+
+def test_an_empty_list_is_zero_rows_with_the_declared_schema():
+    result = _run([_fetch()], Upstream(_ok({"items": []}))).fetches["issues"]
+    assert result.kind == "ok" and result.rows == ()
+    assert result.columns == (("id", "BIGINT"), ("login", "VARCHAR"))
+
+
+def test_a_non_list_at_rows_path_is_not_tabular():
+    result = _run([_fetch()], Upstream(_ok({"items": {"id": 1}}))).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_not_tabular")
+
+
+def test_a_missing_required_column_is_a_shape_change():
+    result = _run([_fetch()], Upstream(_ok({"items": [{"user": {"login": "a"}}]}))).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_shape_changed")
+    assert "id" in result.message
+
+
+def test_a_value_that_does_not_cast_is_a_type_error():
+    result = _run([_fetch()], Upstream(_ok({"items": [{"id": "twelve"}]}))).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_type_error")
+    assert "issues" in result.message and "id" in result.message
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, "NaN", "-inf"])
+def test_non_finite_numbers_are_refused(value):
+    fetch = _fetch(columns=[{"name": "score", "path": "score", "type": "DOUBLE"}])
+    result = _run([fetch], Upstream(_ok({"items": [{"score": value}]}))).fetches["issues"]
+    assert result.reason == "fetch_type_error"
+
+
+def test_non_finite_numbers_inside_json_columns_are_refused():
+    fetch = _fetch(columns=[{"name": "raw", "path": "raw", "type": "JSON"}])
+    result = _run([fetch], Upstream(_ok({"items": [{"raw": {"x": math.nan}}]}))).fetches["issues"]
+    assert result.reason == "fetch_type_error"
+
+
+def test_binary_values_are_refused():
+    fetch = _fetch(columns=[{"name": "raw", "path": "raw", "type": "JSON"}])
+    result = _run([fetch], Upstream(_ok({"items": [{"raw": [b"\x00"]}]}))).fetches["issues"]
+    assert result.reason == "fetch_type_error"
+
+
+def test_values_come_back_typed_for_insertion():
+    columns = [
+        {"name": "n", "path": "n", "type": "BIGINT"},
+        {"name": "f", "path": "f", "type": "DOUBLE"},
+        {"name": "b", "path": "b", "type": "BOOLEAN"},
+        {"name": "d", "path": "d", "type": "DATE"},
+        {"name": "t", "path": "t", "type": "TIMESTAMP"},
+        {"name": "j", "path": "j", "type": "JSON"},
+        {"name": "s", "path": "s", "type": "VARCHAR"},
+    ]
+    row = {"n": "42", "f": 1, "b": True, "d": "2026-03-01", "t": "2026-03-01T10:00:00Z", "j": {"a": [1]}, "s": None}
+    result = _run([_fetch(columns=columns)], Upstream(_ok({"items": [row]}))).fetches["issues"]
+    assert result.rows == ((42, 1.0, True, date(2026, 3, 1), datetime(2026, 3, 1, 10, 0), '{"a":[1]}', None),)
+
+
+def test_dedupe_keeps_the_first_row_per_key():
+    upstream = Upstream(
+        _ok({"items": [{"id": 1, "user": {"login": "a"}}, {"id": 2}], "next": "c2", "more": True}),
+        _ok({"items": [{"id": 1, "user": {"login": "again"}}, {"id": 3}], "more": False}),
+    )
+    result = _run([_cursor_fetch(dedupe_on="id")], upstream).fetches["issues"]
+    assert result.rows == ((1, "a"), (2, None), (3, None))
+
+
+def test_rows_over_the_cap_fail_the_fetch():
+    upstream = Upstream(_ok({"items": [{"id": n} for n in range(5)]}))
+    result = _run([_fetch()], upstream, limits=FetchLimits(max_rows=4)).fetches["issues"]
+    assert (result.kind, result.reason) == ("too_large", "fetch_too_large")
+    assert result.rows == ()
+
+
+def test_each_call_carries_the_byte_cap_so_the_service_refuses_before_parsing():
+    upstream = Upstream(PassthroughOutcome("too_large", "response_too_large", "too big"))
+    result = _run([_fetch()], upstream, limits=FetchLimits(max_fetch_bytes=1000)).fetches["issues"]
+    assert upstream.calls[0][2].max_response_bytes == 1000
+    assert upstream.calls[0][2].reader_credential_only is True
+    assert (result.kind, result.reason) == ("too_large", "response_too_large")
+
+
+def test_the_run_byte_cap_spans_every_fetch():
+    first = _fetch(name="a")
+    second = _fetch(name="b")
+    upstream = Upstream(_ok({"items": [{"id": 1}]}, "x" * 600), _ok({"items": [{"id": 2}]}, "x" * 600))
+    run = _run([first, second], upstream, limits=FetchLimits(max_fetch_bytes=1000, max_run_bytes=1000, concurrency=1))
+    assert run.fetches["a"].ok
+    assert run.fetches["b"].kind == "too_large"
+    assert upstream.calls[1][2].max_response_bytes == 400
+
+
+def test_the_deadline_cancels_in_flight_calls():
+    cancelled = []
+
+    async def slow(tool_id, arguments, ctx, before_dispatch=None):
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.append(tool_id)
+            raise
+
+    started = time.monotonic()
+    run = _run([_fetch()], slow, deadline_s=0.3)
+    assert time.monotonic() - started < 5
+    assert run.deadline_hit
+    assert run.fetches["issues"].kind == "deadline"
+    assert cancelled == ["github.search_issues"]
+    assert not run.complete
+
+
+def test_an_exhausted_budget_stops_before_the_call_and_is_shared_across_runs():
+    used: dict[str, int] = {}
+
+    def budget(artifact_id, cap):
+        used[artifact_id] = used.get(artifact_id, 0) + 1
+        return used[artifact_id] <= cap
+
+    limits = FetchLimits(max_calls_per_day=3)
+    pages = [_ok({"items": [{"id": n}], "next": f"c{n}", "more": True}) for n in range(1, 3)]
+    first = _run([_cursor_fetch()], Upstream(*pages, _ok({"items": [], "more": False})), limits=limits, budget=budget)
+    assert first.fetches["issues"].ok
+    upstream = Upstream()
+    second = _run([_fetch()], upstream, limits=limits, budget=budget)
+    assert second.fetches["issues"].kind == "budget_exhausted"
+    assert upstream.calls == []
+    assert used == {"art1": 4}
+
+
+def test_concurrency_is_bounded_across_fetches():
+    active = {"now": 0, "peak": 0}
+
+    async def tracked(tool_id, arguments, ctx, before_dispatch=None):
+        active["now"] += 1
+        active["peak"] = max(active["peak"], active["now"])
+        await asyncio.sleep(0.05)
+        active["now"] -= 1
+        return _ok({"items": []})
+
+    fetches = [_fetch(name=f"f{n}") for n in range(5)]
+    run = _run(fetches, tracked, limits=FetchLimits(concurrency=2))
+    assert run.ok and active["peak"] == 2
+
+
+def test_the_digest_covers_the_resolved_arguments_and_the_extraction():
+    base = _fetch(arguments={"since": {"$relative_date": {"days_ago": 3}}})
+    assert fetch_digest(base, RUN_DATE) == fetch_digest(dict(base), RUN_DATE)
+    assert fetch_digest(base, RUN_DATE) != fetch_digest(
+        _fetch(arguments={"since": "2026-02-26"}, rows_path="x"), RUN_DATE
+    )
+    assert fetch_digest(base, RUN_DATE) != fetch_digest({**base, "columns": COLUMNS[:1]}, RUN_DATE)
+
+
+def test_the_daily_budget_counter_is_atomic_and_per_artifact(pg_engine):
+    from alembic.config import Config
+
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from tests.db_pg._schema_replay import migrate_to_head
+    from tests.db_pg.test_issue_reports_pg import REPO_ROOT
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    migrate_to_head(cfg)
+    repo = ArtifactsPgRepository(pg_engine)
+    assert [reserve_fetch_call("art-budget", 2, repo=repo) for _ in range(3)] == [True, True, False]
+    assert reserve_fetch_call("art-other", 2, repo=repo) is True
+    assert reserve_fetch_call("art-budget", 0, repo=repo) is True
+
+
+def test_admission_is_checked_before_every_page():
+    from src.artifacts.mcp_fetch import AdmissionRefused
+
+    checks = []
+
+    def admit(fetch):
+        checks.append(fetch["name"])
+        if len(checks) == 2:
+            raise AdmissionRefused("forbidden", "tool_not_allowlisted", "removed from the allowlist")
+
+    upstream = Upstream(_ok({"items": [{"id": 1}], "next": "c2", "more": True}), _ok({"items": [], "more": False}))
+    result = _run([_cursor_fetch()], upstream, admit=admit).fetches["issues"]
+    assert (result.kind, result.reason) == ("forbidden", "tool_not_allowlisted")
+    assert result.rows == ()
+    assert len(upstream.calls) == 1
+
+
+def test_an_admission_error_with_an_unavailable_code_is_unavailable():
+    class Refusal(Exception):
+        code = "tool_disabled"
+
+    def admit(fetch):
+        raise Refusal("the tool was disabled")
+
+    upstream = Upstream()
+    result = _run([_fetch()], upstream, admit=admit).fetches["issues"]
+    assert (result.kind, result.reason) == ("unavailable", "tool_disabled")
+    assert upstream.calls == []
+
+
+def test_a_run_without_an_admission_check_is_refused():
+    from src.artifacts.mcp_fetch import AdmissionRequired
+
+    upstream = Upstream(_ok({"items": []}))
+    with pytest.raises(AdmissionRequired):
+        _run([_fetch()], upstream, admit=None)
+    assert upstream.calls == []
+
+
+def test_cancelling_the_run_cancels_and_drains_every_fetch():
+    events = []
+
+    async def slow(tool_id, arguments, ctx, before_dispatch=None):
+        events.append("started")
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            events.append("cancelled")
+            raise
+        events.append("finished")
+
+    async def scenario():
+        run = asyncio.create_task(
+            _runner([_fetch(name="a"), _fetch(name="b")], slow, None, None, 30, RUN_DATE, _admit_all, None)
+        )
+        while events.count("started") < 2:
+            await asyncio.sleep(0.01)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        await asyncio.sleep(0.05)
+        return [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+
+    leftover = asyncio.run(scenario())
+    assert events.count("cancelled") == 2
+    assert "finished" not in events
+    assert leftover == []
+
+
+def test_an_answer_that_arrives_after_the_deadline_is_not_accepted():
+    def blocking(tool_id, arguments, ctx, before_dispatch=None):
+        async def run():
+            time.sleep(0.5)
+            return _ok({"items": [{"id": 1}]})
+
+        return run()
+
+    run = _run([_fetch()], blocking, deadline_s=0.2)
+    assert run.fetches["issues"].kind == "deadline"
+    assert run.fetches["issues"].rows == ()
+    assert run.deadline_hit
+
+
+def test_a_deadline_reached_during_admission_reserves_no_budget():
+    reserved = []
+
+    def admit(fetch):
+        time.sleep(0.4)
+
+    run = _run(
+        [_fetch()],
+        Upstream(_ok({"items": []})),
+        admit=admit,
+        budget=lambda artifact_id, cap: reserved.append(artifact_id) or True,
+        deadline_s=0.2,
+    )
+    assert run.fetches["issues"].kind == "deadline"
+    assert reserved == []
+
+
+def test_a_refused_call_reserves_no_budget():
+    reserved = []
+
+    async def refusing(tool_id, arguments, ctx, before_dispatch=None):
+        return PassthroughOutcome("needs_connection", "credential_missing", "connect first")
+
+    result = _run([_fetch()], refusing, budget=lambda a, c: reserved.append(a) or True).fetches["issues"]
+    assert result.kind == "needs_connection"
+    assert reserved == []
+
+
+@pytest.mark.parametrize("flag", ["yes", 1, None])
+def test_a_has_more_flag_that_is_not_a_boolean_is_a_shape_change(flag):
+    page = {"items": [{"id": 1}], "next": "c2"}
+    if flag is not None:
+        page["more"] = flag
+    result = _run([_cursor_fetch()], Upstream(_ok(page))).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_shape_changed")
+
+
+@pytest.mark.parametrize("flag", ["true", None])
+def test_an_incomplete_flag_that_is_not_a_boolean_is_a_shape_change(flag):
+    page = {"items": [{"id": 1}]}
+    if flag is not None:
+        page["incomplete_results"] = flag
+    result = _run([_fetch(incomplete_path="incomplete_results")], Upstream(_ok(page))).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_shape_changed")
+
+
+def test_page_and_page_size_must_be_different_arguments():
+    fetch = _fetch(
+        arguments={"perPage": 2}, paging={"page_arg": "perPage", "start": 1, "per_page_arg": "perPage"}, max_pages=3
+    )
+    upstream = Upstream()
+    result = _run([fetch], upstream).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_spec_invalid")
+    assert upstream.calls == []
+
+
+def test_an_internal_error_in_one_fetch_is_typed_and_spares_the_others():
+    def resolve(source, tool):
+        if tool == "broken":
+            raise RuntimeError("database went away")
+        return f"{source}.{tool}"
+
+    run = _run(
+        [_fetch(name="good"), _fetch(name="bad", tool="broken")],
+        Upstream(_ok({"items": [{"id": 1}]})),
+        resolve_tool=resolve,
+    )
+    assert run.fetches["good"].ok
+    assert (run.fetches["bad"].kind, run.fetches["bad"].reason) == ("upstream_error", "internal_error")
+    assert "database" not in run.fetches["bad"].message
+
+
+def test_dedupe_compares_json_canonically_and_keeps_null_keys():
+    columns = [{"name": "key", "path": "key", "type": "JSON"}, {"name": "n", "path": "n", "type": "BIGINT"}]
+    items = [
+        {"key": {"a": 1, "b": 2}, "n": 1},
+        {"key": {"b": 2, "a": 1}, "n": 2},
+        {"n": 3},
+        {"key": None, "n": 4},
+    ]
+    result = _run([_fetch(columns=columns, dedupe_on="key")], Upstream(_ok({"items": items}))).fetches["issues"]
+    assert result.rows == (('{"a":1,"b":2}', 1), (None, 3), (None, 4))
+
+
+def test_the_digest_follows_the_effective_page_cap():
+    fetch = _cursor_fetch(max_pages=8)
+    assert resolved_args_digest([fetch], RUN_DATE, FetchLimits(max_pages=10)) != resolved_args_digest(
+        [fetch], RUN_DATE, FetchLimits(max_pages=5)
+    )
+    assert resolved_args_digest([fetch], RUN_DATE, FetchLimits(max_pages=10)) == resolved_args_digest(
+        [fetch], RUN_DATE, FetchLimits(max_pages=20)
+    )
+
+
+def test_outcome_kinds_have_one_definition():
+    import app.services.passthrough_call as service
+    import src.artifacts.mcp_fetch as executor
+
+    for kind in ("OK", "FORBIDDEN", "UNAVAILABLE", "UPSTREAM_ERROR", "TOO_LARGE"):
+        assert getattr(executor, kind) is getattr(service, kind)
+    assert {executor.BUDGET_EXHAUSTED, executor.DEADLINE, executor.INVALID}.isdisjoint(service.OUTCOME_KINDS)
