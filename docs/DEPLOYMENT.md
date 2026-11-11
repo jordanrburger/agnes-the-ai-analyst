@@ -11,7 +11,7 @@ in two opt-in shapes only: the extraction worker lane, which adds
 process, and the `mtier` role-split profile, the only shipped shape with
 more than one web process behind the proxy. The
 table and the design rule that follows from it are in
-[`architecture.md` → *Runtime shape*](architecture.md#runtime-shape-one-app-process-no-redis);
+[`architecture.md` → *Runtime shape*](architecture.md#runtime-shape);
 [*Multi-process*](#multi-process) below covers the two opt-in shapes.
 
 Agnes supports two deployment paths. Pick the one that matches your use case.
