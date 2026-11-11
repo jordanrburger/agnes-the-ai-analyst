@@ -56063,6 +56063,10 @@ export interface components {
             new_email: string;
             /** Old Email */
             old_email: string;
+            /** Orphans Adopted */
+            orphans_adopted: {
+                [key: string]: number;
+            };
             /** Orphans Replaced */
             orphans_replaced: number;
             /** Relinked */

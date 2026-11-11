@@ -51768,6 +51768,13 @@
             "title": "Old Email",
             "type": "string"
           },
+          "orphans_adopted": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Orphans Adopted",
+            "type": "object"
+          },
           "orphans_replaced": {
             "title": "Orphans Replaced",
             "type": "integer"
@@ -51794,6 +51801,7 @@
           "new_email",
           "rewritten",
           "orphans_replaced",
+          "orphans_adopted",
           "files",
           "relinked",
           "linked_identity_warning",

@@ -10,7 +10,7 @@ from sqlalchemy.engine import Connection, Engine
 from src.accounts.errors import AccountChangeRefused
 from src.accounts.files import move_email_paths
 from src.accounts.guards import privileged_addresses, require_person
-from src.accounts.moves import ColumnResult, move_all
+from src.accounts.moves import ColumnResult, move_all, remaining
 from src.accounts.references import WORKFLOW_BINDINGS, email_live_refs
 from src.user_identity import normalize_email
 
@@ -34,6 +34,7 @@ class EmailChangeReport:
     new_email: str
     rewritten: dict[str, ColumnResult]
     orphans_replaced: int
+    orphans_adopted: dict[str, int]
     files: dict[str, str]
     relinked: bool
     linked_identity_warning: bool
@@ -112,9 +113,11 @@ def rewrite_email_keys(conn: Connection, old: str, new: str) -> dict[str, Column
     return move_all(conn, email_live_refs(), old, new)
 
 
-def _relink(conn: Connection, user_id: str) -> None:
-    conn.execute(sa.text("DELETE FROM user_external_identities WHERE user_id = :id"), {"id": user_id})
-    conn.execute(sa.text("DELETE FROM group_sync_state WHERE user_id = :id"), {"id": user_id})
+def _relink(conn: Connection, user_id: str) -> bool:
+    removed = 0
+    for table in ("user_external_identities", "group_sync_state"):
+        removed += conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :id"), {"id": user_id}).rowcount or 0
+    return removed > 0
 
 
 def _drop_membership_snapshot(user_id: str) -> None:
@@ -142,6 +145,7 @@ def _audit(report: EmailChangeReport, *, actor_id: str, source: str) -> None:
             "rows_moved": sum(result.moved for result in report.rewritten.values()),
             "rows_kept": sum(result.kept_conflict for result in report.rewritten.values()),
             "orphans_replaced": report.orphans_replaced,
+            "orphans_adopted": sum(report.orphans_adopted.values()),
             "workflow_versions_rebound": report.rewritten[WORKFLOW_BINDINGS].moved
             if WORKFLOW_BINDINGS in report.rewritten
             else 0,
@@ -165,14 +169,14 @@ def change_account_email(
         person, new = _allowed_address(conn, _account(conn, user_id, lock=True), new_email)
         old = person["email"]
         orphans = conn.execute(sa.text("DELETE FROM user_workdirs WHERE user_email = :new"), {"new": new}).rowcount
+        adopted = {column: count for column, count in remaining(conn, email_live_refs(), new).items() if count}
         rewritten = rewrite_email_keys(conn, old, new)
         conn.execute(sa.text("UPDATE users SET email = :new WHERE id = :id"), {"new": new, "id": user_id})
         linked = (
             conn.execute(sa.text("SELECT 1 FROM user_external_identities WHERE user_id = :id"), {"id": user_id}).first()
             is not None
         )
-        if relink:
-            _relink(conn, user_id)
+        relinked = _relink(conn, user_id) if relink else False
         if dry_run:
             transaction.rollback()
     files: dict[str, str] = {}
@@ -186,8 +190,9 @@ def change_account_email(
         new_email=new,
         rewritten=rewritten,
         orphans_replaced=int(orphans or 0),
+        orphans_adopted=adopted,
         files=files,
-        relinked=relink,
+        relinked=relinked,
         linked_identity_warning=linked and not relink,
         dry_run=dry_run,
     )

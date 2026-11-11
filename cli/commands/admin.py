@@ -1898,10 +1898,12 @@ def change_email(
             typer.echo(f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}")
     if body["orphans_replaced"]:
         typer.echo(f"  replaced {body['orphans_replaced']} orphaned row(s) already under the new address")
+    for column, count in sorted(body["orphans_adopted"].items()):
+        typer.echo(f"  {column}: adopted {count} row(s) already under the new address")
     for path, outcome in sorted(body["files"].items()):
         typer.echo(f"  file {path}: {outcome}")
     if body["relinked"]:
-        typer.echo("  linked SSO identity removed; the next sign-in links the identity it asserts")
+        typer.echo("  sign-in links removed; the next sign-in links the identity it asserts")
     if body["linked_identity_warning"]:
         typer.echo(
             "Warning: this account has a linked SSO identity; its next SSO sign-in sets the email the "
@@ -1924,7 +1926,11 @@ def _echo_merge_report(body: dict) -> None:
     for path, outcome in sorted(body["files"].items()):
         typer.echo(f"  file {path}: {outcome}")
     if not body["dry_run"] and body["files_status"] != "done":
-        typer.echo(f"Files step {body['files_status']}: repeat this command to finish it.", err=True)
+        typer.echo(
+            f"Files step {body['files_status']}: finish it with "
+            f"`agnes admin merge-accounts {body['merged_id']} --into {body['survivor_id']}`.",
+            err=True,
+        )
 
 
 @admin_app.command("merge-accounts", rich_help_panel=_SECTION_USERS)

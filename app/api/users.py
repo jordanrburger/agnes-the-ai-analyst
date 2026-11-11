@@ -24,6 +24,7 @@ from app.auth.super_admin import (
     list_super_admin_members,
     listed_super_admin_accounts,
     require_super_admin,
+    require_super_admin_not_agent_token,
     super_admin_mode,
     with_listed_super_admin_membership,
 )
@@ -1014,7 +1015,7 @@ def relink_user_identity(user_id: str, user: dict = Depends(require_super_admin)
     return IdentityRelinkResponse(user_id=user_id, identity_removed=removed, snapshot_dropped=dropped)
 
 
-def require_account_changes(user: dict = Depends(require_super_admin)) -> dict:
+def require_account_changes_on() -> None:
     from src.accounts import feature_on
 
     if not feature_on():
@@ -1025,7 +1026,6 @@ def require_account_changes(user: dict = Depends(require_super_admin)) -> dict:
                 "message": "changing an account's email and merging accounts are turned off on this instance",
             },
         )
-    return user
 
 
 class ChangeEmailRequest(BaseModel):
@@ -1046,6 +1046,7 @@ class EmailChangeResponse(BaseModel):
     new_email: str
     rewritten: dict[str, ColumnRewrite]
     orphans_replaced: int
+    orphans_adopted: dict[str, int]
     files: dict[str, str]
     relinked: bool
     linked_identity_warning: bool
@@ -1057,7 +1058,8 @@ async def change_user_email(
     user_id: str,
     payload: ChangeEmailRequest,
     request: Request,
-    user: dict = Depends(require_account_changes),
+    user: dict = Depends(require_super_admin_not_agent_token),
+    _switch_on: None = Depends(require_account_changes_on),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Change an account's email and move everything keyed by the old address to the new one.
@@ -1132,7 +1134,8 @@ async def merge_user_accounts(
     user_id: str,
     payload: AccountMergeRequest,
     request: Request,
-    user: dict = Depends(require_account_changes),
+    user: dict = Depends(require_super_admin_not_agent_token),
+    _switch_on: None = Depends(require_account_changes_on),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Merge a duplicate account (`merged_user_id`) into this one (the account that survives).

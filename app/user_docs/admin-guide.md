@@ -215,7 +215,8 @@ reaches a person only through the groups they belong to.
 A person's address can change (a rename, a move to another identity provider).
 These tools keep their chats, files, tokens and access with them. Both need
 the `account_email_change_and_merge` switch on in **Instance settings** and an
-instance on Postgres. Run them from the CLI as an admin.
+instance on Postgres; until the switch is on, both answer `404 feature_disabled`.
+Run them from the CLI as an admin.
 
 1. **No account under the new address yet.** Before the person's first
    sign-in under the new address, run
@@ -231,7 +232,8 @@ instance on Postgres. Run them from the CLI as an admin.
 
 If your identity provider creates a new user for the person instead of
 renaming them, run `change-email` with `--relink`. It also removes the
-account's linked sign-in identity, so the next sign-in links the new one.
+account's linked sign-in identity, its group-sync links and its SharePoint
+membership snapshot, so the next sign-in links the new one.
 
 What to know before you run them:
 
@@ -240,9 +242,14 @@ What to know before you run them:
 - **Running conversations stop.** A rename or a merge stops the person's
   running conversations; the conversations themselves are kept.
 - **Agent tokens.** An agent the duplicate owned keeps working only after you
-  create its token again, because tokens of the merged account stop
-  authenticating as an agent. Connected MCP clients of the duplicate sign in
+  create its token again, because the merged account's agent tokens stop
+  authenticating. Connected MCP clients of the duplicate sign in
   again; their access tokens keep partly working only until they refresh.
+- **Workflows.** A workflow that names the person (a bound person or a
+  consent) waits until its owner saves it again.
+- **Finishing a merge.** When the report says the files step ended
+  `partial`, repeat the merge with the user ids the CLI prints, not the
+  addresses: they changed in the merge.
 - **Row-level policies.** A policy that compares the caller's email
   (`eq_caller_email`) sees the new address after a rename, so the person
   sees rows that carry the new address and stops seeing rows that carry the
