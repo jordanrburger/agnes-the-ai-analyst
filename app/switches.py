@@ -1438,6 +1438,8 @@ SWITCHES: tuple[Switch, ...] = (
             "provider's `base_url` with the provider's own key from the vault, checks the agent's budgets and "
             "records the call in `llm_calls` under the provider's name. A provider's optional `reasoning_effort` "
             "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
+            "The same holds for every conversation with no pinned model once `chat.copilot.conversation.model` "
+            "or `chat.copilot.work.model` names such a model. "
             "Automatic model tiers, fast replies and background runs stay on Claude. Off: the Copilot engine "
             "accepts Claude models only, and a call for a named provider's model is refused without contacting "
             "the provider. Needs the sandbox image of the same release. Read on every call."

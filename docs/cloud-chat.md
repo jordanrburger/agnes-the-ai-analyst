@@ -2432,10 +2432,11 @@ Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 
 ## LLM provider: a named provider's model (Copilot engine)
 
-On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) an
-agent can run on a model that is not Claude, with no translating gateway. It is
-behind the `copilot_model_providers` rollout switch and needs
-`llm_model_routing`, which manages named providers:
+On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) a
+conversation can run on a model that is not Claude, with no translating
+gateway: an agent that pins such a model, or every conversation with no pinned
+model once the instance names one. It is behind the `copilot_model_providers`
+rollout switch and needs `llm_model_routing`, which manages named providers:
 
 ```yaml
 features:
@@ -2448,16 +2449,34 @@ ai:
       base_url: https://llm.example.internal/v1
       models: [qwen-3-coder]
       reasoning_effort: low    # optional
+chat:
+  copilot:
+    conversation:
+      model: qwen-3-coder      # optional: interactive conversations with no pinned model
+    work:
+      model: qwen-3-coder      # optional: unattended and delegated runs with no pinned model
 ```
 
 - **Which conversations.** An agent whose pinned model (`agents.model`) a
   named provider of kind `openai_compat` lists. The agent's conversations and
-  its agent API runs then go to that provider. Everything else on the Copilot
-  engine stays on Claude through `chat.llm.provider`: conversations of an
-  agent with no pinned model, automatic model tiers, fast replies and
-  background runs. So does a pinned Claude model the engine serves itself,
-  even when a named provider lists the same id, and a model two providers
-  list is served by neither.
+  its agent API runs then go to that provider.
+- **A model for every conversation with no pinned model.** Set
+  `chat.copilot.conversation.model` to such a model and every interactive
+  conversation whose agent pins no model runs on it; `chat.copilot.work.model`
+  does the same for agent API runs and delegated work. Set both and chat needs
+  no Claude provider. Such a conversation runs as one fixed model, exactly
+  like an agent that pins it: no automatic model tiers, no fast replies and no
+  background runs. An agent's pinned model still wins. Left on a Claude model
+  (the default), the two settings change nothing and automatic model tiers
+  choose the model. Both are read at each turn, with no restart: a
+  conversation that is already open moves to the model with its next message,
+  and back to automatic model tiers once the setting names a Claude model
+  again.
+- **What stays on Claude.** Everything else on the Copilot engine, through
+  `chat.llm.provider`: automatic model tiers, fast replies and background
+  runs. So does a pinned Claude model the engine serves itself, even when a
+  named provider lists the same id, and a model two providers list is served
+  by neither.
 - **The wire.** It follows the provider's kind: an `openai_compat` provider is
   spoken to with the OpenAI Chat Completions API. The in-sandbox Copilot
   runtime sends `POST /chat/completions` to the loopback relay's `/openai`
@@ -2470,10 +2489,14 @@ ai:
   the broker on every call and sent as a bearer token. The sandbox holds a
   placeholder key only. Only `Content-Type`, `Accept` and the key go upstream.
 - **What the broker checks.** The ticket is the session's `main` ticket of a
-  Copilot session; the request's model is exactly the agent's pinned model,
-  anything else is `403 model_not_allowed`; the agent's monthly token budget and run
-  budget, as on the Claude path. The broker turns on `stream_options.include_usage`
-  for a streamed call, so the tokens are always reported.
+  Copilot session; the request's model is exactly the agent's pinned model or,
+  for an agent with no pinned model, the model the instance names for that
+  kind of conversation, anything else is `403 model_not_allowed`; the agent's
+  monthly token budget and run budget, as on the Claude path. A conversation
+  held to a named provider's model is also refused on the Claude path
+  (`403 model_not_allowed`), so it cannot reach another provider. The broker
+  turns on `stream_options.include_usage` for a streamed call, so the tokens
+  are always reported.
 - **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
   `high`) is sent with every call for its models. Leave it out for a model
   that takes no reasoning effort; the call then carries a temperature instead.
@@ -2497,6 +2520,15 @@ ai:
   pins a model that is not Claude fails to start (the agent API answers
   `502 outcome_unknown`), and chat still starts after a restart. Removing a model from a provider while a sandbox agent still pins it
   is refused on save (`ai_provider_model_still_pinned`).
+- **Saving the model for conversations with no pinned model.** A save is
+  refused when it would leave `chat.copilot.conversation.model` or
+  `chat.copilot.work.model` on a named provider's model that chat cannot use:
+  with `copilot_model_providers` or `llm_model_routing` off
+  (`copilot_model_providers_required`), on a model no provider lists
+  (`copilot_policy_invalid`), or by removing the model from its provider
+  (`ai_provider_model_still_default`). An instance file edited by hand into
+  that state still starts chat, and every turn with no pinned model then fails
+  to start until the setting or the switch is corrected.
 
 ## Operator setup details
 
@@ -3082,6 +3114,11 @@ The selected Docker/Copilot lightweight policy covers genuinely fresh ordinary
 chats and main agent conversations, alongside topics. Existing adaptive sessions
 are not converted into a fixed role. Ownership, privacy, model-pin,
 audience, profile and durable-turn checks still apply on every turn.
+A conversation on this policy leaves it when it gets one fixed model: its
+agent is given a pinned model, or `chat.copilot.conversation.model` names a
+[named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
+Its executor is then retired and replaced before the next turn, and the
+conversation continues on that model.
 
 Eligible selected Copilot conversations can create one owned empty
 conversation on deliberate opening and prepare its Docker executor

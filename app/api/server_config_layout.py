@@ -4636,7 +4636,10 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for interactive Copilot conversations. Read at each turn; an agent's pinned model wins.",
+        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI-compatible "
+        "named provider lists runs them all on that provider as one fixed model, while Copilot on named "
+        "providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each turn; "
+        "an agent's pinned model wins.",
     },
     "chat.copilot.conversation.reasoning_effort": {
         "label": "Copilot conversation reasoning effort",
@@ -4651,7 +4654,10 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for unattended and delegated Copilot work. Read at each turn; an agent's pinned model wins.",
+        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an "
+        "OpenAI-compatible named provider lists runs it all on that provider as one fixed model, while Copilot on "
+        "named providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each "
+        "turn; an agent's pinned model wins.",
     },
     "chat.copilot.work.reasoning_effort": {
         "label": "Copilot work reasoning effort",

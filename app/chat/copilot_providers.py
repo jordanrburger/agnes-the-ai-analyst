@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, SUPPORTED_MODELS
+from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, SUPPORTED_MODELS, purpose_for
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +82,15 @@ def configured_models() -> dict[str, ChatProviderModel]:
 
 def current_models() -> dict[str, ChatProviderModel]:
     return configured_models() if enabled() else {}
+
+
+def default_model(surface: object) -> str | None:
+    from app.instance_config import get_value
+
+    settings = get_value("chat", "copilot", default={})
+    configured = settings.get(purpose_for(surface)) if isinstance(settings, dict) else None
+    model = configured.get("model") if isinstance(configured, dict) else None
+    return model if isinstance(model, str) and model in configured_models() else None
 
 
 def _base_url_problem(base_url: object) -> str | None:
