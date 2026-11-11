@@ -888,11 +888,14 @@ async def run_fetches(
 ) -> FetchRun:
     if admit is None:
         raise AdmissionRequired("run_fetches needs an admission check; it never runs fetches unchecked")
+    raw_names = [fetch.get("name") if isinstance(fetch, dict) else None for fetch in fetches]
+    names = [name for name in raw_names if isinstance(name, str) and name]
+    if len(names) != len(fetches) or len(set(names)) != len(names):
+        raise FetchSpecError("fetch_names_invalid", "every fetch needs its own non-empty name")
     bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
     pool = _RunPool(bounds.concurrency, worker_slots or _GLOBAL_SLOTS, slot_wait_s)
     state = _RunState(limits=bounds, deadline=deadline, pool=pool, clock=clock)
     semaphore = asyncio.Semaphore(bounds.concurrency)
-    names = [str(f.get("name") or "") for f in fetches]
     if budget is None:
 
         def budget(artifact_id: str, cap: int) -> bool:
