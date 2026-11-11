@@ -304,6 +304,31 @@ def chat_feedback_builder(conn: Connection, start: datetime, end: datetime) -> I
         }
 
 
+def agents_created_builder(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
+    rows = _rows(
+        conn,
+        """
+        SELECT a.id, a.slug, a.created_at, u.email, u.kind
+        FROM agents a
+        LEFT JOIN users u ON u.id = a.owner_user_id
+        WHERE NOT a.is_default AND a.created_at >= :start AND a.created_at < :end
+        ORDER BY a.created_at, a.id
+        """,
+        start=start,
+        end=end,
+    )
+    for row in rows:
+        yield {
+            "event": "agent.created",
+            "occurred_at": row["created_at"],
+            "object_id": row["id"],
+            "agent_slug": row["slug"],
+            "client_kind": "web",
+            "source_ref": ("agent", row["id"]),
+            **_person(row["email"], row["kind"]),
+        }
+
+
 def artifacts_created_builder(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
     rows = _rows(
         conn,
@@ -667,6 +692,7 @@ BUILDERS: tuple[Builder, ...] = (
     artifact_shares_builder,
     artifact_comments_builder,
     artifact_reads_builder,
+    agents_created_builder,
     agent_runs_builder,
     sessions_builder,
     mcp_tool_calls_builder,

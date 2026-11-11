@@ -27,6 +27,7 @@ _EXPECTED_BY_EVENT = {
     "chat.answer_rated": 1,
     "artifact.created": 1,
     "artifact.edited": 1,
+    "agent.created": 1,
     "agent.run_ended": 1,
     "session.ended": 1,
     "tool.called": 2,
@@ -96,7 +97,16 @@ def _seed(engine) -> None:
                 key=f"k{number}",
                 at=at,
             )
-        run("INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('ag1', 'u1', 'Helper', 'helper')")
+        run(
+            "INSERT INTO agents (id, owner_user_id, name, slug, created_at) "
+            "VALUES ('ag1', 'u1', 'Helper', 'helper', :at)",
+            at=ago(days=5),
+        )
+        run(
+            "INSERT INTO agents (id, owner_user_id, name, slug, is_default, created_at) "
+            "VALUES ('ag0', 'u1', 'Default', 'default', TRUE, :at)",
+            at=ago(days=5),
+        )
         run(
             "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, triggered_by_user_id, prompt, status, "
             "started_at, finished_at, duration_ms, tokens_input, tokens_output, cost_usd) "
@@ -169,6 +179,10 @@ def test_backfill_builds_the_rows_once(seeded):
 
     (created,) = by_event["user.created"]
     assert created["object_id"] == person_id_for(HUMAN) and "u1" not in json.dumps(created, default=str)
+
+    (agent_row,) = by_event["agent.created"]
+    assert agent_row["object_id"] == "ag1" and agent_row["agent_slug"] == "helper"
+    assert agent_row["actor_kind"] == "person" and agent_row["person_id"] == person_id_for(HUMAN)
 
     (run_row,) = by_event["agent.run_ended"]
     assert run_row["agent_slug"] == "helper" and run_row["trigger"] == "manual" and run_row["duration_ms"] == 30000
