@@ -432,7 +432,7 @@ def test_a_pending_refresh_job_or_filtered_run_is_followed_until_it_lands():
     run = _run("long_filtered_run_is_followed")
     assert run["out"] == {"rows": [[42]]}
     assert 240 < run["landed_s"] <= 260
-    assert run["maxPollGap"] <= 10000
+    assert run["maxPollGap"] <= 15000
 
     capped = _run("filtered_run_past_its_ceiling_times_out")
     assert capped["out"] == {"error": "run_timeout"}

@@ -298,6 +298,10 @@
   var JOB_WAIT_MS = 60000;
   var JOB_FOLLOW_DEFAULT_S = 3600;
 
+  function refusedError(error) {
+    return disconnected || !!(error && error.status >= 400 && error.status < 500 && error.status !== 429);
+  }
+
   function waitForJob(jobId, maxWaitS) {
     var started = Date.now();
     var ceilingMs = (Number(maxWaitS) > 0 ? Number(maxWaitS) : JOB_FOLLOW_DEFAULT_S) * 1000;
@@ -336,8 +340,7 @@
           }
           next();
         }, function (error) {
-          var refused = disconnected || (error && error.status >= 400 && error.status < 500 && error.status !== 429);
-          if (refused) {
+          if (refusedError(error)) {
             finish({ job_id: jobId, status: "unknown", error: (error && error.code) || "job_status_unavailable" });
             return;
           }
@@ -349,6 +352,7 @@
   }
 
   var RUN_FAST_POLL_MS = 120000;
+  var following = {};
 
   function runResult(body) {
     return {
@@ -364,6 +368,16 @@
   }
 
   function followRun(name, runKey, maxWaitS) {
+    var key = name + "\u0000" + runKey;
+    if (!following[key]) {
+      var done = function () { delete following[key]; };
+      following[key] = pollRun(name, runKey, maxWaitS);
+      following[key].then(done, done);
+    }
+    return following[key];
+  }
+
+  function pollRun(name, runKey, maxWaitS) {
     var started = Date.now();
     var ceilingMs = (Number(maxWaitS) > 0 ? Number(maxWaitS) : JOB_FOLLOW_DEFAULT_S) * 1000;
     var delay = 500;
@@ -372,7 +386,7 @@
         var elapsed = Date.now() - started;
         if (elapsed + delay > ceilingMs) { reject(helperError("run_timeout", "the filtered run took too long")); return; }
         window.setTimeout(poll, delay);
-        delay = Math.min(Math.round(delay * 1.5), elapsed < RUN_FAST_POLL_MS ? 5000 : 10000);
+        delay = Math.min(Math.round(delay * 1.5), elapsed < RUN_FAST_POLL_MS ? 5000 : 15000);
       }
       function poll() {
         call("/" + encodeURIComponent(name) + "/runs/" + encodeURIComponent(runKey), { method: "GET" }).then(function (body) {
@@ -385,7 +399,7 @@
           }
           next();
         }, function (error) {
-          if (disconnected || (error && error.status >= 400 && error.status < 500 && error.status !== 429)) {
+          if (refusedError(error)) {
             reject(error);
             return;
           }

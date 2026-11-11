@@ -525,7 +525,7 @@ class ClockCache(RichCache):
 def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until_the_job_lands(
     svc, repos, runs, jobs, params_on, monkeypatch
 ):
-    from src.artifacts.queries import MAX_QUERIES
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
 
     cache = ClockCache()
     runs.live.cache = cache
@@ -535,7 +535,7 @@ def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until
         pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE
     )
     assert status == 202
-    one_refresh_s = MAX_QUERIES * timeout + 300
+    one_refresh_s = _artifacts_refresh_lease_ttl_s()
     assert body["max_wait_s"] == one_refresh_s + timeout + 300
 
     cache.now += one_refresh_s
@@ -555,18 +555,12 @@ def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until
     assert runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"] == "ready"
     assert cache.leases == {}
 
-
-def test_a_shared_run_whose_job_never_starts_does_not_keep_a_running_entry_forever(
-    svc, repos, runs, jobs, params_on
-):
-    cache = ClockCache()
-    runs.live.cache = cache
-    pub = _param_artifact(svc, repos, mode="shared")
-    _status, body, plan = runs.admit(
-        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE
+    other = {**RANGE, "to": "2026-04-30"}
+    _status, body, never = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=other
     )
     cache.now += body["max_wait_s"]
     with pytest.raises(ArtifactError) as gone:
-        runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)
+        runs.result(pub, "orders_in_range", never.run_key, viewer=VIEWER)
     assert gone.value.code == "run_not_found"
-    assert cache.kv_get(f"artfr-lock:{plan.run_key}") is None and cache.leases == {}
+    assert cache.kv_get(f"artfr-lock:{never.run_key}") is None

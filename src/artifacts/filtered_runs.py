@@ -11,7 +11,7 @@ from uuid import uuid4
 from src.artifacts import provenance, reader_filters, reader_params, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
-from src.artifacts.queries import MAX_QUERIES, Query
+from src.artifacts.queries import Query
 from src.semantic.metric_compiler import CompileError
 from src.semantic.metric_contract import COMPILER_VERSION
 from src.source_access import bq_references
@@ -80,7 +80,9 @@ class FilteredRuns:
         return int(self.live.limits.get("query_timeout_s", 60)) + _LEASE_MARGIN_S
 
     def _queued_ttl_s(self) -> int:
-        return MAX_QUERIES * int(self.live.limits.get("query_timeout_s", 60)) + _LEASE_MARGIN_S + self._lease_ttl_s()
+        from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+
+        return _artifacts_refresh_lease_ttl_s() + self._lease_ttl_s()
 
     def _policy_parts(self, query: Query) -> tuple[dict[str, Any], frozenset[str], dict[str, Any]]:
         from src.repositories import metric_execution_policies_repo
@@ -772,7 +774,8 @@ class FilteredRuns:
 
     def _start(self, artifact: dict, plan: Plan, lease: str, holder: str) -> None:
         ttl_s = self._lease_ttl_s()
-        self.cache.lease_renew(lease, holder, ttl_s=ttl_s)
+        if not self.cache.lease_renew(lease, holder, ttl_s=ttl_s):
+            self.cache.lease_acquire(lease, holder, ttl_s=ttl_s)
         current = self._load(plan.run_key)
         if current is None or current.get("status") == "running":
             self._save(plan.run_key, self._running(artifact, plan), ttl_s)
