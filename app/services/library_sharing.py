@@ -321,6 +321,21 @@ def approval_gated(resource_type: str, resource_id: str) -> bool:
     return False
 
 
+def visible_share_group_names(granted: set[str], user_id: str, *, can_share: bool) -> list[str]:
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    if not can_share and EVERYONE_TARGET_ID in granted:
+        return []
+    named = set(granted) - {EVERYONE_TARGET_ID}
+    try:
+        if not can_share:
+            named &= set(user_group_members_repo().list_groups_for_user(user_id))
+        return sorted(user_groups_repo().list_names_by_ids(named), key=str.casefold)
+    except Exception:
+        logger.warning("visible_share_group_names failed", exc_info=True)
+        return []
+
+
 def visibility_from_group_ids(granted: set[str] | frozenset[str]) -> str:
     """``private`` | ``shared`` | ``workspace`` from an already-read audience
     set — so a caller that batched the read through
