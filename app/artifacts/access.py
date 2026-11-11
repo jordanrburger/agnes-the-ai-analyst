@@ -168,8 +168,6 @@ def everyone_ended(artifact: dict) -> bool:
 
 
 def public_link_active(artifact: dict) -> bool:
-    """Whether the artifact is open to anyone holding its link: ``public``
-    visibility whose public-link end date, if any, has not passed."""
     return artifact.get("visibility") == "public" and not public_link_ended(artifact)
 
 

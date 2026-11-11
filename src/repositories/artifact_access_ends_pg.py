@@ -1,18 +1,3 @@
-"""End dates of an artifact's access targets — POSTGRES-ONLY repository (A3 ratchet).
-
-Schema: migration ``0526_artifact_access_ends``, model
-``src.models.artifacts.ArtifactAccessEnd``. One row ends one target of an
-artifact: its public link, its Everyone audience (both representations), one
-group (both layers) or one directly shared person.
-
-Enforcement is read-time only. A row whose ``ends_at`` has passed on the
-DATABASE clock (``clock_timestamp()``, never the transaction-start ``now()``)
-makes its target grant nothing on any read path; no job ever mutates grants,
-visibility or audience. The ``*_live`` fragments below are the one SQL
-spelling of that rule; the artifact repository and the workflow authority
-check splice them into their access queries.
-"""
-
 from __future__ import annotations
 
 import uuid
@@ -70,12 +55,6 @@ def user_live(artifact_sql: str, user_sql: str) -> str:
 
 
 def resource_grant_live(alias: str) -> str:
-    """Whether a ``resource_grants`` row of an artifact still grants read.
-
-    An ``everyone``-scoped row answers to the Everyone end only, even when its
-    group id also matches the caller's groups; any other row answers to its
-    group's end.
-    """
     prefix = f"{alias}." if alias else "resource_grants."
     artifact = f"{prefix}resource_id"
     return (
@@ -144,9 +123,6 @@ class ArtifactAccessEndsPgRepository:
         *,
         set_by: str | None,
     ) -> bool:
-        """Set or replace one end. Returns whether the stored end changed;
-        a same-value write keeps the row, its ``schedule_id`` and its
-        reminder state untouched."""
         row = conn.execute(
             sa.text(
                 "INSERT INTO artifact_access_ends (artifact_id, target_kind, target_id, ends_at, schedule_id, set_by) "

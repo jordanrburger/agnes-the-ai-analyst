@@ -377,8 +377,25 @@ def test_a_watch_answer_is_relayed_only_while_every_source_is_still_readable(wor
     delivered.clear()
     assert watch_delivery.relay_agent_result_outcome(payload) == watch_delivery.RELAY_PERMANENT
     assert delivered == []
-    job["payload_json"]["metadata"] = {}
-    assert watch_delivery.relay_agent_result_outcome(payload) == watch_delivery.RELAY_PERMANENT
+    failed = {**payload, "status": "failed"}
+    assert watch_delivery.relay_agent_result_outcome(failed) == watch_delivery.RELAY_DELIVERED
+    assert delivered == [BOB]
+
+
+def test_a_watch_answer_without_recorded_sources_arrives_without_its_content(world, monkeypatch):
+    from app.artifacts import watch_delivery
+
+    sent: list[str] = []
+    channel = {"id": "chan", "user_id": BOB, "name": "Watch", "deliver_to": "agnes"}
+    job = {"payload_json": {"metadata": {"trigger": "artifact_watch"}, "result": {"answer": "secret figures"}}}
+    monkeypatch.setattr(watch_delivery, "_repo", lambda: types.SimpleNamespace(get_channel=lambda cid: channel))
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: types.SimpleNamespace(get=lambda jid: job))
+    monkeypatch.setattr(watch_delivery, "notify_in_app", lambda user_id, payload: sent.append(repr(payload)) or True)
+
+    outcome = watch_delivery.relay_agent_result_outcome({"channel_id": "chan", "job_id": "job", "status": "completed"})
+
+    assert outcome == watch_delivery.RELAY_DELIVERED
+    assert len(sent) == 1 and "secret figures" not in sent[0] and "open the session" in sent[0]
 
 
 def test_the_schema_refuses_rows_that_name_no_real_target(world):
@@ -528,6 +545,24 @@ def test_the_sharing_audience_follows_the_end(world):
     _end(public, "public_link")
     assert artifact_audience(column["id"]) is None
     assert artifact_audience(public["id"]) is None
+
+
+def test_the_sharing_visibility_counts_only_targets_that_have_not_ended(world):
+    from app.services.library_sharing import visibility_for
+
+    by_group, by_person, by_everyone = _make(world), _make(world), _make(world)
+    _share(world, by_group, group_ids=[world.groups["g1"]])
+    _share(world, by_person, users=[{"email": EMAILS[CAROL], "level": "read"}])
+    _share(world, by_everyone, group_ids=["everyone"])
+    assert [visibility_for("artifact", a["id"]) for a in (by_group, by_person, by_everyone)] == [
+        "shared",
+        "shared",
+        "workspace",
+    ]
+    _end(by_group, "group", world.groups["g1"])
+    _end(by_person, "user", CAROL)
+    _end(by_everyone, "everyone")
+    assert [visibility_for("artifact", a["id"]) for a in (by_group, by_person, by_everyone)] == ["private"] * 3
 
 
 def test_a_database_verdict_of_ended_is_not_reopened_by_a_slower_app_clock(world):
