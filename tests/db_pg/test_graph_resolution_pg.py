@@ -414,6 +414,17 @@ def test_evidence_the_gate_rejects_leaves_no_keys_behind(pg_env, graph, resolvin
     assert later["resolution"]["attached"] == {}
 
 
+def test_an_attach_whose_evidence_is_all_rejected_is_undone(pg_env, graph, resolving):
+    doc = _doc("d1", "Rowanby Alloys Ltd ships aluminium.")
+    graph.ingest_batch(nodes=[_node("supplier:rowanby-alloys-ltd", doc, "Rowanby Alloys Ltd ships aluminium.")])
+    report = graph.ingest_batch(
+        nodes=[_node("supplier:rowanby-alloys-limited", doc, "Rowanby Alloys Limited is not in this document.")]
+    )
+    assert report["resolution"]["attached"] == {"strict_name": 1}
+    assert report["resolution"]["attaches_dropped"] == 1
+    assert set(_owners(pg_env)) == {"supplier:rowanby-alloys-ltd"}
+
+
 def test_a_reader_of_one_collection_learns_nothing_from_another_after_resolution(
     state_backend, seeded_app_both, monkeypatch
 ):

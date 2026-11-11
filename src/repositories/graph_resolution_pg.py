@@ -393,6 +393,7 @@ class ResolutionBatch:
     touched: dict[str, set[MatchKey]] = field(default_factory=lambda: defaultdict(set))
     proposals: list[dict[str, str]] = field(default_factory=list)
     pending: list[tuple[str, str, list[MatchKey], list[str]]] = field(default_factory=list)
+    attached_aliases: list[tuple[str, str, str]] = field(default_factory=list)
     attached: Counter = field(default_factory=Counter)
     refused: Counter = field(default_factory=Counter)
 
@@ -427,6 +428,7 @@ class ResolutionBatch:
         self.pending.append((type_, natural_key, keys, [f for _, f in incoming]))
         if found.fact_id is not None:
             self.attached[found.rule or "unknown"] += 1
+            self.attached_aliases.append((type_, natural_key, found.fact_id))
         elif found.refused:
             self.refused[found.refused] += 1
         return found
@@ -460,6 +462,20 @@ def _accepted_files(conn: Connection, type_: str, natural_key: str, file_ids: Se
             {"type": type_, "nk": natural_key, "ids": ids},
         ).scalars()
     )
+
+
+def _drop_unsupported_attaches(conn: Connection, attached: Sequence[tuple[str, str, str]]) -> int:
+    dropped = 0
+    for type_, natural_key, fact_id in attached:
+        dropped += conn.execute(
+            sa.text(
+                "DELETE FROM node_aliases a WHERE a.type = :type AND a.natural_key = :nk AND a.fact_id = :fid "
+                "AND NOT EXISTS (SELECT 1 FROM node_alias_file_sources s "
+                "WHERE s.type = a.type AND s.natural_key = a.natural_key)"
+            ),
+            {"type": type_, "nk": natural_key, "fid": fact_id},
+        ).rowcount
+    return dropped
 
 
 def flush(batch: ResolutionBatch | None, conn: Connection) -> None:
@@ -594,6 +610,7 @@ def finish_batch(
     proposals: list[dict[str, str]] = list(batch.proposals)
     with graph._engine.begin() as conn:
         batch.flush(conn)
+        unsupported = _drop_unsupported_attaches(conn, batch.attached_aliases)
         for type_, added in batch.added.items():
             for src, dst in demote_ambiguous_initials(conn, type_, added):
                 proposals.append({"src": src, "dst": dst, "reason": RULE_PERSON_INITIAL_AMBIGUOUS})
@@ -610,6 +627,7 @@ def finish_batch(
         "merged": merged,
         "merges_refused": refused,
         "merges_over_cap": max(0, len(entries) - MAX_AUTO_MERGES_PER_BATCH),
+        "attaches_dropped": unsupported,
         "proposed": proposed,
     }
 
