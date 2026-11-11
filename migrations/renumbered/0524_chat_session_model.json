@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0524_sync_state_disk_wait"
+    "0524_sync_state_disk_wait",
+    "0525_artifact_owner_transfers"
   ],
-  "stamp": "0525_chat_session_model"
+  "stamp": "0526_chat_session_model"
 }
