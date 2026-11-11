@@ -97,6 +97,8 @@ class User(Base):
         String, ForeignKey("user_groups.id", ondelete="SET NULL"), nullable=True
     )
 
+    __table_args__ = (Index("ix_users_lower_email", text("lower(email)")),)
+
 
 class UserGroup(Base):
     __tablename__ = "user_groups"
