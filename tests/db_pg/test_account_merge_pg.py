@@ -284,3 +284,35 @@ def test_activate_refuses_merged_account(env):
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"]["code"] == "account_merged"
     assert _account("dup1") == (TOMBSTONE, False)
+
+
+def _mint_pat(env, user_id: str, email: str) -> dict:
+    from app.auth.jwt import create_access_token
+
+    session = create_access_token(user_id, email)
+    minted = env.client.post(
+        "/auth/tokens",
+        json={"name": "laptop", "expires_in_days": 30},
+        headers={"Authorization": f"Bearer {session}"},
+    )
+    assert minted.status_code == 201, minted.text
+    return {"Authorization": f"Bearer {minted.json()['token']}"}
+
+
+def test_pat_of_deactivated_unmerged_account_stays_refused(env):
+    from src.repositories import users_repo
+
+    pat = _mint_pat(env, "dup1", DUPLICATE)
+    users_repo().update("dup1", active=False)
+
+    assert env.client.get("/api/me", headers=pat).status_code == 401
+
+
+def test_pat_row_not_moved_to_the_survivor_stays_refused(env):
+    _switch_on(env)
+    pat = _mint_pat(env, "dup1", DUPLICATE)
+    assert _api_merge(env).status_code == 200
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE personal_access_tokens SET user_id = 'dup1'"))
+
+    assert env.client.get("/api/me", headers=pat).status_code == 401

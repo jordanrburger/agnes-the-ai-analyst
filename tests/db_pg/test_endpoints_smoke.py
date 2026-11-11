@@ -1626,7 +1626,10 @@ class TestAccountEmailChangeSmoke:
 class TestAccountMergeSmoke:
     def test_round_trip_behind_the_switch(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        body = {"merged_user_id": "admin1", "keep_email": "survivor", "dry_run": True}
+        from src.repositories import users_repo
+
+        users_repo().create(id="dup-smoke", email="dup-smoke@example.com", name="Duplicate")
+        body = {"merged_user_id": "dup-smoke", "keep_email": "survivor", "dry_run": True}
         off = c.post("/api/users/analyst1/merge", json=body, headers=h)
         assert off.status_code == 404, off.text
         assert off.json()["detail"]["code"] == "feature_disabled"
@@ -1637,6 +1640,9 @@ class TestAccountMergeSmoke:
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
             return
+        assert r.status_code == 200, r.text
+        assert r.json()["dry_run"] is True
+        assert r.json()["merged_id"] == "dup-smoke"
         refused = c.post("/api/users/analyst1/merge", json={**body, "merged_user_id": "analyst1"}, headers=h)
         assert refused.status_code == 409, refused.text
         assert refused.json()["detail"]["code"] == "same_account"

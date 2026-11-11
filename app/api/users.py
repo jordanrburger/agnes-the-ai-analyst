@@ -1151,10 +1151,10 @@ async def merge_user_accounts(
     from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER, MERGE_CANCELLER
 
     try:
-        survivor, merged = await asyncio.to_thread(
+        survivor, merged, replay = await asyncio.to_thread(
             check_merge, user_id, payload.merged_user_id, payload.keep_email, actor_id=user["id"]
         )
-        if not payload.dry_run:
+        if not payload.dry_run and not replay:
             await stop_user_sessions(
                 request,
                 conn,
@@ -1165,7 +1165,8 @@ async def merge_user_accounts(
                 kill_reason=MERGE_KILL_REASON,
                 fence_user_runs=True,
             )
-            if payload.keep_email == "merged":
+            final_email = survivor["email"] if payload.keep_email == "survivor" else merged["email"]
+            if normalize_email(final_email) != normalize_email(survivor["email"]):
                 await stop_user_sessions(
                     request,
                     conn,
@@ -1196,7 +1197,8 @@ async def merge_user_accounts(
         params={
             "survivor_id": report.survivor_id,
             "merged_id": report.merged_id,
-            "keep_email": report.kept_email,
+            "kept_email": report.kept_email,
+            "replay": replay,
             "dry_run": report.dry_run,
             "rows_moved": sum(result.moved for result in report.moved.values()),
             "rows_kept": sum(result.kept_conflict for result in report.moved.values()),

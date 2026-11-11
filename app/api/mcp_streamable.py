@@ -249,7 +249,7 @@ def _current_caller_id() -> str | None:
     except Exception:
         logger.exception("Streamable MCP: caller id resolution failed")
         return None
-    sub = payload.get("sub")
+    sub = getattr(access, "subject", None) or payload.get("sub")
     return str(sub) if sub else None
 
 
@@ -309,7 +309,7 @@ def _current_passthrough_caller() -> object | None:
 
         payload = verify_token(access.token) or {}
         if payload.get("typ") != "agent_session":
-            sub = payload.get("sub")
+            sub = getattr(access, "subject", None) or payload.get("sub")
             return str(sub) if sub else None
         from app.auth.pat_resolver import resolve_token_to_user
         from app.auth.session_principal import AgentPrincipal
