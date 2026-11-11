@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import importlib.util
 import json
 import math
 import os
@@ -12,6 +13,20 @@ import uuid
 from typing import Any
 
 import duckdb
+
+_SQL_IDENT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sql_ident.py")
+
+
+def _load_quote_ident():
+    spec = importlib.util.spec_from_file_location("_agnes_sql_ident", _SQL_IDENT_PATH)
+    if spec is None or spec.loader is None:
+        raise ImportError(_SQL_IDENT_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.quote_ident
+
+
+quote_ident = _load_quote_ident()
 
 NAME_RE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 SQL_TYPES = frozenset({"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"})
@@ -109,7 +124,7 @@ def load_tables(con: duckdb.DuckDBPyConnection, tables: list[dict[str, Any]]) ->
     seen: set[str] = set()
     for table in tables:
         name = _identifier(table.get("name"))
-        table_sql = f'"{name}"'
+        table_sql = quote_ident(name)
         if name in seen:
             raise ChildFailure("fetch_sql_invalid_input", f"table {name} is declared twice")
         seen.add(name)
@@ -126,7 +141,7 @@ def load_tables(con: duckdb.DuckDBPyConnection, tables: list[dict[str, Any]]) ->
                 raise ChildFailure("fetch_sql_invalid_input", f"table {name} has an invalid column declaration")
             column_names.add(column_name)
             kinds.append(kind)
-            column_sql.append(f'"{column_name}" {kind}')
+            column_sql.append(f"{quote_ident(column_name)} {kind}")
         con.execute(f"CREATE TABLE {table_sql} ({', '.join(column_sql)})")
         rows = table.get("rows")
         if not isinstance(rows, list):
