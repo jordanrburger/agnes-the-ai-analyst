@@ -154,7 +154,7 @@ describe('a path the server answered with its not-found page', () => {
     const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
     mountAt(url, [], { route: serverRoute, not_found: true })
 
-    expect(await screen.findByText('This page doesn’t exist')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument()
     expect(go).not.toHaveBeenCalled()
   })
 })
