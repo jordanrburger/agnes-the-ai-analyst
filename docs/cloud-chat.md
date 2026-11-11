@@ -2664,11 +2664,17 @@ chat:
 - **What wins.** An agent's pinned model. The choice is refused for such an
   agent (`409 model_choice_locked`), and the conversation list reports the
   pinned model as `agent_model`.
-- **Refusals.** `409 model_choice_unavailable` while the switch is off,
-  nothing is listed, or the conversation is not a web conversation with an
-  agent; `422 model_not_allowed` for a model that is not listed; `409
-  turn_in_progress` while a reply is running, because the broker would
-  refuse the rest of that reply.
+- **What can be chosen is what can run.** A model of an `openai` named
+  provider is offered only while `inprocess_llm_runtime` is on, and a save
+  that lists one with that switch off, or any named provider's model with
+  `copilot_model_providers` or `llm_model_routing` off, is refused
+  (`copilot_model_providers_required`).
+- **Refusals.** Setting a model: `409 model_choice_unavailable` while the
+  switch is off, nothing is listed, or the conversation is not a web
+  conversation with an agent; `422 model_not_allowed` for a model that is
+  not listed. Clearing is accepted in all of those. A change and a clear
+  both answer `409 turn_in_progress` while a reply is running, because the
+  broker would refuse the rest of that reply.
 - **A stored choice that no longer applies** (the switch turned off, the
   model taken off the list) is ignored, not refused: the conversation runs as
   if none were set, and the list reports `model: null`.

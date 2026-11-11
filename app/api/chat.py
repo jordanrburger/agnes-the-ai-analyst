@@ -631,9 +631,10 @@ async def create_session(
         action_run = await asyncio.to_thread(_action_preview_for_create, body.action_preview, user, request)
         agent_slug = str(action_run["agent_id"])
     agent_id = _resolve_agent_id(agent_slug, user)
+    wanted = body.model.strip() if body.model else ""
     chosen = (
-        await asyncio.to_thread(_checked_model_choice, body.model, agent_id=agent_id, surface=body.surface)
-        if body.model
+        await asyncio.to_thread(_checked_model_choice, wanted, agent_id=agent_id, surface=body.surface)
+        if wanted
         else None
     )
     carried = uploads_for_new_chat(user, body.attach_upload_ids)

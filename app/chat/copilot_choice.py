@@ -4,7 +4,7 @@ import logging
 from collections.abc import Collection
 from typing import Any
 
-from app.chat.copilot_policy import SUPPORTED_MODELS, copilot_enabled
+from app.chat.copilot_policy import OPENAI_RESPONSES_WIRE, SUPPORTED_MODELS, copilot_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +38,12 @@ def models(config: Any = None) -> list[str]:
     if not enabled(config):
         return []
     from app.chat.copilot_providers import current_models
+    from connectors.llm.runtime import runtime_enabled
 
-    served = SUPPORTED_MODELS | current_models().keys()
-    return [model for model in listed_models() if model in served]
+    provided = current_models()
+    if not runtime_enabled():
+        provided = {model: served for model, served in provided.items() if served.wire != OPENAI_RESPONSES_WIRE}
+    return [model for model in listed_models() if model in SUPPORTED_MODELS or model in provided]
 
 
 def chosen_model(session: Any, config: Any = None, *, offered: Collection[str] | None = None) -> str | None:

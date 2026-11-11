@@ -3991,7 +3991,10 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                 + ", ".join(unknown)
                 + ", which is neither an enabled Claude 5.5 model nor a model a named provider serves to chat"
             )
-        for field, wire in wires.items():
+        checked = list(wires.items()) + [
+            ("chat.copilot.choice.models", served[model].wire) for model in listed_models(settings) if model in served
+        ]
+        for field, wire in checked:
             if wire == ANTHROPIC_WIRE:
                 continue
             if not providers_on(prospective):

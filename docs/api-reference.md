@@ -7552,13 +7552,15 @@ field ever being non-empty.
   conversation to one of the models `GET /api/chat/models` lists; `{model:
   null}` clears the choice and the instance picks the model again. The
   conversation then runs on that model as one fixed model, and the broker
-  refuses its model calls for any other. Answers `{id, model}`. `409
-  model_choice_unavailable` while the switch is off, nothing is listed, or the
-  conversation is not a web conversation with an agent; `409
+  refuses its model calls for any other. Answers `{id, model}`. Setting a
+  model answers `409 model_choice_unavailable` while the switch is off,
+  nothing is listed, or the conversation is not a web conversation with an
+  agent; clearing is accepted in all of those, because a stored choice is
+  ignored there anyway and a person must be able to remove it; `409
   model_choice_locked` when its agent pins a model; `422 model_not_allowed`
   for a model that is not listed; `409 turn_in_progress` while a reply is
-  running. `POST /api/chat/sessions` takes the same `model` and the same
-  refusals, and each row of `GET /api/chat/sessions` carries `model` (the
+  running, for a change and for a clear. `POST /api/chat/sessions` takes the
+  same `model` and the same refusals; both routes trim the id, and each row of `GET /api/chat/sessions` carries `model` (the
   choice in force, else `null`) and `agent_model` (the agent's pinned model,
   which locks the choice).
 - /api/chat/sessions/{chat_id}/title — `PUT {title}` renames the caller's

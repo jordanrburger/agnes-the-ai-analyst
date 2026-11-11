@@ -3090,7 +3090,12 @@ def chat_sessions_model(
     auto: bool = typer.Option(False, "--auto", help="Clear the choice; the instance picks the model again"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Choose a conversation's model, or list the models you may choose."""
+    """Choose a conversation's model, or list the models you may choose.
+
+    Server-only: the models an admin allows and a conversation's choice are
+    server app-state, never pulled locally, so there is no --scope; the list
+    ends with `source: server`.
+    """
     path = f"/api/chat/sessions/{encode_segment(chat_id)}/model"
     if auto or model:
         _mutate(
@@ -3102,7 +3107,9 @@ def chat_sessions_model(
     _mutate(
         as_json,
         lambda: api_get_json("/api/chat/models"),
-        lambda body: "\n".join(body.get("models") or []) or "No model can be chosen on this instance.",
+        lambda body: (
+            ("\n".join(body.get("models") or []) or "No model can be chosen on this instance.") + "\nsource: server"
+        ),
     )
 
 
