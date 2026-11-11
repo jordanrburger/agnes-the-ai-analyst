@@ -344,7 +344,7 @@ export function AddToSpaceDialog({
         setBusy(false)
         setError(
           created.current.has(option.space.id)
-            ? `“${option.name}” was made but isn’t set up as a space yet. Try again to finish; if you cancel, it stays in Artifacts as an ordinary artifact.`
+            ? `“${option.name}” was made, but its setup didn’t finish. Try again to finish; if you cancel, it stays in Artifacts and you can finish it from its Spaces section.`
             : `Couldn’t make the space “${option.name}”. Try again.`,
         )
         return
