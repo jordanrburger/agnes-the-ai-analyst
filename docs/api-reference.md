@@ -1218,8 +1218,9 @@ interactive session and never Admin-group-eligible.
 - `GET /api/admin/service-accounts/{service_account_id}/bound-apps` — every
   hosted app bound to the account, in the `bound_apps` shape, whatever
   service accounts v2 is set to (an app can be bound with only Service apps
-  on). `404` when the id is not a service account, `[]` on the DuckDB
-  backend. The account's Deactivate and Delete dialogs read it.
+  on). `404` when the id is not a service account; like every service
+  account route, `501` on the DuckDB backend. The account's Deactivate and
+  Delete dialogs read it.
 - `GET /api/admin/service-accounts` — list, with a per-account PAT summary
   (count, `last_used_at`, soonest `expires_at`).
 - `POST /api/admin/service-accounts/{service_account_id}/tokens` — mint a

@@ -2548,6 +2548,12 @@ _EXEMPT: dict[str, str] = {
         "is what makes the account's already-minted PATs stop authenticating, "
         "and the GET lists those tokens with where they were last used"
     ),
+    "/api/admin/service-accounts/{service_account_id}/bound-apps": (
+        "UI support for the service account's Deactivate and Delete dialogs "
+        "(TEAG-1344 W11c): the same bound apps `agnes admin service-account show` "
+        "already lists, served without the service accounts v2 gate so the web "
+        "warning works while only Service apps is on"
+    ),
     "/api/sync/groups": (
         "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
         "service account token carrying the Agnes-minted write:sync-groups scope "

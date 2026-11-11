@@ -564,10 +564,9 @@ def service_account_bound_apps(
     """Every hosted app bound to this service account. Unlike the account
     detail it answers while service accounts v2 is off, because an app can be
     bound with only Service apps on; the account's Deactivate and Delete
-    dialogs read it. `404` when the id is not a service account, `[]` on the
-    DuckDB backend, where no app can be bound."""
+    dialogs read it. `404` when the id is not a service account."""
     account = _get_service_account_or_404(service_account_id)
-    return _bound_apps(account["id"]) if use_pg() else []
+    return _bound_apps(account["id"])
 
 
 class ArtifactAudienceRequest(BaseModel):

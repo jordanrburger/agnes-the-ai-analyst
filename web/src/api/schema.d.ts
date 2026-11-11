@@ -8231,8 +8231,7 @@ export interface paths {
          * @description Every hosted app bound to this service account. Unlike the account
          *     detail it answers while service accounts v2 is off, because an app can be
          *     bound with only Service apps on; the account's Deactivate and Delete
-         *     dialogs read it. `404` when the id is not a service account, `[]` on the
-         *     DuckDB backend, where no app can be bound.
+         *     dialogs read it. `404` when the id is not a service account.
          */
         get: operations["service_account_bound_apps_api_admin_service_accounts__service_account_id__bound_apps_get"];
         put?: never;

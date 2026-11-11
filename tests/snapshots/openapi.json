@@ -169551,7 +169551,7 @@
     },
     "/api/admin/service-accounts/{service_account_id}/bound-apps": {
       "get": {
-        "description": "Every hosted app bound to this service account. Unlike the account\ndetail it answers while service accounts v2 is off, because an app can be\nbound with only Service apps on; the account's Deactivate and Delete\ndialogs read it. `404` when the id is not a service account, `[]` on the\nDuckDB backend, where no app can be bound.",
+        "description": "Every hosted app bound to this service account. Unlike the account\ndetail it answers while service accounts v2 is off, because an app can be\nbound with only Service apps on; the account's Deactivate and Delete\ndialogs read it. `404` when the id is not a service account.",
         "operationId": "service_account_bound_apps_api_admin_service_accounts__service_account_id__bound_apps_get",
         "parameters": [
           {
