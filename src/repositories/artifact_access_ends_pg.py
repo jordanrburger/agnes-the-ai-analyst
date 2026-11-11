@@ -153,3 +153,53 @@ class ArtifactAccessEndsPgRepository:
     def delete(self, artifact_id: str, kind: str, target_id: str = "") -> bool:
         with self._engine.begin() as conn:
             return self.delete_in(conn, artifact_id, kind, target_id)
+
+    def db_now(self, conn: Connection) -> datetime:
+        return conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+
+    def record_ended_in(self, conn: Connection, artifact_id: str, kind: str, target_id: str = "") -> bool:
+        """Record ``artifact.access.ended`` once for an ELAPSED end.
+
+        Claims the row (``ended_recorded_at``) and writes the audit row in the
+        caller's transaction, so the claim and the event commit or roll back
+        together. A row that has not elapsed, or was already recorded,
+        returns ``False`` and writes nothing. Called before any replace or
+        delete of an end row, and by the access-end worker.
+        """
+        from src.repositories.audit_pg import insert_audit_row
+
+        row = (
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_access_ends SET ended_recorded_at = clock_timestamp() "
+                    "WHERE artifact_id = :a AND target_kind = :k AND target_id = :t "
+                    "AND ended_recorded_at IS NULL AND ends_at <= clock_timestamp() "
+                    "RETURNING ends_at, ended_recorded_at, schedule_id"
+                ),
+                {"a": artifact_id, "k": kind, "t": target_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return False
+        insert_audit_row(
+            conn,
+            user_id=None,
+            action="artifact.access.ended",
+            resource=f"artifact:{artifact_id}",
+            params={
+                "target_kind": kind,
+                "target_id": target_id,
+                "ends_at": row["ends_at"].isoformat(),
+                "recorded_at": row["ended_recorded_at"].isoformat(),
+                "schedule_id": str(row["schedule_id"]),
+            },
+        )
+        return True
+
+    def delete_target_in(self, conn: Connection, kind: str, target_id: str) -> None:
+        conn.execute(
+            sa.text("DELETE FROM artifact_access_ends WHERE target_kind = :k AND target_id = :t"),
+            {"k": kind, "t": target_id},
+        )

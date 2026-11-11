@@ -60,7 +60,7 @@ from uuid import uuid4
 
 from sqlalchemy.engine import Connection
 
-from src.artifacts import asset_refs, covers, ids, original_dates, usage_telemetry
+from src.artifacts import access_ends, asset_refs, covers, ids, original_dates, usage_telemetry
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.asset_refs import MediaLookup
@@ -244,6 +244,7 @@ _SETTINGS_FIELDS = frozenset(
         "reader_menu",
         "reader_menu_hidden",
         "instance_audience",
+        "everyone_ends_at",
         "comments_open",
         "comments_visible",
         "form_responses",
@@ -2044,11 +2045,23 @@ class ArtifactsService:
     # ------------------------------------------------------------------
     # settings, sharing, lifecycle
     # ------------------------------------------------------------------
-    def update_settings(self, *, actor: Any, artifact_id: str, **fields: Any) -> dict:
+    def update_settings(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        end_changes: list[dict[str, Any]] | None = None,
+        **fields: Any,
+    ) -> dict:
         """Patch the non-content settings: title, status, comment toggles, reader menu.
 
         Allowed on a ``final`` artifact — finalising freezes CONTENT, and
         the owner has to be able to reopen it (``status="draft"``) at all.
+
+        ``everyone_ends_at`` is the Everyone audience's access end date
+        (owner or Admin only): ``None`` removes it, an offset-aware ISO
+        instant in the future sets or replaces it. ``end_changes`` collects
+        what changed for the caller's audit row.
         """
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
@@ -2058,8 +2071,13 @@ class ArtifactsService:
         if not fields:
             return self._decorated(artifact)
         patch: dict[str, Any] = {}
+        everyone_end: dict[access_ends.Key, Any] = {}
         for name, value in fields.items():
-            if name == "status":
+            if name == "everyone_ends_at":
+                everyone_end[(access_ends.EVERYONE, "")] = (
+                    None if value is None else access_ends.parse_access_end(value)
+                )
+            elif name == "status":
                 patch["status"] = _one_of("status", value, _SETTABLE_STATUSES)
             elif name == "title":
                 self._check_title(value)
@@ -2185,22 +2203,71 @@ class ArtifactsService:
                         hint="ask an Editor to set it; the agent must be one they own",
                     )
                 patch["chat_agent_id"] = None if value is None else self._resolve_chat_agent(actor, value)
-        if "instance_audience" not in patch:
+        if "instance_audience" not in patch and not everyone_end:
             written = self._write_settings(artifact_id, patch, bump=False, actor=actor)
         else:
             # A change of reach: same per-artifact lock as sharing and the data
             # settings, re-reading the row the rule is checked against.
             with self.repo.reach_lock(artifact_id):
                 artifact = self._require(artifact_id)
-                self._reauthorize(actor, artifact, "manage")
-                self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
-                widened = patch["instance_audience"] != artifact.get("instance_audience")
-                written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
+                self._reauthorize(actor, artifact, "owner" if everyone_end else "manage")
+                audience = patch.get("instance_audience", artifact.get("instance_audience"))
+                widened = False
+                if "instance_audience" in patch:
+                    if audience != artifact.get("instance_audience"):
+                        self._require_owner_for_everyone_end(actor, artifact)
+                    self._require_reach_covered(artifact, actor=actor, instance_audience=audience)
+                    widened = audience != artifact.get("instance_audience")
+                outcomes: list[access_ends.EndsOutcome] = []
+
+                def write_ends(conn: Connection) -> None:
+                    outcome = self._apply_everyone_end(conn, artifact, audience, everyone_end, actor)
+                    outcomes.append(outcome)
+                    if outcome.changes and not widened:
+                        self.repo.bump_share_generation(conn, artifact_id)
+
+                written = self._write_settings(artifact_id, patch, bump=widened, actor=actor, in_txn=write_ends)
+                if end_changes is not None and outcomes:
+                    end_changes.extend(outcomes[0].audit())
         if patch.get("chat_agent_id"):
             written = self._drop_stale_chat_pin(artifact_id, patch["chat_agent_id"], written)
         if "title" in patch:
             enqueue_index(artifact_id)
         return self._decorated(written)
+
+    def _require_owner_for_everyone_end(self, actor: Any, artifact: dict) -> None:
+        """An Editor may not change ``instance_audience`` while the Everyone
+        audience carries an end date: switching it off and on again would
+        launder an ended access back to live. Owner and Admin may. Runs under
+        the reach lock; an unchanged audience never reaches it."""
+        from src.repositories import artifact_access_ends_repo
+
+        if artifact_access_ends_repo().get(str(artifact["id"]), access_ends.EVERYONE) is None:
+            return
+        try:
+            self._reauthorize(actor, artifact, "owner")
+        except ArtifactError as exc:
+            raise access_ends.owner_only() from exc
+
+    def _apply_everyone_end(
+        self,
+        conn: Connection,
+        artifact: dict,
+        audience: str | None,
+        instructions: dict[access_ends.Key, Any],
+        actor: Any,
+    ) -> access_ends.EndsOutcome:
+        artifact_id = str(artifact["id"])
+        outcome = access_ends.apply_ends(
+            conn,
+            artifact_id,
+            instructions,
+            access_ends.Presence(everyone=audience == "everyone" or access_ends.everyone_grant_present(artifact_id)),
+            actor_id=self._user_id(actor, required=False),
+        )
+        if outcome.widened:
+            self._require_reach_covered(artifact, actor=actor, instance_audience=audience)
+        return outcome
 
     def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
         """Re-derive the caller's level from ``artifact`` — the row re-read
@@ -2409,11 +2476,14 @@ class ArtifactsService:
                 _resolve_code_review_notices(artifact_id, "Moved to the bin")
                 _resolve_access_request_notices(artifact_id, ARTIFACT_BINNED)
             return self._require(artifact_id)
-        if not bump:
+        if not bump and in_txn is None:
             return self.repo.update_settings(artifact_id, **patch)
         with self.repo.engine.begin() as conn:
             self.repo.update_settings_in(conn, artifact_id, **patch)
-            self.repo.bump_share_generation(conn, artifact_id)
+            if in_txn is not None:
+                in_txn(conn)
+            if bump:
+                self.repo.bump_share_generation(conn, artifact_id)
         return self._require(artifact_id)
 
     # ------------------------------------------------------------------
@@ -2810,11 +2880,32 @@ class ArtifactsService:
         report_actions.check_against_manifest(actions, manifest.names if manifest else [])
         return report_actions.seal(actions, self._user_id(actor, required=False))
 
-    def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str, password: str | None = None) -> dict:
-        """Switch between an instance-only and a public link."""
+    def set_visibility(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        visibility: str,
+        password: str | None = None,
+        ends_at: Any = access_ends.UNSET,
+        end_changes: list[dict[str, Any]] | None = None,
+    ) -> dict:
+        """Switch between an instance-only and a public link.
+
+        ``ends_at`` is the public link's access end date: omitted leaves it
+        untouched, ``None`` removes it, an offset-aware ISO instant in the
+        future sets or replaces it. It is written in the same transaction as
+        the visibility change, under the reach lock, and removed whenever the
+        artifact stops being public. ``end_changes`` collects ``{target_kind,
+        target_id, old_ends_at, new_ends_at}`` for the caller's audit row."""
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._check_visibility(visibility)
+        instructions: dict[access_ends.Key, Any] = {}
+        if ends_at is not access_ends.UNSET:
+            instructions[(access_ends.PUBLIC_LINK, "")] = (
+                None if ends_at is None else access_ends.parse_access_end(ends_at)
+            )
         patch: dict[str, Any] = {"visibility": visibility}
         if password is not None:
             self._require_public_for_password(visibility)
@@ -2824,7 +2915,23 @@ class ArtifactsService:
             self._reauthorize(actor, artifact, "owner")
             self._require_reach_covered(artifact, actor=actor, visibility=visibility)
             changed = visibility != artifact.get("visibility")
-            written = self._write_settings(artifact_id, patch, bump=changed, actor=actor)
+            outcomes: list[access_ends.EndsOutcome] = []
+
+            def write_ends(conn: Connection) -> None:
+                outcome = access_ends.apply_ends(
+                    conn,
+                    artifact_id,
+                    instructions,
+                    access_ends.Presence(public=visibility == "public"),
+                    actor_id=self._user_id(actor, required=False),
+                )
+                outcomes.append(outcome)
+                if outcome.changes and not changed:
+                    self.repo.bump_share_generation(conn, artifact_id)
+
+            written = self._write_settings(artifact_id, patch, bump=changed, actor=actor, in_txn=write_ends)
+            if end_changes is not None and outcomes:
+                end_changes.extend(outcomes[0].audit())
         return self._decorated(written)
 
     def set_password(self, *, actor: Any, artifact_id: str, password: str | None) -> dict:

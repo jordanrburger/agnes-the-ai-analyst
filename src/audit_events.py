@@ -4139,6 +4139,13 @@ CATALOG: dict[str, AuditEvent] = {
         "An artifact's group grants, contribute/manage levels and/or direct per-person grants were changed "
         "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails).",
     ),
+    "artifact.access.ended": AuditEvent(
+        "artifact.access.ended",
+        "mutation",
+        "An access end date of an artifact passed: that target grants nothing from then on "
+        "(params: target_kind, target_id, ends_at, recorded_at, schedule_id). Written once per end, "
+        "when the end is first recorded.",
+    ),
     "artifact.ownership.transfer": AuditEvent(
         "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."
     ),
