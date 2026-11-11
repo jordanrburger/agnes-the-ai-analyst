@@ -331,7 +331,7 @@ def _client_msg_id(activity: TeamsActivity) -> str | None:
 
 
 def _conversation_sink(mgr: Any, chat_id: str, conversation_id: str) -> TeamsSinkBridge | None:
-    return next((s for s in _teams_sinks(mgr, chat_id) if s.conversation_id == conversation_id), None)
+    return next((s for s in _teams_sinks(mgr, chat_id) if s.conversation_id == conversation_id and not s.closed), None)
 
 
 def _teams_sinks(mgr: Any, chat_id: str) -> list[TeamsSinkBridge]:
@@ -346,9 +346,9 @@ def _teams_sinks(mgr: Any, chat_id: str) -> list[TeamsSinkBridge]:
     return sinks
 
 
-async def _drop_other_conversations(mgr: Any, chat_id: str, conversation_id: str) -> None:
+async def _drop_other_sinks(mgr: Any, chat_id: str, keep: TeamsSinkBridge) -> None:
     for sink in _teams_sinks(mgr, chat_id):
-        if sink.conversation_id == conversation_id:
+        if sink is keep:
             continue
         await mgr.detach_sink(chat_id, sink)
         await sink.close()
@@ -494,6 +494,7 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: s
     )
     schedule(mgr.attach(chat_id, sink))
     if not await mgr.wait_until_live(chat_id, timeout=LIVE_WAIT_SECONDS) or not await _seated(mgr, chat_id, sink):
+        await sink.close()
         await _tell(activity, starting_message(get_instance_brand()))
         return None
     return sink
@@ -640,7 +641,7 @@ async def _deliver(
         sink = await _attach_sink(mgr, activity, chat_id, email)
         if sink is None:
             return
-    await _drop_other_conversations(mgr, chat_id, activity.conversation_id)
+    await _drop_other_sinks(mgr, chat_id, sink)
     if note is not None:
         note.hand_to(sink)
     sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
