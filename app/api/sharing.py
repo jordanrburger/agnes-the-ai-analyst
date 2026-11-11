@@ -1558,25 +1558,16 @@ def _widens_to_everyone(resource_type: str, resource_id: str, payload: SetShares
         current_share_group_ids(resource_type, resource_id)
     ):
         return True
-    return _extends_everyone_end(resource_type, resource_id, payload)
+    return _names_everyone_end(resource_type, payload)
 
 
-def _extends_everyone_end(resource_type: str, resource_id: str, payload: SetSharesRequest) -> bool:
+def _names_everyone_end(resource_type: str, payload: SetSharesRequest) -> bool:
     if resource_type != "artifact" or not payload.group_ends_at:
         return False
     from src.grant_scopes import carrier_group_id
 
     names = {EVERYONE_TARGET_ID, carrier_group_id()} - {None}
-    key = next((k for k in payload.group_ends_at if (k or "").strip() in names), None)
-    if key is None:
-        return False
-    from app.artifacts.access import access_end_rows
-
-    stored = next((r for r in access_end_rows(resource_id) if r["target_kind"] == EVERYONE), None)
-    if stored is None:
-        return False
-    wanted = _parse_end(payload.group_ends_at[key])
-    return wanted is None or bool(stored["ended"]) or wanted > stored["ends_at"]
+    return any((k or "").strip() in names for k in payload.group_ends_at)
 
 
 @router.put("/{resource_type}/{resource_id}", response_model=ShareStateResponse)

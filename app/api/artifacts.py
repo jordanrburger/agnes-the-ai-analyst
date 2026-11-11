@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
@@ -890,46 +889,28 @@ class TagsUpdate(BaseModel):
 
 def _guard_widening(
     request: Request, user: Any, *, visibility: str | None, audience: str | None, current: dict
-) -> None:
+) -> bool:
     from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
 
     resource = f"artifact:{current.get('id') or 'new'}"
     if visibility == "public" and current.get("visibility") != "public":
         require_person_ok(request, user, what=MAKE_PUBLIC, resource=resource)
-    elif (
+        return True
+    if (
         audience == "everyone"
         and current.get("instance_audience") != "everyone"
         and current.get("visibility") != "public"
     ):
         require_person_ok(request, user, what=SHARE_WITH_EVERYONE, resource=resource)
-
-
-def _guard_end_extension(
-    request: Request,
-    user: Any,
-    wants_end: bool,
-    value: str | None,
-    current: dict,
-    end_key: str,
-    ended_key: str,
-    what: str,
-) -> bool:
-    from src.artifacts.access_ends import parse_access_end
-
-    if not wants_end:
-        return False
-    stored = current.get(end_key)
-    if stored is None:
-        return False
-    try:
-        wanted = None if value is None else parse_access_end(value)
-    except ArtifactError as exc:
-        raise _translate(exc) from exc
-    stored_at = stored if isinstance(stored, datetime) else datetime.fromisoformat(str(stored))
-    if wanted is None or bool(current.get(ended_key)) or wanted > stored_at:
-        require_person_ok(request, user, what=what, resource=f"artifact:{current.get('id') or 'new'}")
         return True
     return False
+
+
+def _require_end_step_up(request: Request, user: Any, wants_end: bool, current: dict, what: str) -> bool:
+    if not wants_end:
+        return False
+    require_person_ok(request, user, what=what, resource=f"artifact:{current.get('id') or 'new'}")
+    return True
 
 
 @router.post("", status_code=201, response_model=ArtifactCreated, response_model_exclude_unset=True)
@@ -1102,26 +1083,16 @@ def update_artifact_settings(
     body: SettingsUpdate, request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
-    _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
+    approved = _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
     fields = body.fields()
-    cleared = _guard_end_extension(
-        request,
-        user,
-        "everyone_ends_at" in fields,
-        fields.get("everyone_ends_at"),
-        pub,
-        "everyone_ends_at",
-        "everyone_ended",
-        SHARE_WITH_EVERYONE,
-    )
+    cleared = _require_end_step_up(request, user, "everyone_ends_at" in fields, pub, SHARE_WITH_EVERYONE)
     end_changes: list[dict] = []
     try:
         updated = svc.update_settings(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
             end_changes=end_changes,
-            widening_cleared=cleared
-            or (body.instance_audience == "everyone" and pub.get("instance_audience") != "everyone"),
+            widening_cleared=cleared or approved,
             **fields,
         )
     except ArtifactError as exc:
@@ -1140,13 +1111,9 @@ def set_visibility(
     body: VisibilityUpdate, request: Request, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
-    _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
+    approved = _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
     wants_end = "ends_at" in body.model_fields_set
-    cleared = body.visibility == "public" and pub.get("visibility") != "public"
-    if body.visibility == "public" and pub.get("visibility") == "public":
-        cleared = _guard_end_extension(
-            request, user, wants_end, body.ends_at, pub, "public_link_ends_at", "public_link_ended", MAKE_PUBLIC
-        )
+    cleared = _require_end_step_up(request, user, wants_end, pub, MAKE_PUBLIC) or approved
     end_changes: list[dict] = []
     try:
         updated = svc.set_visibility(

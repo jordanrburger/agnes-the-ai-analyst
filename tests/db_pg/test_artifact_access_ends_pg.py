@@ -1150,17 +1150,86 @@ def test_a_role_raise_with_a_shortened_end_still_faces_the_audience_rule(world):
 
 
 def test_the_carrier_group_id_counts_as_the_everyone_key_for_the_person_step_up(world):
-    from app.api.sharing import SetSharesRequest, _extends_everyone_end
+    from app.api.sharing import SetSharesRequest, _names_everyone_end
     from src.grant_scopes import carrier_group_id
 
-    artifact = _make(world)
-    shared = _put(world, artifact, group_ids=["everyone"], group_ends_at={"everyone": _future(3).isoformat()})
-    assert shared.status_code == 200
     for key in ("everyone", carrier_group_id()):
-        assert _extends_everyone_end("artifact", artifact["id"], SetSharesRequest(group_ends_at={key: None}))
-    assert not _extends_everyone_end(
-        "artifact", artifact["id"], SetSharesRequest(group_ends_at={"everyone": _future(1).isoformat()})
+        for value in (None, _future(1).isoformat()):
+            assert _names_everyone_end("artifact", SetSharesRequest(group_ends_at={key: value}))
+    assert not _names_everyone_end("artifact", SetSharesRequest(group_ends_at={world.groups["g1"]: None}))
+
+
+@pytest.fixture
+def step_up(monkeypatch):
+    from fastapi import HTTPException
+
+    state = {"approve": False, "calls": []}
+
+    def gate(request, user, *, what, resource):
+        state["calls"].append(what)
+        if not state["approve"]:
+            raise HTTPException(status_code=403, detail="person_approval_required")
+
+    for target in ("app.auth.critical_actions", "app.api.sharing", "app.api.artifacts"):
+        monkeypatch.setattr(f"{target}.require_person_ok", gate)
+    return state
+
+
+def _end_writes(world, artifact: dict, value):
+    base = f"/api/artifacts/{artifact['id']}"
+    headers = world.tokens[OWNER]
+    return {
+        "sharing_everyone": lambda: _put(world, artifact, group_ends_at={"everyone": value}),
+        "sharing_carrier": lambda: _put(world, artifact, group_ends_at={_carrier(): value}),
+        "visibility": lambda: world.client.put(
+            f"{base}/visibility", json={"visibility": "public", "ends_at": value}, headers=headers
+        ),
+        "settings": lambda: world.client.patch(base, json={"everyone_ends_at": value}, headers=headers),
+    }
+
+
+def _carrier() -> str:
+    from src.grant_scopes import carrier_group_id
+
+    return carrier_group_id()
+
+
+@pytest.mark.parametrize("route", ["sharing_everyone", "sharing_carrier", "visibility", "settings"])
+def test_any_end_on_everyone_or_the_public_link_needs_the_person_step_up(world, step_up, route):
+    step_up["approve"] = True
+    artifact = _make(world, visibility="public", instance_audience="everyone")
+    _share(world, artifact, group_ids=["everyone"])
+    far, near = _future(9).isoformat(), _future(2).isoformat()
+    assert _end_writes(world, artifact, far)[route]().status_code == 200
+    stored = {k: v["ends_at"] for k, v in _stored(artifact).items()}
+    assert stored
+    step_up["approve"] = False
+
+    for value in (near, None, _future(20).isoformat()):
+        refused = _end_writes(world, artifact, value)[route]()
+        assert refused.status_code == 403, (route, value, refused.text)
+    assert {k: v["ends_at"] for k, v in _stored(artifact).items()} == stored
+
+    step_up["approve"] = True
+    assert _end_writes(world, artifact, near)[route]().status_code == 200
+    assert _end_writes(world, artifact, None)[route]().status_code == 200
+
+
+def test_the_service_backstop_refuses_a_widening_that_the_route_did_not_clear(world):
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import service
+
+    artifact = _make(world, instance_audience="everyone")
+    _put(world, artifact, group_ids=["everyone"])
+    service().update_settings(
+        actor={"id": OWNER}, artifact_id=artifact["id"], everyone_ends_at=_future(2).isoformat(), widening_cleared=True
     )
+    with pytest.raises(ArtifactError) as refused:
+        service().update_settings(
+            actor={"id": OWNER}, artifact_id=artifact["id"], everyone_ends_at=_future(9).isoformat()
+        )
+    assert refused.value.code == "person_approval_required"
+    service().update_settings(actor={"id": OWNER}, artifact_id=artifact["id"], everyone_ends_at=_future(1).isoformat())
 
 
 def test_a_widening_found_under_the_lock_is_refused_unless_the_person_step_up_cleared_it(world):
