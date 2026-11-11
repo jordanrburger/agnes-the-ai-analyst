@@ -1283,7 +1283,7 @@ The Notification each admin gets for one item waiting in an admin queue, such as
 _Avoid_: Admin alert, digest, admin task, queue notification
 
 **Service problem notification**:
-The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a Power BI role it left out. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. The first problem of an outage is also posted once to the instance alert webhook, when one is set.
+The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a group it could not fill. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. The first problem of an outage is also posted once to the instance alert webhook, when one is set.
 _Avoid_: Admin alert, job alert, sync alert
 
 **Push notification**:
@@ -1322,9 +1322,9 @@ _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
 _Avoid_: Sync mode
 
-**Power BI sync group**:
-A Group the Power BI sync keeps, read-only in the admin: a role group (`pbi:<model ID>:<role>`, the people in one RLS role, which a table's rule matches), a model group (`pbi:<model ID>`, everyone in any role of the model, which the admin grants the model's tables to) and an all-rows group (`pbi:<model ID>::all`). Only the service account that first wrote a model's groups may change them.
-_Avoid_: PBI group, role mirror, synced role
+**Synced group**:
+A Group a service account keeps from another system through `/api/sync/groups`, read-only in the admin. Its name starts with the account's namespace `svc:<account id>:`, so only that account can create, fill or delete it, and row rules can match it by name. The admin may grant it tables.
+_Avoid_: account group, managed group
 
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.

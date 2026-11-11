@@ -30,5 +30,5 @@ export function syncGroupsRefusal(error: Error): string | null {
   if (code !== 'owns_sync_groups') return null
   return typeof message === 'string'
     ? message
-    : 'This service account manages Power BI sync groups.'
+    : 'This service account keeps synced groups.'
 }

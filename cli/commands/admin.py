@@ -486,7 +486,7 @@ def remove_user(
     force: bool = typer.Option(
         False,
         "--force",
-        help="For a service account that manages Power BI sync groups: also delete those groups, "
+        help="For a service account that keeps synced groups: also delete those groups, "
         "with their members and the table grants on them.",
     ),
 ):

@@ -3681,14 +3681,15 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.synced_row_rules": {
-        "label": "Rules synced from Power BI",
+        "label": "Synced row rules",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
         "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
         "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
-        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
-        "in force.",
+        "at a fixed time, and a service account with the right to manage its own groups can keep groups synced "
+        "from another system for rules to use. Off, no new requirement or time limit can be set, a requirement "
+        "already set stays in force, and synced groups cannot be written.",
         "control": "toggle",
     },
     "features.mcp_display_names": {

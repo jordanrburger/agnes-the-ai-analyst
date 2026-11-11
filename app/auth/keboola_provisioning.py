@@ -239,14 +239,18 @@ def _may_write_secret(connection: Dict[str, Any], user_email: str, *, slot_key: 
 def _ensure_group(project: kp.DiscoveredProject) -> Dict[str, Any]:
     from src.repositories import user_groups_repo
 
-    return user_groups_repo().ensure(
-        group_name_for(project.id, project.role),
+    name = group_name_for(project.id, project.role)
+    group = user_groups_repo().ensure(
+        name,
         description=(
             f"Keboola project {project.name or project.id} — role {project.role or 'member'} "
             "(membership synced at Keboola sign-in)"
         ),
         created_by=MEMBERSHIP_ADDED_BY,
     )
+    if group is None:
+        raise LookupError(f"group {name!r} has an owner and is not synced")
+    return group
 
 
 def apply_tool_grants(connection_id: str, group_id: str, role: str) -> int:

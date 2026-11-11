@@ -29,7 +29,7 @@ from app.auth.super_admin import (
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
-from src.powerbi_sync import groups as sync_groups
+from src.synced_groups import groups as sync_groups
 from src.product_events import emit as product_events
 from src.repositories import (
     user_group_members_repo,
@@ -823,7 +823,7 @@ async def delete_user(
     hard: bool = False,
     delete_sync_groups: bool = Query(
         False,
-        description="Also delete the Power BI sync groups this service account owns, with their members and grants.",
+        description="Also delete the synced groups this service account keeps, with their members and grants.",
     ),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -842,9 +842,10 @@ async def delete_user(
                 "code": "owns_sync_groups",
                 "group_count": sync_group_count,
                 "message": (
-                    f"This service account manages {sync_group_count} Power BI sync "
+                    f"This service account keeps {sync_group_count} synced "
                     f"{'group' if sync_group_count == 1 else 'groups'}. Deleting it deletes them too, with their "
-                    "members and the table grants on them. Confirm to delete the account and its groups."
+                    "members and the table grants on them. Row rules that name these groups stay; remove them. "
+                    "Confirm to delete the account and its groups."
                 ),
             },
         )

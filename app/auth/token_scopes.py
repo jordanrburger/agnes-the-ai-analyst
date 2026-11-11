@@ -10,12 +10,14 @@ from app.auth.pat_resolver import _DATA_APP_ALLOWED_EXACT, _DATA_APP_ALLOWED_SUB
 from src.service_accounts import is_service_account
 
 READ_DATA_SCOPE = "read:data"
-SYNC_GROUPS_SCOPE = "write:sync-groups"
+OWN_GROUPS_SCOPE = "write:own-groups"
+USER_LOOKUP_SCOPE = "read:user-lookup"
 SERVICE_PROBLEMS_SCOPE = "write:service-problems"
 MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE})
-SERVER_MINTED_SCOPES = frozenset({SYNC_GROUPS_SCOPE, SERVICE_PROBLEMS_SCOPE})
+SERVER_MINTED_SCOPES = frozenset({OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, SERVICE_PROBLEMS_SCOPE})
 DATA_APP_SCOPE_PREFIX = "data-app:"
-SYNC_GROUPS_PATH = "/api/sync/groups"
+OWN_GROUPS_PATH = "/api/own-groups"
+USER_LOOKUP_PATH = "/api/users/lookup"
 SERVICE_PROBLEMS_PATH = "/api/service-problems"
 
 _READ_METHODS = frozenset({"GET", "HEAD"})
@@ -29,8 +31,12 @@ def _on_read_surface(method: str, path: str) -> bool:
     return in_subtree and method in _READ_METHODS
 
 
-def _on_sync_groups_surface(method: str, path: str) -> bool:
-    return path == SYNC_GROUPS_PATH or path.startswith(SYNC_GROUPS_PATH + "/")
+def _on_own_groups_surface(method: str, path: str) -> bool:
+    return path == OWN_GROUPS_PATH or path.startswith(OWN_GROUPS_PATH + "/")
+
+
+def _on_user_lookup_surface(method: str, path: str) -> bool:
+    return path == USER_LOOKUP_PATH and method == "POST"
 
 
 def _on_service_problems_surface(method: str, path: str) -> bool:
@@ -39,7 +45,8 @@ def _on_service_problems_surface(method: str, path: str) -> bool:
 
 _SURFACES: dict[str, Callable[[str, str], bool]] = {
     READ_DATA_SCOPE: _on_read_surface,
-    SYNC_GROUPS_SCOPE: _on_sync_groups_surface,
+    OWN_GROUPS_SCOPE: _on_own_groups_surface,
+    USER_LOOKUP_SCOPE: _on_user_lookup_surface,
     SERVICE_PROBLEMS_SCOPE: _on_service_problems_surface,
 }
 

@@ -288,8 +288,7 @@ __all__ = [
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
-    "powerbi_sync_groups_repo",
-    "sync_writer_watermarks_repo",
+    "owned_groups_repo",
     "source_enforcement_snapshot_repo",
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
@@ -1174,11 +1173,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "group_sync_state": {
         PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
     },
-    "powerbi_sync_groups": {
-        PG: ("src.repositories.powerbi_sync_groups_pg", "PowerBiSyncGroupsPgRepository"),
-    },
-    "sync_writer_watermarks": {
-        PG: ("src.repositories.sync_writer_watermarks_pg", "SyncWriterWatermarksPgRepository"),
+    "owned_groups": {
+        PG: ("src.repositories.owned_groups_pg", "OwnedGroupsPgRepository"),
     },
     "source_enforcement_snapshot": {
         PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
@@ -2340,12 +2336,8 @@ def group_sync_state_repo() -> Any:
     return _build("group_sync_state")
 
 
-def powerbi_sync_groups_repo() -> Any:
-    return _build("powerbi_sync_groups")
-
-
-def sync_writer_watermarks_repo() -> Any:
-    return _build("sync_writer_watermarks")
+def owned_groups_repo() -> Any:
+    return _build("owned_groups")
 
 
 def source_enforcement_snapshot_repo() -> Any:

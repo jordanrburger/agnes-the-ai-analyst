@@ -389,7 +389,7 @@ function AdminUserDetailRoute() {
       </ConfirmAction>
       <ConfirmAction
         open={syncGroupsMessage !== null}
-        title="Delete its Power BI sync groups too?"
+        title="Delete its synced groups too?"
         body={syncGroupsMessage ?? undefined}
         confirmLabel="Delete account and groups"
         tone="danger"

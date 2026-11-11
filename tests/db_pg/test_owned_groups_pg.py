@@ -9,9 +9,6 @@ from ._parity_sweep_util import build_seeded_client
 
 TENANT = "11111111-2222-3333-4444-555555555555"
 IDENTITY = f"entra_oidc:{TENANT}"
-MODEL = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-ROLE = f"pbi:{MODEL}:Customer Globex"
-MODEL_GROUP = f"pbi:{MODEL}"
 
 
 def _client(tmp_path, monkeypatch, pg_engine):
@@ -37,6 +34,11 @@ def _job_token(account: dict, scopes: list[str]) -> dict:
         account["id"], account["email"], CreateTokenRequest(name="job run", expires_in_days=1), scopes=scopes
     )
     return {"Authorization": f"Bearer {minted.token}"}
+
+
+def _names(account: dict) -> tuple[str, str]:
+    ns = f"svc:{account['id']}:"
+    return f"{ns}sales:Customer Globex", f"{ns}sales"
 
 
 def _person(oid: str | None) -> str:
@@ -69,7 +71,7 @@ def _write(client, token, phase: str, read_at: datetime, groups: list[tuple[str,
 
 def test_only_a_server_minted_sync_token_reaches_the_sync_groups(tmp_path, monkeypatch, pg_engine):
     client, admin = _client(tmp_path, monkeypatch, pg_engine)
-    account = _account(client, admin, "pbi-sync")
+    account = _account(client, admin, "group-sync")
 
     hand = client.post(
         f"/api/admin/service-accounts/{account['id']}/tokens",
@@ -89,7 +91,8 @@ def test_only_a_server_minted_sync_token_reaches_the_sync_groups(tmp_path, monke
 
 def test_phases_stale_writes_and_ownership(tmp_path, monkeypatch, pg_engine):
     client, admin = _client(tmp_path, monkeypatch, pg_engine)
-    account = _account(client, admin, "pbi-sync")
+    account = _account(client, admin, "group-sync")
+    ROLE, MODEL_GROUP = _names(account)
     job = _job_token(account, ["write:sync-groups"])
     alice, bob = _person("0a"), _person("0b")
     _person(None)
@@ -118,34 +121,44 @@ def test_phases_stale_writes_and_ownership(tmp_path, monkeypatch, pg_engine):
     assert future.status_code == 422 and future.json()["detail"]["error"] == "read_time_in_future"
 
     other = _job_token(_account(client, admin, "other-sync"), ["write:sync-groups"])
-    taken = _write(client, other, "add-members", t1, [(ROLE, ["0a"])])
-    assert taken.status_code == 409 and taken.json()["detail"]["error"] == "sync_group_not_owned", taken.text
+    taken = _write(client, other, "add-members", t1, [(MODEL_GROUP, ["0a"])])
+    assert taken.status_code == 422, taken.text
+    assert taken.json()["detail"]["error"] == "sync_group_outside_namespace", taken.text
 
     repeated = _write(client, job, "add-members", t1, [(MODEL_GROUP, []), (MODEL_GROUP, ["0a"])])
     assert repeated.status_code == 422 and repeated.json()["detail"]["error"] == "sync_group_name_repeated"
 
-    for name in ("entra:abc", "Admin", f"pbi:{MODEL}::other", f"pbi:{MODEL}:"):
+    ns = f"svc:{account['id']}:"
+    for name, error in (
+        ("entra:abc", "sync_group_outside_namespace"),
+        ("Admin", "sync_group_outside_namespace"),
+        (ns.upper() + "x", "sync_group_outside_namespace"),
+        (ns, "sync_group_name_invalid"),
+        (ns + "a\nb", "sync_group_name_invalid"),
+    ):
         bad = _write(client, job, "add-members", t1, [(name, [])])
-        assert bad.status_code == 422 and bad.json()["detail"]["error"] == "sync_group_name_invalid", name
+        assert bad.status_code == 422 and bad.json()["detail"]["error"] == error, name
 
-    assert [g["name"] for g in client.get("/api/sync/groups", headers=job).json()] == [MODEL_GROUP]
+    listed = client.get("/api/sync/groups", headers=job).json()
+    assert listed["namespace"] == ns and [g["name"] for g in listed["groups"]] == [MODEL_GROUP]
 
 
 def test_the_reserved_namespace_is_closed_to_admins_and_the_owner_delete_asks_first(tmp_path, monkeypatch, pg_engine):
     client, admin = _client(tmp_path, monkeypatch, pg_engine)
-    account = _account(client, admin, "pbi-sync")
+    account = _account(client, admin, "group-sync")
+    _, MODEL_GROUP = _names(account)
     job = _job_token(account, ["write:sync-groups"])
     alice = _person("0a")
     assert _write(client, job, "add-members", datetime.now(UTC), [(MODEL_GROUP, ["0a"])]).status_code == 200
     group_id = next(g["id"] for g in client.get("/api/admin/groups", headers=admin).json() if g["name"] == MODEL_GROUP)
 
-    created = client.post("/api/admin/groups", json={"name": "PBI:x"}, headers=admin)
+    created = client.post("/api/admin/groups", json={"name": "SVC:someone:x"}, headers=admin)
     assert created.status_code == 409 and created.json()["detail"]["code"] == "group_name_reserved", created.text
     plain = client.post("/api/admin/groups", json={"name": "analysts"}, headers=admin).json()
-    renamed = client.patch(f"/api/admin/groups/{plain['id']}", json={"name": f"pbi:{MODEL}:x"}, headers=admin)
+    renamed = client.patch(f"/api/admin/groups/{plain['id']}", json={"name": f"svc:{account['id']}:x"}, headers=admin)
     assert renamed.status_code == 409, renamed.text
     member = client.post(f"/api/admin/groups/{group_id}/members", json={"email": f"{alice[:8]}@example.com"}, headers=admin)
-    assert member.status_code == 409 and member.json()["detail"]["code"] == "powerbi_managed_readonly", member.text
+    assert member.status_code == 409 and member.json()["detail"]["code"] == "sync_managed_readonly", member.text
 
     refused = client.delete(f"/api/users/{account['id']}", headers=admin)
     assert refused.status_code == 409 and refused.json()["detail"]["group_count"] == 1, refused.text

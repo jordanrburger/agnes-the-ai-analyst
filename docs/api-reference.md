@@ -1294,12 +1294,14 @@ rename a group into the `pbi:` prefix, and the admin cannot change these groups
 Every write carries `read_at`, the time the sync read Power BI (with a time
 zone). One that is older than the account's last write is `409 stale_read_time`
 (with `last_read_at`); one more than 60 s in the future is `422
-read_time_in_future`. Members are Entra object IDs matched through the linked
-identity `identity` (`entra_oidc:<tenant GUID>`); an ID with no linked person
-is skipped and counted in `unmatched`. Each call is one transaction.
+read_time_in_future`. Members are subjects of the linked identity `identity`
+(for Entra, `entra_oidc:<tenant GUID>` and object IDs); a subject with no linked
+person is skipped and counted in `unmatched`. A service account is never a
+member. Each call is one transaction.
 
-- `GET /api/sync/groups` — the caller's groups: `id`, `name`, `description`,
-  `model_id`, `member_count`.
+- `GET /api/sync/groups` — `{namespace, groups: [{id, name, description,
+  member_count}]}`: the prefix every name must start with, and the caller's
+  groups.
 - `POST /api/sync/groups/remove-members` — body `{read_at, identity, groups:
   [{name, members}]}`; removes every current member not in `members`, never
   adds; an absent group is skipped. The first phase of a run.
@@ -1315,7 +1317,7 @@ write made with a job run token adds `data_app_slug` and `job_run_id` to
 `params`. `DELETE /api/users/{user_id}` of a service account that owns
 such groups is `409 owns_sync_groups` (with `group_count`) unless
 `delete_sync_groups=true`, which deletes the groups, their members and grants
-first.
+first. Row rules that name the groups stay and must be removed by hand.
 
 ### `/api/service-problems` — Service problems
 
