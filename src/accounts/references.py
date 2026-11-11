@@ -245,6 +245,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     _principal("data_app_collaborators", "principal_id", "principal_type", "user"),
     *_moves("data_app_collaborators", "granted_by"),
     *_moves("data_app_deployments", "triggered_by"),
+    *_moves("data_app_job_runs", "triggered_by"),
     *_moves("data_app_files", "uploaded_by"),
     *_moves("data_app_path_usage_days", "user_id"),
     *_moves("data_app_tables", "created_by"),
