@@ -40040,8 +40040,13 @@ export interface components {
         /** AccountMergeResponse */
         AccountMergeResponse: {
             /**
+             * Agents Paused
+             * @description Agents of a merged account that was already deactivated before the merge, paused as they move so their schedules and triggers do not start again by themselves (its default agent is not paused).
+             */
+            agents_paused: number;
+            /**
              * Deactivated Credentials Revoked
-             * @description Per table, the credentials of a merged account that was already deactivated before the merge (personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and setup tokens), revoked so they do not come back as the survivor.
+             * @description Per table, the credentials of a merged account that was already deactivated before the merge, ended so they do not come back as the survivor: personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and setup tokens are revoked, the phone PIN is locked and pending phone enrolments expire; the PIN, the enrolments and the phone numbers stay on the deactivated account.
              */
             deactivated_credentials_revoked: {
                 [key: string]: number;

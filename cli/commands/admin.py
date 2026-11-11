@@ -1940,13 +1940,21 @@ def _echo_merge_report(body: dict) -> None:
         typer.echo(f"  field {field}: {outcome}")
     for column, count in sorted(body["unhandled_json"].items()):
         typer.echo(f"  unhandled mention in {column}: {count}")
+    preview = body["dry_run"] and not replay
     if body.get("oauth_tokens_revoked"):
         typer.echo(
-            f"  MCP access tokens revoked{origin} (issued before the duplicate's sessions were last revoked): "
-            f"{body['oauth_tokens_revoked']}"
+            f"  MCP access tokens issued before the duplicate's sessions were last revoked: "
+            f"{'would revoke' if preview else 'revoked'}{origin} {body['oauth_tokens_revoked']}"
         )
     for table, count in sorted((body.get("deactivated_credentials_revoked") or {}).items()):
-        typer.echo(f"  revoked{origin} because the duplicate was already deactivated: {table}: {count}")
+        typer.echo(
+            f"  {table} of the already deactivated duplicate: {'would end' if preview else 'ended'}{origin} {count}"
+        )
+    if body.get("agents_paused"):
+        typer.echo(
+            f"  agents of the already deactivated duplicate: {'would pause' if preview else 'paused'}{origin} "
+            f"{body['agents_paused']}"
+        )
     if replay and body["files"]:
         typer.echo("Moved by this run:")
     for path, outcome in sorted(body["files"].items()):

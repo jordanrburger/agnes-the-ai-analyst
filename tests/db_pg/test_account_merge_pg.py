@@ -721,6 +721,43 @@ def test_merging_an_already_deactivated_duplicate_does_not_bring_back_its_creden
     assert asyncio.run(AgnesMCPOAuthProvider().load_refresh_token(connector, "refresh-1")) is None
 
 
+def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pauses_its_agents(env):
+    from src.repositories import agent_pauses_repo, agents_repo, user_phone_numbers_repo, user_phone_pins_repo
+
+    _switch_on(env)
+    _agent("dup1")
+    with env.engine.begin() as conn:
+        for sql in (
+            "INSERT INTO user_phone_numbers (id, user_id, e164, verified_at) VALUES ('ph1', 'dup1', '+15550100', now())",
+            "INSERT INTO user_phone_pins (user_id, pin_hash) VALUES ('dup1', 'h')",
+            "INSERT INTO phone_enrolment_challenges (id, user_id, e164, code_hash, expires_at) "
+            "VALUES ('ch1', 'dup1', '+15550101', 'h', now() + interval '10 minutes')",
+            "INSERT INTO agent_schedules (id, agent_id, name, schedule, prompt) "
+            "VALUES ('sch1', 'agent-dup', 'daily', '0 9 * * *', 'p')",
+        ):
+            conn.execute(sa.text(sql))
+    assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
+
+    merged = _api_merge(env)
+
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["deactivated_credentials_revoked"] == {
+        "user_phone_numbers": 1,
+        "user_phone_pins": 1,
+        "phone_enrolment_challenges": 1,
+    }
+    assert merged.json()["agents_paused"] == 1
+    assert user_phone_numbers_repo().lookup_active_user("+15550100") is None
+    assert user_phone_numbers_repo().list_for_user("analyst1") == []
+    assert user_phone_numbers_repo().get_challenge("ch1", "analyst1") is None
+    assert user_phone_pins_repo().get("analyst1") is None
+    assert user_phone_pins_repo().get("dup1")["locked_at"] is not None
+    assert _scalar(env, "SELECT expires_at <= now() FROM phone_enrolment_challenges WHERE id = 'ch1'") is True
+    assert agents_repo().get_by_id("agent-dup")["owner_user_id"] == "analyst1"
+    assert agent_pauses_repo().is_paused("agent-dup")
+    assert _scalar(env, "SELECT agent_id FROM agent_schedules WHERE id = 'sch1'") == "agent-dup"
+
+
 def test_streamable_mcp_caller_after_a_merge_is_the_survivor(env, monkeypatch):
     import asyncio
 

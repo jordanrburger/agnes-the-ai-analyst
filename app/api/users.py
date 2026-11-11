@@ -1140,9 +1140,15 @@ class AccountMergeResponse(BaseModel):
         "(sign-out, password reset, admin revoke), revoked so the merge does not bring them back."
     )
     deactivated_credentials_revoked: dict[str, int] = Field(
-        description="Per table, the credentials of a merged account that was already deactivated before the merge "
-        "(personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and "
-        "setup tokens), revoked so they do not come back as the survivor."
+        description="Per table, the credentials of a merged account that was already deactivated before the merge, "
+        "ended so they do not come back as the survivor: personal access and agent tokens, MCP OAuth access and "
+        "refresh tokens, unused MCP authorization codes and setup tokens are revoked, the phone PIN is locked and "
+        "pending phone enrolments expire; the PIN, the enrolments and the phone numbers stay on the deactivated "
+        "account."
+    )
+    agents_paused: int = Field(
+        description="Agents of a merged account that was already deactivated before the merge, paused as they move "
+        "so their schedules and triggers do not start again by themselves (its default agent is not paused)."
     )
     files_status: str
     files: dict[str, str] = Field(description="What this call's files step did per path; empty when it ran none.")
@@ -1233,6 +1239,7 @@ async def merge_user_accounts(
             "workflow_versions_rebound": workflow_versions_rebound(report),
             "oauth_tokens_revoked": report.oauth_tokens_revoked,
             "deactivated_credentials_revoked": sum(report.deactivated_credentials_revoked.values()),
+            "agents_paused": report.agents_paused,
             "files_status": report.files_status,
         },
     )

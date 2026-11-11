@@ -36,7 +36,12 @@ INACTIVE_CREDENTIALS = {
     "oauth_auth_codes": "UPDATE oauth_auth_codes SET expires_at = 0 WHERE subject = :id AND expires_at > :epoch",
     "setup_tokens": "UPDATE setup_tokens SET used_at = :now WHERE user_id = :id AND used_at IS NULL "
     "AND expires_at > :now",
+    "user_phone_pins": "UPDATE user_phone_pins SET locked_at = coalesce(locked_at, :now) WHERE user_id = :id",
+    "phone_enrolment_challenges": "UPDATE phone_enrolment_challenges SET expires_at = :now WHERE user_id = :id "
+    "AND consumed_at IS NULL AND expires_at > :now",
 }
+PHONE_CHANNEL = ("user_phone_numbers", "user_phone_pins", "phone_enrolment_challenges")
+PHONE_CHANNEL_KEPT = "phone channel of an account deactivated before the merge"
 
 
 @dataclass
@@ -54,6 +59,7 @@ class MergeReport:
     unhandled_json: dict[str, int]
     oauth_tokens_revoked: int
     deactivated_credentials_revoked: dict[str, int]
+    agents_paused: int
     files_status: str
     files: dict[str, str]
     duration_ms: dict[str, int]
@@ -123,7 +129,43 @@ def _revoke_inactive_credentials(conn: Connection, merged: dict, now: datetime) 
         return {}
     params = {"id": merged["id"], "now": now, "epoch": int(now.timestamp())}
     revoked = {table: conn.execute(sa.text(sql), params).rowcount or 0 for table, sql in INACTIVE_CREDENTIALS.items()}
+    revoked["user_phone_numbers"] = (
+        conn.execute(sa.text("SELECT count(*) FROM user_phone_numbers WHERE user_id = :id"), params).scalar() or 0
+    )
     return {table: int(count) for table, count in revoked.items() if count}
+
+
+def _pause_inactive_agents(conn: Connection, merged: dict, actor_id: str, now: datetime) -> int:
+    if merged.get("active", True):
+        return 0
+    from src.agents_managed import MANAGED_PREFIX
+    from src.repositories.agent_pauses_pg import lock_agent_exclusive_on
+
+    agent_ids = (
+        conn.execute(
+            sa.text(
+                "SELECT id FROM agents WHERE owner_user_id = :id AND NOT is_default AND deleted_at IS NULL "
+                "AND left(id, :n) <> :managed ORDER BY id"
+            ),
+            {"id": merged["id"], "n": len(MANAGED_PREFIX), "managed": MANAGED_PREFIX},
+        )
+        .scalars()
+        .all()
+    )
+    paused = 0
+    for agent_id in agent_ids:
+        lock_agent_exclusive_on(conn, agent_id)
+        paused += (
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_pauses (agent_id, paused_at, paused_by_user_id) VALUES (:a, :now, :by) "
+                    "ON CONFLICT (agent_id) DO NOTHING"
+                ),
+                {"a": agent_id, "now": now, "by": actor_id},
+            ).rowcount
+            or 0
+        )
+    return paused
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -275,7 +317,9 @@ def _merge_rows(
     final = survivor_email if keep_email == "survivor" else merged_email
     tombstone = tombstone_email(merged_id)
     now = datetime.now(UTC)
+    inactive = not merged.get("active", True)
     inactive_credentials = _revoke_inactive_credentials(conn, merged, now)
+    agents_paused = _pause_inactive_agents(conn, merged, actor_id, now)
     stale_tokens = _revoke_stale_oauth_tokens(conn, merged, now)
     conn.execute(
         sa.text(
@@ -290,7 +334,7 @@ def _merge_rows(
         sa.text("UPDATE users SET email = :email, updated_at = :now WHERE id = :id"),
         {"email": final, "now": now, "id": survivor_id},
     )
-    refs = id_refs(conn)
+    refs = [ref for ref in id_refs(conn) if not (inactive and ref.table in PHONE_CHANNEL)]
     by_id = {
         **move_all(conn, refs, merged_id, survivor_id),
         "users.deactivated_by": _move_deactivated_by(conn, merged_id, survivor_id),
@@ -321,12 +365,16 @@ def _merge_rows(
             **_with_rows(freed, "email:freed:"),
             **_with_rows(renamed, "email:renamed:"),
         },
-        kept_by_policy=_kept_by_policy(),
+        kept_by_policy={
+            **_kept_by_policy(),
+            **({f"{table}.user_id": PHONE_CHANNEL_KEPT for table in PHONE_CHANNEL} if inactive else {}),
+        },
         identity_swaps=swaps,
         user_fields=fields,
         unhandled_json=unhandled,
         oauth_tokens_revoked=stale_tokens,
         deactivated_credentials_revoked=inactive_credentials,
+        agents_paused=agents_paused,
         files_status="pending",
         files={},
         duration_ms={"database": _elapsed_ms(started)},
@@ -414,6 +462,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
         unhandled_json=stored["unhandled_json"],
         oauth_tokens_revoked=stored.get("oauth_tokens_revoked", 0),
         deactivated_credentials_revoked=stored.get("deactivated_credentials_revoked", {}),
+        agents_paused=stored.get("agents_paused", 0),
         files_status=record["files_status"],
         files={},
         duration_ms={},
