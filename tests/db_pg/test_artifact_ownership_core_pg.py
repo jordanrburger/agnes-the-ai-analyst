@@ -213,3 +213,32 @@ def test_trashed_artifact_is_refused_for_admin_transfer(env):
         transfer_ownership_locked(env["repo"], env["pid"], "bob1", precheck=lambda: None, check=lambda pub: None)
     assert caught.value.status_code == 409 and caught.value.detail["error"] == "artifact_trashed"
     assert env["repo"].get(env["pid"])["owner_user_id"] == env["owner"]
+
+
+def test_transfer_to_the_current_owner_keeps_their_agent_content_grants(env):
+    from src.repositories import agents_repo, artifact_agent_content_grants_repo
+
+    agents_repo().create(id="agt_self", owner_user_id=env["owner"], name="Self", slug="self-bot")
+    grants = artifact_agent_content_grants_repo()
+    grants.grant(env["pid"], "agt_self", env["owner"])
+    transfer_ownership_locked(env["repo"], env["pid"], env["owner"], precheck=lambda: None, check=lambda pub: None)
+    assert [g["agent_id"] for g in grants.list_grants(env["pid"])] == ["agt_self"]
+
+
+def test_hook_can_close_an_offer_on_a_trashed_artifact(env):
+    from src.repositories import artifact_ownership_transfers_repo
+
+    repo = artifact_ownership_transfers_repo()
+    offer = _offer(env, env["owner"], "bob1")
+    with env["repo"].engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = :p"), {"p": env["pid"]})
+
+    def hook(conn, pub):
+        assert pub["status"] == "trashed"
+        repo.transition(conn, offer["id"], to="cancelled", decided_by=None, close_reason="trashed")
+        raise TransferNotApplied("closed")
+
+    result = _core(env, "bob1", in_transaction=hook)
+    assert not result.applied and result.hook_result == "closed"
+    assert repo.get(offer["id"])["status"] == "cancelled"
+    assert env["repo"].get(env["pid"])["owner_user_id"] == env["owner"]

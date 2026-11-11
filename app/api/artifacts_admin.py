@@ -91,9 +91,6 @@ def transfer_ownership_locked(
     check: Any,
     expected_workflow_owner: str | None = None,
 ) -> dict:
-    """Admin and workflow-handover entry to the ownership core
-    (``src.artifacts.ownership``). Returns what the workflow lifecycle did in
-    the same transaction (empty for an artifact that is not a workflow)."""
     from src.artifacts.ownership import transfer_ownership
 
     return transfer_ownership(

@@ -1,3 +1,7 @@
+### Changed
+
+- An admin can no longer transfer the ownership of an artifact that is in the bin (`409 artifact_trashed`); restore it first. A transfer to a new owner also removes the assistant content-editing grants the previous owner gave, because they stopped working with the transfer and would have come back if the artifact ever returned to that person.
+
 ### Internal
 
-- Artifact ownership transfers now run through one shared core with a table for ownership offers; admin transfers also drop other pending offers and the previous owner's agent content grants. No new user-facing feature yet.
+- Artifact ownership transfers (admin transfer and workflow handover) run through one shared core in `src/artifacts/ownership.py`, which also prepares the table for owner-initiated ownership offers.

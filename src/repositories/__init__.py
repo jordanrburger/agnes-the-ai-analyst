@@ -2403,7 +2403,6 @@ def artifact_access_requests_repo() -> Any:
 
 
 def artifact_ownership_transfers_repo() -> Any:
-    """Artifact ownership transfer offers (PG-only)."""
     return _build("artifact_ownership_transfers")
 
 

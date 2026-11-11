@@ -51,11 +51,6 @@ def transfer_ownership(
             pub = repo.get(artifact_id) if locked else None
             if pub is None:
                 raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
-            if pub.get("status") == "trashed":
-                raise HTTPException(
-                    status_code=409,
-                    detail={"error": "artifact_trashed", "message": "the artifact is in the bin; restore it first"},
-                )
             check(pub)
             hook_result: Any = None
             if in_transaction is not None:
@@ -63,6 +58,11 @@ def transfer_ownership(
                     hook_result = in_transaction(conn, pub)
                 except TransferNotApplied as stopped:
                     return OwnershipTransferResult(applied=False, hook_result=stopped.result)
+            if pub.get("status") == "trashed":
+                raise HTTPException(
+                    status_code=409,
+                    detail={"error": "artifact_trashed", "message": "the artifact is in the bin; restore it first"},
+                )
             if users_repo().get_by_id(new_owner) is None:
                 raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
             previous_owner = str(pub.get("owner_user_id") or "")
@@ -90,7 +90,7 @@ def transfer_ownership(
                 )
             repo.bump_share_generation(conn, artifact_id)
             artifact_ownership_transfers_repo().supersede_pending_in(conn, artifact_id, None, OWNER_CHANGED_REASON)
-            if previous_owner:
+            if previous_owner and previous_owner != new_owner:
                 artifact_agent_content_grants_repo().delete_granted_by_in(conn, artifact_id, previous_owner)
             from src.workflows.lifecycle import handover_in
 
