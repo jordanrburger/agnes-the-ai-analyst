@@ -40078,6 +40078,11 @@ export interface components {
                 [key: string]: components["schemas"]["ColumnRewrite"];
             };
             /**
+             * Oauth Tokens Revoked
+             * @description MCP OAuth access tokens of the merged account issued before its sessions were last revoked (sign-out, password reset, admin revoke), revoked so the merge does not bring them back.
+             */
+            oauth_tokens_revoked: number;
+            /**
              * Replay
              * @description The pair was already merged: this call only finished the files step, `files` is what it moved now, and the row counts in `moved` are those the original merge recorded.
              */

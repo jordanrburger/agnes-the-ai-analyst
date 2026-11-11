@@ -1117,10 +1117,6 @@ async def change_user_email(
     return EmailChangeResponse(**asdict(report))
 
 
-def _revoke_web_sessions(user_id: str) -> None:
-    users_repo().revoke_sessions(user_id)
-
-
 class AccountMergeRequest(BaseModel):
     merged_user_id: str = Field(min_length=1, max_length=200)
     keep_email: Literal["survivor", "merged"] = "merged"
@@ -1139,6 +1135,10 @@ class AccountMergeResponse(BaseModel):
     identity_swaps: dict[str, str]
     user_fields: dict[str, str]
     unhandled_json: dict[str, int]
+    oauth_tokens_revoked: int = Field(
+        description="MCP OAuth access tokens of the merged account issued before its sessions were last revoked "
+        "(sign-out, password reset, admin revoke), revoked so the merge does not bring them back."
+    )
     files_status: str
     files: dict[str, str] = Field(description="What this call's files step did per path; empty when it ran none.")
     duration_ms: dict[str, int] = Field(description="How long each phase this call ran took: `database`, `files`.")
@@ -1200,7 +1200,6 @@ async def merge_user_accounts(
                     kill_reason=EMAIL_CHANGE_KILL_REASON,
                     fence_user_runs=False,
                 )
-            await asyncio.to_thread(_revoke_web_sessions, merged["id"])
         report = await asyncio.to_thread(
             merge_accounts,
             user_id,
@@ -1227,6 +1226,7 @@ async def merge_user_accounts(
             "rows_kept": sum(result.kept_conflict for result in report.moved.values()),
             "rows_invalid": sum(result.kept_invalid for result in report.moved.values()),
             "workflow_versions_rebound": workflow_versions_rebound(report),
+            "oauth_tokens_revoked": report.oauth_tokens_revoked,
             "files_status": report.files_status,
         },
     )

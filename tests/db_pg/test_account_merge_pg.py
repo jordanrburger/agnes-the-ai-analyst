@@ -506,7 +506,7 @@ def _agent(user_id: str, **modes) -> None:
     agents_repo().create(id="agent-dup", owner_user_id=user_id, name="Helper", slug="helper", **modes)
 
 
-def _merged_agent_pat(env) -> str:
+def _agent_pat(env) -> str:
     from app.auth.jwt import create_access_token
 
     _agent("dup1", **{mode: "selected" for mode in ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")})
@@ -515,8 +515,13 @@ def _merged_agent_pat(env) -> str:
         "/api/v1/agents/agent-dup/tokens", json={"name": "ci"}, headers={"Authorization": f"Bearer {session}"}
     )
     assert minted.status_code in (200, 201), minted.text
-    assert _api_merge(env).status_code == 200
     return minted.json()["token"]
+
+
+def _merged_agent_pat(env) -> str:
+    token = _agent_pat(env)
+    assert _api_merge(env).status_code == 200
+    return token
 
 
 def _resolve_on_agent_surface(token: str):
@@ -552,6 +557,15 @@ def test_agent_pat_left_with_the_merged_account_stays_refused(env, left_behind):
     token = _merged_agent_pat(env)
     with env.engine.begin() as conn:
         conn.execute(sa.text(left_behind))
+
+    assert _resolve_on_agent_surface(token) == (None, "deactivated")
+
+
+def test_agent_pat_of_a_deactivated_unmerged_account_stays_refused(env):
+    from src.repositories import users_repo
+
+    token = _agent_pat(env)
+    users_repo().update("dup1", active=False)
 
     assert _resolve_on_agent_surface(token) == (None, "deactivated")
 
@@ -601,6 +615,60 @@ def test_mcp_oauth_token_whose_row_stayed_with_the_merged_account_stays_refused(
 
     for credential in (token, browser_session):
         assert env.client.get("/api/me", headers={"Authorization": f"Bearer {credential}"}).status_code == 401
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _streamable_accepts(token: str) -> bool:
+    import asyncio
+
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+
+    return asyncio.run(AgnesMCPOAuthProvider().load_access_token(token)) is not None
+
+
+@pytest.mark.parametrize("ended", ["revoked_at = now()", "expires_at = 1"], ids=["revoked", "expired"])
+def test_ended_mcp_oauth_token_of_merged_account_stays_refused(env, ended):
+    _switch_on(env)
+    token = _mcp_oauth_token()
+    with env.engine.begin() as conn:
+        conn.execute(sa.text(f"UPDATE oauth_access_tokens SET {ended}"))
+    assert _api_merge(env).status_code == 200
+
+    assert env.client.get("/api/me", headers=_bearer(token)).status_code == 401
+    assert not _streamable_accepts(token)
+
+
+def test_merge_does_not_bring_back_mcp_tokens_an_earlier_session_revocation_ended(env, monkeypatch):
+    from datetime import datetime, timedelta
+
+    class _HalfAnHourAgo(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) - timedelta(minutes=30)
+
+    _switch_on(env)
+    with monkeypatch.context() as clock:
+        clock.setattr("app.auth.jwt.datetime", _HalfAnHourAgo)
+        stale = _mcp_oauth_token()
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE oauth_access_tokens SET created_at = created_at - interval '30 minutes'"))
+    assert env.client.post("/api/admin/users/dup1/revoke-sessions", headers=env.admin).status_code == 200
+    fresh = _mcp_oauth_token()
+    assert env.client.get("/api/me", headers=_bearer(stale)).status_code == 401
+
+    merged = _api_merge(env)
+
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["oauth_tokens_revoked"] == 1
+    assert env.client.get("/api/me", headers=_bearer(stale)).status_code == 401
+    assert not _streamable_accepts(stale)
+    me = env.client.get("/api/me", headers=_bearer(fresh))
+    assert me.status_code == 200, me.text
+    assert me.json()["account_id"] == "analyst1"
+    assert _streamable_accepts(fresh)
 
 
 def test_streamable_mcp_caller_after_a_merge_is_the_survivor(env, monkeypatch):

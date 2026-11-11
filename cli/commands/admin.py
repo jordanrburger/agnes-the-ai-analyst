@@ -1940,6 +1940,11 @@ def _echo_merge_report(body: dict) -> None:
         typer.echo(f"  field {field}: {outcome}")
     for column, count in sorted(body["unhandled_json"].items()):
         typer.echo(f"  unhandled mention in {column}: {count}")
+    if body.get("oauth_tokens_revoked"):
+        typer.echo(
+            f"  MCP access tokens revoked{origin} (issued before the duplicate's sessions were last revoked): "
+            f"{body['oauth_tokens_revoked']}"
+        )
     if replay and body["files"]:
         typer.echo("Moved by this run:")
     for path, outcome in sorted(body["files"].items()):

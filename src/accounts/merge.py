@@ -41,6 +41,7 @@ class MergeReport:
     identity_swaps: dict[str, str]
     user_fields: dict[str, str]
     unhandled_json: dict[str, int]
+    oauth_tokens_revoked: int
     files_status: str
     files: dict[str, str]
     duration_ms: dict[str, int]
@@ -88,6 +89,21 @@ def _refuse_pair(conn: Connection, survivor_id: str, merged_id: str, actor_id: s
             "change that configuration first",
         )
     return survivor, merged
+
+
+def _revoke_stale_oauth_tokens(conn: Connection, merged: dict, now: datetime) -> int:
+    floor = merged.get("session_revoked_before")
+    if floor is None:
+        return 0
+    revoked = conn.execute(
+        sa.text(
+            "UPDATE oauth_access_tokens SET revoked_at = :now WHERE subject = :id AND revoked_at IS NULL "
+            "AND (expires_at IS NULL OR expires_at > :epoch) "
+            "AND date_trunc('second', created_at) < date_trunc('second', CAST(:floor AS timestamptz))"
+        ),
+        {"now": now, "id": merged["id"], "epoch": int(now.timestamp()), "floor": floor},
+    ).rowcount
+    return int(revoked or 0)
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -239,6 +255,7 @@ def _merge_rows(
     final = survivor_email if keep_email == "survivor" else merged_email
     tombstone = tombstone_email(merged_id)
     now = datetime.now(UTC)
+    stale_tokens = _revoke_stale_oauth_tokens(conn, merged, now)
     conn.execute(
         sa.text(
             "UPDATE users SET email = :tombstone, active = FALSE, deactivated_at = :now, deactivated_by = :actor, "
@@ -287,6 +304,7 @@ def _merge_rows(
         identity_swaps=swaps,
         user_fields=fields,
         unhandled_json=unhandled,
+        oauth_tokens_revoked=stale_tokens,
         files_status="pending",
         files={},
         duration_ms={"database": _elapsed_ms(started)},
@@ -357,6 +375,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
         identity_swaps=stored["identity_swaps"],
         user_fields=stored["user_fields"],
         unhandled_json=stored["unhandled_json"],
+        oauth_tokens_revoked=stored.get("oauth_tokens_revoked", 0),
         files_status=record["files_status"],
         files={},
         duration_ms={},
