@@ -82,6 +82,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
     outputs:
       ejected: ${{ steps.retest.outputs.ejected }}
@@ -161,6 +162,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          RENUMBER_BOT_ID: ${{ vars.MIGRATION_RENUMBER_BOT_USER_ID }}
           MQ_BASE: ${{ github.event.merge_group.base_sha }}
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
           DRAFT: ${{ github.event.pull_request.draft }}
@@ -189,6 +192,9 @@ jobs:
               if [ "$FULL_CI_LABEL" = true ]; then
                 echo "the full-ci label asks for the full suite"
               else
+                if [ -n "$RENUMBER_BOT_ID" ] && parent=$(python3 -m scripts.ci.renumber_proven --repo "$GITHUB_REPOSITORY" --branch "$PR_HEAD_REF" --head "$PR_HEAD" --bot-id "$RENUMBER_BOT_ID" --passed-check test); then
+                  scope+=(--renumbered-from "$parent")
+                fi
                 scope+=(--impacted --selector "$PR_SELECTION" --sample-hot-scopes --also-file "$RUNNER_TEMP/retest.txt")
                 if [ -n "$COVERAGE_MAP" ]; then
                   scope+=(--coverage-map "$COVERAGE_MAP")
