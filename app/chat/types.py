@@ -97,6 +97,7 @@ class ChatSession:
     origin: Optional[str] = None
     private_since: datetime | None = None
     knowledge_repository_touched_at: datetime | None = None
+    model: str | None = None
     delegated_from: str | None = None
     agent_thread: str | None = None
     thread_agent_post_seq: int = 0

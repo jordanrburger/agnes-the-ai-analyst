@@ -1641,6 +1641,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "design_system_import_examples",
     "admin_artifacts_usage",
     "admin_artifacts_transfer",
+    "admin_artifacts_deactivated_owners",
+    "admin_artifacts_owned_by",
+    "admin_artifacts_reassign",
     "admin_agents_transfer",
     # Readers' watches: your own delivery channels (a URL, or your agent whose
     # answer reaches Agnes/Telegram/Slack) and the artifacts routed into them.
@@ -17263,10 +17266,12 @@ def register_foundation_tools(
         names = ", ".join(f"{p.get('name') or p['email']} <{p['email']}>" for p in found.values())
         raise ValueError(f"{ref!r} fits several people: {names}. Ask which one and pass their email.")
 
-    async def _artifact_call(method: str, path: str, *, json: dict | None = None, params: dict | None = None) -> dict:
+    async def _artifact_call(
+        method: str, path: str, *, json: dict | None = None, params: dict | None = None, timeout: float = 30
+    ) -> dict:
         """One REST call; a ``204`` (no body) answers ``{"ok": True}``."""
         async with _self_call_client() as c:
-            kwargs: dict[str, Any] = {"headers": headers_fn(), "timeout": 30}
+            kwargs: dict[str, Any] = {"headers": headers_fn(), "timeout": timeout}
             if json is not None:
                 kwargs["json"] = json
             if params is not None:
@@ -18865,6 +18870,75 @@ def register_foundation_tools(
             f"/api/admin/artifacts/{_path_segment(artifact_id)}/transfer-ownership",
             json={"new_owner_user_id": new_owner_user_id},
         )
+
+    @tool(read_only=True, title="List Deactivated Artifact Owners")
+    async def admin_artifacts_deactivated_owners(limit: int = 100, cursor: str | None = None) -> dict:
+        """Deactivated people who still own artifacts, with how many — admin only.
+
+        Args:
+            limit: Page size (1 to 500, default 100).
+            cursor: The ``next_cursor`` of the previous page.
+
+        Returns ``{data: [{owner, artifact_count, can_reassign}], has_more,
+        next_cursor, total_owners, total_artifacts}``. Mirrors
+        ``GET /api/admin/artifacts/deactivated-owners`` and
+        ``agnes admin artifacts deactivated-owners``.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if cursor:
+            params["cursor"] = cursor
+        return await _artifact_call("get", "/api/admin/artifacts/deactivated-owners", params=params)
+
+    @tool(read_only=True, title="List Artifacts Owned By a Person")
+    async def admin_artifacts_owned_by(user_id: str, limit: int = 200, cursor: str | None = None) -> dict:
+        """The artifacts one person owns, with the warnings a handover raises — admin only.
+
+        Args:
+            user_id: The person's user id (active or not).
+            limit:   Page size (1 to 500, default 200).
+            cursor:  The ``next_cursor`` of the previous page.
+
+        Returns ``{data: [artifacts], has_more, next_cursor, owner, artifact_count,
+        can_reassign, warning_counts, hidden_count}``; an artifact the caller cannot
+        read has ``details_hidden: true`` and no status, data mode or warnings. Mirrors ``GET /api/admin/artifacts/owned-by/{user_id}`` and
+        ``agnes admin artifacts owned-by``.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if cursor:
+            params["cursor"] = cursor
+        return await _artifact_call("get", f"/api/admin/artifacts/owned-by/{_path_segment(user_id)}", params=params)
+
+    @tool(read_only=False, idempotent=False, title="Update Owner Of A Person's Artifacts (Reassign)")
+    async def admin_artifacts_reassign(
+        from_user_id: str,
+        new_owner_user_id: str,
+        artifact_ids: list[str] | None = None,
+        after: str | None = None,
+    ) -> dict:
+        """Move artifacts from one person to another active owner — admin only.
+
+        Give ``artifact_ids`` (1 to 100) to move exactly those; leave it out to
+        move the next up to 100 the person still owns, and call again with the
+        returned ``next_after`` until it is null. Sharing is kept; some
+        automation the old owner authorised needs setup again (see each
+        result's ``warnings``). Answers per artifact even when some failed.
+
+        Args:
+            from_user_id:      The person the artifacts come from.
+            new_owner_user_id: The new owner (must be active).
+            artifact_ids:      Move only these artifacts.
+            after:             Cursor for the next batch when draining.
+
+        Returns ``{results, moved, already_owned, skipped, failed,
+        remaining_owned, next_after}``. Mirrors
+        ``POST /api/admin/artifacts/reassign`` and ``agnes admin artifacts reassign``.
+        """
+        body: dict[str, Any] = {"from_user_id": from_user_id, "new_owner_user_id": new_owner_user_id}
+        if artifact_ids is not None:
+            body["artifact_ids"] = artifact_ids
+        if after:
+            body["after"] = after
+        return await _artifact_call("post", "/api/admin/artifacts/reassign", json=body, timeout=120)
 
     @tool(read_only=False, idempotent=False, title="Update Agent Owner (Transfer)")
     async def admin_agents_transfer(agent_id: str, new_owner_user_id: str) -> dict:

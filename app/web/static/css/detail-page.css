@@ -340,8 +340,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-primary,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn.primary,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-install {
-    background: var(--ds-primary);
-    border: 1px solid var(--ds-primary);
+    background: var(--ds-action);
+    border: 1px solid var(--ds-action);
     color: var(--ds-primary-ink);
     box-shadow: none;
 }
@@ -364,12 +364,12 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary {
     background: var(--ds-primary-tint);
     border: 1px solid transparent;
-    color: var(--ds-primary);
+    color: var(--ds-action);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary:hover {
-    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
-    color: var(--ds-primary-dark, var(--ds-primary));
+    background: color-mix(in srgb, var(--ds-action) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-action));
 }
 
 /* Destructive actions commit to danger on hover, not on load — the
@@ -570,8 +570,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn.primary,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-install {
-    background: var(--ds-primary);
-    border-color: var(--ds-primary);
+    background: var(--ds-action);
+    border-color: var(--ds-action);
     color: var(--ds-primary-ink);
 }
 

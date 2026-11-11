@@ -253,6 +253,9 @@ def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch
         await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "turn_id": "t2", "auto_respawn": True})
         await bridge.send_json({"type": "error", "kind": "boom", "message": "it broke"})
         await bridge.send_json({"type": "cancelled"})
+        await bridge.send_json(
+            {"type": "assistant_message", "content": "half an answer", "interrupted_reason": "stopped_by_user"}
+        )
         await bridge.close()
 
     asyncio.run(run())
@@ -358,6 +361,7 @@ class FakeManager:
         self.cancelled: list[str] = []
         self.cancel_outcome = "delivered"
         self.send_error: Exception | None = None
+        self.attach_error: Exception | None = None
         self.outbox = None
         self.typing_before_create: list[int] = []
         self.detached: list[object] = []
@@ -384,6 +388,8 @@ class FakeManager:
 
     async def attach(self, chat_id, sink):
         self.attached.append((chat_id, sink))
+        if self.attach_error is not None:
+            raise self.attach_error
         live = SimpleNamespace(chat_id=chat_id, sinks=[])
         self.live_sessions.append(live)
         await asyncio.sleep(0)
@@ -490,6 +496,12 @@ def test_linked_message_refusals_and_new_command(outbox, linked):
     assert outbox.sent[-1] == events.SENDER_LIMIT_MESSAGES["message_empty"]
     asyncio.run(_dispatch(_activity(), _app(None)))
     assert outbox.sent[-1] == events.chat_unavailable_message()
+    from app.chat.manager import SessionPluginsChanged
+
+    stale = FakeManager()
+    stale.attach_error = SessionPluginsChanged("sess-1")
+    asyncio.run(_dispatch(_activity("hi", "stale-1"), _app(stale)))
+    assert outbox.sent[-1] == str(stale.attach_error) and stale.sent == []
 
     archived: list[str] = []
     repo = SimpleNamespace(
