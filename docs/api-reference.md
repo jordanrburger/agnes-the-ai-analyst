@@ -9394,7 +9394,9 @@ metered server-side.
   see `/api/collections` above); a chunk-engine failure or an over-broad
   query on an oversized corpus degrades that ONE leg to empty (`degraded:
   {"chunk": "search_unavailable"}` + `degraded_note`) rather than failing
-  the whole combined search — the other legs keep answering. Every hit also
+  the whole combined search — the other legs keep answering. A chunk leg
+  whose word-by-word search ran out of time keeps the documents it found and
+  reports `degraded: {"chunk": "timed_out"}` with its own `degraded_note`. Every hit also
   carries `open` (spec §5.9): `{"native": {"destination": "library", "key":
   "<kind>:<id>"}}` when the hit's type is a Library kind
   (`app.library_model.LIBRARY_DISPATCH`; today only `plugin` hits qualify),
