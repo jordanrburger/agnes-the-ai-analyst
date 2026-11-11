@@ -1707,9 +1707,15 @@ tool's own name (not the `<source>_<tool>` name a chat sees).
 | `max_fetches_per_artifact` | 10 (1 to 50) | at publish |
 | `max_fetch_pages` | 10 (1 to 100) | at publish and per run |
 | `max_fetch_rows` | 10000 | per fetch; over it fails `fetch_too_large` |
-| `max_fetch_bytes` | 5 MiB | per page and per fetch; over it fails `response_too_large` |
-| `max_fetch_run_bytes` | 20 MiB | all fetches of one reader's run; over it fails `run_too_large` |
+| `max_fetch_bytes` | 5 MiB | per fetch, all its pages together |
+| `max_fetch_run_bytes` | 20 MiB | all fetches of one reader's run together |
 | `max_fetch_calls_per_day` | 20000 | per artifact, every page counted, all readers together, UTC day |
+
+Each page may be at most the smallest of `max_fetch_bytes`, what is left of
+it for this fetch, and what is left of `max_fetch_run_bytes` for this run; a
+larger page fails `response_too_large`. Because fetches run concurrently,
+pages already in flight can together pass the run remainder, and that fails
+`run_too_large`.
 
 The existing `query_timeout_s` is one deadline for the whole run (all pages,
 the SQL and the result); `viewer_query_concurrency_per_reader` bounds how
@@ -1733,21 +1739,21 @@ fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
 
 | `refusal.kind` | Cause | Prior rows | Reader status bar |
 |---|---|---|---|
-| `needs_connection` | the reader has no sign-in to the source, or it expired | dropped | "Connect *source* to see these numbers." with a **Connect** link |
-| `forbidden` | the reader lacks a grant; the tool left the allowlist, was disabled or lost its read-only flag; the source was disabled; the argument policy or egress refused the call; or access could not be verified | dropped | "No access to *source*" (never a Connect link) |
-| `unavailable` | the feature was switched off, or the tool or source is no longer found | dropped | "No access to *source*" |
-| `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | "Daily limit reached for these numbers." |
+| `needs_connection` | the reader has no sign-in to the source, or it expired | dropped | `Connect <source> to see these numbers.` and a `Connect <source>` link |
+| `forbidden` | the fetch is no longer admitted (the tool left the allowlist, the source or tool is missing or disabled, the tool lost its read-only flag, the source no longer signs in each person); the reader lacks a grant; the argument policy or egress refused the call; or access could not be verified | dropped | `No access to <source> for these numbers.` (never a Connect link) |
+| `unavailable` | the switch was turned off, or the call path found the source or the reader's stored sign-in unusable at call time | dropped | `No access to <source> for these numbers.` |
+| `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | `Daily limit reached for these numbers.` |
 
 A throttled call, an upstream error, the deadline or an SQL failure is
 transient: the last valid result is carried forward and marked stale.
 
 These notices are the reader host's own chrome, not the author's HTML: the
 always-on reader status bar (`status-bar.js`) shows them whatever the
-artifact's `reader_menu` setting, plus "Numbers may be incomplete." for an
-incomplete result. Its **Connect** link is built by Agnes, not taken from the
+artifact's `reader_menu` setting, plus `Numbers may be incomplete.` for a
+result whose `completeness.complete` is false and that carries no error. Its **Connect** link is built by Agnes, not taken from the
 page: Agnes's own `/settings/connections?source=<source id>`, opened in a new
-tab. The reader menu, when it is on, also says "Some numbers are from an
-earlier refresh." for a stale result. `Agnes.freshness()` exposes the same
+tab. The reader menu, when it is on, also says `Some numbers are from an
+earlier refresh.` for a stale result. `Agnes.freshness()` exposes the same
 as `incomplete`, `stale` and `refusals`.
 
 **Revocation contract.** Everything Agnes controls takes effect on the next

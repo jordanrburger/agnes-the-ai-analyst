@@ -221,11 +221,6 @@ def _print_cover_result(body: dict, *, as_json: bool) -> None:
 
 
 def _queries_body(queries: Path | None) -> list[dict] | dict | None:
-    """Read ``--queries FILE.json`` — ``{"schema": 1, "queries": [...]}`` per
-    spec §2.2, or a bare array — and return what the REST body's ``queries``
-    field takes. A document that declares ``fetches`` is sent whole; any other
-    document is reduced to its array. Server-side validation
-    (``src/artifacts/queries.py``) is the source of truth."""
     if queries is None:
         return None
     try:

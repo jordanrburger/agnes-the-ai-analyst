@@ -481,7 +481,9 @@ anonymous public links (they get no data), not for writing anything back.
 **What must already be true** (otherwise publishing is refused with the
 code in brackets — tell the user who has to act):
 
-- the data mode is `viewer` (`409 fetch_needs_viewer_mode` in `shared`);
+- the data mode is not `shared` (`409 fetch_needs_viewer_mode`); a new
+  artifact starts at `none`, and you set `viewer` after creating it (see the
+  publish order below);
 - an admin listed the tool as `"<source>/<tool>"` in
   `artifacts.mcp_fetch_tools` (`fetch_tool_not_allowed`);
 - the tool is an enabled, read-only passthrough tool
@@ -596,18 +598,21 @@ failure, with its original `refreshed_at`), `run_date` (the UTC date the
 source_id?, connect_url?}`) when the numbers are not shown.
 `Agnes.freshness()` sums them up as `incomplete`, `stale` and `refusals`.
 The reader status bar, which Agnes always shows whatever the `reader_menu`
-setting, already says "Connect <source>" (with a Connect link Agnes builds),
-"No access", "Daily limit reached" and "Numbers may be incomplete"; say the
-same next to the panel it concerns:
+setting, already says `Connect <source> to see these numbers.` (with a
+`Connect <source>` link Agnes builds), `No access to <source> for these
+numbers.`, `Daily limit reached for these numbers.` and `Numbers may be
+incomplete.`; say the same next to the panel it concerns:
 
 ```js
 function fetchNote(result) {
   if (result.refusal && result.refusal.kind === "needs_connection")
     return `Connect ${result.refusal.source} to see these numbers.`;
   if (result.refusal && result.refusal.kind === "budget_exhausted")
-    return "Daily limit reached; showing the last numbers.";
+    return "Daily limit reached for these numbers.";
   if (result.refusal) return `No access to ${result.refusal.source} for these numbers.`;
-  if (result.stale) return "From an earlier refresh.";
+  if (result.last_error) return result.stale
+    ? `Last refresh failed (${result.last_error}); showing earlier numbers.`
+    : `Data unavailable: ${result.last_error}`;
   if (result.complete === false) return "Numbers may be incomplete.";
   return "";
 }
@@ -618,18 +623,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const result = await Agnes.data("issues_by_status");
     document.querySelector("#issues-note").textContent = fetchNote(result);
     const withheld = result.refusal && result.refusal.kind !== "budget_exhausted";
-    if (Array.isArray(result.rows) && result.refreshed_at && !withheld) {
+    if (withheld || !Array.isArray(result.rows) || !result.refreshed_at) {
+      clearPanel("#issues");   // never leave an earlier figure under "No access"
+    } else {
       drawPanel("#issues", result.columns, result.rows);
     }
   });
 });
 ```
 
-- Never draw a refused result as zero: `needs_connection`, `forbidden` and
-  `unavailable` carry no rows; `budget_exhausted` keeps the last numbers,
-  marked stale. Say in words what to connect; the status bar carries the
-  Connect link. Do not turn `connect_url` into a link on the page: a link
-  built from live data is what the version's security check flags.
+- Never draw a refused result as zero, and never leave the panel's earlier
+  figure on screen under it: `needs_connection`, `forbidden` and
+  `unavailable` carry no rows, so clear the panel; `budget_exhausted` keeps
+  the last numbers, marked stale. Check `last_error` before `complete`: a
+  failed run is not an incomplete one. Say in words what to connect; the
+  status bar carries the Connect link. Do not turn `connect_url` into a link
+  on the page: a link built from live data is what the version's security
+  check flags.
 - Signing in to the source again computes a reader's numbers afresh; an
   automatic token refresh keeps the cached ones.
 - Do not label incomplete numbers as totals ("at least 250 open issues").

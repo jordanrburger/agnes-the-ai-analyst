@@ -341,3 +341,40 @@ def test_create_and_submit_take_the_object_form_with_fetches(state_backend, seed
     plain = [{"name": "one", "sql": "SELECT 1 AS x"}]
     r = c.post("/api/artifacts", json={"markdown": "# Plain", "queries": plain}, headers=tok)
     assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"schema": 1},
+        {"schema": 1, "query": [{"name": "two", "sql": "SELECT 2"}]},
+        {"fetchs": []},
+        {"queries": False},
+    ],
+)
+def test_a_malformed_queries_document_is_refused_and_keeps_the_existing_queries(
+    state_backend, seeded_app_both, fake_store, monkeypatch, bad
+):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    queries = [{"name": "one", "sql": "SELECT 1 AS x"}]
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash", "queries": queries}, headers=tok).json()
+
+    r = c.post("/api/artifacts", json={"markdown": "# New", "queries": bad}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_queries"
+    r = c.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={"markdown": "# Dash v2", "base_version": 1, "queries": bad},
+        headers=tok,
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_queries"
+
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    assert (
+        c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok).status_code == 200
+    )
+    view = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok).json()
+    assert [q["name"] for q in view["queries"]] == ["one"]

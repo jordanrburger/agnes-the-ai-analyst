@@ -12,6 +12,7 @@ import asyncio
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 
@@ -343,6 +344,24 @@ class TestArtifactQueriesBundle:
                 _run(mod.artifact_update("pub1", 1, markdown="# Issues", queries=validated.queries))
 
         assert mock_post.call_args[1]["json"]["queries"] == bundle
+
+    @pytest.mark.parametrize("bad", [{}, {"schema": 1}, {"schema": 1, "query": []}, {"fetchs": []}, {"queries": False}])
+    def test_a_malformed_queries_document_reaches_the_server_unchanged_and_its_refusal_is_raised(self, bad):
+        mod = _import_mod()
+        tool = mod.mcp._tool_manager.get_tool("artifact_update")
+        validated = tool.fn_metadata.arg_model.model_validate(
+            {"artifact_id": "pub1", "base_version": 1, "queries": bad}
+        )
+        refusal = {"detail": {"error": "invalid_queries", "message": "a queries.json document needs queries"}}
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(refusal, status=422))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            with pytest.raises(httpx.HTTPStatusError) as exc:
+                _run(mod.artifact_update("pub1", 1, markdown="# v2", queries=validated.queries))
+
+        assert mock_post.call_args[1]["json"]["queries"] == bad
+        assert str(exc.value).startswith("422") and "queries.json document needs queries" in str(exc.value)
 
 
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────

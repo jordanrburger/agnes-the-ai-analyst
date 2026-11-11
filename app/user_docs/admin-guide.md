@@ -547,10 +547,11 @@ their own sign-in. It is off until you do two things in
    `linear/list_issues`: the source's name in {{ brand }} and the tool's own
    name. The list starts empty, so no tool is allowed until you add one.
 
-A listed tool is used only while it is enabled and recorded as read-only on
-its source's page in [MCP sources](/admin/mcp-sources) (or with `agnes admin
-mcp tool update <tool_id> --no-mutating`), and only for a source where each
-person signs in with their own account. A tool that can change data is
+A listed tool is used only while it is a tool in passthrough mode (called
+live, not materialized into tables), enabled, and recorded
+as read-only on its source's page in [MCP sources](/admin/mcp-sources) (or
+with `agnes admin mcp tool update <tool_id> --no-mutating`), and only for an
+enabled source where each person signs in with their own account. A tool that can change data is
 refused even for admins. Reports that already use a tool stop showing its
 numbers the next time they are opened after you remove it from the list,
 disable it, or turn the switch off. The limits are in the same place:

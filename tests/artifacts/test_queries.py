@@ -64,6 +64,20 @@ def test_an_unknown_schema_version_is_refused_rather_than_guessed():
 
 
 @pytest.mark.parametrize(
+    "document",
+    [{}, {"schema": 1}, {"schema": 1, "query": [_q()]}, {"fetchs": [], "queries": []}, {"queries": False}],
+)
+def test_a_document_without_a_queries_list_or_with_an_unknown_field_is_refused(document):
+    with pytest.raises(InvalidQueries) as exc:
+        _validate(document)
+    assert exc.value.code == "invalid_queries" and exc.value.status == 422
+
+
+def test_an_explicit_empty_queries_list_is_still_an_empty_manifest():
+    assert _validate({"schema": 1, "queries": []}).queries == ()
+
+
+@pytest.mark.parametrize(
     "name",
     ["Revenue", "1revenue", "revenue-by-region", "revenue by region", "", "a" * 65, "../escape"],
 )

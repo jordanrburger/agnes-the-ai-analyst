@@ -1316,19 +1316,21 @@ read-only. Anyone opening the report through a public link sees no numbers.
 The report's status bar tells you when something stands in the way, whether
 or not the report shows its document menu:
 
-- **Connect** and the tool's name. You have not connected that tool yet,
-  or your connection expired. The **Connect** link opens
+- **Connect** *tool* **to see these numbers.** (with the tool's name, such
+  as github). You have not connected that tool yet, or your connection
+  expired. The **Connect** link next to it opens
   [Connections](/settings/connections) for that tool in a new tab; connect,
   come back and reload the report.
-- **No access to** and the tool's name. The tool, your access to it, or the
-  report's permission to use it was turned off. Connecting again does not
-  help; ask the report's author or your admin.
+- **No access to** *tool* **for these numbers.** The tool, your access to
+  it, or the report's permission to use it was turned off. Connecting again
+  does not help; ask the report's author or your admin.
 - **Numbers may be incomplete.** The tool returned more results than the
   report reads, or said itself that its answer was incomplete. The numbers
   shown are real but may undercount.
-- **Daily limit reached.** The report has used up its calls to the tool for
-  today (the day is counted in UTC). It shows the numbers from its last
-  refresh, with their date, until tomorrow.
+- **Daily limit reached for these numbers.** The report has used up its
+  calls to the tool for today (the day is counted in UTC). It keeps showing
+  the numbers from its last refresh, with their date, until they expire,
+  which is at most two refresh periods after that refresh.
 
 When the last refresh failed for a passing reason, such as the tool being
 slow or busy, the report keeps showing the last numbers it had, with their
