@@ -76,7 +76,7 @@ describe('runReassign', () => {
       }),
     } as unknown as HandoverApi
     const second = await runReassign(retryClient, { from: 'u1', to: 'u2', ids: first.unresolved })
-    const merged = mergeRuns(first, second)
+    const merged = mergeRuns(first, second, false)
     expect(merged.results.map((r) => [r.artifact_id, r.outcome])).toEqual([
       ['a', 'moved'],
       ['b', 'already_owned'],
@@ -111,5 +111,26 @@ describe('runReassign', () => {
     })
     expect(calls).toBe(1)
     expect(run.moved).toBe(1)
+  })
+
+  it('derives merged counts from the outcomes and flags a drain retry after a lost answer', () => {
+    const base = {
+      moved: 0,
+      alreadyOwned: 0,
+      skipped: 0,
+      failed: 0,
+      remaining: 1,
+      unresolved: [],
+    }
+    const previous = {
+      ...base,
+      results: [result('a', 'trashed'), result('b', 'new_owner_inactive')],
+      error: 'network',
+    }
+    const next = { ...base, remaining: 0, results: [result('c', 'moved')] }
+    const merged = mergeRuns(previous, next, true)
+    expect([merged.moved, merged.skipped, merged.failed]).toEqual([1, 1, 1])
+    expect(merged.error).toBeTruthy()
+    expect(mergeRuns(previous, next, false).error).toBeUndefined()
   })
 })

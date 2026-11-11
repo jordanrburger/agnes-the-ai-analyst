@@ -136,12 +136,12 @@ export function HandoverDialog({
     mutationFn: ({ request }: { request: ReassignRequest; previous: ReassignRun | null }) =>
       runReassign(client, request, () => unmounted.current),
     onMutate: ({ request }) => setLastRequest(request),
-    onSuccess: (next, { previous }) => {
+    onSuccess: (next, { request, previous }) => {
       void queryClient.invalidateQueries({ queryKey: OWNED_KEY })
       void queryClient.invalidateQueries({ queryKey: ['artifact-handover', 'owners'] })
       onChanged?.()
       if (unmounted.current) return
-      const result = previous ? mergeRuns(previous, next) : next
+      const result = previous ? mergeRuns(previous, next, request.ids === null) : next
       setRun(result)
       setPhase('done')
       toast.success(
@@ -212,7 +212,12 @@ export function HandoverDialog({
     actions = (
       <>
         {((run.remaining ?? 0) > 0 || run.failed > 0 || run.error) && (
-          <Button type="button" variant="secondary" onClick={() => setPhase('pick')}>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={reassign.isPending}
+            onClick={() => setPhase('pick')}
+          >
             Back to the artifacts
           </Button>
         )}

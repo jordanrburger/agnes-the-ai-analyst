@@ -89,19 +89,29 @@ export async function runReassign(
   return run
 }
 
-export function mergeRuns(previous: ReassignRun, next: ReassignRun): ReassignRun {
+const SKIPPED = new Set(['owner_changed', 'trashed', 'not_attempted'])
+
+const LOST_ANSWER =
+  'An earlier request lost its answer, so artifacts it moved may be missing from this list.'
+
+export function mergeRuns(previous: ReassignRun, next: ReassignRun, drain: boolean): ReassignRun {
   const replaced = new Set(next.results.map((result) => result.artifact_id))
+  const results = [
+    ...previous.results.filter((result) => !replaced.has(result.artifact_id)),
+    ...next.results,
+  ]
+  const count = (match: (outcome: string) => boolean) =>
+    results.filter((result) => match(result.outcome)).length
   return {
-    moved: previous.moved + next.moved,
-    alreadyOwned: previous.alreadyOwned + next.alreadyOwned,
-    skipped: next.skipped,
-    failed: next.failed + previous.results.filter((r) => r.outcome === 'failed' && !replaced.has(r.artifact_id)).length,
+    moved: count((outcome) => outcome === 'moved'),
+    alreadyOwned: count((outcome) => outcome === 'already_owned'),
+    skipped: count((outcome) => SKIPPED.has(outcome)),
+    failed: count(
+      (outcome) => outcome !== 'moved' && outcome !== 'already_owned' && !SKIPPED.has(outcome),
+    ),
     remaining: next.remaining,
-    results: [
-      ...previous.results.filter((result) => !replaced.has(result.artifact_id)),
-      ...next.results,
-    ],
+    results,
     unresolved: next.unresolved,
-    error: next.error,
+    error: next.error ?? (drain && previous.error ? LOST_ANSWER : undefined),
   }
 }
