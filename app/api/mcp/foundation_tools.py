@@ -13979,6 +13979,11 @@ def register_foundation_tools(
                               and refresh results — see the
                               ``artifact-live-data`` skill for how to write
                               this and render freshness in the document.
+                              With the ``artifact_mcp_live_data`` switch on,
+                              the object form ``{"schema": 1, "fetches":
+                              [...], "queries": [...]}`` adds MCP tool
+                              fetches, read by queries with ``"over":
+                              "fetches"`` (viewer data mode only).
             actions:         Optional report actions (needs the
                               ``report_actions`` switch): a list of
                               ``{"id", "label", "agent_id", "task",
@@ -14149,6 +14154,7 @@ def register_foundation_tools(
                               unchanged — also while ``data_mode`` is
                               ``none`` and ``artifact_data`` shows no
                               queries; ``[]`` removes the queries; a list
+                              (or the object form with ``fetches``)
                               replaces them.
             actions:         Optional report actions, as on
                               ``artifact_create``. Omitted (or null), the
@@ -14953,7 +14959,10 @@ def register_foundation_tools(
         "snapshots": {<name>: {"columns", "rows", "row_count",
         "refreshed_at", ...} | null}}``. ``snapshots`` is populated only in
         ``"shared"`` data mode — a ``"viewer"``-mode result belongs to one
-        signed-in reader's own refresh and has no single value here. Mirrors
+        signed-in reader's own refresh and has no single value here. With
+        MCP tool fetches, ``fetches`` lists them and each query over fetches
+        carries your own ``complete``, ``completeness``, ``stale``,
+        ``run_date`` and ``refusal``. Mirrors
         ``GET /api/artifacts/{id}/data`` and ``agnes artifact data``.
         """
         artifact_id = await _artifact_id(artifact_id)
