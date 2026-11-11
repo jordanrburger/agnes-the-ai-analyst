@@ -487,47 +487,15 @@ def test_reader_parameters_are_off_with_the_switch_but_the_published_defaults_st
     assert (publish.value.code, publish.value.status) == ("feature_disabled", 422)
 
 
-class ClockCache(RichCache):
-    def __init__(self) -> None:
-        super().__init__()
-        self.now = 0.0
-        self.expiry: dict[str, float] = {}
-
-    def _live(self, key):
-        if key in self.expiry and self.expiry[key] <= self.now:
-            self.values.pop(key, None)
-            self.leases.pop(key, None)
-            del self.expiry[key]
-
-    def kv_set(self, key, value, ttl_s=None):
-        super().kv_set(key, value, ttl_s=ttl_s)
-        self.expiry[key] = self.now + ttl_s
-
-    def kv_get(self, key):
-        self._live(key)
-        return super().kv_get(key)
-
-    def lease_acquire(self, name, holder_id, *, ttl_s):
-        self._live(name)
-        if not super().lease_acquire(name, holder_id, ttl_s=ttl_s):
-            return False
-        self.expiry[name] = self.now + ttl_s
-        return True
-
-    def lease_renew(self, name, holder_id, *, ttl_s):
-        self._live(name)
-        if not super().lease_renew(name, holder_id, ttl_s=ttl_s):
-            return False
-        self.expiry[name] = self.now + ttl_s
-        return True
-
-
 def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until_the_job_lands(
     svc, repos, runs, jobs, params_on, monkeypatch
 ):
+    from app.coordination.memory import MemoryCoordinationBackend
     from app.worker.kinds import _artifacts_refresh_lease_ttl_s
 
-    cache = ClockCache()
+    cache = MemoryCoordinationBackend()
+    now = [0.0]
+    monkeypatch.setattr(cache, "_now", lambda: now[0])
     runs.live.cache = cache
     timeout = int(runs.live.limits["query_timeout_s"])
     pub = _param_artifact(svc, repos, mode="shared")
@@ -538,14 +506,15 @@ def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until
     one_refresh_s = _artifacts_refresh_lease_ttl_s()
     assert body["max_wait_s"] == one_refresh_s + timeout + 300
 
-    cache.now += one_refresh_s
+    now[0] += one_refresh_s
     assert runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"] == "running"
+    now[0] += timeout + 240
 
     original = runs._run_to_entry
     during: list[str] = []
 
     def slow(*args, **kwargs):
-        cache.now += timeout + 200
+        now[0] += timeout + 200
         during.append(runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"])
         return original(*args, **kwargs)
 
@@ -553,14 +522,14 @@ def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until
     runs.run_job(jobs.enqueued[0])
     assert during == ["running"]
     assert runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"] == "ready"
-    assert cache.leases == {}
+    assert cache.lease_owner(f"artfr-lock:{plan.run_key}") is None
 
     other = {**RANGE, "to": "2026-04-30"}
     _status, body, never = runs.admit(
         pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=other
     )
-    cache.now += body["max_wait_s"]
+    now[0] += body["max_wait_s"]
     with pytest.raises(ArtifactError) as gone:
         runs.result(pub, "orders_in_range", never.run_key, viewer=VIEWER)
     assert gone.value.code == "run_not_found"
-    assert cache.kv_get(f"artfr-lock:{never.run_key}") is None
+    assert cache.lease_owner(f"artfr-lock:{never.run_key}") is None

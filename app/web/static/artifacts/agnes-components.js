@@ -542,20 +542,18 @@
           ? raw
           : effective(names[0], raw);
         var key = canonical(requested);
-        if (key !== (this._shownKey || "")) {
-          if (this._waitingKey !== key) {
-            this._waitingKey = key;
-            this._results = null;
-            this._rendered = true;
-            if (teardown) { teardown(this); }
-            replace(this, pendingCard(requested || { filters: {}, range: null }));
-            this.setAttribute("aria-busy", "true");
-            if (requested) {
-              window.setTimeout(function () {
-                if (self._waitingKey !== key || registry.indexOf(self) < 0) { return; }
-                replace(self, pendingCard(requested, true));
-              }, STILL_RUNNING_MS);
-            }
+        if (key !== (this._shownKey || "") && key !== this._waitingKey) {
+          this._waitingKey = key;
+          this._results = null;
+          this._rendered = true;
+          if (teardown) { teardown(this); }
+          replace(this, pendingCard(requested || { filters: {}, range: null }));
+          this.setAttribute("aria-busy", "true");
+          if (requested) {
+            window.setTimeout(function () {
+              if (self._waitingKey !== key || registry.indexOf(self) < 0) { return; }
+              replace(self, pendingCard(requested, true));
+            }, STILL_RUNNING_MS);
           }
         } else if (!this._rendered) {
           this.setAttribute("aria-busy", "true");

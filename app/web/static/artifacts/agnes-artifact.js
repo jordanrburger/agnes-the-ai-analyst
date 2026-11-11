@@ -298,13 +298,17 @@
   var JOB_WAIT_MS = 60000;
   var JOB_FOLLOW_DEFAULT_S = 3600;
 
+  function followCeilingMs(maxWaitS) {
+    return (Number(maxWaitS) > 0 ? Number(maxWaitS) : JOB_FOLLOW_DEFAULT_S) * 1000;
+  }
+
   function refusedError(error) {
     return disconnected || !!(error && error.status >= 400 && error.status < 500 && error.status !== 429);
   }
 
   function waitForJob(jobId, maxWaitS) {
     var started = Date.now();
-    var ceilingMs = (Number(maxWaitS) > 0 ? Number(maxWaitS) : JOB_FOLLOW_DEFAULT_S) * 1000;
+    var ceilingMs = followCeilingMs(maxWaitS);
     var delay = 1000;
     var settled = false;
     return new Promise(function (resolve) {
@@ -379,7 +383,7 @@
 
   function pollRun(name, runKey, maxWaitS) {
     var started = Date.now();
-    var ceilingMs = (Number(maxWaitS) > 0 ? Number(maxWaitS) : JOB_FOLLOW_DEFAULT_S) * 1000;
+    var ceilingMs = followCeilingMs(maxWaitS);
     var delay = 500;
     return new Promise(function (resolve, reject) {
       function next() {
