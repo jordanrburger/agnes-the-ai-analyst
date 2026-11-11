@@ -202,6 +202,10 @@ class TeamsSinkBridge:
     def conversation_id(self) -> str:
         return self._conversation_id
 
+    @property
+    def closed(self) -> bool:
+        return self._closed.is_set()
+
     async def _say(self, text: str) -> None:
         if not await self._replace_working(sender.text_activity(text)):
             await sender.send_text(self._service_url, self._conversation_id, text)
@@ -304,6 +308,8 @@ class TeamsSinkBridge:
         await self._say(f"{lead}\n\n[Continue on the web]({link}) {tail}")
 
     async def send_json(self, data: dict) -> None:
+        if self._closed.is_set():
+            return
         kind = data.get("type")
         if kind in ("token", "tool_call"):
             self._notified_turn_id = None

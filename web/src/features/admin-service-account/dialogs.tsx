@@ -8,12 +8,23 @@ import {
   Textarea,
   TextInput,
 } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { CopyValue, ResultDialog, StateView, matchesAllTerms } from '../../patterns'
+import { ApiError } from '../../api/errors'
+import {
+  ConfirmAction,
+  CopyValue,
+  ResourceChip,
+  ResourceGroup,
+  ResultDialog,
+  StateView,
+  matchesAllTerms,
+} from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { AppLink } from '../../patterns/AppLink'
 import { ErrorLine, FormDialog } from '../admin-users/dialogs'
 import type { AdminGroup, CreatedToken, ServiceAccount, TokenKind } from '../admin-users/types'
-import { JOB_RIGHT_WORDS, accountName, scopeWords } from './sections'
+import { JOB_RIGHT_WORDS, accountName, activeTokens, boundAppHref, scopeWords } from './sections'
 import {
   READ_DATA_SCOPE,
   type AccountChange,
@@ -539,5 +550,115 @@ export function MintTokenDialog({
       )}
       <ErrorLine message={error} />
     </FormDialog>
+  )
+}
+
+function deactivateText(account: ServiceAccountDetail | undefined, now: number): string {
+  const tokens = account ? activeTokens(account, now) : 0
+  const stop =
+    tokens > 0
+      ? `Its ${pluralize(tokens, 'active token stops', 'active tokens stop')} working at once.`
+      : 'Every token it holds stops working at once.'
+  return `${stop} Its groups and tokens stay, so you can activate it again.`
+}
+
+function notAServiceAccount(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
+export function useBoundApps(
+  load: (service_account_id: string) => Promise<ServiceAccountDetail>,
+  accountId: string | null,
+  enabled: boolean,
+) {
+  const query = useQuery({
+    queryKey: ['admin-service-account', accountId ?? ''],
+    queryFn: () => load(accountId ?? ''),
+    enabled: accountId !== null && enabled,
+    retry: (count, error) => !notAServiceAccount(error) && count < 1,
+  })
+  const unknown = query.isPending || (query.isError && !notAServiceAccount(query.error))
+  return { query, blocked: accountId !== null && enabled && unknown }
+}
+
+export function BoundAppsWarning({
+  query,
+  action,
+}: {
+  query: ReturnType<typeof useBoundApps>['query']
+  action: 'Deactivating' | 'Deleting'
+}) {
+  if (query.fetchStatus === 'idle' && query.isPending) return null
+  if (query.isPending)
+    return <StateView state="loading" message="Checking which apps run as this account" />
+  if (query.isError)
+    return notAServiceAccount(query.error) ? null : (
+      <StateView
+        state="failed"
+        message="Could not check which apps run as this account."
+        action={
+          <Button type="button" variant="secondary" size="small" onClick={() => query.refetch()}>
+            Try again
+          </Button>
+        }
+      />
+    )
+  const apps = query.data.bound_apps ?? []
+  if (apps.length === 0) return null
+  return (
+    <>
+      <p>
+        {apps.length === 1 ? 'This app runs' : `These ${apps.length} apps run`} as this account.{' '}
+        {action === 'Deactivating'
+          ? 'Deactivating it takes away their access, so they stop reading data. Activating it again does not give the access back: redeploy each app.'
+          : 'Deleting it takes away their access for good, so they stop reading data. Bind each app to another account or back to its owner first.'}
+      </p>
+      <ResourceGroup label="Apps">
+        {apps.map((app) => (
+          <ResourceChip
+            key={app.slug}
+            kind="app"
+            size="sm"
+            name={app.name}
+            title={`${app.name} · ${app.state_label}`}
+            href={boundAppHref(app.slug)}
+          />
+        ))}
+      </ResourceGroup>
+    </>
+  )
+}
+
+export function DeactivateAccountDialog({
+  account,
+  load,
+  checkApps,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  account: { id: string; name?: string | null; email: string } | null
+  load: (service_account_id: string) => Promise<ServiceAccountDetail>
+  checkApps: boolean
+  busy: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const { query, blocked } = useBoundApps(load, account?.id ?? null, checkApps)
+  const now = Date.now()
+  return (
+    <ConfirmAction
+      open={account !== null}
+      title={account ? `Deactivate ${accountName(account)}?` : ''}
+      body={deactivateText(query.data, now)}
+      confirmLabel="Deactivate"
+      busyLabel="Working…"
+      busy={busy}
+      confirmDisabled={blocked}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    >
+      {checkApps && <BoundAppsWarning query={query} action="Deactivating" />}
+    </ConfirmAction>
   )
 }

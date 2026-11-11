@@ -60,6 +60,9 @@ class RichCache(FakeCache):
         if self.leases.get(name) == holder_id:
             del self.leases[name]
 
+    def lease_renew(self, name, holder_id, *, ttl_s):
+        return self.leases.get(name) == holder_id
+
     def incr(self, key, *, amount=1, ttl_s):
         self.counters[key] = self.counters.get(key, 0) + amount
         return self.counters[key]
@@ -482,3 +485,51 @@ def test_reader_parameters_are_off_with_the_switch_but_the_published_defaults_st
     with pytest.raises(ArtifactError) as publish:
         _param_artifact(svc, repos, mode="viewer")
     assert (publish.value.code, publish.value.status) == ("feature_disabled", 422)
+
+
+def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until_the_job_lands(
+    svc, repos, runs, jobs, params_on, monkeypatch
+):
+    from app.coordination.memory import MemoryCoordinationBackend
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+
+    cache = MemoryCoordinationBackend()
+    now = [0.0]
+    monkeypatch.setattr(cache, "_now", lambda: now[0])
+    runs.live.cache = cache
+    timeout = int(runs.live.limits["query_timeout_s"])
+    pub = _param_artifact(svc, repos, mode="shared")
+    status, body, plan = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE
+    )
+    assert status == 202
+    one_refresh_s = _artifacts_refresh_lease_ttl_s()
+    assert body["max_wait_s"] == one_refresh_s + timeout + 300
+
+    now[0] += one_refresh_s
+    assert runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"] == "running"
+    now[0] += timeout + 240
+
+    original = runs._run_to_entry
+    during: list[str] = []
+
+    def slow(*args, **kwargs):
+        now[0] += timeout + 200
+        during.append(runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runs, "_run_to_entry", slow)
+    runs.run_job(jobs.enqueued[0])
+    assert during == ["running"]
+    assert runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"] == "ready"
+    assert cache.lease_owner(f"artfr-lock:{plan.run_key}") is None
+
+    other = {**RANGE, "to": "2026-04-30"}
+    _status, body, never = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=other
+    )
+    now[0] += body["max_wait_s"]
+    with pytest.raises(ArtifactError) as gone:
+        runs.result(pub, "orders_in_range", never.run_key, viewer=VIEWER)
+    assert gone.value.code == "run_not_found"
+    assert cache.lease_owner(f"artfr-lock:{never.run_key}") is None

@@ -19,7 +19,7 @@ import {
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { pluralize } from '../../patterns/pluralize'
 import { accessHref, membershipSourceLabel } from '../admin-user-detail/sections'
-import { appState, jobRunMark } from '../data-app-detail/present'
+import { jobRunMark } from '../data-app-detail/present'
 import { TOKEN_STATUS, computeStatus } from '../tokens/status'
 import type { TokenStatus } from '../tokens/types'
 import {
@@ -34,6 +34,10 @@ import {
 
 export function accountName(account: { name?: string | null; email: string }): string {
   return account.name || account.email
+}
+
+export function boundAppHref(slug: string): string {
+  return `/apps/detail/${encodeURIComponent(slug)}`
 }
 
 export function scopeWords(scope: string): string {
@@ -116,6 +120,8 @@ export function AccountNotes({
       )}
       None of its tokens work. Its groups and tokens stay as they are, so activating it makes them
       work again.
+      {(account.bound_apps ?? []).length > 0 &&
+        ' The apps that run as it lost their access and need a redeploy after that.'}
     </Note>
   )
 }
@@ -162,6 +168,18 @@ const grantColumns: Column<AccountRight>[] = [
     cell: (grant) => <GroupChip id={grant.group_id} name={grant.group_name} />,
   },
   { id: 'source', header: 'Source', cell: (grant) => grant.source_label || 'Granted on Access' },
+]
+
+const appColumns: Column<AccountBoundApp>[] = [
+  {
+    id: 'app',
+    header: 'App',
+    cell: (app) => (
+      <TitleCell href={boundAppHref(app.slug)} title={app.name} description={app.slug} />
+    ),
+  },
+  { id: 'state', header: 'State', cell: (app) => app.state_label },
+  { id: 'jobs', header: 'Last job runs', cell: (app) => <AppJobs jobs={app.jobs ?? []} /> },
 ]
 
 function reachText(token: AccountToken): string {
@@ -277,28 +295,11 @@ function AppJobs({ jobs }: { jobs: AccountAppJob[] }) {
   )
 }
 
-const appColumns: Column<AccountBoundApp>[] = [
-  {
-    id: 'app',
-    header: 'App',
-    cell: (app) => <TitleCell href={`/apps/detail/${app.slug}`} title={app.name} />,
-  },
-  {
-    id: 'state',
-    header: 'State',
-    cell: (app) => <StatusMark quiet {...appState(app)} />,
-  },
-  {
-    id: 'jobs',
-    header: 'Last job runs',
-    cell: (app) => <AppJobs jobs={app.jobs ?? []} />,
-  },
-]
-
 export interface SectionInputs {
   account: ServiceAccountDetail
   now: number
   busy: boolean
+  showApps: boolean
   onMint: () => void
   onRevoke: (token: AccountToken) => void
 }
@@ -307,6 +308,7 @@ export function accountSections({
   account,
   now,
   busy,
+  showApps,
   onMint,
   onRevoke,
 }: SectionInputs): DetailSection[] {
@@ -314,6 +316,28 @@ export function accountSections({
   const grants = account.rights ?? []
   const tokens = account.tokens ?? []
   const apps = account.bound_apps ?? []
+  const appsSection: DetailSection = {
+    id: 'apps',
+    title: 'Apps running as this account',
+    meta: countMeta(apps.length, 'app', 'apps'),
+    description:
+      'Hosted apps an admin bound to it. They read with its grants, so deactivating or deleting it takes away their access.',
+    body: (
+      <RelatedTable
+        noun="apps"
+        rows={apps}
+        columns={appColumns}
+        rowKey={(app) => app.slug}
+        searchText={(app) => [app.name, app.slug]}
+        empty={
+          <StateView
+            state="empty"
+            message="No app runs as this account. An admin binds one on the app's page, under Data identity."
+          />
+        }
+      />
+    ),
+  }
   return [
     {
       id: 'groups',
@@ -405,27 +429,6 @@ export function accountSections({
         />
       ),
     },
-    {
-      id: 'apps',
-      title: 'Apps',
-      meta: countMeta(apps.length, 'app', 'apps'),
-      description:
-        'The hosted apps bound to this account. They and their jobs run with its grants.',
-      body: (
-        <RelatedTable
-          noun="apps"
-          rows={apps}
-          columns={appColumns}
-          rowKey={(app) => app.slug}
-          searchText={(app) => [app.name, app.slug]}
-          empty={
-            <StateView
-              state="empty"
-              message="No app runs as this account. An admin binds an app to it on the app's page."
-            />
-          }
-        />
-      ),
-    },
+    ...(showApps || apps.length > 0 ? [appsSection] : []),
   ]
 }

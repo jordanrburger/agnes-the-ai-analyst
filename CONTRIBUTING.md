@@ -376,7 +376,10 @@ clean Devin verdict (`.github/workflows/devin-clean-approves.yml`, added in #233
 issues), so the gate reads **CI green + Devin clean = the author queues**. An
 outside collaborator's PR needs a human approval; the release-cut PR is
 approved by `release-cut-approve.yml`, and by a human only while its token is
-missing — a human always queues it.
+missing — a human queues it, except a back-merge from `release-branch-cut.yml`,
+which the release orchestrator (`agnes-release`) may queue itself; either way
+only once its required checks are green and the approval names the current
+head (`gh pr merge <N> --merge --match-head-commit <approved sha>`).
 
 A same-repository PR targeting `main` by the pinned Keboola Development Runtime
 App is also eligible: actor `348476270` (`BOT_kgDOFMVTbg`), App `5484898`.

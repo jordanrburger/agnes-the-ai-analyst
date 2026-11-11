@@ -178,7 +178,7 @@ jobs:
           set -euo pipefail
           HEAD_BRANCH="release-cut/v${VERSION}"
           gh label create release-cut --color 0e8a16 \
-            --description "Version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
+            --description "Version bump + CHANGELOG rename — approved by release-cut-approve.yml; queued, never auto-merged" \
             2>/dev/null || true
           {
             echo "Back-merge of the release cut of **v${VERSION}**, already tagged, built and smoke-tested from \`${BRANCH}\` (\`${CUT}\`, cut on \`${COMMIT}\`)."

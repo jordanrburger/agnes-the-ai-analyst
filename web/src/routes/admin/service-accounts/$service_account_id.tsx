@@ -2,26 +2,27 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ConfirmAction, DetailPage, StateView } from '../../../patterns'
-import { pluralize } from '../../../patterns/pluralize'
 import { toast } from '../../../patterns/toast'
 import { HeaderAction } from '../../../features/admin-user-detail/HeaderAction'
 import { adminUsersApi } from '../../../features/admin-users/api'
 import { refusalText } from '../../../features/admin-users/refusals'
 import type { CreatedToken, TokenKind } from '../../../features/admin-users/types'
 import { serviceAccountApi } from '../../../features/admin-service-account/api'
-import { EditDialog, MintTokenDialog } from '../../../features/admin-service-account/dialogs'
+import {
+  DeactivateAccountDialog,
+  EditDialog,
+  MintTokenDialog,
+} from '../../../features/admin-service-account/dialogs'
 import {
   AccountNotes,
   accountName,
   accountSections,
-  activeTokens,
   headerFacts,
 } from '../../../features/admin-service-account/sections'
 import type {
   AccountChange,
   AccountToken,
   MintRequest,
-  ServiceAccountDetail,
 } from '../../../features/admin-service-account/types'
 
 export const Route = createFileRoute('/admin/service-accounts/$service_account_id')({
@@ -31,15 +32,6 @@ export const Route = createFileRoute('/admin/service-accounts/$service_account_i
 
 type Confirm = { kind: 'deactivate' } | { kind: 'revoke'; token: AccountToken }
 
-function deactivateText(account: ServiceAccountDetail, now: number): string {
-  const tokens = activeTokens(account, now)
-  const stop =
-    tokens > 0
-      ? `Its ${pluralize(tokens, 'active token stops', 'active tokens stop')} working at once.`
-      : 'Every token it holds stops working at once.'
-  return `${stop} Its groups and tokens stay, so you can activate it again.`
-}
-
 function ServiceAccountRoute() {
   const { service_account_id } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
@@ -48,6 +40,7 @@ function ServiceAccountRoute() {
   const queryClient = useQueryClient()
   const brand = bootstrap.instance.name
   const now = Date.now()
+  const showApps = bootstrap.switches?.data_app_service_identity === true
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [editing, setEditing] = useState(false)
@@ -131,8 +124,6 @@ function ServiceAccountRoute() {
     setMintError(null)
   }
 
-  const name = query.data ? accountName(query.data) : service_account_id
-
   return (
     <DetailPage
       wide
@@ -181,6 +172,7 @@ function ServiceAccountRoute() {
           account,
           now,
           busy: revoke.isPending,
+          showApps,
           onMint: openMint,
           onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
         })
@@ -209,29 +201,24 @@ function ServiceAccountRoute() {
         onCancel={closeMint}
         onSubmit={(request) => mint.mutate(request)}
       />
+      <DeactivateAccountDialog
+        account={confirm?.kind === 'deactivate' ? (query.data ?? null) : null}
+        load={client.get}
+        checkApps
+        busy={setActive.isPending}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => setActive.mutate(false)}
+      />
       <ConfirmAction
-        open={confirm !== null}
-        title={
-          confirm?.kind === 'deactivate'
-            ? `Deactivate ${name}?`
-            : confirm?.kind === 'revoke'
-              ? `Revoke ${confirm.token.name}?`
-              : ''
-        }
-        body={
-          confirm?.kind === 'deactivate' && query.data
-            ? deactivateText(query.data, now)
-            : confirm?.kind === 'revoke'
-              ? 'Anything signing in with this token stops working right away.'
-              : ''
-        }
-        confirmLabel={confirm?.kind === 'deactivate' ? 'Deactivate' : 'Revoke'}
+        open={confirm?.kind === 'revoke'}
+        title={confirm?.kind === 'revoke' ? `Revoke ${confirm.token.name}?` : ''}
+        body="Anything signing in with this token stops working right away."
+        confirmLabel="Revoke"
         busyLabel="Working…"
-        busy={setActive.isPending || revoke.isPending}
+        busy={revoke.isPending}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
-          if (confirm?.kind === 'deactivate') setActive.mutate(false)
-          else if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
+          if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
         }}
       />
     </DetailPage>

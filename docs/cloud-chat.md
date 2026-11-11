@@ -2458,6 +2458,12 @@ ai:
     openai:
       provider: openai         # needs features.inprocess_llm_runtime_enabled
       models: [gpt-5-mini]
+    gcp:
+      provider: vertex         # no key: the server's Google credentials
+      vertex:
+        project_id: my-project
+        region: global
+      models: [gemini-3-flash-preview]
 chat:
   copilot:
     conversation:
@@ -2467,8 +2473,10 @@ chat:
 ```
 
 - **Which conversations.** An agent whose pinned model (`agents.model`) a
-  named provider of kind `openai_compat` or `openai` lists. The agent's
-  conversations and its agent API runs then go to that provider.
+  named provider of kind `openai_compat`, `openai` or `vertex` lists. The
+  agent's conversations and its agent API runs then go to that provider. A
+  `vertex` provider serves chat its models that are not Claude; Claude stays
+  on `chat.llm.provider`.
 - **A model for every conversation with no pinned model.** Set
   `chat.copilot.conversation.model` to such a model and every interactive
   conversation whose agent pins no model runs on it; `chat.copilot.work.model`
@@ -2496,13 +2504,24 @@ chat:
   sends `POST /responses` to the same prefix and the broker route
   `POST /api/broker/openai/responses` forwards the call to OpenAI's own
   address, `https://api.openai.com/v1/responses`; such a provider has no
-  `base_url`. Each route serves only the models of its own kind of provider
-  (`403 model_not_allowed` for the other kind's), and no other path exists
-  under that prefix.
+  `base_url`. A `vertex` provider is spoken to with Chat Completions as well,
+  at Vertex AI's OpenAI-compatible endpoint of the provider's project and
+  region
+  (`/v1/projects/<project_id>/locations/<region>/endpoints/openapi/chat/completions`
+  on the region's Vertex host). That endpoint wants `<publisher>/<model>`, so
+  the broker sends a listed id with no publisher as `google/<id>` and leaves
+  an id that names one (`meta/...`) as it is; the conversation and the ledger
+  keep the listed id. Each route serves only the models of its own wire
+  (`403 model_not_allowed` for the other's), and no other path exists under
+  that prefix.
 - **The key.** The provider's own vault row, `ai/providers/<name>/api_key`
   (`agnes admin ai-key set --provider <name>` or the provider's card), read by
   the broker on every call and sent as a bearer token. The sandbox holds a
   placeholder key only. Only `Content-Type`, `Accept` and the key go upstream.
+  A `vertex` provider has no key: the broker signs each call with a Google
+  access token from the server's Application Default Credentials, the ones
+  `chat.llm.provider: vertex` uses, so they need access to Vertex AI in the
+  provider's project.
 - **What the broker checks.** The ticket is the session's `main` ticket of a
   Copilot session; the request's model is exactly the agent's pinned model or,
   for an agent with no pinned model, the model the instance names for that
@@ -2514,7 +2533,10 @@ chat:
   call, so the tokens are always reported. On the Responses route it sets
   `store: false` on every call, so OpenAI keeps no copy of the response for
   later retrieval; the Copilot runtime sends the whole conversation with each
-  call and needs none.
+  call and needs none. For a Gemini model on a `vertex` provider it adds a
+  placeholder thought signature to a tool call in the history that carries
+  none, as in a conversation that moved there from another model; Vertex AI
+  refuses such a call otherwise (`400`).
 - **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
   `high`) is sent with every call for its models. Leave it out for a model
   that takes no reasoning effort; the call then carries a temperature instead.
@@ -2527,17 +2549,22 @@ chat:
   reasoning models.
 - **No fallback.** With either switch off, no key, a `base_url` whose host is
   not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, `verify_ssl: false` on the
-  provider, or an `openai` provider while `inprocess_llm_runtime` is off, the
+  provider, an `openai` provider while `inprocess_llm_runtime` is off, or a
+  `vertex` provider while the server has no usable Google credentials, the
   broker answers `503` with a code naming the cause
   (`copilot_model_providers_disabled`, `chat_provider_key_missing`,
   `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`,
-  `chat_provider_runtime_off`) and nothing goes to another provider.
+  `chat_provider_runtime_off`, `chat_provider_credentials_unavailable`) and
+  nothing goes to another provider. What Vertex AI itself refuses comes back
+  with its own status: `403` when the credentials may not use Vertex AI in
+  that project, `404` for a model the project or region does not serve.
 - **What is recorded.** One `llm_calls` row per call with the provider's kind
-  in `provider` (`openai_compat` or `openai`) and the provider's name in
-  `upstream`, priced with `ai.prices` or the bundled price snapshot; a model
-  neither knows is priced at the most expensive tier. Cached input the
-  provider reports is recorded as cache reads. The call counts in the turn's
-  usage and the agent's budgets.
+  in `provider` (`openai_compat`, `openai` or `vertex`) and the provider's
+  name in `upstream`, priced with `ai.prices` or the bundled price snapshot; a
+  model neither knows is priced at the most expensive tier. Cached input the
+  provider reports is recorded as cache reads, and reasoning tokens a provider
+  reports apart from its completion tokens, as Vertex AI does, are counted as
+  output. The call counts in the turn's usage and the agent's budgets.
 - **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
   model it does not know and compacts the conversation before that.
 - **Rollout.** The sandbox image must be of the same release as the server: an

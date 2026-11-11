@@ -4602,8 +4602,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI or "
-        "OpenAI-compatible named provider lists runs them all on that provider as one fixed model, while Copilot on named "
+        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI, "
+        "OpenAI-compatible or Google Cloud (Vertex) named provider lists runs them all on that provider as one fixed model, while Copilot on named "
         "providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each turn; "
         "an agent's pinned model wins.",
     },
@@ -4620,8 +4620,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an OpenAI or "
-        "OpenAI-compatible named provider lists runs it all on that provider as one fixed model, while Copilot on "
+        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an OpenAI, "
+        "OpenAI-compatible or Google Cloud (Vertex) named provider lists runs it all on that provider as one fixed model, while Copilot on "
         "named providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each "
         "turn; an agent's pinned model wins.",
     },
@@ -5959,8 +5959,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI or OpenAI-compatible named "
-        "provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI, OpenAI-compatible or Google "
+        "Cloud (Vertex) named provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
         "provider's key and, for a compatible service, an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
         "default.",
     },

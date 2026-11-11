@@ -72,9 +72,13 @@ def usage_from_openai(usage: Any) -> dict[str, int]:
     prompt = _int(_get(usage, "prompt_tokens"))
     details = _get(usage, "prompt_tokens_details")
     cached = _int(_get(details, "cached_tokens")) if details is not None else 0
+    completion = _int(_get(usage, "completion_tokens"))
+    reasoning = _int(_get(_get(usage, "completion_tokens_details"), "reasoning_tokens"))
+    if reasoning and _int(_get(usage, "total_tokens")) == prompt + completion + reasoning:
+        completion += reasoning
     return {
         "input_tokens": max(prompt - cached, 0),
-        "output_tokens": _int(_get(usage, "completion_tokens")),
+        "output_tokens": completion,
         "cache_read_tokens": cached,
         "cache_creation_tokens": 0,
     }

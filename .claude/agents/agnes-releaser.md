@@ -61,8 +61,8 @@ Triggered by the user / main agent saying "review the release-cut PR" or
 
 You do NOT run `gh pr merge` — `daily-cut.yml` deliberately does not arm
 auto-merge; `release-cut-approve.yml` approves the cut once its content
-verifies and starts its parked CI run, and a human queues it with
-`gh pr merge <N> --merge` (without `RELEASE_CUT_APPROVE_TOKEN` the workflow
+verifies and starts its parked CI run, and a human queues it once its required checks are green with
+`gh pr merge <N> --merge --match-head-commit <approved sha>` (without `RELEASE_CUT_APPROVE_TOKEN` the workflow
 does nothing, so the human also approves it). Report it as awaiting a human
 to queue it, and never approve or queue it yourself.
 
@@ -119,7 +119,7 @@ PR has merged.
 ## Never do
 
 - Never approve the cut PR yourself, and never run `gh pr merge` on it:
-  queueing the cut is a human's step (`gh pr merge <N> --merge`), and without
+  queueing the cut is a human's step, once its required checks are green (`gh pr merge <N> --merge --match-head-commit <approved sha>`), and without
   `RELEASE_CUT_APPROVE_TOKEN` so is approving it — report that; do not do it
   for them.
 - Never `git push --force`.

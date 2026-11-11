@@ -197,6 +197,10 @@ export const ARTIFACT_START_FALLBACK =
 
 export const artifactStartMessage = (brand: string, code: string, message: string): string => {
   if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (code === 'artifact_chat_disabled') {
+    return `Ask ${brand} is turned off for this artifact. Someone who can edit the artifact can turn it on in its settings, under “Ask ${brand}”.`
+  }
+  if (/^(artifact|companion)_/.test(code)) return ARTIFACT_START_FALLBACK
   if (code || message.includes('429')) return chatErrorCopy(brand, message, code)
   return ARTIFACT_START_FALLBACK
 }

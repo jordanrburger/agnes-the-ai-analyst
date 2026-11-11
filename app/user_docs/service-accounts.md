@@ -41,7 +41,8 @@ It shows its owner group and purpose, the groups it is in (its own group
 marked), everything those groups are granted, and its tokens with what each
 can do, when it expires and when and from which address it was last used.
 When the account has [job rights](#job-rights), the page shows them too.
-From there you mint and revoke its tokens, edit it, and deactivate or
+Where apps run as the account, **Apps running as this account** lists them,
+each linked to its page, with the last run of each of their jobs. From there you mint and revoke its tokens, edit it, and deactivate or
 activate it. `agnes admin service-account show <slug>` lists the same.
 
 ## What a service account may hold
@@ -121,7 +122,8 @@ each viewer. `agnes admin service-account show` lists the apps that run as an
 account.
 
 Deactivating the account revokes the tokens of every app that runs as it, so
-those apps stop reading data. Turning the account back on does not restore
+those apps stop reading data. The Deactivate and Delete dialogs name those
+apps before you confirm. Turning the account back on does not restore
 them: an admin redeploys the app, or the app gets a new token at its next
 daily credential renewal.
 

@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -30,9 +30,24 @@ NEW_COMMAND_TTL_SECONDS = 86400
 CREATE_LOCK_TTL_SECONDS = 30
 CREATE_LOCK_WAIT_SECONDS = 10.0
 LIVE_WAIT_SECONDS = 120.0
+SEAT_WAIT_SECONDS = 10.0
 PREPARING_TYPING_MAX_SECONDS = LIVE_WAIT_SECONDS
 NEW_COMMANDS = frozenset({"new", "/new"})
 _background_tasks: set[asyncio.Task[None]] = set()
+_sink_locks: dict[str, tuple[asyncio.Lock, list[int]]] = {}
+
+
+@contextlib.asynccontextmanager
+async def _sink_lock(chat_id: str) -> AsyncIterator[None]:
+    lock, users = _sink_locks.setdefault(chat_id, (asyncio.Lock(), [0]))
+    users[0] += 1
+    try:
+        async with lock:
+            yield
+    finally:
+        users[0] -= 1
+        if users[0] == 0:
+            _sink_locks.pop(chat_id, None)
 
 
 class _WorkingNote:
@@ -330,7 +345,7 @@ def _client_msg_id(activity: TeamsActivity) -> str | None:
 
 
 def _conversation_sink(mgr: Any, chat_id: str, conversation_id: str) -> TeamsSinkBridge | None:
-    return next((s for s in _teams_sinks(mgr, chat_id) if s.conversation_id == conversation_id), None)
+    return next((s for s in _teams_sinks(mgr, chat_id) if s.conversation_id == conversation_id and not s.closed), None)
 
 
 def _teams_sinks(mgr: Any, chat_id: str) -> list[TeamsSinkBridge]:
@@ -345,9 +360,9 @@ def _teams_sinks(mgr: Any, chat_id: str) -> list[TeamsSinkBridge]:
     return sinks
 
 
-async def _drop_other_conversations(mgr: Any, chat_id: str, conversation_id: str) -> None:
+async def _drop_other_sinks(mgr: Any, chat_id: str, keep: TeamsSinkBridge) -> None:
     for sink in _teams_sinks(mgr, chat_id):
-        if sink.conversation_id == conversation_id:
+        if sink is keep or (sink.conversation_id == keep.conversation_id and not sink.closed):
             continue
         await mgr.detach_sink(chat_id, sink)
         await sink.close()
@@ -480,7 +495,7 @@ async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, e
     await _reply(activity, new_conversation_message())
 
 
-async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: str) -> bool:
+async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: str) -> TeamsSinkBridge | None:
     from app.instance_config import get_instance_brand, get_public_url
 
     sink = TeamsSinkBridge(
@@ -492,9 +507,19 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: s
         brand=get_instance_brand(),
     )
     schedule(mgr.attach(chat_id, sink))
-    if not await mgr.wait_until_live(chat_id, timeout=LIVE_WAIT_SECONDS):
+    if not await mgr.wait_until_live(chat_id, timeout=LIVE_WAIT_SECONDS) or not await _seated(mgr, chat_id, sink):
+        await sink.close()
         await _tell(activity, starting_message(get_instance_brand()))
-        return False
+        return None
+    return sink
+
+
+async def _seated(mgr: Any, chat_id: str, sink: TeamsSinkBridge) -> bool:
+    deadline = time.monotonic() + SEAT_WAIT_SECONDS
+    while not any(s is sink for s in _teams_sinks(mgr, chat_id)):
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.05)
     return True
 
 
@@ -625,22 +650,23 @@ async def _deliver(
             ),
         )
         return
-    attached = any(s.conversation_id == activity.conversation_id for s in _teams_sinks(mgr, chat_id))
-    if not attached and not await _attach_sink(mgr, activity, chat_id, email):
-        return
-    await _drop_other_conversations(mgr, chat_id, activity.conversation_id)
-    sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
-    if sink is not None:
-        if note is not None:
-            note.hand_to(sink)
-        sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
+    async with _sink_lock(chat_id):
+        sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
+        if sink is None:
+            sink = await _attach_sink(mgr, activity, chat_id, email)
+            if sink is None:
+                return
+        await _drop_other_sinks(mgr, chat_id, sink)
+    if note is not None:
+        note.hand_to(sink)
+    sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
     sent = False
     try:
         sent = await _send_or_explain(
             app, activity, lambda: mgr.send_user_message(chat_id, text, client_msg_id=client_msg_id)
         )
     finally:
-        if not sent and sink is not None:
+        if not sent:
             await sink.stop_typing()
             await sink.withdraw_working()
 

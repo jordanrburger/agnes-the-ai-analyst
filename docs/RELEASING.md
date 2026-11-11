@@ -162,7 +162,7 @@ the merge queue:
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, dispatched with the version (by the fleet's `agnes-release` skill) |
 | Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
-| Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
+| Queue it | **a person** — `gh pr merge <N> --merge --match-head-commit <approved sha>` once its checks are green and the approval names the current head (a back-merge from `release-branch-cut.yml`: also the release orchestrator) |
 | Merge it | the merge queue, once the required checks pass on `main` + the cut |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry, dispatch the `:vX.Y.Z` image build | `tag-release.yml`, fired by the version bump landing on `main` |
 
@@ -238,11 +238,15 @@ things close it together:
   `commit_id`, so it *records* which commit was verified;
 - every poll compares that commit against the current head and **withdraws**
   the approval the moment they differ, rather than re-deriving anything;
-- the cut is **queued by a person, never by the approver**, and a
-  merge-queue entry is pinned to the commit it was made at — so a branch
-  that moves afterwards is dropped from the queue instead of riding a check
-  it never had. What the person closes is the gap before the next poll:
-  queue only when the approval names the current head commit.
+- the cut is **queued by a person, never by the approver** (a back-merge
+  from `release-branch-cut.yml` may also be queued by the release
+  orchestrator, the agent running the `agnes-release` skill for the release
+  owner), and a merge-queue entry is pinned to the commit it was made at — so
+  a branch that moves afterwards is dropped from the queue instead of riding
+  a check it never had. What whoever queues closes is the gap before the next
+  poll: queue only when the approval names the current head commit, and
+  pin the queue command to it (`gh pr merge <N> --merge --match-head-commit
+  <approved sha>`), so a push between the check and the command is refused.
 
 That last point is why `daily-cut.yml` deliberately does **not** arm
 auto-merge. Auto-merge is a standing instruction to merge whenever the gates
@@ -277,8 +281,8 @@ To enable it:
    starts the parked `pull_request` run with the second (§ A cut PR's CI
    arrives parked). A token carrying only the first still approves, and the
    cut then waits on the click instead of the review. Do not add
-   **Contents**: it is what a merge-queue entry needs, and queueing the cut
-   is deliberately left to a person.
+   **Contents**: it is what a merge-queue entry needs, and the approver
+   deliberately never queues the cut.
 3. Add it as `RELEASE_CUT_APPROVE_TOKEN` under *Settings → Environments →
    `devin-bridge` → Environment secrets*, and set that environment's
    deployment-branch policy to **main only**. The policy is what stops a
@@ -572,7 +576,9 @@ both, with `target` = the cut commit on `release/YYYY.W` for this path.
 6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main` and dispatches
    `release-cut-approve.yml` for it, so the approval does not wait for its `*/10` schedule, which
    retries any cut a run left unapproved;
-   a person queues it like any cut PR. Nothing in the release waits for it, and its
+   the release orchestrator queues it once that approval names the current head and its CI is
+   green, pinned to that commit (`gh pr merge <N> --merge --match-head-commit <approved sha>`), or
+   a person does, like any cut PR. Nothing in the release waits for it, and its
    merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
 
 While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut
@@ -873,7 +879,8 @@ re-run click, not a second push.
 
 - **Force-pushed and lost auto-merge?** GitHub *usually* preserves auto-merge
   across force-pushes for the same PR; if it cleared, just re-run
-  `gh pr merge <N> --merge --auto` to re-queue it.
+  `gh pr merge <N> --merge --auto` to re-queue it. Never for a release cut:
+  a cut is queued only by hand, once its checks are green.
 - **A cut PR went stale (merge conflict against a newer `main`)?** If its version is not tagged, close the
   stale cut PR and re-dispatch `daily-cut.yml`; a released back-merge is never closed (§ Cutting on a release branch) rather than resolving the
   conflict by hand (see § Landing PRs through the merge queue above).
