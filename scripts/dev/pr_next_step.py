@@ -428,8 +428,9 @@ RULES: tuple[Rule, ...] = (
         "ci.yml --event merge_group --limit 5. A cut goes back in by gh pr merge, never by armed auto-merge: the release orchestrator "
         "(agnes-release) requeues a back-merge from release-branch-cut.yml itself, a person any other cut. "
         + TELL
-        + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood, queue it again "
-        "with gh pr merge {n} --merge --match-head-commit <approved sha>.'",
+        + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood and its required checks "
+        "are green again, queue it with gh pr merge {n} --merge --match-head-commit <approved sha> (with checks "
+        "pending, gh pr merge arms auto-merge instead).'",
         author_can_clear=False,
     ),
     Rule(
