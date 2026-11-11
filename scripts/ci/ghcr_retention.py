@@ -322,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
             f"to delete: {len(result.delete_tagged)} tagged, {len(result.delete_untagged)} untagged",
         ]
         if args.dry_run:
-            for version in [*result.delete_tagged, *result.delete_untagged][:50]:
+            for version in [*result.delete_tagged, *result.delete_untagged]:
                 print(
                     f"would delete {version.id} {version.created_at:%Y-%m-%d} {','.join(version.tags) or '<untagged>'}"
                 )
