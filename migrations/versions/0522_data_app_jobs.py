@@ -1,7 +1,7 @@
 """data_app_jobs: the jobs an App's deployed agnes-config/jobs.json declares, and the runs of each.
 
-Revision ID: 0521_data_app_jobs
-Revises: 0520_sa_issue_conversations
+Revision ID: 0522_data_app_jobs
+Revises: 0521_data_app_path_usage_days
 Create Date: 2026-11-11
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0521_data_app_jobs"
-down_revision: str | Sequence[str] | None = "0520_sa_issue_conversations"
+revision: str = "0522_data_app_jobs"
+down_revision: str | Sequence[str] | None = "0521_data_app_path_usage_days"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
