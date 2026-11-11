@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import sqlalchemy as sa
+
+from src.accounts.moves import move_ref
+from src.accounts.references import Ref
+
+
+def _seed_users(conn, *ids):
+    for user_id in ids:
+        conn.execute(
+            sa.text("INSERT INTO users (id, email) VALUES (:u, :e)"),
+            {"u": user_id, "e": f"{user_id}@example.com"},
+        )
+
+
+def _seed_groups(conn, *ids):
+    for group_id in ids:
+        conn.execute(sa.text("INSERT INTO user_groups (id, name) VALUES (:g, :g)"), {"g": group_id})
+
+
+def _member(conn, user_id, group_id):
+    conn.execute(
+        sa.text("INSERT INTO user_group_members (user_id, group_id, source) VALUES (:u, :g, 'admin')"),
+        {"u": user_id, "g": group_id},
+    )
+
+
+def test_move_ref_bulk_moves_all_rows(pg_engine_at_head):
+    ref = Ref("user_group_members", "user_id", "user_id", "move")
+    with pg_engine_at_head.begin() as conn:
+        _seed_users(conn, "old", "new")
+        _seed_groups(conn, "g1", "g2")
+        _member(conn, "old", "g1")
+        _member(conn, "old", "g2")
+        result = move_ref(conn, ref, "old", "new")
+        assert (result.before, result.moved, result.kept_conflict) == (2, 2, 0)
+        left = conn.execute(sa.text("SELECT count(*) FROM user_group_members WHERE user_id = 'old'")).scalar()
+        assert left == 0
+
+
+def test_move_ref_conflicting_row_stays_and_is_counted(pg_engine_at_head):
+    ref = Ref("user_group_members", "user_id", "user_id", "move")
+    with pg_engine_at_head.begin() as conn:
+        _seed_users(conn, "old", "new")
+        _seed_groups(conn, "g1", "g2")
+        _member(conn, "old", "g1")
+        _member(conn, "old", "g2")
+        _member(conn, "new", "g1")
+        result = move_ref(conn, ref, "old", "new")
+        assert (result.before, result.moved, result.kept_conflict) == (2, 1, 1)
+        stays = conn.execute(
+            sa.text("SELECT count(*) FROM user_group_members WHERE user_id = 'old' AND group_id = 'g1'")
+        ).scalar()
+        assert stays == 1
+
+
+def test_principal_ref_moves_only_user_principals(pg_engine_at_head):
+    ref = Ref(
+        "data_app_collaborators",
+        "principal_id",
+        "principal",
+        "move",
+        principal_type_column="principal_type",
+        principal_user_value="user",
+    )
+    with pg_engine_at_head.begin() as conn:
+        for principal_type in ("user", "group"):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO data_app_collaborators (app_id, principal_type, principal_id, granted_by) "
+                    "VALUES ('a1', :t, 'old', 'admin')"
+                ),
+                {"t": principal_type},
+            )
+        result = move_ref(conn, ref, "old", "new")
+        assert (result.before, result.moved, result.kept_conflict) == (1, 1, 0)
+        rows = dict(conn.execute(sa.text("SELECT principal_type, principal_id FROM data_app_collaborators")).all())
+        assert rows == {"user": "new", "group": "old"}
