@@ -244,40 +244,36 @@ def test_create_shows_the_title_the_audience_and_the_document(readable):
     assert any("Anyone with the link" in w for w in p["warnings"])
 
 
+_LOOSE = {
+    "data_mode": "shared",
+    "public_snapshot_allowed": "true",
+    "remote_allowed": "yes",
+    "refresh_min_interval_s": 3600.0,
+}
+_STRICT = {
+    "data_mode": "shared",
+    "public_snapshot_allowed": True,
+    "remote_allowed": True,
+    "refresh_min_interval_s": 3600,
+}
+
+
 @pytest.mark.parametrize(
-    ("tool", "args"),
+    ("tool", "loose", "strict"),
     [
-        (
-            "artifact_create",
-            {
-                "title": "KPIs",
-                "data_settings": {"data_mode": "shared", "public_snapshot_allowed": "true", "remote_allowed": "yes"},
-            },
-        ),
-        (
-            "artifact_create",
-            {
-                "title": "KPIs",
-                "data_settings": (
-                    '{"data_mode": "shared", "public_snapshot_allowed": "true", "remote_allowed": "yes", '
-                    '"refresh_min_interval_s": 3600.0}'
-                ),
-            },
-        ),
+        ("artifact_create", {"data_settings": _LOOSE}, {"data_settings": _STRICT}),
+        ("artifact_create", {"data_settings": json.dumps(_LOOSE)}, {"data_settings": _STRICT}),
         (
             "artifact_data_settings",
-            {"artifact_id": ARTIFACT["id"], "public_snapshot_allowed": "true", "remote_allowed": "yes"},
+            {"artifact_id": ARTIFACT["id"], **_LOOSE},
+            {"artifact_id": ARTIFACT["id"], **_STRICT},
         ),
     ],
 )
-def test_live_data_settings_on_the_card_read_values_the_way_the_api_will(readable, tool, args):
-    p = _preview(tool, args)
-    facts = _facts(p)
-    assert facts["People on the public link see the data"] == "Yes"
-    assert facts["May query tables that aren't stored on this server"] == "Yes"
-    assert any("public link" in w for w in p["warnings"])
-    if "refresh_min_interval_s" in str(args):
-        assert facts["Minimum time between refreshes"]
+def test_live_data_settings_on_the_card_read_values_the_way_the_api_will(readable, tool, loose, strict):
+    shown, expected = _preview(tool, loose), _preview(tool, strict)
+    assert _facts(shown) == _facts(expected)
+    assert shown["warnings"] == expected["warnings"] and expected["warnings"]
 
 
 def test_create_body_is_an_excerpt(readable):
