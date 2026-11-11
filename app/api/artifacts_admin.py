@@ -131,7 +131,10 @@ def transfer_ownership_locked(
 
 @router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
 def transfer_ownership(
-    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin_not_agent_token), repo: Any = Depends(_repo)
+    artifact_id: str,
+    body: TransferOwnershipBody,
+    user: Any = Depends(require_admin_not_agent_token),
+    repo: Any = Depends(_repo),
 ) -> dict:
     """Hand an artifact to another user (spec §1 API, Ownership transfer).
 
