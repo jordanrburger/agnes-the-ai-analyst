@@ -32,6 +32,7 @@ import { AudienceDialog, LinkDialog, SetPasswordDialog } from '../../features/ad
 import { serviceAccountApi } from '../../features/admin-service-account/api'
 import {
   CreateServiceAccountDialog,
+  DeactivateAccountDialog,
   MintTokenDialog,
 } from '../../features/admin-service-account/dialogs'
 import type { MintRequest } from '../../features/admin-service-account/types'
@@ -545,15 +546,10 @@ function AdminUsersRoute() {
           remove.mutate({ user: deletingSyncGroups.user, withSyncGroups: true })
         }
       />
-      <ConfirmAction
-        open={deactivatingAccount !== null}
-        title="Deactivate this service account?"
-        body={
-          deactivatingAccount
-            ? `Deactivate ${deactivatingAccount.email}? Every token it holds stops authenticating immediately.`
-            : undefined
-        }
-        confirmLabel="Deactivate"
+      <DeactivateAccountDialog
+        account={deactivatingAccount}
+        load={accountsClient.get}
+        checkApps={accountsV2}
         busy={toggleAccount.isPending}
         onCancel={() => setDeactivatingAccount(null)}
         onConfirm={() =>

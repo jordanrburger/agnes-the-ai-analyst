@@ -22,6 +22,7 @@ import { TOKEN_STATUS, computeStatus } from '../tokens/status'
 import type { TokenStatus } from '../tokens/types'
 import {
   READ_DATA_SCOPE,
+  type AccountBoundApp,
   type AccountGroup,
   type AccountRight,
   type AccountToken,
@@ -30,6 +31,10 @@ import {
 
 export function accountName(account: { name?: string | null; email: string }): string {
   return account.name || account.email
+}
+
+export function boundAppHref(slug: string): string {
+  return `/apps/detail/${encodeURIComponent(slug)}`
 }
 
 export function scopeWords(scope: string): string {
@@ -98,6 +103,8 @@ export function AccountNotes({
       )}
       None of its tokens work. Its groups and tokens stay as they are, so activating it makes them
       work again.
+      {(account.bound_apps ?? []).length > 0 &&
+        ' The apps that run as it lost their access and need a redeploy after that.'}
     </Note>
   )
 }
@@ -144,6 +151,17 @@ const grantColumns: Column<AccountRight>[] = [
     cell: (grant) => <GroupChip id={grant.group_id} name={grant.group_name} />,
   },
   { id: 'source', header: 'Source', cell: (grant) => grant.source_label || 'Granted on Access' },
+]
+
+const appColumns: Column<AccountBoundApp>[] = [
+  {
+    id: 'app',
+    header: 'App',
+    cell: (app) => (
+      <TitleCell href={boundAppHref(app.slug)} title={app.name} description={app.slug} />
+    ),
+  },
+  { id: 'state', header: 'State', cell: (app) => app.state_label },
 ]
 
 function reachText(token: AccountToken): string {
@@ -241,6 +259,7 @@ export interface SectionInputs {
   account: ServiceAccountDetail
   now: number
   busy: boolean
+  showApps: boolean
   onMint: () => void
   onRevoke: (token: AccountToken) => void
 }
@@ -249,12 +268,31 @@ export function accountSections({
   account,
   now,
   busy,
+  showApps,
   onMint,
   onRevoke,
 }: SectionInputs): DetailSection[] {
   const groups = account.groups ?? []
   const grants = account.rights ?? []
   const tokens = account.tokens ?? []
+  const apps = account.bound_apps ?? []
+  const appsSection: DetailSection = {
+    id: 'apps',
+    title: 'Apps running as this account',
+    meta: countMeta(apps.length, 'app', 'apps'),
+    description:
+      'Hosted apps an admin bound to it. They read with its grants, so deactivating or deleting it takes away their access.',
+    body: (
+      <RelatedTable
+        noun="apps"
+        rows={apps}
+        columns={appColumns}
+        rowKey={(app) => app.slug}
+        searchText={(app) => [app.name, app.slug]}
+        empty={<StateView state="empty" message="No app runs as this account." />}
+      />
+    ),
+  }
   return [
     {
       id: 'groups',
@@ -346,5 +384,6 @@ export function accountSections({
         />
       ),
     },
+    ...(showApps || apps.length > 0 ? [appsSection] : []),
   ]
 }
