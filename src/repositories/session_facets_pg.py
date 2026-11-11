@@ -1269,13 +1269,12 @@ class SessionFacetsPgRepository:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
     def rows_without_failure_signatures(
-        self, source: str, after: tuple[datetime, str] | None, limit: int, *, filled: bool = False
+        self, source: str, after: tuple[datetime, str] | None, limit: int
     ) -> list[dict[str, Any]]:
-        column = SessionFacet.failure_signatures
         stmt = (
             sa.select(SessionFacet.thread_id, SessionFacet.extracted_at, SessionFacet.conversation_end)
             .where(SessionFacet.source == source)
-            .where(column.isnot(None) if filled else column.is_(None))
+            .where(SessionFacet.failure_signatures.is_(None))
             .where(_not_private())
             .order_by(SessionFacet.extracted_at, SessionFacet.thread_id)
             .limit(limit)
@@ -1286,25 +1285,18 @@ class SessionFacetsPgRepository:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
     def set_failure_signatures(
-        self,
-        source: str,
-        thread_id: str,
-        signatures: dict[str, list[str]],
-        *,
-        conversation_end: datetime | None,
-        replace: bool = False,
+        self, source: str, thread_id: str, signatures: dict[str, list[str]], *, conversation_end: datetime | None
     ) -> bool:
         same_end = (
             SessionFacet.conversation_end.is_(None)
             if conversation_end is None
             else SessionFacet.conversation_end == conversation_end
         )
-        column = SessionFacet.failure_signatures
         stmt = (
             sa.update(SessionFacet)
             .where(SessionFacet.source == source)
             .where(SessionFacet.thread_id == thread_id)
-            .where(column.isnot(None) if replace else column.is_(None))
+            .where(SessionFacet.failure_signatures.is_(None))
             .where(same_end)
             .values(failure_signatures=signatures)
         )

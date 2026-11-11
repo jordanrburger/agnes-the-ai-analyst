@@ -738,15 +738,7 @@ having first, and the page counts them. Otherwise it skips (`disabled`,
 conversation export and writes only that column. The ledger is the
 `session_failure_signatures_backfill:chat` watermark, so a second run continues
 where the first stopped; the watermark only moves forward, so a run that
-overlaps another never sets it back. `"recompute": true` in the payload
-rewrites the column instead for chat rows that already have it, after a
-detection rule changed: the same rebuild from the export and the same guards
-and counts, over rows whose `failure_signatures` is not `NULL`, with its own
-`session_failure_signatures_recompute:chat` watermark so the fill ledger is
-untouched. That watermark also only moves forward: a recompute pass is done
-once it reaches the newest row, and rows extracted later already carry the
-current rule. The result names its `mode` (`fill` or `recompute`) and counts,
-per run:
+overlaps another never sets it back. The result counts, per run:
 
 - `checked`: rows written, `with_codes` of them with at least one code;
 - `without_tool_output`, of `checked`: rows whose tool calls kept no output at

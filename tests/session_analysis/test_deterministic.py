@@ -222,6 +222,8 @@ def test_a_no_tool_claim_counts_only_in_a_turn_that_neither_searched_nor_hit_ano
     assert failure_signatures(blocked) == {"egress_denied": ("Bash",)}
     searched_elsewhere = _record(messages=(claim,), tool_results=(ToolResult("ToolSearch", "[]", turn_id="t0"),))
     assert failure_signatures(searched_elsewhere) == {"claimed_no_tool": ()}
+    needless = Message("assistant", "None of my tools are needed; here is the answer.", turn_id="t3")
+    assert failure_signatures(_record(messages=(needless,))) == {}
 
 
 def test_a_missing_upload_read_counts_only_when_the_path_is_under_uploads():
