@@ -1287,9 +1287,12 @@ Cron `30 4 * * *` (04:30 UTC) + `workflow_dispatch`. Runs
 A version that a kept version references, directly or through another index,
 is never deleted. A manifest the run cannot read stops it before anything is
 deleted. Tagged versions go first, oldest first, then untagged ones. Right
-before each deletion the run reads the version again and skips it if its tags
-changed since the listing, so a build that `rollback.yml` or
-`promote-daily.yml` re-tags during the run stays.
+before each deletion the run reads the version again; if it gained a tag since
+the listing, the plan is stale and the run stops. The read and the deletion are
+two API calls, so a re-tag that lands between them is not caught. In practice
+`rollback.yml` and `promote-daily.yml` re-tag builds a few hours old, which are
+never due for deletion; only a manual rollback or promotion to a build older
+than 7 days during a retention run can hit that window.
 
 A run deletes at most 5,000 versions. GitHub also limits writes to about 500
 an hour, so a run deletes until it hits that limit, waits as the response tells

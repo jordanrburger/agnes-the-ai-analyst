@@ -117,6 +117,8 @@ class GitHub:
             "X-GitHub-Api-Version": "2022-11-28",
         }
         for attempt in range(1, 6):
+            if time.monotonic() > self.deadline:
+                raise BudgetExhausted("the deadline passed")
             status, response_headers, body = self._request(method, url, headers)
             lowered = {k.lower(): v for k, v in response_headers.items()}
             if status >= 500:
@@ -207,9 +209,11 @@ class GitHub:
         tags = self.current_tags(version)
         if tags is None:
             return False
-        if set(tags) != set(version.tags):
-            print(f"skipping {version.id}: its tags changed since the listing ({','.join(tags) or '<untagged>'})")
-            return False
+        gained = set(tags) - set(version.tags)
+        if gained:
+            raise BudgetExhausted(
+                f"version {version.id} gained {','.join(sorted(gained))} since the listing, so the plan is stale"
+            )
         status, _, body = self._api(
             "DELETE", f"/orgs/{self.org}/packages/container/{self.package}/versions/{version.id}"
         )
