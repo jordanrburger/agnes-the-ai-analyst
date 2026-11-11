@@ -1282,9 +1282,9 @@ def _collaborating_data_app_ids(user_id: str) -> set[str]:
         roots = data_app_collaborators_repo().app_ids_for_user(user_id, sorted(_user_group_ids(user_id)))
     except RequiresPostgresBackend:
         return set()
-    roots = [
-        root for root in roots if (row := data_apps_repo().get(root)) is not None and row.get("trashed_at") is None
-    ]
+    if roots:
+        trashed = {row["id"] for row in data_apps_repo().list(include_drafts=True, trashed_only=True, limit=100000)}
+        roots = [root for root in roots if root not in trashed]
     if not roots:
         return set()
     ids = set(roots)
@@ -1307,6 +1307,8 @@ def is_data_app_owner(user_id: str, app_id: str, conn=None) -> bool:
         return False
     if row.get("owner_user_id") == user_id:
         return True
+    if row.get("trashed_at") is not None:
+        return False
     from app.auth.data_app_viewer import is_data_app_collaborator
 
     return is_data_app_collaborator(user_id, row)

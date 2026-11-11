@@ -31,8 +31,10 @@ export function appDetailsHref(app: DataAppRow): string {
 
 type AppLike = Pick<DataAppRow, 'kind' | 'state'>
 
-export function canOpenApp(app: Pick<DataAppRow, 'reachable' | 'url'>): boolean {
-  return app.reachable === true && Boolean(app.url)
+export function canOpenApp(
+  app: Pick<DataAppRow, 'reachable' | 'url'> & { trashed_at?: string | null },
+): boolean {
+  return app.reachable === true && Boolean(app.url) && !app.trashed_at
 }
 
 export function isUnpublished(app: AppLike): boolean {
