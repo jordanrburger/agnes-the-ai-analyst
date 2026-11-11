@@ -158,11 +158,25 @@ class ServiceAccountToken(BaseModel):
     revoked_at: str | None = None
 
 
+class ServiceAccountAppJob(BaseModel):
+    name: str
+    schedule: str = Field(description="When the job runs, as its app's `agnes-config/jobs.json` says.")
+    last_run_status: str | None = Field(
+        default=None,
+        description="`running`, `succeeded`, `failed`, `timed_out` or `lost`; null when the job has not run yet.",
+    )
+    last_run_at: datetime | None = Field(default=None, description="When its last run started.")
+    last_run_summary: str = Field(default="", description="The last line its last run printed.")
+
+
 class ServiceAccountBoundApp(BaseModel):
     slug: str
     name: str
     state: str
     state_label: str = Field(description="The app's state in words, as its page shows it, such as `not deployed`.")
+    jobs: list[ServiceAccountAppJob] = Field(
+        default_factory=list, description="The app's jobs, each with its last run; they run as this account."
+    )
 
 
 class ServiceAccountDetailResponse(ServiceAccountResponse):
@@ -178,10 +192,19 @@ class ServiceAccountDetailResponse(ServiceAccountResponse):
 
 def _bound_apps(account_id: str) -> list[ServiceAccountBoundApp]:
     from app.api.data_apps import state_label
+    from app.services.data_app_jobs import jobs_by_app
 
+    rows = data_apps_repo().list_for_service_account(account_id)
+    jobs = jobs_by_app([str(r["id"]) for r in rows])
     return [
-        ServiceAccountBoundApp(slug=r["slug"], name=r["name"], state=r["state"], state_label=state_label(r["state"]))
-        for r in data_apps_repo().list_for_service_account(account_id)
+        ServiceAccountBoundApp(
+            slug=r["slug"],
+            name=r["name"],
+            state=r["state"],
+            state_label=state_label(r["state"]),
+            jobs=[ServiceAccountAppJob(**job) for job in jobs.get(str(r["id"]), [])],
+        )
+        for r in rows
     ]
 
 

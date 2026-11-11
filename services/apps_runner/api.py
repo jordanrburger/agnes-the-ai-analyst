@@ -716,7 +716,13 @@ def job_up(slug: str, run_id: str, payload: dict = Body(...), x_runner_token: st
     (cfg_dir / "config.json").write_text(json.dumps(config_json, indent=2))
     client = _docker()
     network = _job_network(client)
-    _ensure_cache_volume(client, {"cache_volume": cache_volume, "image": image})
+    volume_spec = {"cache_volume": cache_volume, "image": image, "labels": labels}
+    volume, reusable = _reusable_cache_volume(client, volume_spec)
+    if volume is not None and not reusable:
+        raise HTTPException(status_code=409, detail="cache_volume_foreign")
+    if volume is None:
+        with admission(client, "64m"):
+            _create_cache_volume(client, volume_spec)
     with admission(client, mem_limit, replace_name=name) as old:
         if old is not None:
             old.remove(force=True)

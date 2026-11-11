@@ -145,7 +145,7 @@ async def start_data_app_job_run(slug: str, name: str, user: dict = Depends(get_
     The app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it
     back with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.
     `409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs
-    switch is off, `409 data_app_not_deployed` before the app's first deploy, `409 service_account_unavailable`
+    switch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`
     when the app runs as a deactivated service account.
     """
     row = _editable_row(slug, user)
@@ -156,6 +156,14 @@ async def start_data_app_job_run(slug: str, name: str, user: dict = Depends(get_
         raise HTTPException(
             status_code=409,
             detail={"error": "data_app_not_deployed", "message": "Deploy the app before you run its jobs."},
+        )
+    if not jobs_service.schedulable(row):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "data_app_not_running",
+                "message": "The app is stopped or failed; start or redeploy it before you run its jobs.",
+            },
         )
     try:
         run = await run_in_threadpool(

@@ -13,6 +13,7 @@ from app.api.data_apps import (
     _feature_gate,
     _get_db,
     _get_row_or_404,
+    _revoke_job_credentials,
     _revoke_service_token,
     _runner,
     delete_data_app,
@@ -298,6 +299,7 @@ def transfer_data_app_ownership(
         if service_account_of(row) is None:
             _revoke_service_token(row)
             data_apps_repo().update(row["id"], service_token_id="")
+            _revoke_job_credentials(row)
             try:
                 _runner().stop(slug, "recreate")
             except (RunnerUnavailable, RunnerError):

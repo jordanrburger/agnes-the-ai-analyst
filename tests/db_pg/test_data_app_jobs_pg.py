@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import subprocess
 import uuid
-from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -330,54 +329,83 @@ def test_the_sweep_starts_due_jobs_stops_a_run_past_its_time_and_marks_a_lost_on
     assert "0" * 32 in runner.removed
 
 
-def test_off_the_jobs_are_listed_but_none_starts_and_a_bound_app_job_pushes_as_its_account(env):
+def test_off_no_run_starts_but_a_running_one_is_still_recorded_and_its_tokens_deleted(env):
     from services.scheduler.__main__ import _data_app_jobs_due_schedule
-    from src.repositories import data_app_jobs_repo
+    from src.repositories import access_token_repo, data_app_jobs_repo
 
-    client, owner, admin, runner = env["client"], env["owner"], env["admin"], env["runner"]
+    client, owner, runner = env["client"], env["owner"], env["runner"]
+    _deploy(env, JOBS)
+    run = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+    credentials = data_app_jobs_repo().running_runs(env["app_id"])[0]["credential_ids"]
+
     env["flags"]["data_app_jobs"] = False
-    assert _deploy(env, JOBS)["jobs"]["enabled"] is False
+    assert _data_app_jobs_due_schedule() == "every 1m"
     assert client.get("/api/data-apps/sync/jobs", headers=owner).json()["enabled"] is False
-    off = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner)
+    off = client.post("/api/data-apps/sync/jobs/report/runs", headers=owner)
     assert (off.status_code, off.json()["detail"]["error"]) == (409, "data_app_jobs_disabled")
     assert off.json()["detail"]["setting_href"].endswith("#setting-features-data-app-jobs")
-    assert _sweep() == {"skipped": "data_app_jobs_disabled"}
-    assert _data_app_jobs_due_schedule() is None
-    env["flags"]["data_app_jobs"] = True
-    assert _data_app_jobs_due_schedule() == "every 1m"
+    _sql("UPDATE data_app_jobs SET defined_at = now() - interval '1 hour'")
 
+    runner.exit(run["id"], 0, "pushed 3 rows\n")
+    swept = _sweep()
+    assert (swept["reaped"]["finished"], swept["started"]) == (1, 0)
+    assert _run(env, run["id"])["status"] == "succeeded"
+    assert run["id"] in runner.removed
+    assert [access_token_repo().get_by_id(token_id) for token_id in credentials] == [None, None]
+    assert _sweep() == {"reaped": {}, "started": 0}
+
+
+def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env):
+    from app.services.data_app_jobs import problem_source
+    from app.services.service_problems import EVENT_PREFIX, KIND
+    from src.repositories import access_token_repo, data_app_jobs_repo, notifications_inbox_repo
+
+    client, owner, admin, runner = env["client"], env["owner"], env["admin"], env["runner"]
+    _deploy(env, JOBS)
     account = client.post("/api/admin/service-accounts", json={"name": "Sync HR", "slug": "sync-hr"}, headers=admin)
     assert account.status_code == 201, account.text
     account_id = account.json()["id"]
-    assert (
-        client.patch(
-            "/api/data-apps/sync", json={"data_identity": "service_account:sync-hr"}, headers=owner
-        ).status_code
-        == 200
-    )
     bound = client.patch("/api/data-apps/sync", json={"data_identity": f"service_account:{account_id}"}, headers=admin)
     assert bound.status_code == 200, bound.text
-    assert client.put("/api/data-apps/sync/tables/mapping", json=MAPPING, headers=owner).status_code == 201
+
+    def open_problems() -> list[str]:
+        prefix = f"{EVENT_PREFIX}{problem_source('sync')}:"
+        return sorted({str(r["event_key"]) for r in notifications_inbox_repo().open_by_event_prefix(KIND, prefix)})
 
     run = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
-    config = runner.jobs[run["id"]]["config"]
     assert runner.jobs[run["id"]]["spec"]["env"]["AGNES_DATA_IDENTITY"] == "service_account"
-    token = _auth(config["dataApp"]["secrets"]["AGNES_TOKEN"])
-    generated = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
-    pushed = client.put(
-        "/api/data-apps/sync/tables/mapping/snapshot",
-        json={"generated_at": generated, "rows": [{"email": "a@test.com"}]},
-        headers=token,
-    )
-    assert pushed.status_code == 200, pushed.text
+    credentials = data_app_jobs_repo().running_runs()[0]["credential_ids"]
+    assert access_token_repo().get_by_id(credentials[0])["user_id"] == account_id
+    token = _auth(runner.jobs[run["id"]]["config"]["dataApp"]["secrets"]["AGNES_TOKEN"])
+    assert client.get("/api/data-apps/sync/tables", headers=token).status_code == 200
     assert client.get("/api/admin/service-accounts", headers=token).status_code == 401
-    assert data_app_jobs_repo().running_runs()[0]["credential_ids"]
-
-    runner.exit(run["id"], 0, "pushed 1 row\n")
+    runner.exit(run["id"], 3, "ValueError: Power BI said 401\n")
     _sweep()
+    assert open_problems() == [f"{EVENT_PREFIX}job:sync:sync"]
+
+    retry = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+    other = client.post("/api/data-apps/sync/jobs/report/runs", headers=owner).json()
+    runner.exit(other["id"], 0, "ok\n")
+    _sweep()
+    assert open_problems() == [f"{EVENT_PREFIX}job:sync:sync"]
+
+    unbound = client.patch("/api/data-apps/sync", json={"data_identity": "owner"}, headers=admin)
+    assert unbound.status_code == 200, unbound.text
+    assert [access_token_repo().get_by_id(t) for t in data_app_jobs_repo().running_runs()[0]["credential_ids"]] == [
+        None,
+        None,
+    ]
+    assert open_problems() == []
+    runner.exit(retry["id"], 0, "pushed 1 row\n")
+    _sweep()
+
+    rebound = client.patch(
+        "/api/data-apps/sync", json={"data_identity": f"service_account:{account_id}"}, headers=admin
+    )
+    assert rebound.status_code == 200, rebound.text
     detail = client.get(f"/api/admin/service-accounts/{account_id}", headers=admin).json()
     [app] = detail["bound_apps"]
     assert [(j["name"], j["last_run_status"], j["last_run_summary"]) for j in app["jobs"]] == [
         ("sync", "succeeded", "pushed 1 row"),
-        ("report", None, ""),
+        ("report", "succeeded", "ok"),
     ]

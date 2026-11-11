@@ -725,6 +725,12 @@ def _purge_app_jobs(row: dict) -> int:
         return 0
 
 
+def _revoke_job_credentials(row: dict) -> None:
+    from app.services.data_app_jobs import revoke_running_run_credentials
+
+    revoke_running_run_credentials(row)
+
+
 def _apply_jobs(row: dict, payload: DeployRequest, sha: str, deployment_id: str | None, actor_id: str) -> dict:
     from app.services import data_app_jobs
 
@@ -3946,6 +3952,7 @@ async def stop_data_app(
         # the app isn't coming back on its own; the credential goes with it.
         _revoke_service_token(row)
         repo.update(row["id"], service_token_id="")
+        _revoke_job_credentials(row)
         _audit(conn, user["id"], "data_app.stop", f"data_app:{slug}")
         return {"state": "stopped"}
     finally:
