@@ -36,7 +36,7 @@ The Knowledge Graph's representation of one Relationship. Structural counterpart
 _Avoid_: Link, fact
 
 **Node Merge**:
-Folding a Node that duplicates another into it, so one Entity has one Node. It keeps every name, Claim and Relationship, a reader still sees only what they may read, and an admin can undo it, which brings the Node back under a new id.
+Folding a Node that duplicates another into it, so one Entity has one Node. It keeps every name, Claim and Relationship, a reader still sees only what they may read, and an admin can undo it, which brings the Node back under a new id. An admin applies one from a reviewed list; with automatic reconcile on, extraction applies one itself when an Identifying Attribute or the strict name shows two Nodes in the same collections are one Entity. An undone merge or a Node Separation keeps its names apart from then on.
 _Avoid_: Dedupe, entity resolution (the wider discipline of deciding two names are one Entity), split (for its undo)
 
 **Node Separation**:
@@ -46,6 +46,10 @@ _Avoid_: Split, unmerge
 **Attribute**:
 A named value an Entity or a Relationship carries, such as a company's revenue or the role in an engagement. Its value always comes from Claims; which Attributes each type carries is defined by the Ontology.
 _Avoid_: Attrs, property, field
+
+**Identifying Attribute**:
+An Attribute the Ontology marks with `identity`, so it can show that two names are one Entity: an identifier unique to one Entity of the type (a SKU, a project code), another name a Document states (a former name), or a person's name. Never an Attribute that points at another Entity, such as a customer id.
+_Avoid_: Key, unique field, match key
 
 **Attribute Conflict**:
 Claims a caller may read, dated the same and most recent, that give different values for one Attribute. Seen per caller: a caller who can read only one side sees a single value.

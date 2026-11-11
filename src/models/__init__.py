@@ -141,7 +141,7 @@ from src.models.graph_collection_stats import (
     NodeCollectionTypeCounts,
 )
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
-from src.models.graph_merge import GraphMergeLog, GraphMergeRetainedClaim
+from src.models.graph_merge import GraphKeepApart, GraphMergeLog, GraphMergeRetainedClaim, NodeMatchKey
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import OrgSource, UserOrgAttributes
@@ -350,6 +350,8 @@ __all__ = [
     "AgentSettingsChange",
     "GraphMergeLog",
     "GraphMergeRetainedClaim",
+    "GraphKeepApart",
+    "NodeMatchKey",
     "Workflow",
     "WorkflowActivation",
     "WorkflowApproval",

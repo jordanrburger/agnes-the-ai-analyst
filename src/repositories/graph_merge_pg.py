@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.facts.merge_plan import evidence_collections
+from src.repositories import graph_resolution_pg as graph_resolution
 from src.repositories.graph_pg import (
     SubjectNotFound,
     _clear_all_corpus_graph_versions,
@@ -581,6 +582,7 @@ class GraphMergePgRepository:
             counts=counts,
             applied_by=merged_by,
         )
+        graph_resolution.record_merge_group(conn, nodes[canonical_id], snapshot["merge_id"], canonical_id)
         return snapshot
 
     def _write_log(
@@ -778,12 +780,13 @@ class GraphMergePgRepository:
         applied_by: str,
         dry_run: bool,
         stop_check: Callable[[], dict[str, str] | None] | None = None,
+        rebuild_stats: bool = True,
     ) -> dict[str, Any]:
         stopped_by = None
         if dry_run:
             results = self._simulate(entries, applied_by)
         else:
-            results, stopped_by = self._apply(entries, applied_by, stop_check)
+            results, stopped_by = self._apply(entries, applied_by, stop_check, rebuild_stats)
         totals: dict[str, int] = {"merged": 0, "skipped": 0, "refused": 0}
         for row in results:
             totals[row["status"]] += 1
@@ -819,6 +822,7 @@ class GraphMergePgRepository:
         entries: Sequence[dict[str, Any]],
         applied_by: str,
         stop_check: Callable[[], dict[str, str] | None] | None,
+        rebuild_stats: bool = True,
     ) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
         results: list[dict[str, Any]] = []
         stopped_by = None
@@ -838,7 +842,8 @@ class GraphMergePgRepository:
                     self._after_merge_committed(snapshot, applied_by)
                 results.append(row)
         finally:
-            self.rebuild_pending_stats()
+            if rebuild_stats:
+                self.rebuild_pending_stats()
         return results, stopped_by
 
     def list_entries(self, *, limit: int, before_seq: int | None = None) -> dict[str, Any]:
@@ -923,8 +928,12 @@ class GraphMergePgRepository:
             snapshot = self._load_snapshot(conn, merge_id, entry["snapshot"])
             if entry["kind"] == "merge":
                 result = self._undo_merge(conn, entry, snapshot)
+                self._keep_undone_merge_apart(conn, entry, result, undone_by)
             else:
                 result = self._undo_separation(conn, entry, snapshot)
+                conn.execute(
+                    sa.text("DELETE FROM graph_keep_apart WHERE merge_log_id = :id"), {"id": entry["id"]}
+                )
             conn.execute(
                 sa.text(
                     "UPDATE graph_merge_log SET undone_at = now(), undone_by = :by, restored_node_id = :restored, "
@@ -942,6 +951,23 @@ class GraphMergePgRepository:
             params={"merge_id": merge_id, "kind": entry["kind"], **result},
         )
         return {"id": merge_id, "kind": entry["kind"], **result}
+
+    def _keep_undone_merge_apart(
+        self, conn: Connection, entry: dict[str, Any], result: dict[str, Any], undone_by: str
+    ) -> None:
+        graph_resolution.drop_merge_group(conn, entry["id"])
+        restored = result.get("restored_node_id")
+        if not restored:
+            return
+        aliases = graph_resolution.aliases_of(conn, [restored, entry["canonical_id"]])
+        graph_resolution.record_keep_apart(
+            conn,
+            entry["node_type"],
+            aliases.get(restored, []),
+            aliases.get(entry["canonical_id"], []),
+            created_by=undone_by,
+            merge_log_id=entry["id"],
+        )
 
     def _undo_merge(self, conn: Connection, entry: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
         canonical_id = entry["canonical_id"]
@@ -1245,6 +1271,10 @@ class GraphMergePgRepository:
             snapshot=snapshot,
             counts=counts,
             applied_by=separated_by,
+        )
+        remaining = graph_resolution.aliases_of(conn, [node_id]).get(node_id, [])
+        graph_resolution.record_keep_apart(
+            conn, node_type, aliases, remaining, created_by=separated_by, merge_log_id=log_id
         )
         return {
             "id": log_id,

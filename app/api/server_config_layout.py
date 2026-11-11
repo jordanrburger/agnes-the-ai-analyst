@@ -5620,6 +5620,22 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
         "control": "toggle",
     },
+    "features.graph_write_time_resolution": {
+        "label": "Join new names to the Node they belong to",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Extraction adds a clearly matching name to its existing Node instead of starting a duplicate, within the same collections. Reviewed merges survive re-extraction.",
+        "control": "toggle",
+    },
+    "features.graph_auto_reconcile": {
+        "label": "Merge Nodes that turn out to be one entity",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "After each extraction batch, merges existing Nodes the same rules now match, up to 50 a batch, each undoable. Needs the setting above.",
+        "control": "toggle",
+    },
     "features.session_topic_name_fit_check": {
         "label": "Recheck Conversation Topic names against their conversations",
         "area": "knowledge",

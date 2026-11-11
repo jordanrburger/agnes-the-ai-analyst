@@ -51,3 +51,39 @@ class GraphMergeRetainedClaim(Base):
     )
     slot: Mapped[str] = mapped_column(String, nullable=False)
     claim: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+
+class NodeMatchKey(Base):
+    __tablename__ = "node_match_keys"
+    __table_args__ = (
+        sa.PrimaryKeyConstraint("type", "key_kind", "key_value", "natural_key", name="pk_node_match_keys"),
+        sa.Index("idx_node_match_keys_natural_key", "type", "natural_key"),
+    )
+
+    type: Mapped[str] = mapped_column(String, nullable=False)
+    key_kind: Mapped[str] = mapped_column(String, nullable=False)
+    key_value: Mapped[str] = mapped_column(String, nullable=False)
+    natural_key: Mapped[str] = mapped_column(String, nullable=False)
+    rule: Mapped[str] = mapped_column(String, nullable=False)
+    automatic: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.text("true"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
+    )
+
+
+class GraphKeepApart(Base):
+    __tablename__ = "graph_keep_apart"
+    __table_args__ = (
+        sa.PrimaryKeyConstraint("type", "natural_key_a", "natural_key_b", name="pk_graph_keep_apart"),
+        sa.CheckConstraint("natural_key_a < natural_key_b", name="ck_graph_keep_apart_ordered"),
+        sa.Index("idx_graph_keep_apart_b", "type", "natural_key_b"),
+    )
+
+    type: Mapped[str] = mapped_column(String, nullable=False)
+    natural_key_a: Mapped[str] = mapped_column(String, nullable=False)
+    natural_key_b: Mapped[str] = mapped_column(String, nullable=False)
+    created_by: Mapped[str] = mapped_column(String, nullable=False)
+    merge_log_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
+    )
