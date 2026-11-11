@@ -157,17 +157,17 @@ def decide_directory_correction(
                 status_code=409, detail={"error": "correction_not_applicable", "message": str(exc)}
             ) from exc
     directory = directory_repo()
+    written: dict[str, Any] = {}
 
     def write(conn: Any, decided: dict[str, Any]) -> None:
-        values = corrections.applied_attributes(
-            decided["field"], decided["proposed"], directory.get(decided["about_email"])
-        )
-        directory.upsert_admin(
-            decided["about_email"],
-            **values,
-            imported_by=admin_id,
-            corrected=corrections.CORRECTED_FIELD.get(str(decided["field"])),
-            conn=conn,
+        written.update(
+            directory.correct(
+                conn,
+                decided["about_email"],
+                lambda held: corrections.applied_attributes(decided["field"], decided["proposed"], held),
+                imported_by=admin_id,
+                corrected=corrections.CORRECTED_FIELD[str(decided["field"])],
+            )
         )
 
     row = repo.decide(
@@ -175,7 +175,7 @@ def decide_directory_correction(
     )
     if row is None:
         raise _decided()
-    out = corrections.correction_out(row)
+    out = corrections.correction_out(row, written or None)
     log_safe(
         user_id=admin_id,
         action="directory.correction_decide",

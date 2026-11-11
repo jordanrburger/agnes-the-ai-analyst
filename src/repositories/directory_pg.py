@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -306,20 +307,30 @@ class DirectoryPgRepository:
     ) -> dict[str, Any]:
         values = {"unit": unit, "unit_path": unit_path, "manager_email": manager_email, "title": title}
         if conn is not None:
-            return self._upsert_admin(conn, email, values, imported_by=imported_by, corrected=corrected)
+            return self._upsert_admin(conn, email, lambda _held: values, imported_by=imported_by, corrected=corrected)
         with self._engine.begin() as own:
-            return self._upsert_admin(own, email, values, imported_by=imported_by, corrected=corrected)
+            return self._upsert_admin(own, email, lambda _held: values, imported_by=imported_by, corrected=corrected)
+
+    def correct(
+        self,
+        conn: sa.Connection,
+        email: str,
+        values_from: Callable[[dict[str, Any] | None], dict[str, Any]],
+        *,
+        imported_by: str | None,
+        corrected: str,
+    ) -> dict[str, Any]:
+        return self._upsert_admin(conn, email, values_from, imported_by=imported_by, corrected=corrected)
 
     def _upsert_admin(
         self,
         conn: sa.Connection,
         email: str,
-        wanted_values: dict[str, Any],
+        values_from: Callable[[dict[str, Any] | None], dict[str, Any]],
         *,
         imported_by: str | None,
         corrected: str | None,
     ) -> dict[str, Any]:
-        unit_path = wanted_values["unit_path"]
         conn.execute(
             sa.text(
                 """INSERT INTO org_sources
@@ -332,12 +343,16 @@ class DirectoryPgRepository:
         )
         previous = (
             conn.execute(
-                sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email"),
+                sa.text(
+                    f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email FOR UPDATE"
+                ),
                 {"email": email},
             )
             .mappings()
             .first()
         )
+        wanted_values = values_from(_row(previous) if previous is not None else None)
+        unit_path = wanted_values["unit_path"]
         owner = ADMIN_SOURCE
         kept: dict[str, str] = {}
         if previous is not None:
@@ -389,7 +404,7 @@ class DirectoryPgRepository:
         self._merge(conn, [email])
         row = (
             conn.execute(
-                sa.text(f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes WHERE email = :email"),
+                sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email"),
                 {"email": email},
             )
             .mappings()
