@@ -1123,6 +1123,7 @@ def test_deleting_a_person_or_a_group_deletes_their_end_dates(world):
     assert written.status_code == 200, written.text
     assert {("group", doomed), ("user", "ghost1")} <= set(_stored(artifact))
     user_group_members_repo().remove_member(OWNER, doomed)
+    _sql("DELETE FROM resource_grants WHERE group_id = :g", g=doomed)
     user_groups_repo().delete(doomed)
     users_repo().delete("ghost1")
     assert _stored(artifact) == {}
