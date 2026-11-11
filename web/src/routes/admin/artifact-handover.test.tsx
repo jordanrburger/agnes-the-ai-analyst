@@ -180,6 +180,7 @@ describe('AdminArtifactHandoverPage', () => {
         json([
           SUCCESSOR,
           { id: 'u1', email: 'leaver@example.com', name: 'Lee Ver', active: false },
+          { id: 'u4', email: 'gone@example.com', name: 'Dee Parted', active: false },
         ]),
     })
     const user = userEvent.setup()
