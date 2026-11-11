@@ -30,6 +30,7 @@ _EXPECTED_SETTINGS = {
     "threads": "1",
     "temp_directory": "",
     "lock_configuration": "true",
+    "TimeZone": "utc",
 }
 
 
@@ -69,6 +70,7 @@ def connect() -> duckdb.DuckDBPyConnection:
             "python_enable_replacements": False,
         },
     )
+    con.execute("SET GLOBAL TimeZone = 'UTC'")
     con.execute("SET enable_external_access = false")
     con.execute("SET lock_configuration = true")
     names = list(_EXPECTED_SETTINGS)
