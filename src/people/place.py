@@ -190,13 +190,16 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str
     }
     child_ids = [c["id"] for i in ids for c in children.get(i, [])]
     named = nameable_agent_ids(caller_id, [*parent_ids, *child_ids])
-    managers: dict[str, dict[str, Any]] = {}
+    managers: dict[str, dict[str, Any] | None] = {}
     for attrs in owner_attrs.values():
         email = normalize_email(attrs.get("manager_email"))
         if email and email not in managers:
             account = users_repo().get_by_email_ci(email)
-            managers[email] = person_ref(
-                email, account.get("id") if account else None, account.get("name") if account else None
+            gone = account is not None and (account.get("deactivated_at") is not None or account.get("active") is False)
+            managers[email] = (
+                None
+                if gone
+                else person_ref(email, account.get("id") if account else None, account.get("name") if account else None)
             )
     hidden = hidden_people()
     owner_units: dict[str, list[str] | None] = {}

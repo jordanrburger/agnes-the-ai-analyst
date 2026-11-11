@@ -14,12 +14,12 @@ from src.user_identity import normalize_email
 VIEWS = ("everyone", "my_unit", "leads")
 
 
+def _is_active(u: dict[str, Any]) -> bool:
+    return u.get("deactivated_at") is None and u.get("active") is not False
+
+
 def active_people() -> list[dict[str, Any]]:
-    return [
-        u
-        for u in users_repo().list_all()
-        if is_person(u) and u.get("deactivated_at") is None and u.get("active") is not False
-    ]
+    return [u for u in users_repo().list_all() if is_person(u) and _is_active(u)]
 
 
 def accounts_by_email(people: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -130,7 +130,9 @@ def search(
     caller_email = normalize_email(user.get("email"))
     directory = directory_repo()
     attributes = directory.attributes_by_email()
-    accounts = accounts_by_email(active_people())
+    people = [u for u in users_repo().list_all() if is_person(u)]
+    accounts = accounts_by_email([u for u in people if _is_active(u)])
+    known = {**accounts_by_email(people), **accounts}
     descriptions = job_descriptions_repo().all_rows()
     leads = {normalize_email(m) for m in directory.managers()}
     wanted = terms(q)
@@ -164,7 +166,7 @@ def search(
         if email in hidden:
             continue
         attrs = attributes.get(email)
-        account = accounts.get(email)
+        account = known.get(email)
         user_id = account.get("id") if account else None
         name = account.get("name") if account else None
         responsibilities = list((descriptions.get(user_id or "") or {}).get("responsibilities") or [])
@@ -190,7 +192,7 @@ def search(
                 "title": (attrs or {}).get("title"),
                 "unit": (attrs or {}).get("unit"),
                 "unit_path": (attrs or {}).get("unit_path"),
-                "manager": _ref((attrs or {}).get("manager_email"), accounts),
+                "manager": _ref((attrs or {}).get("manager_email"), known),
                 "accountable": None,
                 "under": None,
                 "responsibilities": responsibilities,
