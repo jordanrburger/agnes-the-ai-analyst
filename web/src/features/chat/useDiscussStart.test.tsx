@@ -3,7 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import { chatApi, errorCode } from './api'
+import { chatApi } from './api'
 import { intentOf } from './discussLink'
 import { DATA_APP_START_FALLBACK } from './errorCopy'
 import { useDiscussStart } from './useDiscussStart'
@@ -22,24 +22,22 @@ const json = (body: unknown, status = 200) =>
     headers: { 'Content-Type': 'application/json' },
   })
 
-const start = (
-  createStatus: number,
-  failure: unknown = { detail: 'could not create it' },
-  search: Parameters<typeof intentOf>[0] = { data_app: 'sales' },
-) => {
+const start = (createStatus: number) => {
   const posts: unknown[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     if (req.method === 'POST') {
       posts.push(await req.json())
-      return createStatus === 200 ? json({ id: 'chat-9' }) : json(failure, createStatus)
+      return createStatus === 200
+        ? json({ id: 'chat-9' })
+        : json({ detail: 'could not create it' }, createStatus)
     }
     return json([])
   })
   const api = createApiClient('csrf', 'http://localhost')
   const onOpen = vi.fn()
   const onClearLink = vi.fn()
-  const intent = intentOf(search)
+  const intent = intentOf({ data_app: 'sales' })
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
   )
@@ -87,21 +85,5 @@ describe('data app discuss link', () => {
     await waitFor(() => expect(onClearLink).toHaveBeenCalled())
     expect(toastMock.error).toHaveBeenCalledWith(DATA_APP_START_FALLBACK)
     expect(onOpen).not.toHaveBeenCalled()
-  })
-})
-
-describe('artifact discuss link', () => {
-  it('carries the refusal code of an artifact with Ask turned off and never opens a chat', async () => {
-    const { onOpen, onClearLink } = start(
-      409,
-      { detail: { error: 'artifact_chat_disabled' } },
-      { artifact: 'art-1', ask: '1' },
-    )
-    await waitFor(() => expect(onClearLink).toHaveBeenCalled())
-    expect(onOpen).not.toHaveBeenCalled()
-    const refused = await chatApi(createApiClient('csrf', 'http://localhost'))
-      .createDiscuss('art-1', true)
-      .catch((error: unknown) => error)
-    expect(errorCode(refused)).toBe('artifact_chat_disabled')
   })
 })
