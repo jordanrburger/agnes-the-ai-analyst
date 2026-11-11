@@ -408,14 +408,26 @@ def _audit_email_drift(user_id: str, reason: str, email: str) -> None:
 async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
     """Rename the account to the email its identity provider now asserts, from
     the sign-in response's background tasks: stop the person's running
-    conversations, then change the email. A failure is logged, never raised;
-    the next sign-in detects the same drift and tries again."""
+    conversations, then change the email. Nothing happens when the
+    ``account_email_change_and_merge`` switch is off by then. A refusal found
+    only now writes the same ``sso.identity.email_drift`` row as a refusal at
+    sign-in. A failure is logged, never raised; the next sign-in detects the
+    same drift and tries again."""
     from app.api.users import stop_user_sessions
-    from src.accounts.email_change import EMAIL_CHANGE_KILL_REASON, change_account_email, check_email_change
+    from src.accounts import feature_on
+    from src.accounts.email_change import (
+        EMAIL_CHANGE_KILL_REASON,
+        change_account_email,
+        check_email_change,
+        follow_refusal_reason,
+    )
     from src.accounts.errors import AccountChangeRefused
     from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER
 
     try:
+        if not await run_in_threadpool(feature_on):
+            logger.info("sso login: user %s keeps its email; account email changes are switched off", user_id)
+            return
         person = await run_in_threadpool(check_email_change, user_id, email)
         await stop_user_sessions(
             request,
@@ -430,6 +442,8 @@ async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
         await run_in_threadpool(change_account_email, user_id, email, actor_id=user_id, source="sso")
     except AccountChangeRefused as refused:
         logger.warning("sso login: user %s keeps its email (%s)", user_id, refused.code)
+        if refused.code != "same_email":
+            await run_in_threadpool(_audit_email_drift, user_id, follow_refusal_reason(refused.code), email)
     except Exception:
         logger.exception(
             "sso login: user %s could not follow the identity provider's email; the next sign-in retries", user_id
@@ -813,8 +827,10 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
             email=email,
             name=str(user_info.get("name") or ""),
         )
-        if bind_error:
-            return RedirectResponse(url=login_error_url(bind_error, request.session.get("login_next")))
+        if bind_error or bound_user is None:
+            return RedirectResponse(
+                url=login_error_url(bind_error or "sso_oauth_failed", request.session.get("login_next"))
+            )
 
         if _entra_group_sync_on(cfg):
             await run_in_threadpool(_mirror_entra_groups, bound_user["id"], email, str(token.get("access_token") or ""))

@@ -378,20 +378,20 @@ def test_bind_email_drift_logged_not_rewritten(sso_pg, caplog, pg_engine):
 RENAMED = "renamed@example.com"
 
 
-def _switch_on_account_changes(client, admin_token) -> None:
-    body = {"sections": {"features": {"account_email_change_and_merge": True}}}
+def _switch_account_changes(client, admin_token, on: bool = True) -> None:
+    body = {"sections": {"features": {"account_email_change_and_merge": on}}}
     saved = client.post("/api/admin/server-config", json=body, headers=_h(admin_token))
     assert saved.status_code == 200, saved.text
 
 
-def _link_analyst() -> None:
+def _link_analyst(subject: str = "oid-1") -> None:
     from src.repositories import user_external_identities_repo
 
     user_external_identities_repo().link(
         user_id="analyst1",
         provider_type="entra_oidc",
         tenant_id=TENANT_GUID.lower(),
-        subject="oid-1",
+        subject=subject,
         email_at_link="analyst@test.com",
     )
 
@@ -415,7 +415,7 @@ def test_sso_follow_renames_on_subject_hit(sso_pg):
     from src.repositories import users_repo
 
     client, admin_token = sso_pg
-    _switch_on_account_changes(client, admin_token)
+    _switch_account_changes(client, admin_token)
     _link_analyst()
 
     user, error, follow_to = _bind_full(email=RENAMED)
@@ -425,6 +425,35 @@ def test_sso_follow_renames_on_subject_hit(sso_pg):
     assert follow_to == RENAMED
     asyncio.run(follow_idp_email("analyst1", follow_to, Request({"type": "http", "app": client.app, "headers": []})))
     assert users_repo().get_by_id("analyst1")["email"] == RENAMED
+
+
+def _email_change_sources(pg_engine) -> list[str]:
+    import sqlalchemy as sa
+
+    with pg_engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT params FROM audit_log WHERE action = 'user.email_change'")).scalars()
+        return [params["source"] for params in rows]
+
+
+def test_sso_follow_does_nothing_when_switched_off_before_it_runs(sso_pg, pg_engine):
+    import asyncio
+
+    from starlette.requests import Request
+
+    from app.auth.providers.sso import follow_idp_email
+    from src.repositories import users_repo
+
+    client, admin_token = sso_pg
+    _switch_account_changes(client, admin_token)
+    _link_analyst()
+    _, _, follow_to = _bind_full(email=RENAMED)
+    assert follow_to == RENAMED
+    _switch_account_changes(client, admin_token, on=False)
+
+    asyncio.run(follow_idp_email("analyst1", follow_to, Request({"type": "http", "app": client.app, "headers": []})))
+
+    assert users_repo().get_by_id("analyst1")["email"] == "analyst@test.com"
+    assert _email_change_sources(pg_engine) == []
 
 
 def test_sso_follow_refuses_listed_address(sso_pg, tmp_path, monkeypatch, pg_engine):
@@ -437,7 +466,7 @@ def test_sso_follow_refuses_listed_address(sso_pg, tmp_path, monkeypatch, pg_eng
     (tmp_path / "state" / "instance.yaml").write_text(yaml.dump({"access": {"super_admins": [RENAMED]}}))
     reset_cache()
     client, admin_token = sso_pg
-    _switch_on_account_changes(client, admin_token)
+    _switch_account_changes(client, admin_token)
     _link_analyst()
 
     user, error, follow_to = _bind_full(email=RENAMED)
@@ -464,7 +493,7 @@ def test_preview_binding_reports_rename(sso_pg):
     from app.auth.providers.sso import preview_binding
 
     client, admin_token = sso_pg
-    _switch_on_account_changes(client, admin_token)
+    _switch_account_changes(client, admin_token)
     _link_analyst()
 
     preview = preview_binding(provider_type="entra_oidc", subject="oid-1", tenant_id=TENANT_GUID.lower(), email=RENAMED)
@@ -721,6 +750,20 @@ def test_callback_happy_path_sets_cookie_and_links(sso_pg, monkeypatch, pg_engin
     # The completed sign-in itself is recorded too (tests/test_audit_login.py
     # guards every cookie-minting provider).
     assert "login_success" in actions
+
+
+def test_callback_renames_a_linked_account_after_the_response(sso_pg, monkeypatch, pg_engine):
+    from src.repositories import users_repo
+
+    client, admin_token = sso_pg
+    _switch_account_changes(client, admin_token)
+    _link_analyst(subject=_userinfo()["oid"].lower())
+
+    _, r = _run_flow(client, monkeypatch, userinfo=_userinfo(email="renamed@fabrikam.com"))
+
+    assert r.status_code == 302
+    assert users_repo().get_by_id("analyst1")["email"] == "renamed@fabrikam.com"
+    assert _email_change_sources(pg_engine) == ["sso"]
 
 
 def test_callback_okta_happy_path_binds_sub_under_issuer(sso_okta_pg, monkeypatch, pg_engine):

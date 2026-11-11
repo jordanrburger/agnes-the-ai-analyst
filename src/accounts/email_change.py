@@ -95,6 +95,10 @@ def check_email_change(user_id: str, new_email: str) -> dict[str, Any]:
     return person
 
 
+def follow_refusal_reason(code: str) -> str:
+    return FOLLOW_REFUSAL_REASONS.get(code, code)
+
+
 def email_follow_decision(user: dict[str, Any], asserted_email: str) -> tuple[bool, str | None]:
     from src.accounts import feature_on
 
@@ -103,7 +107,7 @@ def email_follow_decision(user: dict[str, Any], asserted_email: str) -> tuple[bo
     try:
         check_email_change(user["id"], asserted_email)
     except AccountChangeRefused as refused:
-        return False, FOLLOW_REFUSAL_REASONS.get(refused.code, refused.code)
+        return False, follow_refusal_reason(refused.code)
     return True, None
 
 
