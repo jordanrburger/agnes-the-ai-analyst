@@ -39922,6 +39922,10 @@ export interface components {
             name: string;
             /** Origin */
             origin?: unknown;
+            /** Owner */
+            owner?: string | null;
+            /** Owner Id */
+            owner_id?: string | null;
             /**
              * Super Admin Only
              * @default false

@@ -59,14 +59,18 @@ def guard_group_write(group: dict, actor: dict, confirmed: bool) -> None:
         )
     owner_id = group.get("owner_id")
     if owner_id and owner_id != actor.get("id") and not confirmed:
+        from src.repositories import users_repo
+
+        owner = users_repo().get_by_id(owner_id) or {}
+        owner_name = owner.get("name") or owner.get("email") or owner_id
         raise HTTPException(
             status_code=409,
             detail={
                 "code": "group_owned",
                 "owner_id": owner_id,
                 "message": (
-                    f"This is a {TERM}: an integration keeps it, and its next run may undo your change. "
-                    "Confirm to change it anyway."
+                    f"{group.get('name')!r} is an {TERM} owned by {owner_name}; its owner's next run may undo "
+                    "your change. Confirm to change it anyway."
                 ),
             },
         )

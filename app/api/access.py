@@ -298,6 +298,8 @@ class AccessOverviewGroup(BaseModel):
     grant_count: int
     is_everyone: bool
     super_admin_only: bool = False
+    owner_id: str | None = None
+    owner: str | None = None
 
 
 class AccessOverviewAudience(BaseModel):
@@ -387,10 +389,13 @@ def access_overview(
         logger.warning("access-overview: could not resolve the everyone carrier: %s", e)
         _carrier = None
 
+    owners = users_repo().get_by_ids(sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")}))
     groups = []
     for g in groups_rows:
         groups.append(
             {
+                "owner_id": g.get("owner_id"),
+                "owner": owners.get(g["owner_id"], g["owner_id"]) if g.get("owner_id") else None,
                 "id": g["id"],
                 "name": g["name"],
                 "display_name": _display_name(g),

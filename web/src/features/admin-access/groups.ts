@@ -20,6 +20,8 @@ const SYNC_LABEL: Record<string, string> = {
   'system:account-sync': 'Synced by a service account',
 }
 
+export const OWNED_TERM = 'Owned'
+
 const MEMBER_SOURCE: Record<string, string> = {
   admin: 'Added by an admin',
   google_sync: 'Synced from Google Workspace',
@@ -39,8 +41,12 @@ export function syncLabel(group: OverviewGroup): string | null {
   return SYNC_LABEL[group.created_by ?? ''] ?? null
 }
 
+export function ownedLabel(group: OverviewGroup): string | null {
+  return group.owner_id ? `${OWNED_TERM} by ${group.owner || 'an admin'}` : null
+}
+
 export function originLabel(group: OverviewGroup): string | null {
-  return syncLabel(group) ?? (group.is_system ? 'System' : null)
+  return syncLabel(group) ?? ownedLabel(group) ?? (group.is_system ? 'System' : null)
 }
 
 export function isSynced(group: OverviewGroup): boolean {

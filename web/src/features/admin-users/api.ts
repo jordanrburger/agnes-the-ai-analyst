@@ -54,15 +54,15 @@ export function adminUsersApi(api: ApiClient) {
       ),
     invite: (body: { email: string; name: string; send_invite: boolean }): Promise<AdminUser> =>
       unwrap(api.POST('/api/users', { body })),
-    addMembership: (user_id: string, group_id: string): Promise<unknown> =>
+    addMembership: (user_id: string, group_id: string, confirmOwned = false): Promise<unknown> =>
       unwrap(
         api.POST('/api/admin/users/{user_id}/memberships', {
-          params: { path: { user_id } },
+          params: { path: { user_id }, query: confirmOwned ? { confirm_owned: true } : undefined },
           body: { group_id },
         }),
       ),
     createGroup: (name: string): Promise<AdminGroup> =>
-      unwrap(api.POST('/api/admin/groups', { body: { name, description: null } })),
+      unwrap(api.POST('/api/admin/groups', { body: { name, description: null, owned: false } })),
     serviceAccounts: (): Promise<ServiceAccount[]> =>
       unwrap(api.GET('/api/admin/service-accounts')),
     setServiceAccountActive: (service_account_id: string, active: boolean): Promise<unknown> =>
