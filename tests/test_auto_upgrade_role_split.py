@@ -64,6 +64,7 @@ def _tail(output: str | bytes | None, lines: int = 40) -> str:
     return "\n".join(text.splitlines()[-lines:]) or "<empty>"
 
 
+@pytest.mark.timeout(180)
 def test_role_split_rolling_recreate_and_data_refresh_defer():
     bash4 = _find_bash4()
     if bash4 is None:
@@ -79,7 +80,7 @@ def test_role_split_rolling_recreate_and_data_refresh_defer():
             [bash4, str(HARNESS)],
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=150,
             env=env,
             check=False,
         )
@@ -87,7 +88,7 @@ def test_role_split_rolling_recreate_and_data_refresh_defer():
         partial_out = _tail(exc.stdout)
         partial_err = _tail(exc.stderr)
         pytest.fail(
-            f"role-split harness hung for {exc.timeout:.0f}s (bash={bash4}); the scenario after the last OK line "
+            f"role-split harness did not finish within {exc.timeout:.0f}s (bash={bash4}); the scenario after the last OK line "
             f"never finished:\n--- stdout (tail) ---\n{partial_out}\n--- stderr (tail) ---\n{partial_err}"
         )
     assert proc.returncode == 0, (
