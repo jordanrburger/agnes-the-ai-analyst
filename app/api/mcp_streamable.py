@@ -279,7 +279,9 @@ def _current_caller_agent_id() -> str | None:
     one for a passthrough agent's owner. Resolution goes through the one
     shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
     passthrough uses, which also requires the token's subject to own the
-    session's agent.
+    session's agent. The subject is the verified access token's, like
+    ``_current_caller_id``: after an account merge the stored token row names
+    the surviving account while the JWT still names the merged one.
     """
     access = get_access_token()
     if access is None or not access.token:
@@ -292,8 +294,10 @@ def _current_caller_agent_id() -> str | None:
         logger.exception("Streamable MCP: caller agent resolution failed")
         return None
     session_id = payload.get("chat_session_id")
-    sub = payload.get("sub")
-    if not session_id or not sub or payload.get("typ") == "agent_session":
+    if not session_id or payload.get("typ") == "agent_session":
+        return None
+    sub = getattr(access, "subject", None) or payload.get("sub")
+    if not sub:
         return None
     from app.api.mcp_policy import credential_agent_id
 

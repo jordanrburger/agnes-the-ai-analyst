@@ -817,8 +817,8 @@ def resolve_token_to_user(
     user = users_repo().get_by_id(payload.get("sub", ""))
     if not user:
         return None, "user_not_found"
-    if not bool(user.get("active", True)) and payload.get("typ") == "pat":
-        user = _merge_survivor(user, payload.get("jti", "")) or user
+    if not bool(user.get("active", True)):
+        user = _merge_survivor(user, payload, token) or user
     if not bool(user.get("active", True)):
         return None, "deactivated"
 
@@ -985,8 +985,12 @@ def resolve_token_to_user(
     return user, None
 
 
-def _merge_survivor(merged: dict, token_id: str) -> dict | None:
-    from src.repositories import RequiresPostgresBackend, access_token_repo, account_merges_repo, users_repo
+def _merge_survivor(merged: dict, payload: Mapping[str, Any], token: str) -> dict | None:
+    typ = payload.get("typ")
+    oauth = typ == "session" and payload.get("scope") == "mcp-oauth"
+    if typ not in _PAT_LIKE_TYPES and not oauth:
+        return None
+    from src.repositories import RequiresPostgresBackend, account_merges_repo, users_repo
 
     try:
         survivor_id = account_merges_repo().merged_into(merged["id"])
@@ -994,10 +998,33 @@ def _merge_survivor(merged: dict, token_id: str) -> dict | None:
         return None
     if not survivor_id:
         return None
-    record = access_token_repo().get_by_id(token_id)
-    if not record or record.get("user_id") != survivor_id:
+    holder = _oauth_token_holder(token) if oauth else _moved_token_holder(payload)
+    if holder != survivor_id:
         return None
     return users_repo().get_by_id(survivor_id)
+
+
+def _oauth_token_holder(token: str) -> str | None:
+    from app.auth.mcp_oauth import issued_access_token
+
+    access = issued_access_token(token)
+    return access.subject if access is not None else None
+
+
+def _moved_token_holder(payload: Mapping[str, Any]) -> str | None:
+    from src.repositories import access_token_repo, agents_repo
+
+    record = access_token_repo().get_by_id(payload.get("jti", ""))
+    if not record:
+        return None
+    agent_id = payload.get("agent_id") if payload.get("typ") == "agent_pat" else None
+    if (record.get("agent_id") or None) != (agent_id or None):
+        return None
+    if agent_id:
+        agent = agents_repo().get_by_id(agent_id)
+        if not agent or agent.get("owner_user_id") != record.get("user_id"):
+            return None
+    return record.get("user_id")
 
 
 def _schedule_group_resync(user: dict) -> None:

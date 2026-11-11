@@ -434,6 +434,134 @@ def test_pat_row_not_moved_to_the_survivor_stays_refused(env):
     assert env.client.get("/api/me", headers=pat).status_code == 401
 
 
+def _agent(user_id: str, **modes) -> None:
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="agent-dup", owner_user_id=user_id, name="Helper", slug="helper", **modes)
+
+
+def _merged_agent_pat(env) -> str:
+    from app.auth.jwt import create_access_token
+
+    _agent("dup1", **{mode: "selected" for mode in ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")})
+    session = create_access_token("dup1", DUPLICATE)
+    minted = env.client.post(
+        "/api/v1/agents/agent-dup/tokens", json={"name": "ci"}, headers={"Authorization": f"Bearer {session}"}
+    )
+    assert minted.status_code in (200, 201), minted.text
+    assert _api_merge(env).status_code == 200
+    return minted.json()["token"]
+
+
+def _resolve_on_agent_surface(token: str):
+    from starlette.requests import Request
+
+    from app.auth.pat_resolver import resolve_token_to_user
+
+    path = "/api/v1/agents/agent-dup/runs"
+    request = Request({"type": "http", "method": "GET", "path": path, "headers": [], "query_string": b""})
+    return resolve_token_to_user(None, token, request)
+
+
+def test_agent_pat_of_a_moved_agent_authenticates_as_survivor(env):
+    _switch_on(env)
+    token = _merged_agent_pat(env)
+
+    user, reason = _resolve_on_agent_surface(token)
+
+    assert reason is None
+    assert (user["id"], user["pat_kind"]) == ("analyst1", "agent_pat")
+
+
+@pytest.mark.parametrize(
+    "left_behind",
+    [
+        "UPDATE personal_access_tokens SET user_id = 'dup1' WHERE agent_id = 'agent-dup'",
+        "UPDATE agents SET owner_user_id = 'dup1' WHERE id = 'agent-dup'",
+    ],
+    ids=["token-row", "agent"],
+)
+def test_agent_pat_left_with_the_merged_account_stays_refused(env, left_behind):
+    _switch_on(env)
+    token = _merged_agent_pat(env)
+    with env.engine.begin() as conn:
+        conn.execute(sa.text(left_behind))
+
+    assert _resolve_on_agent_surface(token) == (None, "deactivated")
+
+
+def _mcp_oauth_token(**claims) -> str:
+    import time
+    import uuid
+    from datetime import timedelta
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import oauth_clients_repo
+
+    token = create_access_token(
+        "dup1",
+        DUPLICATE,
+        expires_delta=timedelta(hours=1),
+        token_id=uuid.uuid4().hex,
+        typ="session",
+        extra_claims={"scope": "mcp-oauth", **claims},
+    )
+    oauth_clients_repo().save_access_token(
+        token=token, client_id="test-connector", scopes=[], expires_at=int(time.time()) + 3600, subject="dup1"
+    )
+    return token
+
+
+def test_mcp_oauth_token_of_merged_account_authenticates_as_survivor(env):
+    _switch_on(env)
+    token = _mcp_oauth_token()
+    assert _api_merge(env).status_code == 200
+
+    me = env.client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+
+    assert me.status_code == 200, me.text
+    assert me.json()["account_id"] == "analyst1"
+
+
+def test_mcp_oauth_token_whose_row_stayed_with_the_merged_account_stays_refused(env):
+    from app.auth.jwt import create_access_token
+
+    _switch_on(env)
+    token = _mcp_oauth_token()
+    browser_session = create_access_token("dup1", DUPLICATE)
+    assert _api_merge(env).status_code == 200
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE oauth_access_tokens SET subject = 'dup1'"))
+
+    for credential in (token, browser_session):
+        assert env.client.get("/api/me", headers={"Authorization": f"Bearer {credential}"}).status_code == 401
+
+
+def test_streamable_mcp_caller_after_a_merge_is_the_survivor(env, monkeypatch):
+    import asyncio
+
+    import app.api.mcp_streamable as streamable
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    pat = _mint_pat(env, "dup1", DUPLICATE)["Authorization"].removeprefix("Bearer ")
+    _agent("dup1")
+    chat = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.WEB, agent_id="agent-dup")
+    engine_token = _mcp_oauth_token(chat_session_id=chat.id)
+    _merge()
+    provider = AgnesMCPOAuthProvider()
+
+    pat_access = asyncio.run(provider.load_access_token(pat))
+    monkeypatch.setattr(streamable, "get_access_token", lambda: pat_access)
+    assert streamable._current_caller_id() == "analyst1"
+
+    engine_access = asyncio.run(provider.load_access_token(engine_token))
+    monkeypatch.setattr(streamable, "get_access_token", lambda: engine_access)
+    assert streamable._current_caller_id() == "analyst1"
+    assert streamable._current_caller_agent_id() == "agent-dup"
+
+
 def test_replayed_merge_through_the_api_revokes_and_stops_nothing_again(env, monkeypatch):
     import app.api.users as users_api
 
