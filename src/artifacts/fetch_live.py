@@ -28,7 +28,7 @@ AUTHORIZATION_KINDS = frozenset({NEEDS_CONNECTION, FORBIDDEN, UNAVAILABLE, CHANG
 REFUSAL_KINDS = frozenset({NEEDS_CONNECTION, FORBIDDEN, UNAVAILABLE, BUDGET_EXHAUSTED})
 LEASE_PREFIX = "artfetch-run"
 LEASE_MARGIN_S = 30
-WAIT_POLL_S = 0.1
+WAIT_RECHECK_S = 1.0
 SQL_TRANSIENT = frozenset(
     {"sql_timeout", "sql_resource_limit", "sql_output_too_large", "sql_isolation_unavailable", "sql_child_failed"}
 )
@@ -88,7 +88,7 @@ def credential_identity(source: dict | None, user_id: str) -> str | None:
         row = mcp_user_oauth_tokens_repo().get(source["id"], user_id)
         if row is None:
             return None
-        material: Any = ["oauth", row.get("created_at"), row.get("updated_at")]
+        material: Any = ["oauth", row.get("created_at")]
     else:
         from src.repositories import per_user_secrets_repo
 
@@ -283,6 +283,7 @@ class Context:
     prior_refreshed_at: str | None
     attempt: str
     expires_at: str
+    ttl_s: int = 0
     deadline: float = 0.0
     run_id: str = field(default_factory=lambda: uuid4().hex)
 
@@ -330,17 +331,18 @@ class Context:
 def _first_failure(manifest: Any, run: Any) -> Failure | None:
     from src.artifacts.mcp_fetch import DEADLINE
 
-    by_source = {f.name: f.source for f in manifest.fetches}
+    failures: list[Failure] = []
     for fetch in manifest.fetches:
         result = run.fetches.get(fetch.name)
         if result is None:
-            return Failure(DEADLINE, "deadline", "the run reached its time limit")
+            failures.append(Failure(DEADLINE, "deadline", "the run reached its time limit"))
+            continue
         if not result.ok:
             message = result.message or result.reason or result.kind
             if result.kind not in AUTHORIZATION_KINDS and fetch.name not in message:
                 message = f"fetch {fetch.name}: {message}"
-            return Failure(result.kind, result.reason or result.kind, message, by_source[fetch.name], result.source_id)
-    return None
+            failures.append(Failure(result.kind, result.reason or result.kind, message, fetch.source, result.source_id))
+    return next((f for f in failures if f.authorization), failures[0] if failures else None)
 
 
 def _sql(ctx: Context, run: Any) -> dict[str, dict]:
@@ -427,6 +429,7 @@ def _single(ctx: Context, query: Any) -> Context:
         prior_refreshed_at=ctx.prior_refreshed_at,
         attempt=ctx.attempt,
         expires_at=ctx.expires_at,
+        ttl_s=ctx.ttl_s,
         deadline=ctx.deadline,
         run_id=ctx.run_id,
     )
@@ -479,38 +482,81 @@ def _execute(ctx: Context) -> dict[str, dict]:
     return _entries(ctx, run)
 
 
-@dataclass
-class Batch:
-    entries: dict[str, dict]
-    key_part: str | None
-    finish: Callable[[], dict[str, dict]] = field(default=lambda: {})
-    release: Callable[[], None] = field(default=lambda: None)
+def cache_key(artifact: dict, manifest: Any, viewer: dict, key_part: str) -> str:
+    generation = int(artifact.get("share_generation") or 0)
+    mode = artifact.get("data_mode") or "none"
+    reader = viewer.get("id") if isinstance(viewer, dict) else None
+    return f"artfetch:{artifact['id']}:{reader}:g{generation}:{mode}:{manifest.hash}:{key_part}"
 
 
-def _lease_name(run_key: str) -> str:
-    return f"{LEASE_PREFIX}:{run_key}"
+def cached_payload(
+    live: Any, artifact: dict, manifest: Any, viewer: dict | None, key_part: str | None = None
+) -> dict | None:
+    if not isinstance(viewer, dict) or not viewer.get("id") or not getattr(manifest, "fetches", None):
+        return None
+    part = key_part or current_key_part(live, artifact, manifest, viewer)
+    raw = live.cache.kv_get(cache_key(artifact, manifest, viewer, part))
+    if not raw:
+        return None
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), dict):
+        return None
+    return payload
+
+
+def _lease_name(fetch_plan: FetchPlan) -> str:
+    return f"{LEASE_PREFIX}:{fetch_plan.run_key}:{fetch_plan.key_part}"
+
+
+def _done_channel(lease: str) -> str:
+    return f"{lease}:done"
 
 
 def _timeout_s(live: Any) -> int:
     return max(1, int(live.limits.get("query_timeout_s", 60)))
 
 
-def _in_flight(ctx: Context, owner: str) -> dict[str, dict] | None:
-    cached = ctx.live._viewer_cached(ctx.artifact, ctx.viewer, ctx.plan.key_part) or {}
-    results = cached.get("results") or {}
-    names = [q.name for q in fetch_queries(ctx.manifest)]
-    found = {name: results.get(name) for name in names}
-    if all(isinstance(e, dict) and e.get("run_id") == owner for e in found.values()):
-        return {name: dict(entry) for name, entry in found.items() if isinstance(entry, dict)}
-    return None
+def _late() -> Failure:
+    return Failure("deadline", "deadline", "the run reached its time limit before its results were kept")
 
 
-def _finisher(ctx: Context, entries: dict[str, dict]) -> Callable[[], dict[str, dict]]:
-    def finish() -> dict[str, dict]:
+def _completed(ctx: Context, run_id: str | None = None) -> dict[str, dict] | None:
+    payload = cached_payload(ctx.live, ctx.artifact, ctx.manifest, ctx.viewer, ctx.plan.key_part) or {}
+    results = payload.get("results") or {}
+    if run_id is None and str(payload.get("committed_at") or "") < ctx.attempt:
+        return None
+    found = {q.name: results.get(q.name) for q in fetch_queries(ctx.manifest)}
+    if not all(isinstance(e, dict) for e in found.values()):
+        return None
+    if run_id is not None and not all(e.get("run_id") == run_id for e in found.values()):
+        return None
+    return {name: dict(entry) for name, entry in found.items() if isinstance(entry, dict)}
+
+
+class Batch:
+    def __init__(
+        self,
+        entries: dict[str, dict],
+        ctx: Context | None = None,
+        *,
+        store: bool = False,
+        lease: str | None = None,
+    ) -> None:
+        self.entries = entries
+        self.ctx = ctx
+        self.store = store
+        self.lease = lease
+        self._released = threading.Event()
+
+    def finish(self) -> dict[str, dict]:
+        ctx = self.ctx
+        if ctx is None:
+            return self.entries
         if _clock() >= ctx.deadline:
-            return ctx.failed(
-                Failure("deadline", "deadline", "the run reached its time limit before its results were kept")
-            )
+            return ctx.failed(_late())
 
         def recheck() -> Failure | None:
             failure = gate_failure(ctx.manifest, ctx.viewer, ctx.artifact)
@@ -527,9 +573,66 @@ def _finisher(ctx: Context, entries: dict[str, dict]) -> Callable[[], dict[str, 
         failure = _without_memo(recheck)
         if failure is not None:
             return ctx.failed(failure)
+        if _clock() >= ctx.deadline:
+            return ctx.failed(_late())
+        return self.entries
+
+    def commit(self, conn: Any) -> dict[str, dict]:
+        entries = self.finish()
+        ctx = self.ctx
+        if ctx is None or not self.store or self.lease is None:
+            return entries
+        live = ctx.live
+        key = cache_key(ctx.artifact, ctx.manifest, ctx.viewer, ctx.plan.key_part)
+        live.data_repo.lock_viewer_cache(conn, key)
+        latest = cached_payload(live, ctx.artifact, ctx.manifest, ctx.viewer, ctx.plan.key_part) or {}
+        if str(latest.get("refreshed_at") or "") > ctx.attempt:
+            return entries
+        if live.cache.lease_owner(self.lease) != ctx.run_id:
+            return entries
+        payload = {
+            "refreshed_at": ctx.attempt,
+            "committed_at": datetime.now(UTC).isoformat(),
+            "run_id": ctx.run_id,
+            "results": entries,
+        }
+        live.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=max(1, ctx.ttl_s))
         return entries
 
-    return finish
+    def release(self) -> None:
+        if self.ctx is None or self.lease is None or self._released.is_set():
+            return
+        self._released.set()
+        cache = self.ctx.live.cache
+        cache.lease_release(self.lease, self.ctx.run_id)
+        try:
+            cache.publish(_done_channel(self.lease), self.ctx.run_id)
+        except Exception:
+            log.warning("artifacts: could not announce the end of a fetch run", exc_info=True)
+
+
+def _busy(ctx: Context) -> Batch:
+    return Batch(
+        ctx.failed(Failure(BUSY, "in_flight", "these numbers were still being fetched; refresh again shortly"))
+    )
+
+
+def _wait_for(cache: Any, lease: str, owner: str, deadline: float) -> None:
+    done = threading.Event()
+    unsubscribe = None
+    try:
+        unsubscribe = cache.subscribe(_done_channel(lease), lambda _message: done.set())
+    except Exception:
+        log.warning("artifacts: no completion channel for a fetch run; re-reading the lease", exc_info=True)
+    try:
+        while cache.lease_owner(lease) == owner:
+            remaining = deadline - _clock()
+            if remaining <= 0:
+                return
+            done.wait(min(WAIT_RECHECK_S, remaining))
+    finally:
+        if unsubscribe is not None:
+            unsubscribe()
 
 
 def run(
@@ -543,6 +646,7 @@ def run(
     prior_refreshed_at: str | None,
     attempt: str,
     expires_at: str,
+    ttl_s: int,
 ) -> Batch:
     ctx = Context(
         live=live,
@@ -554,50 +658,37 @@ def run(
         prior_refreshed_at=prior_refreshed_at,
         attempt=attempt,
         expires_at=expires_at,
+        ttl_s=ttl_s,
     )
     if not fetch_queries(manifest):
-        return Batch({}, None)
+        return Batch({})
     timeout = _timeout_s(live)
     ctx.deadline = _clock() + timeout
     failure = _without_memo(lambda: gate_failure(manifest, viewer, artifact))
     if failure is not None:
-        return Batch(ctx.failed(failure), fetch_plan.key_part)
-    lease = _lease_name(fetch_plan.run_key)
+        return Batch(ctx.failed(failure))
+    lease = _lease_name(fetch_plan)
     cache = live.cache
-    while True:
-        if cache.lease_acquire(lease, ctx.run_id, ttl_s=timeout + LEASE_MARGIN_S):
-            break
+    while not cache.lease_acquire(lease, ctx.run_id, ttl_s=timeout + LEASE_MARGIN_S):
         owner = cache.lease_owner(lease)
-        if owner is None:
-            if _clock() >= ctx.deadline:
-                return Batch(
-                    ctx.failed(Failure(BUSY, "in_flight", "these numbers were still being fetched; refresh again")),
-                    fetch_plan.key_part,
-                )
-            continue
-        while cache.lease_owner(lease) == owner and _clock() < ctx.deadline:
-            time.sleep(WAIT_POLL_S)
-        shared = _in_flight(ctx, owner)
-        if shared is not None:
-            return Batch(shared, fetch_plan.key_part)
+        if owner is not None:
+            _wait_for(cache, lease, owner, ctx.deadline)
+            shared = _completed(ctx, owner)
+            if shared is not None:
+                return Batch(shared, ctx)
         if _clock() >= ctx.deadline:
-            return Batch(
-                ctx.failed(Failure(BUSY, "in_flight", "these numbers were still being fetched; refresh again shortly")),
-                fetch_plan.key_part,
-            )
-    released = threading.Event()
-
-    def release() -> None:
-        if not released.is_set():
-            released.set()
-            cache.lease_release(lease, ctx.run_id)
-
+            return _busy(ctx)
+    batch = Batch({}, ctx, store=True, lease=lease)
     try:
-        entries = _execute(ctx)
+        done = _completed(ctx)
+        if done is not None:
+            batch.release()
+            return Batch(done, ctx)
+        batch.entries = _execute(ctx)
     except BaseException:
-        release()
+        batch.release()
         raise
-    return Batch(entries, fetch_plan.key_part, finish=_finisher(ctx, entries), release=release)
+    return batch
 
 
 def public(entry: dict) -> dict:
@@ -629,6 +720,7 @@ def reader_fields(result: dict) -> dict[str, Any]:
     if kind in REFUSAL_KINDS:
         refusal: dict[str, Any] = {"kind": kind, "source": result.get("source")}
         if kind == NEEDS_CONNECTION:
+            refusal["source_id"] = result.get("source_id")
             try:
                 refusal["connect_url"] = connect_url(result.get("source_id"))
             except Exception:
@@ -680,22 +772,35 @@ class ServeCheck:
         return None
 
     def withheld(self, result: dict, failure: Failure) -> dict:
-        from src.artifacts.live_data import _viewer_carry_forward
+        return withheld_entry(failure, result.get("last_attempt_at"), result.get("run_date"))
 
-        entry = _viewer_carry_forward(None, None, failure.message, result.get("last_attempt_at"))
-        entry.update(
-            over=OVER_FETCHES,
-            state=failure.kind,
-            reason=failure.reason,
-            source=failure.source,
-            source_id=failure.source_id,
-            stale=False,
-            run_date=result.get("run_date"),
-            completeness={"complete": False, "reason": failure.kind, "fetches": {}},
-        )
-        if failure.kind == NEEDS_CONNECTION and failure.source:
-            entry["error_connection"] = failure.source
-        return entry
+
+def withheld_entry(failure: Failure, last_attempt_at: str | None = None, run_date: str | None = None) -> dict:
+    from src.artifacts.live_data import _viewer_carry_forward
+
+    entry = _viewer_carry_forward(None, None, failure.message, last_attempt_at)
+    entry.update(
+        over=OVER_FETCHES,
+        state=failure.kind,
+        reason=failure.reason,
+        source=failure.source,
+        source_id=failure.source_id,
+        stale=False,
+        run_date=run_date,
+        completeness={"complete": False, "reason": failure.kind, "fetches": {}},
+    )
+    if failure.kind == NEEDS_CONNECTION and failure.source:
+        entry["error_connection"] = failure.source
+    return entry
+
+
+def refused_entry(manifest: Any, viewer: Any, artifact: dict) -> dict | None:
+    try:
+        failure = gate_failure(manifest, viewer, artifact)
+    except Exception:
+        log.warning("artifacts: could not check access to an artifact's fetches", exc_info=True)
+        failure = Failure(FORBIDDEN, "unverifiable", "your access to these numbers could not be verified")
+    return None if failure is None else withheld_entry(failure)
 
 
 def manifest_fetches(manifest: Any) -> list[dict[str, Any]]:
