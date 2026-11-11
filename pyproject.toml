@@ -136,6 +136,7 @@ server = [
     "adbc-driver-snowflake>=1.0.0",
     "soxr>=0.5",
     "resvg-py>=0.5.0",
+    "ironcalc==0.9.1",
     "websockets>=13",
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",

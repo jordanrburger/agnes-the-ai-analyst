@@ -1067,6 +1067,7 @@ def reader_menu_script_tag(
     page_id: str | None = None,
     pages_url: str | None = None,
     open_comments: int | None = None,
+    xlsx: bool = False,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1139,6 +1140,10 @@ def reader_menu_script_tag(
     so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
     "Copy for an AI assistant" hands over name the product the reader uses.
     Omitted when empty; the script then falls back to "Agnes".
+
+    ``xlsx`` marks the version being read as a Sheet, so the menu offers
+    "Download xlsx" (``/sheet.xlsx`` of that version). Omitted for every
+    other version.
     """
     attrs = (
         '<script src="/_static/reader-menu.js"'
@@ -1176,6 +1181,8 @@ def reader_menu_script_tag(
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:
         attrs += ' data-numbers="1"'
+    if xlsx:
+        attrs += ' data-xlsx="1"'
     if space_parent is not None:
         return_path = space_return_path(space_parent)
         attrs += f' data-space-title="{html.escape(space_parent["title"], quote=True)}"'

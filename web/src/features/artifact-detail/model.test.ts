@@ -19,7 +19,11 @@ import {
   shareLinks,
 } from './model'
 
-const artifact = (over: Partial<ArtifactDetail> = {}): ArtifactDetail => ({ id: 'a1', ...over })
+const artifact = (over: Partial<ArtifactDetail> = {}): ArtifactDetail => ({
+  id: 'a1',
+  content_kind: 'document',
+  ...over,
+})
 const version = (number: number): ArtifactVersion => ({ number })
 
 describe('artifact detail model', () => {

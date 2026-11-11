@@ -3,14 +3,26 @@ import { addPersonProblem, groupAudience, passwordProblem, reachChoices, reachOf
 
 describe('reachOf', () => {
   it('reads the reach from visibility and the instance audience', () => {
-    expect(reachOf({ id: 'a', visibility: 'public' })).toBe('public')
-    expect(reachOf({ id: 'a', visibility: 'public' }, false)).toBe('private')
-    expect(reachOf({ id: 'a', visibility: 'instance', instance_audience: 'everyone' })).toBe(
-      'everyone',
-    )
-    expect(reachOf({ id: 'a', visibility: 'instance', instance_audience: 'shared' })).toBe(
+    expect(reachOf({ id: 'a', content_kind: 'document', visibility: 'public' })).toBe('public')
+    expect(reachOf({ id: 'a', content_kind: 'document', visibility: 'public' }, false)).toBe(
       'private',
     )
+    expect(
+      reachOf({
+        id: 'a',
+        content_kind: 'document',
+        visibility: 'instance',
+        instance_audience: 'everyone',
+      }),
+    ).toBe('everyone')
+    expect(
+      reachOf({
+        id: 'a',
+        content_kind: 'document',
+        visibility: 'instance',
+        instance_audience: 'shared',
+      }),
+    ).toBe('private')
   })
 
   it('leaves the public link out when the instance turns it off', () => {

@@ -607,6 +607,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/pages": ("artifact page list", "artifact_page_list"),
     "/api/artifacts/{artifact_id}/pages/{page_id}": ("artifact page show", "artifact_page_get"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/content": ("artifact page read", "artifact_page_read"),
+    "/api/artifacts/sheets": ("artifact sheet create", "artifact_sheet_create"),
+    "/api/artifacts/{artifact_id}/sheet": ("artifact sheet show", "artifact_sheet_read"),
+    "/api/artifacts/{artifact_id}/sheet/range": ("artifact sheet read", "artifact_sheet_read"),
+    "/api/artifacts/{artifact_id}/sheet/apply": ("artifact sheet write", "artifact_sheet_write"),
+    "/api/artifacts/{artifact_id}/sheet/publish": ("artifact sheet publish", "artifact_sheet_publish"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/versions": ("artifact page versions", "artifact_page_versions"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/restore": ("artifact page restore", "artifact_page_restore"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/move": ("artifact page move", "artifact_page_move"),
@@ -5656,6 +5661,26 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/computers/{computer_id}/start": (
         "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer start`. No MCP tool by design: the "
         "agent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
+    ),
+    "/api/artifacts/{artifact_id}/sheet/changes": (
+        "the Sheet editor's 3-second poll for engine diffs, with `agnes artifact sheet changes`; opaque engine "
+        "bytes an agent cannot use, so no MCP tool (an agent reads cells with artifact_sheet_read)"
+    ),
+    "/api/artifacts/{artifact_id}/sheet/workbook": (
+        "binary workbook download (engine bytes or xlsx) for the editor and `agnes artifact sheet export`; "
+        "no MCP tool, an agent reads cells with artifact_sheet_read"
+    ),
+    "/api/artifacts/{artifact_id}/sheet/import": (
+        "multipart xlsx upload that replaces the draft, from the editor and `agnes artifact sheet import`; "
+        "binary file upload, no MCP tool"
+    ),
+    "/api/artifacts/{artifact_id}/sheet/reset": (
+        "a person with manage access drops every editor's unpublished edits, from the editor and "
+        "`agnes artifact sheet reset`; agents are refused, so no MCP tool"
+    ),
+    "/api/artifacts/{artifact_id}/sheet/rebase": (
+        "recovery after base_not_head, from the editor and `agnes artifact sheet rebase`; the publish tool "
+        "tells the agent to hand it to the person, so no MCP tool"
     ),
 }
 

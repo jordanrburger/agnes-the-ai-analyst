@@ -96,6 +96,7 @@ class ArtifactOut(ArtifactReaderUrls):
     created_by_agent_id: str | None = None
     created_by_context: dict[str, Any] | None = None
     title: str | None = None
+    content_kind: Literal["document", "sheet"] = "document"
     visibility: str | None = None
     instance_audience: str | None = None
     password_epoch: int | None = None
@@ -232,9 +233,12 @@ class ArtifactEditEntry(_Out):
     state: Literal["edit", "final"] = Field(
         description="edit: the caller can start editing; final: the artifact is Final, so it is reopened as a draft first."
     )
-    route: Literal["editor", "agnes"] = Field(
+    route: Literal["editor", "sheet", "agnes"] = Field(
         default="editor",
-        description="editor: open the web editor (POST /api/artifacts/working-copies); agnes: open agnes_url instead.",
+        description=(
+            "editor: open the web editor (POST /api/artifacts/working-copies); sheet: open the Sheet editor; "
+            "agnes: open agnes_url instead."
+        ),
     )
     reason: str | None = Field(
         default=None, description="Why the web editor cannot keep this page, when route is agnes."
@@ -1648,7 +1652,7 @@ class ArtifactKnowledgeAsOf(_Out):
 
 class ArtifactKnowledgePage(_Out):
     reader_url: str | None = None
-    source_type: Literal["markdown", "html"] = "markdown"
+    source_type: Literal["markdown", "html", "sheet"] = "markdown"
     id: str
     canonical_id: str | None = None
     kind: Literal["home", "page"] | None = None

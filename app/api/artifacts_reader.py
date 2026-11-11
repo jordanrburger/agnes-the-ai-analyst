@@ -268,6 +268,7 @@ _DOCUMENT_ENDPOINTS = frozenset(
         "review",
         "source",
         "export_markdown",
+        "sheet_workbook",
         "reader_page",
         "reader_page_version",
         "reader_page_raw",
@@ -2068,7 +2069,11 @@ def _menu_tail(
                 elif number is not None and page.get("head_version") == number:
                     entry = edit_entry(request.app, ctx.user, pub, ctx.level, page)
                 if entry is not None and entry.state == "edit":
-                    if entry.route == "agnes" and entry.agnes_url:
+                    if entry.route == "sheet":
+                        from app.artifacts.edit_entry import sheet_editor_path
+
+                        edit_url = origin + sheet_editor_path(str(pub["id"]))
+                    elif entry.route == "agnes" and entry.agnes_url:
                         edit_url = origin + entry.agnes_url
                     elif page is None:
                         edit_url = manage_url + "?edit=1"
@@ -2123,6 +2128,7 @@ def _menu_tail(
         space_home=space_home,
         copy_path=copy_path,
         open_comments=open_comments,
+        xlsx=page is None and _serves_sheet(ctx, number if number is not None else pub.get("head_version")),
         page_id=str(page["id"]) if page is not None else None,
         pages_url=(
             "/p/"
@@ -2134,6 +2140,12 @@ def _menu_tail(
         else None,
     )
     return ("\n" + tag).encode("utf-8")
+
+
+def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:
+    if ctx.artifact.get("content_kind") != "sheet" or number is None:
+        return False
+    return _version_source(ctx, int(number)) == "sheet"
 
 
 NUMBERS_DATA_MODES = ("shared", "viewer")
@@ -3431,9 +3443,52 @@ def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ
     return _document_response(_open_document(ctx, number, source="raw"), request=request)
 
 
-def _attachment_disposition(pub: dict, number: int) -> str:
+def _attachment_disposition(pub: dict, number: int, extension: str = "html") -> str:
     stem = re.sub(r"[^A-Za-z0-9._-]+", "-", str(pub.get("title") or "")).strip("-.")[:80] or "artifact"
-    return f'attachment; filename="{stem}-v{number}.html"'
+    return f'attachment; filename="{stem}-v{number}.{extension}"'
+
+
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.get("/p/{share_id}/sheet.xlsx", dependencies=[Depends(_require_host_scope)])
+def sheet_workbook(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
+    """The published workbook of a Sheet, as an ``.xlsx`` attachment.
+
+    The version is the one this reader would see: the head (which follows
+    a pin), or ``?v=N`` when it names a live version. Only published
+    versions are ever served. A version that is not a Sheet answers
+    ``404 no_workbook``. Delivery follows ``artifacts.download_mode`` like
+    ``/raw?download=1``: a presigned redirect, or the bytes through this
+    process when the store cannot presign or the mode is ``stream``.
+    """
+    from app.instance_config import effective_download_mode
+
+    svc = _service()
+    if v is not None:
+        _require_version_visibility(ctx, v)
+        number = v
+    else:
+        head = ctx.artifact.get("head_version")
+        if head is None:
+            raise NotFound("this artifact has no live version")
+        number = int(head)
+    if effective_download_mode(getattr(svc, "store", None)) == "stream":
+        try:
+            chunks = svc.stream_workbook(ctx.artifact_id, number)
+            first = next(chunks, b"")
+        except KeyError as exc:
+            raise NotFound("the stored workbook is missing from the object store") from exc
+        _record_read(ctx, number, source="raw")
+        response: Response = StreamingResponse(_bounded(_Primed(first, chunks)), media_type=XLSX_MEDIA_TYPE)
+        response.headers["content-disposition"] = _attachment_disposition(ctx.artifact, number, "xlsx")
+    else:
+        location = svc.presign_download(ctx.artifact_id, number, kind="workbook")
+        _record_read(ctx, number, source="raw")
+        response = RedirectResponse(location, status_code=302)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
 
 
 @router.get("/p/{share_id}/v/{number}", dependencies=[Depends(_require_host_scope)])

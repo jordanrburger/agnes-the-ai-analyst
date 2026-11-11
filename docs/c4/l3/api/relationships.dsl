@@ -293,7 +293,7 @@ apiMcpConnector -> keboola "Runs keboola-mcp-server with the connection's token 
 apiMcpConnector -> packageIndex "uv fetches the pinned keboola-mcp-server on first use" "HTTPS"
 
 apiArtifacts -> wkLlmClient "Editor assistant turn on the configured provider" "in-process"
-apiArtifacts -> apiArtifactsService "Publishes, versions, comments, decisions, watches and settings" "in-process"
+apiArtifacts -> apiArtifactsService "Publishes, versions, comments, decisions, watches and settings; creates a Sheet and publishes its draft with the rendered page and workbook" "in-process"
 apiArtifacts -> apiArtifactKnowledgeSpaces "Composes readable pages and Space memberships into the knowledge bundle" "in-process"
 apiArtifactKnowledgeSpaces -> apiArtifactsService "Builds and publishes page versions through the shared author and blob protocol" "in-process"
 apiArtifactsService -> apiArtifactKnowledgeSpaces "Checks explicit content editing grants and publishes additional page versions" "in-process"
@@ -318,6 +318,7 @@ apiWorkflows -> apiKnowledgeSearch "Searches one pinned collection as the workfl
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"
 apiArtifacts -> apiSearchModelClient "Embeds a search query and re-ranks the best artifacts the caller may read" "in-process"
+apiArtifacts -> apiSheetEngine "Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation" "subprocess"
 apiSearchModelClient -> searchModels "Embedding and re-ranking requests from separate worker processes that keep their connections to the server open, killed at the call deadline" "HTTPS"
 apiSearchModelClient -> appState "Reads the search model API key from the vault on every call" "SQL"
 apiArtifacts -> appState "Artifacts tables, and the editor assistant's per-day spend reservations" "SQL"

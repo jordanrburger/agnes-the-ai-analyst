@@ -1960,3 +1960,20 @@ def test_a_page_file_over_a_lowered_html_limit_is_refused_with_the_setting_named
     assert refused.status_code == 422 and detail["error"] == "archive_invalid"
     assert detail["reason"] == "file_too_large"
     assert "max_html_bytes" in detail["hint"]
+
+
+def test_an_archive_naming_a_sheet_version_is_refused_before_anything_is_written(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    keys = set(fake_store.objects)
+
+    def as_sheet(files, manifest):
+        _home(manifest)[0]["source_type"] = "sheet"
+
+    detail = _refused(c, tok, _rewrite(archive, as_sheet), "archive_invalid")
+    assert detail["reason"] == "unsupported" and detail["member"] == "revisions[home:v1]"
+    assert set(fake_store.objects) == keys
