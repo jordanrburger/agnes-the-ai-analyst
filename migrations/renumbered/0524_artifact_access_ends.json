@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0524_sync_state_disk_wait"
+  ],
+  "stamp": "0525_artifact_access_ends"
+}

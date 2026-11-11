@@ -1,7 +1,7 @@
 """artifact_access_ends: one end date per access target of an artifact (public link, Everyone, a group, a person).
 
-Revision ID: 0524_artifact_access_ends
-Revises: 0523_data_app_jobs
+Revision ID: 0525_artifact_access_ends
+Revises: 0524_sync_state_disk_wait
 Create Date: 2026-11-11
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import UUID
 
-revision: str = "0524_artifact_access_ends"
-down_revision: str | Sequence[str] | None = "0523_data_app_jobs"
+revision: str = "0525_artifact_access_ends"
+down_revision: str | Sequence[str] | None = "0524_sync_state_disk_wait"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
