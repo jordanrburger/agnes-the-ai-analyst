@@ -15,11 +15,7 @@ const isEnded = (endsAt: string) => Date.parse(endsAt) <= Date.now()
 
 export function AccessEndNote({ endsAt }: { endsAt: string | null | undefined }) {
   if (!endsAt) return null
-  return (
-    <span className="tw:text-xs tw:text-muted-foreground">
-      {endSummary(endsAt)}
-    </span>
-  )
+  return <span className="tw:text-xs tw:text-muted-foreground">{endSummary(endsAt)}</span>
 }
 
 export function AccessEndField({
