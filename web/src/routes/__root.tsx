@@ -11,7 +11,7 @@ import type { Bootstrap, PageError } from '../bootstrap'
 import { useTellPaneUnavailable } from '../embeddedUnavailable'
 import { pageBootstrap } from '../pageData'
 import { clientGate, createGateMemory, OPEN, type Gate } from '../routeGate'
-import { servedAsSpa, shellKey } from '../routePattern'
+import { isServerPath, servedAsSpa, shellKey } from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   beforeLoad: async ({ context, location }): Promise<{ gate: Gate; bootstrap: Bootstrap }> => {
@@ -74,7 +74,8 @@ function ServerGate() {
 function GatedPage() {
   const { bootstrap, embedded, gate } = Route.useRouteContext()
   const { pathname } = useLocation()
-  if (bootstrap.error && pathname === bootstrap.route) return <ErrorState error={bootstrap.error} />
+  if (bootstrap.error && isServerPath(pathname, bootstrap.route))
+    return <ErrorState error={bootstrap.error} />
   if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
   if (
     !embedded &&
@@ -127,9 +128,10 @@ export function legacyHandoffUrl(pathname: string, search: string, hash: string)
 function LegacyHandoff() {
   const { bootstrap } = Route.useRouteContext()
   const { pathname } = useLocation()
-  const shellAnswered = pathname === bootstrap.route && bootstrap.error
+  const answeredHere = isServerPath(pathname, bootstrap.route)
+  const shellAnswered = answeredHere && bootstrap.error
   const isServerSpaRoute = servedAsSpa(bootstrap.routes, pathname) || Boolean(shellAnswered)
-  const notFound = bootstrap.not_found === true && pathname === bootstrap.route
+  const notFound = bootstrap.not_found === true && answeredHere
   useEffect(() => {
     if (!isServerSpaRoute && !notFound) {
       handoff.go(legacyHandoffUrl(pathname, window.location.search, window.location.hash))

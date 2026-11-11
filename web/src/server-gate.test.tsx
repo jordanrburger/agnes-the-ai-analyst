@@ -142,3 +142,19 @@ describe('moving to another chrome', () => {
     await waitFor(() => expect(go).toHaveBeenCalledWith(PILOT))
   })
 })
+
+describe('a path the server answered with its not-found page', () => {
+  it.each([
+    ['/%2F%2Fevil.example.com', '///evil.example.com'],
+    ['/%5Cevil.example.com', '/\\evil.example.com'],
+    ['/%FF', '/\uFFFD'],
+    ['/caf%C3%A9', '/café'],
+    ['/%EF%BB%BFa', '/\uFEFFa'],
+  ])('renders %s once instead of asking the server for it again', async (url, serverRoute) => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    mountAt(url, [], { route: serverRoute, not_found: true })
+
+    expect(await screen.findByText('This page doesn’t exist')).toBeInTheDocument()
+    expect(go).not.toHaveBeenCalled()
+  })
+})
