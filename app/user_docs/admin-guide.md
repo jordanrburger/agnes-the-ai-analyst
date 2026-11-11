@@ -272,8 +272,11 @@ What to know before you run them:
     artifacts and data apps, chat channel memberships and invitations,
     workflow deputy roles, spending mandates, wallet allowances, metric
     ownership) stay on the deactivated account, so the original gains no
-    rights from it, Admin included. The report and the dry run list them by
-    name (`access_kept`); give the original any of them deliberately.
+    rights from it, Admin included. So do its own connections to outside
+    systems (data-source sign-ins and MCP source tokens and secrets); the
+    person connects them again on the original. The report and the dry run
+    list all of these by name (`access_kept`); give the original any of them
+    deliberately.
   - Its agents move to the original but are paused (`agents_paused`); an
     admin or the person resumes them. Its default agent cannot be paused, so
     its schedules and inbound triggers are switched off
@@ -320,9 +323,11 @@ What to know before you run them:
 - **Workflows.** A workflow that names the person (a bound person or a
   consent) waits until its owner saves it again.
 - **Finishing a merge.** When the report says the files step ended
-  `partial`, repeat the merge with the user ids the CLI prints, not the
-  addresses: they changed in the merge. The repeat prints the original
-  merge's counts, labelled as such, and the files this run moved. If the
+  `partial` (a file could not be moved, or the outcome could not be
+  recorded: `merge_record: error:<type>`), repeat the merge with the user ids
+  the CLI prints, not the addresses: they changed in the merge. The repeat
+  prints the original merge's counts, labelled as such, and the files this
+  run moved. If the
   original account was itself merged into a third one since, repeat it into
   that account: the refusal (`account_merged`) names it.
 - **Row-level policies.** A policy that compares the caller's email

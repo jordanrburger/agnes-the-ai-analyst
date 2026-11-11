@@ -468,7 +468,11 @@ Where the build deviated from this design:
 - The `user.merge` audit row is written right after the database part
   commits (or after the dry run's rollback, or before a replay's files
   step), so a files step that then fails cannot leave a merge unaudited; the
-  files outcome lives in `account_merges.files_status` and the report.
+  files outcome lives in `account_merges.files_status` and the report. A
+  files step that fails after the commit, including failing to record its
+  outcome, ends `partial` with a short `error:<type>` outcome (key `files` or
+  `merge_record`) and the request answers 200; repeating the merge finishes
+  it.
 - The SSO follow trusts the identity provider: a linked identity that starts
   asserting an address no account holds (from an allowed domain) takes it,
   and the real owner of that address is later refused with
@@ -505,8 +509,11 @@ Where the build deviated from this design:
   `chat_channel_artifact_grants`, user-principal `data_app_collaborators`,
   `chat_channel_members`, `chat_channel_invitations`, `workflow_deputies`,
   user-principal `spending_mandate_spenders`, `wallet_allowances`,
-  `metric_owners`) stay on the deactivated account too (excluded from the
-  move, listed in `kept_by_policy`) and are listed by name in `access_kept`,
+  `metric_owners`) and its own credentials to outside systems
+  (`source_user_credentials`, `source_oauth_flows`, `mcp_user_oauth_tokens`,
+  `mcp_user_secrets`, `mcp_oauth_flows`) stay on the deactivated account too
+  (excluded from the move, listed in `kept_by_policy`) and are listed by type
+  and id, never by value, in `access_kept`,
   so a deactivated duplicate's dormant rights, Admin included, do not pass
   to the survivor. For an active duplicate they move as before, and
   `groups_brought` lists the groups the survivor gains, marking Admin,
