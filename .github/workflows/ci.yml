@@ -412,7 +412,7 @@ jobs:
         # Their measured `.test_durations` entries are committed alongside, so
         # they shard like any other test.
         run: |
-          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
+          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM, $(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null || echo unknown)"
           shard_list="$RUNNER_TEMP/shard-files.txt"
           only=()
           if [ "$SCOPE" != full ]; then
@@ -557,7 +557,7 @@ jobs:
         id: tests
         timeout-minutes: 40
         run: |
-          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
+          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM, $(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null || echo unknown)"
           shard_list="$RUNNER_TEMP/shard-files.txt"
           only=()
           if [ "$SCOPE" != full ]; then
