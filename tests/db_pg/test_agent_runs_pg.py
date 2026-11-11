@@ -195,12 +195,14 @@ class TestClosingARun:
         assert type(read) is type(outcome)
 
     def test_an_outcome_the_column_cannot_store_does_not_keep_the_run_open(self, repo):
+        from sqlalchemy.exc import DataError
+
         from app.chat.agent_run_close import close_run_with_outcome_fallback
 
         _open(repo, "run_1")
         # The premise: Postgres refuses a NUL inside a JSON string, and the failed
         # UPDATE takes the terminal status down with it.
-        with pytest.raises(Exception):
+        with pytest.raises(DataError):
             repo.close_run("run_1", "succeeded", outcome="a\u0000b")
         assert repo.get("run_1")["status"] == "queued"
         # The fallback closes the run WITHOUT the outcome instead of stranding it.
@@ -1134,3 +1136,18 @@ def test_list_recent_for_owner_keeps_the_owners_agent_work_in_the_window(repo):
 
     assert ids == ["r_long", "r_today", "r_late_finish"]
     assert [r["id"] for r in repo.list_recent_for_owner("u_owner", since=_T0, limit=1)] == ["r_long"]
+
+
+def test_latest_run_ends_reads_each_conversations_newest_run(repo):
+    now = datetime.now(UTC)
+    _open(repo, "older", session_id="s1", started=now - timedelta(hours=1))
+    _open(repo, "newer", session_id="s1", started=now)
+    _open(repo, "other", session_id="s2", started=now)
+    repo.close_run("older", "failed", error_code="boom")
+    repo.close_run("newer", "succeeded")
+
+    ends = repo.latest_run_ends(["s1", "s2", "absent"])
+
+    assert set(ends) == {"s1", "s2"}
+    assert (ends["s1"]["status"], ends["s1"]["error_code"]) == ("succeeded", None)
+    assert repo.latest_run_ends([]) == {}

@@ -174,6 +174,7 @@ _MEMORY_STATUS_VALUES = ("pending", "active", "archived")
 # help text only (the server applies this default when `--event` is
 # omitted; not re-implemented here).
 _DEFAULT_WEBHOOK_EVENTS = ("job.completed", "job.failed")
+_DEFAULT_WEBHOOK_EVENTS_LIST = ", ".join(_DEFAULT_WEBHOOK_EVENTS)
 
 # Server default (`CreateAgentTokenRequest.expires_in_days = 90`) mirrored
 # here so the CLI's own default matches what omitting the flag would give
@@ -2207,7 +2208,7 @@ def webhooks_add(
     event: list[str] = typer.Option(
         [],
         "--event",
-        help=f"Event to subscribe (repeatable); default: {', '.join(_DEFAULT_WEBHOOK_EVENTS)}",
+        help=f"Event to subscribe (repeatable); default: {_DEFAULT_WEBHOOK_EVENTS_LIST}",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

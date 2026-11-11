@@ -165,6 +165,13 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   user: {
     get: (api, p) => api.GET('/api/users/{user_id}', path({ user_id: p.user_id ?? '' })),
   },
+  service_account: {
+    get: (api, p) =>
+      api.GET(
+        '/api/admin/service-accounts/{service_account_id}',
+        path({ service_account_id: p.service_account_id ?? '' }),
+      ),
+  },
   wallet_person: {
     get: (api, p) =>
       api.GET('/api/v1/wallet/finance/people/{user_id}', path({ user_id: p.user_id ?? '' })),

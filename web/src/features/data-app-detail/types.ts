@@ -18,6 +18,11 @@ export type DataAppDeploymentDetail = components['schemas']['DataAppDeploymentDe
 export type DataAppFile = components['schemas']['DataAppFileOut']
 export type DataAppFilesList = components['schemas']['DataAppFilesOut']
 export type DataAppFilePutResult = components['schemas']['DataAppFilePutOut']
+export type DataAppJob = components['schemas']['DataAppJobOut']
+export type DataAppJobsList = components['schemas']['DataAppJobsOut']
+export type DataAppJobRun = components['schemas']['DataAppJobRunOut']
+export type DataAppJobRunsList = components['schemas']['DataAppJobRunsOut']
+export type DataAppJobRunDetail = components['schemas']['DataAppJobRunDetailOut']
 
 export interface DataAppUsage {
   slug: string
@@ -30,6 +35,13 @@ export interface DataAppUsage {
     name: string
     email: string | null
     opens: number
+    last_opened_at: string | null
+  }[]
+  paths?: {
+    path: string
+    opens: number
+    unique_viewers: number
+    share: number
     last_opened_at: string | null
   }[]
 }
@@ -46,7 +58,7 @@ export interface DataAppQueryCost {
   period: QueryCostPeriod
   since: string
   until: string
-  data_identity: 'owner' | 'viewer'
+  data_identity: 'owner' | 'viewer' | 'service_account'
   summary: {
     queries: number
     failed: number

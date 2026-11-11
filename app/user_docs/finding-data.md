@@ -169,6 +169,8 @@ agnes graph aggregate avg --type client --attribute spend --divided-by revenue -
 
 The number covers only what you can read, so someone with more access can get a different one. It's never the company's total unless you can read everything.
 
+It also covers only what the graph holds. Extraction can miss a fact in a document, and it can record one company or person under two ids, which then count twice. So the number is exact for the graph, not proof of the true total; check a number that surprises you against the documents.
+
 It takes one value per thing per period. A value stated in two documents counts once. These are left out and counted next to the number, never guessed at:
 
 - **conflicted**: two different values for one thing, or several periods when you didn't name one. Name a period with `--period` to clear this.

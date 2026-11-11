@@ -13,6 +13,11 @@ from src.repositories import session_taxonomy_repo
 TaxonomyLevel = Literal["topic", "category", "theme"]
 
 
+def window_since(days: int) -> datetime:
+    start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start_of_today - timedelta(days=days - 1)
+
+
 def hierarchy_enabled() -> bool:
     return bool(switch_value("session_analysis_hierarchy"))
 
@@ -99,8 +104,10 @@ def get_taxonomy_health(
     at `topic` level.
     """
     until = datetime.now(UTC)
-    since = until - timedelta(days=days)
+    since = window_since(days)
     repo = session_taxonomy_repo()
-    nodes = repo.node_health(level=level, since=since, until=until)
-    unplaced = None if level == "topic" else repo.unplaced_health(since=since, until=until)
+    nodes = repo.node_health(level=level, since=since, until=until, window_on="conversation_start")
+    unplaced = (
+        None if level == "topic" else repo.unplaced_health(since=since, until=until, window_on="conversation_start")
+    )
     return {"level": level, "days": days, "since": since, "until": until, "nodes": nodes, "unplaced": unplaced}

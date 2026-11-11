@@ -190,25 +190,42 @@ export interface ChatPageProps {
   onNewChat: () => void
 }
 
+const liveConversation = async (
+  client: Pick<ReturnType<typeof chatApi>, 'agentConversations'>,
+  agentRef: string,
+  profilePending: boolean,
+  profile: PickerAgent | undefined,
+): Promise<{ session_id: string } | null> => {
+  if (profilePending || profile?.is_default === true) return null
+  const listed = await client.agentConversations(agentRef)
+  return listed.live_session_id ? { session_id: listed.live_session_id } : null
+}
+
 export const usePaneMainConversation = ({
   client,
   chatId,
   agentRef,
-  enabled,
+  conversations,
+  profiles,
   profilePending,
   profile,
   onOpen,
 }: {
-  client: Pick<ReturnType<typeof chatApi>, 'rail' | 'agents' | 'ensureMainConversation'>
+  client: Pick<
+    ReturnType<typeof chatApi>,
+    'rail' | 'agents' | 'ensureMainConversation' | 'agentConversations'
+  >
   chatId: string | null
   agentRef: string | null
-  enabled: boolean
+  conversations: boolean
+  profiles: boolean
   profilePending: boolean
   profile: PickerAgent | undefined
   onOpen: (id: string) => void
 }) => {
   const [looked, setLooked] = useState<string | null>(null)
-  const looking = agentRef !== null && enabled && chatId === null && looked !== agentRef
+  const looking =
+    agentRef !== null && (conversations || profiles) && chatId === null && looked !== agentRef
   const open = useRef(onOpen)
   useEffect(() => {
     open.current = onOpen
@@ -216,33 +233,34 @@ export const usePaneMainConversation = ({
   useEffect(() => {
     if (!looking || agentRef === null) return
     let cancelled = false
-    findMainConversation(client, agentRef)
-      .then((sessionId) => {
-        if (sessionId) return { session_id: sessionId }
-        if (
-          cancelled ||
-          profilePending ||
-          profile?.is_default !== false ||
-          isAgentPaused(profile) ||
-          profile.status === 'paused'
-        )
-          return null
-        return client.ensureMainConversation(agentRef)
-      })
-      .then(
-        (main) => {
-          if (cancelled) return
-          if (main || !profilePending) setLooked(agentRef)
-          if (main) open.current(main.session_id)
-        },
-        () => {
-          if (!cancelled) setLooked(agentRef)
-        },
-      )
+    const found = conversations
+      ? findMainConversation(client, agentRef).then((sessionId) => {
+          if (sessionId) return { session_id: sessionId }
+          if (
+            cancelled ||
+            profilePending ||
+            profile?.is_default !== false ||
+            isAgentPaused(profile) ||
+            profile.status === 'paused'
+          )
+            return null
+          return client.ensureMainConversation(agentRef)
+        })
+      : liveConversation(client, agentRef, profilePending, profile)
+    found.then(
+      (main) => {
+        if (cancelled) return
+        if (main || !profilePending) setLooked(agentRef)
+        if (main) open.current(main.session_id)
+      },
+      () => {
+        if (!cancelled) setLooked(agentRef)
+      },
+    )
     return () => {
       cancelled = true
     }
-  }, [looking, agentRef, client, profilePending, profile])
+  }, [looking, conversations, agentRef, client, profilePending, profile])
   return looking
 }
 
@@ -912,7 +930,8 @@ export const ChatPage = ({
     client,
     chatId,
     agentRef: embeddedAgent,
-    enabled: agentConversations,
+    conversations: agentConversations,
+    profiles: agentProfiles,
     profilePending: agentsPending,
     profile: embeddedProfile,
     onOpen: (id) => {

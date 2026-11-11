@@ -531,12 +531,18 @@ def _audit(action: str, owner_id: str, row: dict[str, Any], result: str = "succe
     )
 
 
+def _with_own_agent(agent_id: str, owner: dict[str, Any]) -> bool:
+    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    return not agent_id or (agent is not None and str(agent.get("owner_user_id")) == str(owner["id"]))
+
+
 def _human_turn(session_id: str, owner: dict[str, Any]) -> bool:
     session = chat_session_repo().get_session(session_id)
-    if session is None:
+    agent_id = str(getattr(session, "agent_id", None) or "")
+    if session is None or not _with_own_agent(agent_id, owner):
         return False
     try:
-        verified_human_turn(owner, session_id, str(getattr(session, "agent_id", None) or ""), HUMAN_CHAT_SURFACES)
+        verified_human_turn(owner, session_id, agent_id, HUMAN_CHAT_SURFACES)
     except HumanTurnRefused:
         return False
     return True
@@ -746,7 +752,7 @@ def change_agent_settings(
     authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
+    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
     session_id, owner_id, _email = principal
     owner = _owner(owner_id)
     session = chat_session_repo().get_session(session_id)

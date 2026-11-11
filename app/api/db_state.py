@@ -3,6 +3,7 @@
 Spec: docs/superpowers/specs/2026-05-27-db-backend-state-machine-design.md
 """
 from __future__ import annotations
+import ipaddress
 import json
 import os
 import re
@@ -10,7 +11,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -23,6 +24,9 @@ from src.db_state_machine import (
     allowed_transitions,
     read_backend_state,
 )
+
+if TYPE_CHECKING:
+    import ipaddress
 
 router = APIRouter(prefix="/api/admin/db", tags=["admin-db"])
 

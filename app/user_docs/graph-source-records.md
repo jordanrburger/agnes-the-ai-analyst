@@ -73,7 +73,7 @@ Pick a registered table that holds one row per organisation, such as your CRM's 
   anyone.
 - **A skill or an organisational memory item is linked** to an organisation when it names exactly one row.
   The name has to be written whole and capitalised as on the list. A one-word name counts only with its legal
-  form, as in "Quillfeather, Inc.", or written with an inner capital, as in "TessaLoop", so a skill that says "heron
+  form, as in "Quillfeather, Inc." or "Quillfeather a.s.", or written with an inner capital, as in "TessaLoop", so a skill that says "heron
   sightings" is not linked to an account called Heron. A memory item's listed entities count however they're
   written.
 - **A name that matches two or more rows links to neither.** "Acme Ltd" and "Acme Inc" have the same name

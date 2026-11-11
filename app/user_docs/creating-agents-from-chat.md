@@ -31,10 +31,11 @@ Ask in chat to change an agent you own: "call yourself Deal Desk", "be more
 formal", "also use the Sales data", "send me the brief at 7:30". In your own
 turn the change is made at once, and the chat shows what changed with an
 **Undo** button. For long text such as instructions the card shows only the
-lines that changed. When a scheduled run or another agent asks for a change, or a
+lines that changed. When a scheduled run or another agent asks for a change, when
+you ask from a chat with an agent someone else shared with you, or when a
 change would let the agent do more (a connection signed in with your account,
-a new allowed action), nothing changes until you press **Apply change** on the
-card; **Decline** drops it.
+a new allowed action, resuming a paused agent), nothing changes until you press
+**Apply change** on the card; **Decline** drops it.
 
 Everything you can set in the agent builder you can also ask for in chat: its
 status (draft or ready), instructions from an artifact, team channels, run

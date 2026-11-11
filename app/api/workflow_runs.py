@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
 
 from app.api.workflow_approvals import FieldOriginOut
-from app.api.workflows import require_workflows_enabled
+from app.api.workflows import require_workflows_surface
 from app.api.workflows_authority import WorkflowCheckOut, _viewer
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
@@ -197,7 +197,7 @@ def _refused(exc: RunRefused) -> HTTPException:
 def start_run(
     body: RunStart | None = None,
     ctx: Any = Depends(_require_manage),
-    _enabled: None = Depends(require_workflows_enabled),
+    _enabled: None = Depends(require_workflows_surface),
 ) -> dict:
     """Start a run of the workflow's active version with its owner's authority. Only the owner may."""
     user, pub, _level = ctx
@@ -223,7 +223,7 @@ def start_run(
 def start_test_run(
     body: TestRunStart | None = None,
     ctx: Any = Depends(_require_manage),
-    _enabled: None = Depends(require_workflows_enabled),
+    _enabled: None = Depends(require_workflows_surface),
 ) -> dict:
     """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input."""
     user, pub, _level = ctx
@@ -362,11 +362,11 @@ def list_runs(
     ctx: Any = Depends(_require_manage),
 ) -> dict:
     """The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off."""
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
 
     _user, pub, _level = ctx
     since, until = flt.resolve(default_window=False)
-    versioned = get_agent_workflows_enabled()
+    versioned = get_agent_workflows_works()
     rows = engine_runs.list_runs(
         artifact_id=pub["id"],
         limit=limit,
@@ -398,7 +398,7 @@ def runs_summary(
     artifact_id: str,
     flt: RunFilter = Depends(),
     ctx: Any = Depends(_require_manage),
-    _enabled: None = Depends(require_workflows_enabled),
+    _enabled: None = Depends(require_workflows_surface),
 ) -> dict:
     """Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included."""
     _user, pub, _level = ctx

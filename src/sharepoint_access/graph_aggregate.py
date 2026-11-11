@@ -29,8 +29,9 @@ DEFAULT_PAGE = 50
 MAX_CONCURRENT_DEFAULT = 4
 MAX_CONCURRENT_CEILING = 15
 SCOPE_NOTE = (
-    "Exact over what this caller can read, not the company's true number: evidence this caller can't read isn't in "
-    "the answer, and nothing here says whether any exists."
+    "Exact over what this caller can read and what the graph holds, not the company's true number: evidence this "
+    "caller can't read isn't in the answer, facts extraction missed aren't either, and one thing recorded under "
+    "several ids counts more than once. Nothing here says whether any of that happened."
 )
 PLAIN_NUMBER = "^[+-]?[0-9]{1,30}([.][0-9]{1,30})?$"
 _COUNTED, _CONFLICTED, _UNPARSED, _NO_VALUE, _FILTERED = range(5)

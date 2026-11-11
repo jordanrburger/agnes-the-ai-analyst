@@ -53,6 +53,7 @@ from app.api.artifacts_models import (
     ArtifactContentResponse,
     ArtifactContextResponse,
     ArtifactCover,
+    ArtifactCreated,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
@@ -91,9 +92,10 @@ from app.artifacts.export_response import TempFileResponse
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
-from app.instance_config import artifacts_config, get_metric_governance_enabled
+from app import instance_config
 from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.data_reads import read_once_per_request
+from src.artifacts.embeds import publish_notices
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import RefChange, public_webhook
@@ -117,6 +119,10 @@ _require_owner = require_artifact_level("owner")
 #: a public link to a signed-in person, as the reader host does
 #: (``app/artifacts/access.py::agent_read_level``).
 _require_agent_read = require_agent_read_level("read")
+
+
+def artifacts_config() -> dict:
+    return instance_config.artifacts_config()
 
 
 def _service() -> Any:
@@ -523,6 +529,7 @@ def _list_filters(
     uid = human_id(user)
     out: dict = {
         "group_ids": pub_access._group_ids(uid),
+        "include_everyone": pub_access._reaches_everyone(uid),
         "view": view,
         "is_admin": sees_every_artifact,
         "tag": _normalized_tag_or_400(tag) if tag else None,
@@ -664,7 +671,7 @@ def list_artifacts(
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
     )
-    governed = get_metric_governance_enabled()
+    governed = instance_config.get_metric_governance_enabled()
     from app.switches import switch_value
 
     opens_for_all = bool(switch_value("open_counts"))
@@ -778,7 +785,7 @@ def list_facets(
     )
     facets = svc.repo.list_view_facets(
         uid,
-        report=report and get_metric_governance_enabled(),
+        report=report and instance_config.get_metric_governance_enabled(),
         q=q,
         status=status,
         include_trashed=include_trashed,
@@ -856,7 +863,7 @@ def _guard_widening(
         require_person_ok(request, user, what=SHARE_WITH_EVERYONE, resource=resource)
 
 
-@router.post("", status_code=201, response_model=ArtifactOut, response_model_exclude_unset=True)
+@router.post("", status_code=201, response_model=ArtifactCreated, response_model_exclude_unset=True)
 def create_artifact(
     body: ArtifactCreate, request: Request, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
@@ -922,7 +929,7 @@ def create_artifact(
         resource=pub["id"],
         params={"visibility": pub["visibility"], "source_type": pub.get("source_type")},
     )
-    return pub
+    return {**pub, "notices": publish_notices(body.html, pub)}
 
 
 # ---------------------------------------------------------------------------
@@ -1304,6 +1311,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         **svc.reader_urls(pub),
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
+        "notices": publish_notices(body.html, fresh),
     }
 
 
@@ -2202,7 +2210,7 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
 @router.get("/{artifact_id}/content", response_model=ArtifactContentResponse, response_model_exclude_unset=True)
 def get_content(
     version: int | None = Query(default=None, ge=1),
-    representation: Literal["agent", "source"] = Query(default="agent"),
+    representation: Literal["agent", "source", "html"] = Query(default="agent"),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     limit: int = Query(default=40000, ge=1, le=200_000),
     ctx: Any = Depends(_require_agent_read),
@@ -2215,6 +2223,9 @@ def get_content(
     there is one, else a Markdown/plain-text conversion — never raw markup
     to execute. ``"source"`` is the retained source verbatim and needs at
     least Editor (``manage``) access, same as the export/source routes.
+    ``"html"`` is the stored page of a version published as HTML, needs the
+    same access and the Space reader switches; ``html_available`` says when
+    that page exists but another representation was returned.
     Charges the per-artifact-per-client hourly export counter under the
     caller's id — one unit per version and representation per hour,
     whatever the ``offset`` — and only once the version is known to exist.

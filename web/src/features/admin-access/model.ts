@@ -56,6 +56,7 @@ const TIERED = new Set([
 
 const SCOPE_WITHHELD = new Set([
   'slack_channel',
+  'teams_channel',
   'table',
   'memory_domain',
   'memory_item',
@@ -83,6 +84,7 @@ const GLYPH: Record<string, KindGlyphName> = {
   data_app_authoring: 'app',
   chat: 'chat',
   slack_channel: 'chat',
+  teams_channel: 'chat',
   wallet: 'wallet',
 }
 

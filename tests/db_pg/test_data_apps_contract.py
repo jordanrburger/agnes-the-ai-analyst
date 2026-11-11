@@ -393,11 +393,17 @@ def test_data_identity_default_and_set(repo, backend):
         assert repo.set_data_identity("nope", "viewer") is False
         with pytest.raises(ValueError):
             repo.set_data_identity("ident", "everyone")
+        assert repo.set_data_identity("ident", "service_account:svc1") is True
+        assert data_identity_of(repo.get_by_slug("ident")) == "service_account"
+        assert [r["slug"] for r in repo.list_for_service_account("svc1")] == ["ident"]
+        assert repo.list_for_service_account("svc2") == []
     else:
         assert "data_identity" not in repo.get_by_slug("ident")
         with pytest.raises(RequiresPostgresBackend) as exc:
             repo.set_data_identity("ident", "viewer")
         assert exc.value.feature == "data_app.data_identity"
+        with pytest.raises(RequiresPostgresBackend):
+            repo.list_for_service_account("svc1")
 
 
 def test_size_default_and_set(repo, backend):

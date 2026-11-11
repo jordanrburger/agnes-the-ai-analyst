@@ -162,7 +162,7 @@ the merge queue:
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, dispatched with the version (by the fleet's `agnes-release` skill) |
 | Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
-| Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
+| Queue it | **a person** — `gh pr merge <N> --merge --match-head-commit <approved sha>` once its checks are green and the approval names the current head (a back-merge from `release-branch-cut.yml`: also the release orchestrator) |
 | Merge it | the merge queue, once the required checks pass on `main` + the cut |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry, dispatch the `:vX.Y.Z` image build | `tag-release.yml`, fired by the version bump landing on `main` |
 
@@ -238,11 +238,15 @@ things close it together:
   `commit_id`, so it *records* which commit was verified;
 - every poll compares that commit against the current head and **withdraws**
   the approval the moment they differ, rather than re-deriving anything;
-- the cut is **queued by a person, never by the approver**, and a
-  merge-queue entry is pinned to the commit it was made at — so a branch
-  that moves afterwards is dropped from the queue instead of riding a check
-  it never had. What the person closes is the gap before the next poll:
-  queue only when the approval names the current head commit.
+- the cut is **queued by a person, never by the approver** (a back-merge
+  from `release-branch-cut.yml` may also be queued by the release
+  orchestrator, the agent running the `agnes-release` skill for the release
+  owner), and a merge-queue entry is pinned to the commit it was made at — so
+  a branch that moves afterwards is dropped from the queue instead of riding
+  a check it never had. What whoever queues closes is the gap before the next
+  poll: queue only when the approval names the current head commit, and
+  pin the queue command to it (`gh pr merge <N> --merge --match-head-commit
+  <approved sha>`), so a push between the check and the command is refused.
 
 That last point is why `daily-cut.yml` deliberately does **not** arm
 auto-merge. Auto-merge is a standing instruction to merge whenever the gates
@@ -277,8 +281,8 @@ To enable it:
    starts the parked `pull_request` run with the second (§ A cut PR's CI
    arrives parked). A token carrying only the first still approves, and the
    cut then waits on the click instead of the review. Do not add
-   **Contents**: it is what a merge-queue entry needs, and queueing the cut
-   is deliberately left to a person.
+   **Contents**: it is what a merge-queue entry needs, and the approver
+   deliberately never queues the cut.
 3. Add it as `RELEASE_CUT_APPROVE_TOKEN` under *Settings → Environments →
    `devin-bridge` → Environment secrets*, and set that environment's
    deployment-branch policy to **main only**. The policy is what stops a
@@ -500,6 +504,10 @@ summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
 
+A head the `migration-renumber` bot pushed runs the renumber lane instead,
+under either value, once the `MIGRATION_RENUMBER_BOT_USER_ID` variable is set
+(see `docs/migrations.md`, *Two pull requests on the same parent*).
+
 ### The merge queue's test set
 
 By default a `merge_group` run runs the full suite, as it always has. The
@@ -572,7 +580,9 @@ both, with `target` = the cut commit on `release/YYYY.W` for this path.
 6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main` and dispatches
    `release-cut-approve.yml` for it, so the approval does not wait for its `*/10` schedule, which
    retries any cut a run left unapproved;
-   a person queues it like any cut PR. Nothing in the release waits for it, and its
+   the release orchestrator queues it once that approval names the current head and its CI is
+   green, pinned to that commit (`gh pr merge <N> --merge --match-head-commit <approved sha>`), or
+   a person does, like any cut PR. Nothing in the release waits for it, and its
    merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
 
 While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut
@@ -873,7 +883,8 @@ re-run click, not a second push.
 
 - **Force-pushed and lost auto-merge?** GitHub *usually* preserves auto-merge
   across force-pushes for the same PR; if it cleared, just re-run
-  `gh pr merge <N> --merge --auto` to re-queue it.
+  `gh pr merge <N> --merge --auto` to re-queue it. Never for a release cut:
+  a cut is queued only by hand, once its checks are green.
 - **A cut PR went stale (merge conflict against a newer `main`)?** If its version is not tagged, close the
   stale cut PR and re-dispatch `daily-cut.yml`; a released back-merge is never closed (§ Cutting on a release branch) rather than resolving the
   conflict by hand (see § Landing PRs through the merge queue above).
@@ -1175,8 +1186,8 @@ and `rapid` in both. The two registries are not written atomically:
   builds one at a time.
 
 Tags published before a workflow started mirroring them (2026-10-18 for
-most, later for `sha-*` and the `-rich` variants) are not backfilled. `prune-dev-tags.yml` deletes old CalVer images
-from GHCR only; the mirror repository's retention is set where it is defined.
+most, later for `sha-*` and the `-rich` variants) are not backfilled. `ghcr-retention.yml` deletes GHCR versions older than 7
+days; the mirror repository's retention is set where it is defined.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
@@ -1261,40 +1272,80 @@ inside the running `caddy` container with `/opt/agnes/Caddyfile` and recreates
 `caddy` when they differ. Expect a few seconds of refused connections on the
 tick that does it: about 2.5 s measured on a GCE VM.
 
-### `prune-dev-tags.yml` — weekly CalVer + GHCR housekeeping
+### `ghcr-retention.yml` — daily GHCR retention
 
-Cron `0 4 * * 0` (Sundays 04:00 UTC) + `workflow_dispatch`. Prunes legacy
-CalVer git tags (`dev-YYYY.MM.N`, `stable-YYYY.MM.N`) and the matching
-GHCR image versions older than `KEEP_MONTHS` (default `1` → keep current
-+ previous month). Floating aliases (`:stable`, `:rapid`, `:daily`, `:standard`, `:dev`, `*-latest`) are
-never matched: they are git-tagless, and the GHCR pass explicitly skips
-any version that shares a manifest with a floating alias to avoid
-collateral deletion of `:stable`/`:rapid` after a rollback re-tag (or of
-`:daily` while it still points at an old build).
+Cron `30 4 * * *` (04:30 UTC) + `workflow_dispatch`. Runs
+`scripts/ci/ghcr_retention.py`, which deletes every version of
+`ghcr.io/keboola/agnes-the-ai-analyst` created more than 7 days ago, except:
 
-**Manual preview** (no deletions, lists what would be pruned):
+- a version tagged `stable`, `rapid`, `daily`, `standard` or `dev`, whatever
+  its age, because `smoke-test`, `promote-daily.yml`, `rollback.yml` and the CI
+  layer cache read them;
+- a version tagged `deprecated-*`, because `rollback.yml` and
+  `promote-daily.yml` read the marker to skip a known-bad build;
+- an untagged version that is a child of a version the run keeps. Every build
+  is an OCI index with an image manifest and an attestation manifest as
+  untagged children, and deleting a child breaks the index that is still
+  tagged.
+
+A version that a kept version or any version younger than 7 days references,
+directly or through another index, is never deleted, as far as the listing at
+the start of the run shows: an index published during the run that references
+an old manifest is not seen. A manifest the run cannot read stops it before
+anything is deleted. Tagged versions go first, then untagged ones, each newest
+first; for the images `release.yml` pushes (a tagged index with untagged image
+and attestation manifests) an index is deleted before the manifests it
+references. Right before each DELETE attempt, retries included, the run reads
+the version again; if it gained a tag since the listing, the plan is stale and
+the run stops. The read and the DELETE are two API calls, so a re-tag that
+lands between them is not caught: a rollback or a promotion to a build older
+than 7 days that runs at the same time as retention can lose its image.
+`rollback.yml` picks the newest `stable-*` build without an age limit, so after
+a gap of more than 7 days between main builds even the automatic rollback can
+pick such a build.
+
+A run deletes at most 5,000 versions, one a second at most. GitHub may also
+limit writes to about 500 an hour; the run then waits as the response tells it
+to (at least a second, and up to 5 minutes at a time when it does not say)
+and stops starting new requests after 240 minutes; the job itself is cancelled
+at 250. A throttled run deletes about 2,000. The fifth network error or 5xx
+on one request fails the run; rate-limit responses are waited out separately
+until the deadline. The next
+day's run continues where it stopped; a run that stops early says so in its
+summary and still succeeds. Any other API error fails the run.
+
+**Preview** (the default for a manual run; lists what would be deleted):
 
 ```bash
-gh workflow run prune-dev-tags.yml \
-  --repo keboola/agnes-the-ai-analyst \
-  -f dry_run=true
+gh workflow run ghcr-retention.yml --repo keboola/agnes-the-ai-analyst
 ```
 
-**Force a wider window** (one-off aggressive cleanup):
+**Delete now** instead of waiting for 04:30 UTC:
 
 ```bash
-gh workflow run prune-dev-tags.yml \
-  --repo keboola/agnes-the-ai-analyst \
-  -f keep_months=3
+gh workflow run ghcr-retention.yml --repo keboola/agnes-the-ai-analyst -f dry_run=false
 ```
 
-Scheduled (cron) runs always prune for real; `dry_run` is honored only on
-manual dispatch. The script tracks per-tag remote-push / GHCR-DELETE
-failures and exits non-zero on any failure, so a refused remote push (tag-
-protection rule, missing scope) or a GHCR API error turns the cron run
-red instead of silently swallowing it. Local `git tag -d` is gated on
-successful remote push, so a refused delete leaves the local tag in place
-for retry on the next run.
+A deleted version can be restored for 30 days with
+`gh api -X POST /orgs/keboola/packages/container/agnes-the-ai-analyst/versions/<id>/restore`.
+An image is pullable again only when its index and the manifests it references
+are all restored. The run log lists every version it tried to delete as
+`deleting <id> <digest> <tags>`, written before the DELETE: restore the index, read its child digests with
+`docker buildx imagetools inspect --raw ghcr.io/keboola/agnes-the-ai-analyst@<index digest>`,
+and restore the versions the log lists with those digests.
+
+Not covered yet (TEAG-1789):
+
+- CalVer git tags (`dev-YYYY.MM.N`, `stable-YYYY.MM.N`) are no longer pruned;
+  `release.yml` pushes one per build.
+- The workflows that read GHCR still read it rather than the Artifact Registry
+  mirror: `release.yml` (smoke test, `e2e-bind-mount`, layer cache),
+  `rollback.yml`, `promote-daily.yml`, `image-rich.yml`,
+  `native-runtime-release.yml` and the `ci.yml` layer cache. A manual rollback
+  or promotion to a `stable-*` build older than 7 days therefore fails until
+  they read the mirror.
+- The `ghcr.io/keboola/agnes-the-ai-analyst` fallback in the compose files,
+  the host scripts and the module's `image_repo` default stays.
 
 ### `ci-cost-report.yml` — daily and weekly Actions cost and quality report
 
@@ -1416,15 +1467,19 @@ is one verdict message per candidate, posted at the end.
   supported. UI pages run in Chromium, Firefox and WebKit at 768 and 1440 px.
   Resolved issue reports cannot be deleted and stay.
 - **Classes of a failure**, in the order they are tried: `flaky` (failed, then
-  passed on the re-run: listed, no effect on the colour), `known` (matches
+  passed on the re-run, or a known test that failed outside its `match` once and
+  only the known way on every re-run, unless qa-baseline passed it and the entry is not
+  `intermittent`, which is a `regression`: listed, no effect on the colour), `known` (matches
   `tests/remote/known_issues.yaml`), `new coverage` (the test id is not in
   qa-baseline's build), `regression` (failed twice on the candidate, passed twice on
-  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). Every
-  failed UI page variant of one test is one finding.
+  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). A
+  known test that fails outside its `match` is a `regression` ahead of `new coverage` when qa-baseline ran it and
+  only passed or failed the known way. Every failed UI page variant of one test is one finding.
 - **Verdict.**
   - **RED**: any `regression` or `upgrade`.
   - **AMBER**: any `pre-existing`, `new coverage`, or a known issue that now
-    passes (remove it from `known_issues.yaml`).
+    passes (remove it from `known_issues.yaml`; an `intermittent` one does not
+    count).
   - **GREEN**: none of the above.
   - **No verdict**, naming the stage: a stage did not finish (a missing or
     unreadable artifact, a failed install, a shard that timed out, an
@@ -1469,6 +1524,9 @@ cleanup cannot remove runs only with `AGNES_RC_DISPOSABLE=1`, on a throwaway ins
 
 A `known_issues.yaml` entry is keyed by the node id relative to `tests/remote`:
 `<node id>: {issue: <TEAG-n or owner/repo#n>, note: <one line>, match: <regex>}`.
+`intermittent: true` (only with a `match`) marks a defect that fails only some
+of the time on any build: a pass on qa-baseline then does not make its failure a `regression`, and
+a pass on the candidate does not ask to remove the entry.
 The list only shrinks: the fix PR removes its entry.
 
 **Sad-path hypotheses.** A sad-path test asserts the intended behaviour for a defect the code
@@ -1632,7 +1690,7 @@ Files are uploaded with `isPermanent=1`, because Keboola deletes non-permanent f
 The scripts below sit on top of the stored results and feed the work on predictive test selection; the project's one coverage map is the function-level map of `scripts/ci/coverage_map.py`, not a table here. Both skip with a notice while the Keboola configuration above is absent, and none can fail a gate.
 
 - **`scripts/ci/flakiness_score.py`.** Reads the last 14 days (`--days`) of `test_results`, `test_runs`, `changed_files` and gives each test a score, the posterior mean of its flaky-event rate under a Beta prior. A flaky event is a failure that passed on rerun in the same run (weight 1), a failure on a head commit that another complete attempt of the same commit did not fail (weight 1), or a failure in a run whose changed files do not touch the test's own file and that a later complete run did not fail (weight 0.5). Passes are not stored: a pass is a complete attempt with no failure row for the test, and the denominator of the score is the number of complete runs. An attempt is complete when its `test_runs` rows cover the expected shard roster (the jobs and shards present in at least half of the recorded attempts of the same event) and each has `tests_run` above zero, so a missing shard report never turns into passes. It writes `flakiness-report.json` and `flakiness-report.md`: the top candidates (at least `--min-events` 2 events and `--min-score` 0.03) with the run ids that are the evidence, and suggested `tests/quarantine.json` entries. It never edits that file; a person opens the issue, fills in `issue` and adds the entry.
-- **`scripts/ci/shadow_recall.py` and the weekly Slack message.** Replays every recorded run (nightly, manual, `main` push, merge queue) through the selector of the checkout it runs in, with the run's recorded changed files (a nightly or `main` run's diff is taken from its base commit or the previous run's commit), and compares the selection with the run's failures. The failures are those of the run's latest complete attempt, so a rerun that recovered a failure replaces it; a run with no complete attempt (a merge-queue run that stopped at its first failure) contributes the failures it recorded and is dropped when it recorded none. Failures of quarantined or flaky-scored tests, failures the previous run already had, failures any run of the run's base commit had (the queue entry ahead, however late its results were recorded), and tests whose file no longer exists are not counted. Neither are failures of a test that passed on rerun, or failed on a commit another complete attempt passed, in at least two runs of the window, nor failures of a test that failed as a new failure under at least three pull requests that did not change its file, within 24 hours of the failure being judged (`--shared-breakage-prs`, `--shared-breakage-hours`; the `multi_culprit` bar of `mq_incidents.py`, so three independent defects of one test spread over weeks still count): those are flakes or a breakage every entry shared, such as a test that reads the clock, which a `selected` queue clears through `base-recheck` and no selection can be faulted for. It reports change-level recall (runs with a real failure where the selection contained at least one failing test file, and where it contained all of them), test-level recall, and the selection size as a share of the recorded runtime, per event and overall, plus the missed runs. `.github/workflows/selection-recall-weekly.yml` runs both scripts on Mondays and sends one Slack message through the `CI_NIGHTLY_SLACK_WEBHOOK` secret, built by `scripts/ci/recall_slack.py` the way the nightly and cost reports are (secret scan, rebuilt without test names on a hit); the message is red when any selector missed a real failure and green otherwise, and the full tables stay in the `selection-recall-reports` artifact. The same run also replays `scripts/ci/coverage_select.py` over the same runs (`--coverage-select`), using the newest successful `coverage-map` artifact of `coverage-map.yml` on `main`, or its rule layer alone when none exists yet, and says which in the message. Both selectors are scored side by side on the runs both could evaluate (the coverage selector needs the run's base and head commits in the checkout; a squashed or deleted commit counts as not evaluated). The gate for switching selectors reads straight from the message: at least 30 red runs with a real defect and 0 misses over 2 to 4 weeks. The selector is applied to the current tree, not to the tree of each historical commit, so a very old change is judged by today's file layout.
+- **`scripts/ci/shadow_recall.py` and the weekly Slack message.** Replays every recorded run (nightly, manual, `main` push, merge queue) through the selector of the checkout it runs in, with the run's recorded changed files (a nightly or `main` run's diff is taken from its base commit or the previous run's commit), and compares the selection with the run's failures. The failures are those of the run's latest complete attempt, so a rerun that recovered a failure replaces it; a run with no complete attempt (a merge-queue run that stopped at its first failure) contributes the failures it recorded and is dropped when it recorded none. Failures of quarantined or flaky-scored tests, failures the previous run already had, failures any run of the run's base commit had (the queue entry ahead, however late its results were recorded), and tests whose file no longer exists are not counted. Neither are failures of a test that passed on rerun, or failed on a commit another complete attempt passed, in at least two runs of the window, nor failures of a test that failed as a new failure under at least three pull requests that did not change its file, within 24 hours of the failure being judged (`--shared-breakage-prs`, `--shared-breakage-hours`; the `multi_culprit` bar of `mq_incidents.py`, so three independent defects of one test spread over weeks still count): those are flakes or a breakage every entry shared, such as a test that reads the clock, which a `selected` queue clears through `base-recheck` and no selection can be faulted for. It reports change-level recall (runs with a real failure where the selection contained at least one failing test file, and where it contained all of them), test-level recall, and the selection size as a share of the recorded runtime, per event and overall, plus the missed runs. `.github/workflows/selection-recall-weekly.yml` runs both scripts on Mondays and sends one Slack message through the `CI_NIGHTLY_SLACK_WEBHOOK` secret, built by `scripts/ci/recall_slack.py` the way the nightly and cost reports are (secret scan, rebuilt without test names on a hit); the message is red when the selector pull requests use (the `PR_SELECTION` repository variable: `coverage`, otherwise the impacted lane) missed a real failure, and green otherwise; for `coverage` the verdict is the pull-request lane, replayed with `--sample-hot-scopes` the way a PR runs it, and it is `incomplete` (red) unless every run with a real defect was evaluated; the other selector's numbers and misses, and the full coverage selection the merge queue and the gate use, are listed without changing the colour, and the full tables stay in the `selection-recall-reports` artifact. The same run also replays `scripts/ci/coverage_select.py` over the same runs (`--coverage-select`), using the newest successful `coverage-map` artifact of `coverage-map.yml` on `main`, or its rule layer alone when none exists yet, and says which in the message. Both selectors are scored side by side on the runs both could evaluate (the coverage selector needs the run's base and head commits in the checkout; a squashed or deleted commit counts as not evaluated). The gate for switching selectors reads straight from the message: at least 30 red runs with a real defect and 0 misses over 2 to 4 weeks. The selector is applied to the current tree, not to the tree of each historical commit, so a very old change is judged by today's file layout.
 - **`scripts/ci/mq_incidents.py` and `scripts/ci/mq_log_history.py`.** Group merge-queue failures into incidents. An entry's `base_sha` is the `head_sha` of the entry ahead of it, so a failure the entry ahead already had is a cascade of that entry; the first entry to fail a test is the culprit and every later entry that inherits the failure is counted under it. The dataset (`mq-incidents.json` and `.csv`) holds, per incident, the culprit run and PR, the failing tests and files, the cascade size a flaky verdict with its reasons and two more marks: `mass` (the culprit broke at least `--mass-files`, default 50, test files at once, so any test would have caught it) and `requeue_of` (the same PR failing the same test again after it was re-queued is the same defect, not a new incident). The flaky reasons are: `rerun_green` (a later attempt of the run passed the failing job without the test), `passed_elsewhere` (another run of the same head commit passed that job without the test) or `multi_culprit` (the test is a new failure under at least `--multi-culprits`, default 3, different PRs that did not change its file). `--replay` adds whether the PR-lane selectors (impacted, and coverage with `--coverage-map`) would have run a failing test, so an incident none of them catch is marked `full_suite_only`. `--from-dir` reads CSV exports instead of Keboola; `--history-dir` adds exports built by `mq_log_history.py` from the job logs of `ci.yml` merge-queue runs (read through the `gh` CLI), for the days before the tables existed; runs Keboola already has win.
 
 To read the weekly message: a falling change-level recall means the selector missed a real failure, and the listed run ids say which; a high all-failures gap with a good change-level number means partial misses; a median size near 100% means the selector falls back to the full suite too often. Run the scripts by hand with `--from-dir <dir>` over `<table>.csv` exports to try a change without Keboola.

@@ -46,6 +46,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/me", tags=["me"])
 
 
+def _google_group_prefix() -> str:
+    from app.auth.group_sources import google_config
+
+    return google_config.active().group_prefix
+
+
 def _external_identity_for(account_id: str) -> dict | None:
     """The caller's linked external identity (design 2026-08-28), best-effort.
 
@@ -996,7 +1002,7 @@ def get_profile(
             bot_username=os.environ.get("TELEGRAM_BOT_USERNAME", "").strip() or None,
         ),
         external_identity=_profile_external_identity(user["id"]),
-        google_group_prefix=os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip() or None,
+        google_group_prefix=_google_group_prefix() or None,
         sharepoint_access_refresh=self_refresh_available(user["id"]),
         debug_auth_enabled=is_debug_auth_enabled(),
         session_claims=ProfileSessionClaims.model_validate(claims) if claims else None,

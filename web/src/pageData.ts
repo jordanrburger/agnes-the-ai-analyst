@@ -26,7 +26,9 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
   },
   memory_review: {
     fields: ['memory_review'],
-    applies: (b, pathname) => b.user.id !== null && pathname.startsWith('/admin/improvement'),
+    applies: (b, pathname) =>
+      b.user.id !== null &&
+      (pathname.startsWith('/admin/improvement') || pathname === '/admin/session-analysis'),
     load: async (api) => ({ memory_review: await data(api.GET('/api/page-data/memory-review')) }),
   },
   artifacts: {

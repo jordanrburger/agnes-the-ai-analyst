@@ -816,7 +816,12 @@ def _semantic_hits(artifact_id: str, config) -> list[dict]:
 
     owner = artifacts_repo().get(artifact_id)["owner_user_id"]
     found = artifacts_repo().semantic_candidates(
-        owner, query_vector="[1,0,0,0]", fingerprint=config.fingerprint, dimensions=4, include_pages=True
+        owner,
+        query_vector="[1,0,0,0]",
+        fingerprint=config.fingerprint,
+        dimensions=4,
+        include_pages=True,
+        include_everyone=True,
     )
     return [s for entry in found if entry["id"] == artifact_id for s in entry["sections"]]
 
@@ -1177,7 +1182,13 @@ def _memory_hits(user_id: str, sections, config, **kw) -> list[dict]:
     scorer = snapshot.scorer([1.0, 0.0, 0.0, 0.0])
     memory = kw.pop("memory", None) or scorer.sections_for([])
     return artifacts_repo().semantic_candidates(
-        user_id, query_vector="", fingerprint=config.fingerprint, memory=memory, include_pages=True, **kw
+        user_id,
+        query_vector="",
+        fingerprint=config.fingerprint,
+        memory=memory,
+        include_pages=True,
+        **kw,
+        include_everyone=True,
     )
 
 

@@ -379,7 +379,7 @@ def update_mandate_for(
         )
     except MandateNoChange:
         raise MandateRefused("no_changes", 422, "nothing in the request differs from the mandate") from None
-    except MandateRevisionConflict as exc:
+    except MandateRevisionConflict:
         fresh = repo.get_mandate(mandate_id)
         if fresh is None:
             raise MandateRefused("mandate_not_found", 404) from None

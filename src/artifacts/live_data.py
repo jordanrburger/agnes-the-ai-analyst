@@ -61,6 +61,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+from src.access_policy_time import bound_crossed
 from src.artifacts import certified_entries, provenance, reader_params, result_records, verified_metrics
 from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
@@ -75,6 +76,11 @@ log = logging.getLogger(__name__)
 #: Worker job kind Task 4 implements; named here because
 #: :meth:`LiveDataService.enqueue_refresh` is what puts rows on the queue.
 REFRESH_JOB_KIND = "artifacts-refresh"
+
+_TIME_BOUND_TEXT = (
+    "the access rule on this data has a time limit that passed after these rows were computed; "
+    "refresh to see what it allows now"
+)
 
 _LAPSE_TEXT = {
     verified_metrics.APPROVAL_REVOKED: "the approval of this metric was revoked, so no rows are shown",
@@ -382,8 +388,20 @@ class LiveDataService:
                 hint=stored_result_hint(row.get("source_bases"), self._table_rows(tables or [])),
             )
         refreshed = _aware(row.get("refreshed_at"))
-        payload = self._read_object(row.get("object_key"))
         query = manifest.get(name)
+        if self._shared_time_withheld(query, row):
+            return {
+                "columns": [],
+                "rows": [],
+                "row_count": None,
+                "truncated": False,
+                "refreshed_at": _iso(refreshed),
+                "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
+                "generation": row.get("generation") or 0,
+                "last_error": _TIME_BOUND_TEXT,
+                "verification": verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
+            }
+        payload = self._read_object(row.get("object_key"))
         has_object = isinstance((payload or {}).get("rows"), list) and (
             row.get("result_id") is None or (payload or {}).get("result_id") == row.get("result_id")
         )
@@ -454,6 +472,8 @@ class LiveDataService:
                 for name in manifest.names
             ]
             if any(stamp is None for stamp in attempts):
+                return None
+            if any(self._shared_time_withheld(manifest.get(name), rows[name]) for name in manifest.names):
                 return None
             last = min(attempts) if attempts else None
         elif mode == "viewer" and viewer:
@@ -1633,7 +1653,22 @@ class LiveDataService:
         for table_id in tables:
             if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
                 return "the access policy on this query's data changed; refresh to see what it allows now"
+        if self._time_bound_passed(tables, result.get("computed_at") or result.get("refreshed_at")):
+            return _TIME_BOUND_TEXT
         return None
+
+    def _shared_time_withheld(self, query: Any, row: dict) -> bool:
+        if not row.get("object_key"):
+            return False
+        tables = self._tables_of(query)
+        if tables is None:
+            tables = [str(r.get("id") or "") for r in self.catalog.list_all()]
+        return self._time_bound_passed(tables, _aware(row.get("refreshed_at")))
+
+    def _time_bound_passed(self, tables: Sequence[str], computed_at: Any) -> bool:
+        rules = {str(r.get("id") or ""): r.get("access_policy_sql") for r in self.catalog.list_all()}
+        since = computed_at if isinstance(computed_at, datetime) else _aware_iso(computed_at)
+        return any(bound_crossed(rules.get(str(t)), since) for t in tables)
 
     def _stored_dependencies(self, artifact: dict, query_name: str, found: dict, viewer: dict, runs: Any) -> tuple:
         result_id = found.get("result_id")
@@ -1665,7 +1700,10 @@ class LiveDataService:
         for table_id in tables:
             if table_id not in stored_policies or stored_policies[table_id] != self._policy_revision(table_id, viewer):
                 raise ValueError("the access policy changed after this result was computed")
-        return {"tables": tables, "policies": {t: stored_policies[t] for t in tables}}
+        computed_at = found.get("computed_at") or found.get("refreshed_at")
+        if self._time_bound_passed(tables, computed_at):
+            raise ValueError(_TIME_BOUND_TEXT)
+        return {"tables": tables, "policies": {t: stored_policies[t] for t in tables}, "computed_at": computed_at}
 
     def entitlement_denial(self, viewer: dict, binding: Any) -> str | None:
         try:
@@ -1679,6 +1717,8 @@ class LiveDataService:
             for table_id in tables:
                 if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
                     return "the access policy on this data changed"
+            if self._time_bound_passed(tables, binding.get("computed_at")):
+                return _TIME_BOUND_TEXT
         except Exception:
             log.warning("artifacts: could not re-check an action input", exc_info=True)
             return "your access to this data could not be verified"

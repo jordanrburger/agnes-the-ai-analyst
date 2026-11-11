@@ -67,3 +67,18 @@ def test_a_reload_keeps_the_file_card_of_a_turn_recorded_without_an_object_store
 
     rows = api.client.get(f"/api/chat/sessions/{session.id}/messages").json()
     assert [[f["name"] for f in row["files"]] for row in rows] == [[], [], ["primes.csv"]]
+
+
+def test_a_large_file_listed_without_a_modification_time_is_not_read_every_turn(api):
+    from app.chat.turn_outputs import record_turn_outputs
+    from app.chat.types import Surface
+
+    session = api.repo.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+    big = _outputs("report.parquet", b"x" * (512 * 1024))
+
+    first = asyncio.run(record_turn_outputs(session.id, "t1", big))
+    again = asyncio.run(record_turn_outputs(session.id, "t2", big))
+
+    assert [f["name"] for f in first] == ["report.parquet"]
+    assert again == []
+    assert big.files.read.await_count == 0

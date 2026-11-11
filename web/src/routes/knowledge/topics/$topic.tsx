@@ -27,7 +27,7 @@ function TopicRoute() {
   const navigate = Route.useNavigate()
   const { query, usedFor, actions, role, topics } = useTopicPage(api, bootstrap, topic)
   const report = useReportOrAsk(api)
-  const review = useCuratorReview(api, role !== null && role !== 'member')
+  const review = useCuratorReview(api, role !== null && role !== 'member', bootstrap)
   const rights = useDecisionRights(api, bootstrap.switches?.company_decisions !== false)
   return (
     <DetailPage<Topic>

@@ -1,6 +1,5 @@
 """URL resolution precedence: instance.yaml → DATABASE_URL → AGNES_DB_URL."""
 from __future__ import annotations
-from pathlib import Path
 
 import pytest
 

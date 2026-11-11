@@ -588,6 +588,15 @@ class ArtifactVersion(_Imported):
     finalized_at: Stamp | None = None
 
 
+class ArtifactNotice(_Out):
+    code: str
+    message: str
+
+
+class ArtifactCreated(ArtifactOut):
+    notices: list[ArtifactNotice] = Field(default_factory=list)
+
+
 class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     """``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
 
@@ -597,6 +606,7 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
 
     head_version: int | None = None
     head_pinned: bool = False
+    notices: list[ArtifactNotice] = Field(default_factory=list)
 
 
 class ArtifactVersionListed(ArtifactVersion):
@@ -915,6 +925,10 @@ class ArtifactContentResponse(_Out):
         default=None,
         description="Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.",
     )
+    html_available: bool | None = Field(
+        default=None,
+        description="True when this version's HTML page can be read with representation=html instead.",
+    )
 
 
 class ArtifactErrorConnection(_Out):
@@ -980,6 +994,10 @@ class ArtifactFilteredRun(_Out):
     status: str = Field(description="running, ready or failed.")
     name: str | None = None
     result_url: str | None = None
+    max_wait_s: int | None = Field(
+        default=None,
+        description="On a 202 from the POST: how long the run may stay in flight, queue wait included; poll until then.",
+    )
     mode: str | None = None
     columns: list[Any] | None = None
     rows: list[Any] | None = None

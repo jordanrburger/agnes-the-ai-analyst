@@ -1153,11 +1153,23 @@ that first embeds loads the model and holds about 600 MB more memory: the
 worker for topic clustering, and the API process for Collections search.
 
 Chunks indexed before an instance had the extra have no vector. The
-`corpus-chunks-embed` job fills them in every 15 minutes, for up to a minute
-per run. That is about 10–20 chunks a second on two CPUs, or roughly 2,400–4,800
-chunks an hour, so 10,000 chunks take two to four hours and 100,000 take one
-to two days, with no re-ingest. Each run holds one of the two LIGHT-lane
-slots for at most about a minute.
+`corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
+starts it every 15 minutes, and each run lasts up to a minute. While chunks
+are still missing a vector, a run queues the next one as soon as it ends,
+carrying on from the last chunk it reached. When a pass that began partway
+through the table reaches its end, it goes back to the beginning once, so a
+chunk added behind it in the meantime is not missed. The follow-up run has a lower
+priority than other queued jobs, so the backfill runs back to back until
+it is done and other LIGHT-lane jobs still go first. Each run holds one of
+the two LIGHT-lane slots for at most about a minute.
+
+The model encodes on half the CPUs of the container it runs in, at most
+four threads: one thread on the default two-CPU app container, four on a
+container with eight or more. One thread embeds about 10–20 chunks a second,
+or roughly 36,000–72,000 an hour. So 10,000 chunks take about 10–20 minutes,
+100,000 take two to three hours and a million take about a day. Four
+threads are roughly twice as fast. While a backlog drains, those threads
+stay busy.
 
 One capability stays an optional extra, because it adds layout models on
 top of torch:
@@ -1628,6 +1640,16 @@ one runs nginx + supervisord, which write to `/var/run`, `/var/log` and
 on only after booting your image with it and extending that list from the real
 failures, or every app crash-loops.
 
+**Jobs.** With the `data_app_jobs` switch on, an app runs the commands its
+`agnes-config/jobs.json` declares in one-off containers through the same
+`apps-runner`, with the same hardening and memory admission as its web
+container; no other service or profile is needed. The `data-app-jobs-due`
+worker job starts and reaps them every minute, so on a role split the worker
+needs the app's `APPS_RUNNER_TOKEN` (and `APPS_RUNNER_URL` when the runner is
+not `http://apps-runner:8600`) and a route to the runner; the shipped Compose
+files give it both through `.env`. A run's time limit is enforced inside its
+container as well, so a run still ends when no worker is running.
+
 **Subdomain routing (optional).** By default apps are reached at
 `/apps/<slug>/` on the main host. Setting `data_apps.subdomain_base` (e.g.
 `apps.example.com`) additionally serves each app at `<slug>.apps.example.com`
@@ -1880,6 +1902,7 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   (authenticated with `SCHEDULER_API_TOKEN`) alongside the existing
   `/api/sync/status` check, so it defers correctly when sync runs in a
   separate `worker` container.
+- **`agnes-watchdog.sh` grows the `/data` filesystem onto its device.** Raising `data_disk_gb` resizes the disk in place; on every 5-minute tick the watchdog compares the ext4 size with the device and, when the device is more than 64 MiB larger, runs `resize2fs` online (it is a no-op otherwise, and skipped when `/data` is not mounted from `/dev/disk/by-id/google-data` or the device is not ext4). A success is an info line, a failure raises `DISK-GROW` with the `disk-grow` marker. The script reaches a VM through its startup script, which the VM resource ignores after creation, so a VM created by an older module version keeps the manual `resize2fs` until it is replaced.
 - **`agnes-watchdog.sh` monitors every role container**, not just a single
   hardcoded `app` — services are enumerated via `docker compose ps`
   (`app`, `worker`, `gateway`, `api<N>`; falls back to the legacy

@@ -1,2 +1,0 @@
-### Fixed
-- The browser editor no longer gives up with "Save failed (HTTP 503)" while Agnes is updating or restarting. It keeps your text, says "Agnes is updating — your changes will be saved", retries by itself and saves as soon as Agnes answers. Publishing and the assistant say "Agnes is updating, try again in a minute" instead of an HTTP code, and the editor offers a reload when a new version of Agnes has been deployed.

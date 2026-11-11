@@ -33,7 +33,7 @@ async def _change_token(files_api: Any, entry: Any) -> str | None:
     mtime = getattr(entry, "mtime", None)
     if isinstance(mtime, (int, float)) and _size_of(entry) > _CHEAP_REREAD_BYTES:
         return f"{_size_of(entry)}:{mtime}"
-    if _size_of(entry) > CHAT_ARTIFACT_MAX_BYTES:
+    if _size_of(entry) > CHAT_ARTIFACT_MAX_BYTES or (mtime is None and _size_of(entry) > _CHEAP_REREAD_BYTES):
         return f"size:{_size_of(entry)}"
     try:
         data = await _read_bytes(files_api, f"{OUTPUTS_DIR}/{entry.name}")

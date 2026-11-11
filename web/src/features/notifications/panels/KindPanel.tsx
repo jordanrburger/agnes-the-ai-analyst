@@ -13,6 +13,7 @@ export interface KindPanelProps {
   api: ApiClient
   item: NotificationItem
   panel: PanelSpec
+  agentProfiles: boolean
   now: Date
   onMarkRead: (item: NotificationItem) => void
   onViewDetails: (artifactId: string) => void
@@ -24,6 +25,7 @@ export function KindPanel({
   api,
   item,
   panel,
+  agentProfiles,
   now,
   onMarkRead,
   onViewDetails,
@@ -74,6 +76,7 @@ export function KindPanel({
         api={api}
         item={item}
         agentId={panel.agentId}
+        agentProfiles={agentProfiles}
         now={now}
         onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}

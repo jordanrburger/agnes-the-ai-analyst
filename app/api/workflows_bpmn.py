@@ -6,14 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor
-from app.api.workflows import ValidationOut, require_workflows_enabled
+from app.api.workflows import ValidationOut, require_workflows_authoring
 from app.artifacts.access import human_id
 from app.auth.dependencies import get_current_user
 from src.workflows import bpmn
 from src.workflows import service as workflows
 from src.workflows.canonical import to_yaml
 
-router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_authoring)])
 
 
 class BpmnImportBody(BaseModel):

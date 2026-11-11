@@ -37,7 +37,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api.mcp_policy import (
-    ActionArgumentRefused,
     AgentIdentityUnavailable,
     CallerAuthority,
     GrantDenied,

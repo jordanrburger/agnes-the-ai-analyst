@@ -311,7 +311,7 @@ export function consequence(change: SettingsChange): string | undefined {
         : 'Groups stop syncing from Entra. People keep the groups they have now.'
     case 'retention.session_transcripts_days':
       return typeof v === 'number' && v > 0
-        ? `Conversations older than ${v} days are deleted for good, including ones that exist now.`
+        ? `Session transcripts older than ${v} days are deleted for good, including ones that exist now. Web chats stay in their owners' chat history.`
         : undefined
     case 'server.public_url':
       return 'Every link Agnes generates uses this address: Slack links, MCP connect links, embedded artifacts and app links. A wrong value breaks all of them.'

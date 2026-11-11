@@ -160,7 +160,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         "divider_before": "Manage",
         "href": "/admin/users",
         "tabs": [
-            {"label": "People", "href": "/admin/users", "match": ["/admin/users"]},
+            {"label": "People", "href": "/admin/users", "match": ["/admin/users", "/admin/service-accounts"]},
             # Groups USED to be the middle tab here. It moved to Access (below),
             # because a group is not a kind of person — it is the unit a grant is
             # written against, and every reason to create one ("Finance should

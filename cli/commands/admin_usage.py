@@ -1389,14 +1389,23 @@ def _health_lines(data: dict) -> list[str]:
         ),
     ]
     rejected = coverage["rejected"]
-    lines.append(
-        f"  requests with a token the server refuses: {rejected['identified_requests']:,} from known tokens, "
-        f"{rejected['anonymous_requests']:,} from unknown or missing ones"
-    )
+    reasons = ", ".join(f"{row['reason_text']} {row['requests']:,}" for row in rejected.get("by_reason", []))
+    lines += [
+        f"  requests refused as unauthorized, by reason: {reasons or 'none'}",
+        (
+            f"  {rejected['identified_requests']:,} of them came with a token the server knows, "
+            f"{rejected['anonymous_requests']:,} with none it could read"
+        ),
+    ]
     for token in rejected["tokens"]:
         who = token["user_email"] or token["user_id"] or "unknown owner"
         name = token["token_name"] or token["token_id"] or "-"
-        lines.append(f"  ! {who}  token {name}: {token['reason_text']} ({token['requests']:,} requests)")
+        client = token.get("user_agent") or "no user agent"
+        more = token.get("user_agents", 1) - 1
+        client += f" and {more} more" if more > 0 else ""
+        lines.append(
+            f"  ! {who}  token {name}: {token['reason_text']} ({token['requests']:,} requests, client {client})"
+        )
     lines.append("what this page cannot see:")
     lines += [f"  - {spot['title']}" for spot in data["blind_spots"]]
     return lines
