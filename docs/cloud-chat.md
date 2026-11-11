@@ -204,7 +204,9 @@ of at most 4000 characters. The sink keeps the typing indicator alive during a t
 channel, so a mention in a channel is acknowledged the way the Slack bot's :eyes: reaction does it
 (a Teams bot cannot add reactions): once every gate has passed, before the session starts,
 `events.py` posts one "working on it" note, the sink takes it over and replaces it with the first
-message of the answer, and the note is deleted if no answer follows. A message that waits for its
+message of the answer, and the note is deleted if no answer follows. A redelivered activity posts no
+second note (a `teams:ack:` lease on its ID). When the session is owned by another gateway, the
+message is forwarded and the note deleted, so that answer arrives without one. A message that waits for its
 session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) before the bot asks for a resend.
 It sends one
 nudge with a link to the chat on the web when a tool approval, a question or the

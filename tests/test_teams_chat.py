@@ -635,6 +635,9 @@ def test_channel_mentions_answer_in_the_thread_and_keep_notices_private(outbox, 
     assert outbox.to[-1] == "19:general@thread.tacv2;messageid=100"
     assert outbox.sent[-1] == events.link_in_chat_message("Agnes")
 
+    asyncio.run(_dispatch(activity, _app(mgr)))
+    assert len(outbox.posted) == 1
+
 
 def test_a_channel_thread_shows_a_working_note_the_answer_replaces(outbox):
     async def run():
