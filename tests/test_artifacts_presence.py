@@ -130,9 +130,12 @@ def _until(ws, predicate, limit: int = 60) -> dict:
 
 
 def _close_code(ws) -> int:
-    with pytest.raises(WebSocketDisconnect) as closed:
-        for _ in range(200):
-            ws.receive_text()
+    try:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            for _ in range(200):
+                ws.receive_text()
+    finally:
+        ws.__exit__(None, None, None)
     return closed.value.code
 
 
