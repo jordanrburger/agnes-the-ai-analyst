@@ -3787,9 +3787,13 @@ buttons POST to the same path with the reader-host CSRF token and an own-origin
 check (the sign-out form's protection), store the choice and answer "Your
 cursor is shown" or "Your cursor is hidden" with "You can close this tab." The
 page carries `frame-ancestors 'none'` and `Cross-Origin-Opener-Policy:
-same-origin`. After either write the app process re-reads that person's stored
-choice and applies it to their open sockets, so out-of-order writes converge on
-what is stored.
+same-origin`. After either write has committed, the app process re-reads that
+person's stored choice and applies it to their open sockets. Every read of a
+person's choice that is applied to sockets (these refreshes and the read at
+join, which also admits and registers the socket) runs under one lock per
+person, so the reads are ordered and the last one applied is what is stored. A
+read that fails or takes over 10 seconds hides that person's sockets until the
+next refresh or reconnect.
 
 **Credentials.** The document is an opaque origin and presence never uses
 cookies. The tag `<script src="/_static/presence.js" data-share data-token>`
@@ -3817,11 +3821,9 @@ are dropped, and five such seconds in a row close it (`4429`). The server
 closes `4408` after 10 minutes (the client renews), `4403` when access, the
 switch, the setting or the reader menu is gone, `4429` on limits and `1013`
 when a socket falls more than 200 changes behind or a send takes over 5
-seconds. Access, the switch, the setting, the reader menu and the stored choice
-are re-read for every socket every 20 seconds in a worker thread (10-second
-deadline); a re-check can close a socket or lower its visibility but never
-raise it, and a result taken before a newer visibility change is ignored for
-that socket. A socket not validated for 75 seconds is closed with `4403`
+seconds. Access, the switch, the setting and the reader menu are re-read for every
+socket every 20 seconds in a worker thread (10-second deadline); the re-check
+only keeps or closes a socket and never touches visibility. A socket not validated for 75 seconds is closed with `4403`
 whatever the re-check is doing. A restart reaches clients as `1012`
 (uvicorn's own close) and they reconnect. Names and colours are stamped by the
 server from the account (colour derived from the user id); `u` is an HMAC of

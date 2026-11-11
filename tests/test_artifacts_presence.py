@@ -378,30 +378,118 @@ def test_the_recheck_never_raises_visibility(one_loop, reader_state, live):
         ws.__exit__(None, None, None)
 
 
-def test_a_recheck_older_than_a_visibility_change_is_discarded(one_loop, reader_state, live, monkeypatch):
+def _schedule_refresh(client, user_id: str):
+    return client.portal.call(lambda: presence_hub.hub().refresh_visibility(user_id))
+
+
+def _wait(client, task) -> None:
+    async def _done(finished):
+        await finished
+
+    client.portal.call(_done, task)
+
+
+def test_overlapping_refreshes_end_on_the_stored_choice(one_loop, reader_state, live, monkeypatch):
     import threading
 
-    started, release = threading.Event(), threading.Event()
+    ws, _ = _connect(one_loop, reader_state, "u1")
+    first_read, release = threading.Event(), threading.Event()
+    calls: list[str] = []
 
-    def _slow(rooms):
+    def _read(user_id: str) -> str:
+        calls.append(user_id)
+        if len(calls) == 1:
+            first_read.set()
+            release.wait(5)
+            return "visible"
+        return live["prefs"].values.get(user_id, "unset")
+
+    monkeypatch.setattr(presence, "visibility_of", _read)
+    try:
+        older = _schedule_refresh(one_loop, "u1")
+        assert first_read.wait(5)
+        live["prefs"].values["u1"] = "hidden"
+        newer = _schedule_refresh(one_loop, "u1")
+        release.set()
+        _wait(one_loop, older)
+        _wait(one_loop, newer)
+        assert _peer("u1").visibility == "hidden"
+    finally:
+        release.set()
+        ws.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize(("before", "after"), [("visible", "hidden"), ("hidden", "visible")])
+def test_a_choice_during_a_join_reaches_the_new_socket(one_loop, reader_state, live, monkeypatch, before, after):
+    import threading
+
+    live["prefs"].values["u1"] = before
+    ticket = _ticket(one_loop, _token(reader_state)).json()["ticket"]
+    join_read, release = threading.Event(), threading.Event()
+    calls: list[str] = []
+
+    def _read(user_id: str) -> str:
+        calls.append(user_id)
+        value = live["prefs"].values.get(user_id, "unset")
+        if len(calls) == 1:
+            join_read.set()
+            release.wait(5)
+        return value
+
+    monkeypatch.setattr(presence, "visibility_of", _read)
+    ws = _auth(one_loop, ticket)
+    try:
+        assert join_read.wait(5)
+        live["prefs"].values["u1"] = after
+        refresh = _schedule_refresh(one_loop, "u1")
+        release.set()
+        assert ws.receive_json()["t"] == "hello"
+        _wait(one_loop, refresh)
+        assert _peer("u1").visibility == after
+    finally:
+        release.set()
+        ws.__exit__(None, None, None)
+
+
+def test_a_recheck_leaves_a_newer_choice_alone(one_loop, reader_state, live, monkeypatch):
+    import threading
+
+    ws, _ = _connect(one_loop, reader_state, "u1")
+    started, release = threading.Event(), threading.Event()
+    real = presence.open_artifact
+
+    def _slow(*args):
         started.set()
         release.wait(5)
-        return {pid: "hidden" for room in rooms for pid, _grant in room["peers"]}
+        return real(*args)
 
-    monkeypatch.setattr(presence, "recheck", _slow)
-    live["prefs"].values["u1"] = "hidden"
-    ws, _ = _connect(one_loop, reader_state, "u1")
+    monkeypatch.setattr(presence, "open_artifact", _slow)
     try:
-        future = one_loop.portal.start_task_soon(presence_hub.hub().recheck)
+        recheck = one_loop.portal.call(lambda: presence_hub.hub().loop.create_task(presence_hub.hub().recheck()))
         assert started.wait(5)
         live["prefs"].values["u1"] = "visible"
-        presence_hub.refresh_visibility("u1")
-        assert _until(ws, lambda f: f["t"] == "vis") == {"t": "vis", "visibility": "visible"}
+        _wait(one_loop, _schedule_refresh(one_loop, "u1"))
         release.set()
-        future.result(5)
+        _wait(one_loop, recheck)
         assert _peer("u1").visibility == "visible"
     finally:
         release.set()
+        ws.__exit__(None, None, None)
+
+
+def test_a_failed_read_hides_the_reader(one_loop, reader_state, live, monkeypatch):
+    live["prefs"].values["u1"] = "visible"
+    ws, hello = _connect(one_loop, reader_state, "u1")
+
+    def _broken(user_id: str) -> str:
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(presence, "visibility_of", _broken)
+    try:
+        assert hello["visibility"] == "visible"
+        _wait(one_loop, _schedule_refresh(one_loop, "u1"))
+        assert _peer("u1").visibility == "hidden"
+    finally:
         ws.__exit__(None, None, None)
 
 

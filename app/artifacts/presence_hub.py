@@ -10,12 +10,13 @@ validation is older than ``VALIDATION_MAX_AGE_SECONDS`` is closed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 from starlette.websockets import WebSocket, WebSocketState
@@ -60,7 +61,6 @@ class LocalPeer:
         self.name = str(grant["name"])[: presence.MAX_NAME_CHARS]
         self.colour = str(grant["colour"])
         self.visibility = grant["vis"] if grant.get("vis") in presence.VISIBILITIES else "unset"
-        self.vis_version = 0
         self.state = _NO_CURSOR
         self.started = time.monotonic()
         self.validated_at = self.started
@@ -154,6 +154,7 @@ class PresenceHub:
         self.task: asyncio.Task | None = None
         self.recheck_task: asyncio.Task | None = None
         self.unauthenticated = 0
+        self.user_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 
     def local_total(self) -> int:
         return sum(len(room.local) for room in self.rooms.values())
@@ -201,6 +202,9 @@ class PresenceHub:
             self._gone(room, peer.peer_id)
         if not room.local:
             self.rooms.pop(room.key, None)
+        held = self.user_locks.get(peer.user_id)
+        if held is not None and held[1] == 0 and not self._has_peers(peer.user_id):
+            self.user_locks.pop(peer.user_id, None)
 
     def _up(self, room: Room, peer: LocalPeer) -> None:
         room.delta_up[peer.peer_id] = peer.peer()
@@ -221,7 +225,6 @@ class PresenceHub:
             return
         was = peer.visible
         peer.visibility = value
-        peer.vis_version += 1
         if value in presence.SETTABLE_VISIBILITIES:
             peer.pending_vis = value
             peer.wake.set()
@@ -231,22 +234,42 @@ class PresenceHub:
         elif peer.visible and not was:
             self._up(room, peer)
 
-    def refresh_visibility(self, user_id: str) -> None:
-        if any(peer.user_id == user_id for room in self.rooms.values() for peer in room.local.values()):
-            self.loop.create_task(self._refresh_visibility(user_id))
-
-    async def _refresh_visibility(self, user_id: str) -> None:
+    @contextlib.asynccontextmanager
+    async def user_lock(self, user_id: str) -> AsyncIterator[None]:
+        lock, users = self.user_locks.get(user_id) or (asyncio.Lock(), 0)
+        self.user_locks[user_id] = (lock, users + 1)
         try:
-            value = await asyncio.wait_for(
-                asyncio.to_thread(presence.visibility_of, user_id), timeout=RECHECK_TIMEOUT_SECONDS
-            )
-        except Exception:
-            log.warning("live cursors could not re-read a visibility change", exc_info=True)
-            return
+            async with lock:
+                yield
+        finally:
+            lock, users = self.user_locks[user_id]
+            if users <= 1 and not self._has_peers(user_id):
+                self.user_locks.pop(user_id, None)
+            else:
+                self.user_locks[user_id] = (lock, users - 1)
+
+    def _has_peers(self, user_id: str) -> bool:
+        return any(peer.user_id == user_id for room in self.rooms.values() for peer in room.local.values())
+
+    def _apply_to_user(self, user_id: str, value: str) -> None:
         for room in list(self.rooms.values()):
             for peer in list(room.local.values()):
                 if peer.user_id == user_id:
                     self.apply_visibility(room, peer, value)
+
+    def refresh_visibility(self, user_id: str) -> asyncio.Task:
+        return self.loop.create_task(self._refresh_visibility(user_id))
+
+    async def _refresh_visibility(self, user_id: str) -> None:
+        async with self.user_lock(user_id):
+            try:
+                value = await asyncio.wait_for(
+                    asyncio.to_thread(presence.visibility_of, user_id), timeout=RECHECK_TIMEOUT_SECONDS
+                )
+            except Exception:
+                log.warning("live cursors could not re-read a visibility change; hiding until it can", exc_info=True)
+                value = "hidden"
+            self._apply_to_user(user_id, value)
 
     def _deliver(self, room: Room) -> None:
         if not room.delta_up and not room.delta_gone:
@@ -338,7 +361,6 @@ class PresenceHub:
 
     async def recheck(self) -> None:
         taken = time.monotonic()
-        versions = {pid: peer.vis_version for room in self.rooms.values() for pid, peer in room.local.items()}
         snapshot = [
             {
                 "art": room.artifact_id,
@@ -362,10 +384,8 @@ class PresenceHub:
                 verdict = verdicts.get(pid)
                 if verdict == "close":
                     self.close_peer(peer, CLOSE_GONE, "access_ended")
-                elif verdict is not None:
+                elif verdict == "keep":
                     peer.validated_at = max(peer.validated_at, taken)
-                    if verdict != "visible" and versions.get(pid) == peer.vis_version:
-                        self.apply_visibility(room, peer, verdict)
 
 
 _HUB: PresenceHub | None = None
@@ -389,18 +409,28 @@ def refresh_visibility(user_id: str) -> None:
         return
 
 
-async def _authenticate(ws: WebSocket, share_id: str) -> dict | None:
+async def _admit(current: PresenceHub, ws: WebSocket, share_id: str) -> tuple[Room, LocalPeer] | int:
     message = await ws.receive()
     text = message.get("text")
     if message.get("type") == "websocket.disconnect" or not isinstance(text, str) or oversized(message):
-        return None
+        return CLOSE_AUTH
     try:
         data = json.loads(text)
     except ValueError:
-        return None
+        return CLOSE_AUTH
     if not isinstance(data, dict) or data.get("t") != "auth":
-        return None
-    return await asyncio.to_thread(presence.join_grant, data.get("ticket"), share_id)
+        return CLOSE_AUTH
+    claims = await asyncio.to_thread(presence.ticket_claims, data.get("ticket"), share_id)
+    if claims is None:
+        return CLOSE_AUTH
+    async with current.user_lock(str(claims["usr"])):
+        grant = await asyncio.to_thread(presence.join_grant, claims, share_id)
+        if grant is None:
+            return CLOSE_AUTH
+        refused = current.admit(grant)
+        if refused is not None:
+            return refused
+        return current.join(ws, grant)
 
 
 async def serve(ws: WebSocket, share_id: str) -> None:
@@ -411,19 +441,15 @@ async def serve(ws: WebSocket, share_id: str) -> None:
     current.unauthenticated += 1
     try:
         await ws.accept()
-        grant = await asyncio.wait_for(_authenticate(ws, share_id), timeout=AUTH_DEADLINE_SECONDS)
+        joined = await asyncio.wait_for(_admit(current, ws, share_id), timeout=AUTH_DEADLINE_SECONDS)
     except TimeoutError:
-        grant = None
+        joined = CLOSE_AUTH
     finally:
         current.unauthenticated -= 1
-    if grant is None:
-        await _close(ws, CLOSE_AUTH, "auth_failed")
+    if isinstance(joined, int):
+        await _close(ws, joined, "auth_failed" if joined == CLOSE_AUTH else "limit")
         return
-    refused = current.admit(grant)
-    if refused is not None:
-        await _close(ws, refused, "limit")
-        return
-    room, peer = current.join(ws, grant)
+    room, peer = joined
     sender: asyncio.Task | None = None
     try:
         await current.send(peer, current.hello(room, peer))

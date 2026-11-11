@@ -295,9 +295,15 @@ def consume_ticket(ticket: Any) -> dict | None:
     return claims
 
 
-def join_grant(ticket: Any, share_id: str) -> dict | None:
+def ticket_claims(ticket: Any, share_id: str) -> dict | None:
     claims = consume_ticket(ticket)
-    if claims is None or str(claims.get("shr") or "") != share_id or not switch_on():
+    if claims is None or str(claims.get("shr") or "") != share_id:
+        return None
+    return claims
+
+
+def join_grant(claims: dict, share_id: str) -> dict | None:
+    if not switch_on():
         return None
     artifact = open_artifact(str(claims["art"]), int(claims["ver"]), str(claims.get("pag") or "") or None)
     if artifact is None or str(artifact.get("share_id") or "") != share_id:
@@ -331,11 +337,8 @@ def set_visibility(user_id: str, value: str) -> str:
 
 
 def recheck(rooms: list[dict]) -> dict[str, str]:
-    from src.repositories import user_preferences_repo
-
     verdicts: dict[str, str] = {}
     on = switch_on()
-    users: set[str] = set()
     for room in rooms:
         artifact = open_artifact(room["art"], room["ver"], room["pag"] or None) if on else None
         held: dict[tuple[str, str], bool] = {}
@@ -343,13 +346,5 @@ def recheck(rooms: list[dict]) -> dict[str, str]:
             key = (str(grant.get("usr")), json.dumps(grant.get("bnd"), sort_keys=True))
             if artifact is not None and key not in held:
                 held[key] = access_holds(artifact, grant) is not None
-            if artifact is None or not held[key]:
-                verdicts[peer_id] = "close"
-            else:
-                users.add(key[0])
-    visibility = user_preferences_repo().get_artifact_live_cursors_many(sorted(users)) if users else {}
-    for room in rooms:
-        for peer_id, grant in room["peers"]:
-            if peer_id not in verdicts:
-                verdicts[peer_id] = visibility.get(str(grant.get("usr")), "unset")
+            verdicts[peer_id] = "keep" if artifact is not None and held[key] else "close"
     return verdicts
