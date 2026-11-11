@@ -17,6 +17,15 @@ an admin from the system that knows the organization, usually HR. A person the
 import does not know appears as **Not in the directory**: they have a card, but
 no unit and no manager.
 
+## People, Units and Reporting lines
+
+Three tabs sit under the page title. **People** is the list of everyone.
+**Units** lists the company's units beside the one you open. **Reporting
+lines** shows who reports to whom as one tree, from the top of the company
+down, with each person's card beside it; **People and agents** adds each
+agent under the person who answers for it. **My card** in the header opens
+your own card.
+
 ## Finding someone
 
 The search box takes any words: a name, a title, a unit, or something a person
@@ -24,9 +33,10 @@ answers for. Case and accents do not matter, and every word has to match. When
 a word matches a line of someone's Job Description, that person comes first and
 the matching line is highlighted on their row.
 
-The views pick who is listed: **Everyone**, **My unit** (the people in your own
-unit) and **Leads** (everyone who is somebody's manager). The Filter narrows
-the list to one unit and the units below it. **Show agents** adds the agents
+Everyone is listed until you narrow it. In the Filter, **Show** keeps **My
+unit** (the people in your own unit) or **Leads** (everyone who is somebody's
+manager), **Unit** narrows the list to one unit and the units below it, and
+**Show agents** adds the agents
 you may run or own to the same list, each with the Agent mark, what it does,
 and the person who answers for it.
 
@@ -57,9 +67,11 @@ The facts column holds their unit, email, where the directory learned about
 them and when, and the backup for their agents.
 
 **Ask ‹agent›** starts a chat with an agent of theirs that is shared with a
-group you are in. **Report a correction** sends the admins a wrong manager,
-unit or title with the value you think is right; you hear back in your Inbox
-when they apply or decline it. You can send ten reports a day.
+group you are in. **Report a correction**, in the header of anyone else's card
+(and under ⋯ on your own), sends the admins a wrong manager, unit or title with
+the value you think is right; you hear back in your Inbox when they apply or
+decline it. You can send ten reports a day. A card with no Job Description says
+so under **Answers for**.
 
 ## Your Job Description
 
@@ -230,9 +242,12 @@ The import of the directory and how to keep it current are in
 [Admin guide: the directory](/documentation/admin-directory). Directory sync can
 fill managers, titles and units from your identity provider: see
 [Directory sync](/documentation/admin-directory#directory-sync) there. [Admin → Directory](/admin/directory) lists the
-directory sources (each with when it was imported and how many people it
-holds, with and without an account) and, at the top, the two things that need
-an admin:
+directory sources in their precedence (admin edits first, then imports, newest
+first, then directory sync), each with how many people it knows and when it was
+last updated, and a provider that is not connected yet with **Connect**. Under
+them, **Settings** shows who is left out of People and whether help counts show
+on cards, with **Change** to Admin → Settings → Privacy. At the top it shows the
+two things that need an admin:
 
 - **N correction reports · Review.** Review shows each report with the current
   value and where it came from ("from the hr import", "an admin edit"), the
@@ -241,7 +256,7 @@ an admin:
   deletes; **Decline** closes the report. The reporter hears back in their Inbox
   either way. A report about "other" cannot be applied: change it in the source
   and decline the report.
-- **N agents without an active owner · Transfer.** When a person's account is
+- **N agents have no active accountable person · Transfer.** When a person's account is
   deactivated, their agents are listed, each with a choice of "Backup · ‹name›"
   or "Manager · ‹name›", only while that person's account is active; a person's
   own Chief of Staff is never listed. **Transfer** moves each agent on its own:

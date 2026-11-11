@@ -1,6 +1,6 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { ChevronDown, ChevronRight } from '@keboola/design/icons'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type MouseEvent } from 'react'
 import { BranchItem, BranchList, IconButton, ListRow, StatusMark } from '../../patterns'
 import {
   buildOrgTree,
@@ -16,7 +16,7 @@ import {
   type PeopleSearchRow,
   type UnitNode,
 } from './model'
-import { AgentBadge, rowHref } from './PeopleTable'
+import { AgentBadge, PersonFace, rowHref } from './PeopleTable'
 import { AgentLedBadge } from './UnitTreePane'
 
 export function ledByLine(unit: Pick<UnitNode, 'lead' | 'accountable'>): string | undefined {
@@ -44,15 +44,32 @@ function UnitMark({ node }: { node: OrgUnitNode }) {
   return lead ? <AgentAvatar seed={lead.id} size={32} /> : null
 }
 
+export interface OrgTreeOpen {
+  selected?: string
+  href: (email: string) => string
+  onPerson: (email: string) => void
+}
+
+function plainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
+  return !(event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)
+}
+
+function personEmail(node: OrgNode): string | undefined {
+  return node.kind === 'person' ? (node.row.email ?? node.row.key) : undefined
+}
+
 function Branch({
   node,
   state,
   onToggle,
+  opener,
 }: {
   node: OrgNode
   state: ExpandState
   onToggle: (node: OrgNode) => void
+  opener?: OrgTreeOpen
 }) {
+  const email = personEmail(node)
   const name = orgName(node)
   const open = isExpanded(state, node)
   const hasChildren = node.children.length > 0
@@ -60,7 +77,23 @@ function Branch({
     <>
       <ListRow
         size="large"
-        href={node.kind === 'agent_led' ? unitHref(node.unit.unit_path) : rowHref(node.row)}
+        href={
+          node.kind === 'agent_led'
+            ? unitHref(node.unit.unit_path)
+            : email && opener
+              ? opener.href(email)
+              : rowHref(node.row)
+        }
+        onClick={
+          email && opener
+            ? (event: MouseEvent<HTMLAnchorElement>) => {
+                if (!plainClick(event)) return
+                event.preventDefault()
+                opener.onPerson(email)
+              }
+            : undefined
+        }
+        selected={email !== undefined && opener?.selected === email}
         mark={
           node.kind === 'agent_led' ? (
             <UnitMark node={node} />
@@ -70,7 +103,9 @@ function Branch({
               size={32}
               outline={node.row.agent?.status === 'draft'}
             />
-          ) : undefined
+          ) : (
+            <PersonFace person={{ name: node.row.name, email: node.row.email ?? node.row.key }} />
+          )
         }
         title={
           node.kind === 'agent_led' ? (
@@ -108,7 +143,7 @@ function Branch({
         <BranchList label={`Under ${name}`}>
           {node.children.map((child) => (
             <BranchItem key={child.key}>
-              <Branch node={child} state={state} onToggle={onToggle} />
+              <Branch node={child} state={state} onToggle={onToggle} opener={opener} />
             </BranchItem>
           ))}
         </BranchList>
@@ -120,17 +155,24 @@ function Branch({
 export function OrgTree({
   rows,
   agentLed,
+  opener,
+  underAccountable = false,
 }: {
   rows: readonly PeopleSearchRow[]
   agentLed?: readonly UnitNode[]
+  opener?: OrgTreeOpen
+  underAccountable?: boolean
 }) {
-  const roots = useMemo(() => buildOrgTree(rows, agentLed), [rows, agentLed])
+  const roots = useMemo(
+    () => buildOrgTree(rows, agentLed, { underAccountable }),
+    [rows, agentLed, underAccountable],
+  )
   const [state, setState] = useState<ExpandState>({})
   const toggle = (node: OrgNode) => setState((prev) => toggleExpanded(prev, node))
   return (
     <>
       {roots.map((node) => (
-        <Branch key={node.key} node={node} state={state} onToggle={toggle} />
+        <Branch key={node.key} node={node} state={state} onToggle={toggle} opener={opener} />
       ))}
     </>
   )

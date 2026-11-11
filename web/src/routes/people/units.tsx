@@ -3,9 +3,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { ListPanePage, StateView } from '../../patterns'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { peopleApi, unitsKey } from '../../features/people/api'
-import { findUnit, unitParam } from '../../features/people/model'
+import { findUnit, flattenUnits, unitParam } from '../../features/people/model'
 import { UnitDetail, type UnitDisplay } from '../../features/people/UnitDetail'
 import { UnitTreePane } from '../../features/people/UnitTreePane'
+import { PeopleTabs } from '../../features/people/PeopleTabs'
 
 type UnitsSearch = { unit?: string; q?: string; display?: 'tree' }
 
@@ -48,9 +49,11 @@ function UnitsRoute() {
     <ListPanePage
       header={{
         title: 'Units',
-        subtitle: 'The company’s units, who sits in each and the agents that work there.',
-        back: { href: '/people', label: 'People' },
+        count: units ? flattenUnits(units).length : undefined,
+        subtitle:
+          'The company as the directory knows it. A unit is led by a person, or by an agent whose accountable person sits above it; an agent-led unit holds only agents.',
       }}
+      tabs={<PeopleTabs active="units" />}
       list={
         <UnitTreePane
           units={units}

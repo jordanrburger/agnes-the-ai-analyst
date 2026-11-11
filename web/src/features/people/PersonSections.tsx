@@ -13,11 +13,13 @@ import {
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
+import { PersonFace } from './PeopleTable'
 import { capabilitiesSection, type MyCapabilitiesQuery } from './CapabilitiesSection'
 import type { CapabilityDialogMode } from './CapabilityDialog'
 import {
   agentHref,
   askHref,
+  firstName,
   needsWord,
   personHref,
   personName,
@@ -34,8 +36,6 @@ export interface PersonActions {
   onCapabilityDialog?: (mode: CapabilityDialogMode) => void
 }
 
-export const MESSAGE_NOT_BUILT = 'Messages to people are not built yet'
-
 export function leadsCount(person: DirectoryPerson): number {
   return (
     person.agents.filter((agent) => agent.status === 'ready').length + person.private_agent_count
@@ -47,23 +47,17 @@ export function personMeta(person: DirectoryPerson): string {
   if (person.manager) parts.push(`Reports to ${personName(person.manager)}`)
   if (person.reports.length > 0) parts.push(pluralize(person.reports.length, 'direct report'))
   const leads = leadsCount(person)
-  if (leads > 0) parts.push(`leads ${pluralize(leads, 'agent')}`)
+  if (leads > 0) parts.push(pluralize(leads, 'agent'))
   if (person.helped_count !== null && person.helped_count > 0)
     parts.push(`helped ${pluralize(person.helped_count, 'person', 'people')} in 90 days`)
   return parts.join(' · ')
 }
 
 function PrimaryAction({ person }: { person: DirectoryPerson }) {
-  if (person.ask_agent)
-    return (
-      <Button asChild variant="primary">
-        <AppLink href={askHref(person.ask_agent)}>{`Ask ${person.ask_agent.name}`}</AppLink>
-      </Button>
-    )
-  if (person.is_self) return null
+  if (!person.ask_agent) return null
   return (
-    <Button variant="primary" disabled disabledReason={MESSAGE_NOT_BUILT}>
-      Message
+    <Button asChild variant="primary">
+      <AppLink href={askHref(person.ask_agent)}>{`Ask ${person.ask_agent.name}`}</AppLink>
     </Button>
   )
 }
@@ -72,6 +66,7 @@ export function personHeader(person: DirectoryPerson, actions: PersonActions): D
   const meta = personMeta(person)
   return {
     title: personName(person),
+    mark: <PersonFace person={person} size={56} />,
     subtitle:
       person.title || meta ? (
         <>
@@ -86,8 +81,14 @@ export function personHeader(person: DirectoryPerson, actions: PersonActions): D
       <Button variant="secondary" onClick={actions.onEditJobDescription}>
         Edit job description
       </Button>
-    ) : undefined,
-    menu: [{ label: 'Report a correction', onSelect: actions.onReportCorrection }],
+    ) : (
+      <Button variant="secondary" onClick={actions.onReportCorrection}>
+        Report a correction
+      </Button>
+    ),
+    menu: person.is_self
+      ? [{ label: 'Report a correction', onSelect: actions.onReportCorrection }]
+      : undefined,
   }
 }
 
@@ -103,6 +104,8 @@ function teamRow(card: DirectoryPersonCard, role?: string) {
     <ListRow
       key={card.email}
       href={personHref(card.email)}
+      mark={<PersonFace person={card} size={32} />}
+      size="large"
       title={personName(card)}
       sub={sub || undefined}
     />
@@ -175,10 +178,11 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
       frame: false,
       body: <ProseBlock source={description} />,
     })
+  const first = firstName(person)
   if (person.responsibilities.length > 0)
     sections.push({
       id: 'answers-for',
-      title: 'Answers for',
+      title: `Answers for · written by ${first}`,
       frame: false,
       body: <Responsibilities person={person} />,
     })
@@ -198,6 +202,13 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
           }
         />
       ),
+    })
+  else
+    sections.push({
+      id: 'answers-for',
+      title: 'Answers for',
+      frame: false,
+      body: <StateView state="empty" message="No Job Description yet." />,
     })
   const capabilities = capabilitiesSection({
     person,
@@ -240,7 +251,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
   if (person.agents.length > 0 || person.private_agent_count > 0)
     sections.push({
       id: 'agents',
-      title: 'Agents',
+      title: `Agents · ${first} answers for them`,
       frame: false,
       body: <AgentRows person={person} />,
     })

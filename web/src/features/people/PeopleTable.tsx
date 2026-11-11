@@ -1,6 +1,7 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { Badge } from '@keboola/design'
 import type { ReactNode } from 'react'
+import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
 import { AppLink, ResourceName, StatusMark, TagChip, type Column } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import {
@@ -18,6 +19,17 @@ import {
 
 export function rowHref(row: PeopleSearchRow): string {
   return row.kind === 'agent' ? agentHref(row.key) : personHref(row.email ?? row.key)
+}
+
+export function PersonFace({
+  person,
+  size = 24,
+}: {
+  person: { name?: string | null; email?: string | null }
+  size?: number
+}) {
+  const label = person.name?.trim() || person.email?.split('@')[0] || '?'
+  return <LogoOrMonogram name={label} seed={person.email ?? label} size={size} />
 }
 
 export function AgentBadge() {
@@ -106,7 +118,14 @@ function NameCell({ row }: { row: PeopleSearchRow }) {
       />
     )
   }
-  return <ResourceName title={rowName(row)} href={href} meta={<PersonMeta row={row} />} />
+  return (
+    <ResourceName
+      mark={<PersonFace person={{ name: row.name, email: row.email ?? row.key }} />}
+      title={rowName(row)}
+      href={href}
+      meta={<PersonMeta row={row} />}
+    />
+  )
 }
 
 function ReportsTo({ row }: { row: PeopleSearchRow }) {

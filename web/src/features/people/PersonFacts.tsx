@@ -55,6 +55,8 @@ function facts(person: DirectoryPerson): Fact[] {
       label: 'Backup for their agents',
       value: <AppLink href={personHref(person.backup.email)}>{personName(person.backup)}</AppLink>,
     })
+  else if (person.agents.length > 0)
+    list.push({ label: 'Backup for their agents', value: 'Nobody yet' })
   return list
 }
 

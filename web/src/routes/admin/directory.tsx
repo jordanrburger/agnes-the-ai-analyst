@@ -20,18 +20,37 @@ import {
   sourcesKey,
 } from '../../features/admin-directory/api'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
-import { sourceColumns } from '../../features/admin-directory/sources'
-import {
-  DirectorySyncSection,
-  directorySyncNoticeItems,
-} from '../../features/admin-directory/SyncStatus'
+import { DirectorySettings } from '../../features/admin-directory/DirectorySettings'
+import { ImportDialog } from '../../features/admin-directory/ImportDialog'
+import { directorySourceRows, sourceColumns } from '../../features/admin-directory/sources'
+import { directorySyncNoticeItems, useSyncNow } from '../../features/admin-directory/SyncStatus'
 import { useDirectorySync } from '../../features/admin-directory/syncApi'
 import { TransferDialog } from '../../features/admin-directory/TransferDialog'
+import { personName, type CorrectionOut, type OrphanAgent } from '../../features/people/model'
 
 const SUBTITLE =
-  'Where people sit in the company, from the sources imported into the directory, and the reports and agents that need an admin.'
+  'Where Agnes learns who sits where: the identity provider first, an HR export for the rest, admin edits for the exceptions. Nothing here grants access.'
+
+const SOURCES_META =
+  'A higher source wins where both know a field; a Job Description is always the person’s own.'
 
 const DOCS_HREF = '/documentation/people#for-admins-corrections-and-orphaned-agents'
+
+function correctionNames(items: readonly CorrectionOut[]): string {
+  const names = [
+    ...new Set(items.filter((item) => item.state === 'open').map((item) => personName(item.about))),
+  ]
+  if (names.length === 0) return 'People reported a wrong manager, unit or title.'
+  const shown = names.slice(0, 3).join(', ')
+  return names.length > 3 ? `${shown} and ${pluralize(names.length - 3, 'other')}` : shown
+}
+
+function orphanDetail(rows: readonly OrphanAgent[]): string {
+  const names = rows.slice(0, 3).map((row) => row.agent.name)
+  const more = rows.length > 3 ? ` and ${pluralize(rows.length - 3, 'other')}` : ''
+  const owners = [...new Set(rows.map((row) => personName(row.owner)))]
+  return `${names.join(', ')}${more} still run under the authority of ${owners.join(', ')} until they are transferred.`
+}
 
 export const Route = createFileRoute('/admin/directory')({
   component: AdminDirectoryRoute,
@@ -43,11 +62,18 @@ function AdminDirectoryRoute() {
   const { term, setTerm } = useUrlSearchTerm()
   const [reviewing, setReviewing] = useState(false)
   const [transferring, setTransferring] = useState(false)
+  const [importing, setImporting] = useState(false)
 
   const sources = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
   const corrections = useQuery({ queryKey: correctionsKey, queryFn: client.corrections })
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans })
   const directorySync = useDirectorySync()
+  const { available: canSync, sync } = useSyncNow(directorySync.data)
+  const rows = useMemo(
+    () => (sources.data ? directorySourceRows(sources.data, directorySync.data) : undefined),
+    [sources.data, directorySync.data],
+  )
+  const sourceRows = { ...sources, data: rows }
 
   const openReports = corrections.data?.open_count ?? 0
   const orphanRows = orphans.data?.items ?? []
@@ -57,7 +83,7 @@ function AdminDirectoryRoute() {
       id: 'adm-dir-corrections',
       tone: 'warn',
       title: pluralize(openReports, 'correction report'),
-      detail: 'People reported a wrong manager, unit or title.',
+      detail: correctionNames(corrections.data?.items ?? []),
       action: { label: 'Review', onClick: () => setReviewing(true) },
     })
   if (corrections.isError)
@@ -71,8 +97,8 @@ function AdminDirectoryRoute() {
     items.push({
       id: 'adm-dir-orphans',
       tone: 'warn',
-      title: `${pluralize(orphanRows.length, 'agent')} without an active owner`,
-      detail: 'Their owners were deactivated.',
+      title: `${pluralize(orphanRows.length, 'agent')} have no active accountable person`,
+      detail: orphanDetail(orphanRows),
       action: { label: 'Transfer', onClick: () => setTransferring(true) },
     })
   if (orphans.isError)
@@ -83,6 +109,14 @@ function AdminDirectoryRoute() {
       action: { label: 'Try again', onClick: () => void orphans.refetch() },
     })
   items.push(...directorySyncNoticeItems(directorySync.data))
+  if (directorySync.isError)
+    items.push({
+      id: 'adm-dir-sync-failed',
+      tone: 'danger',
+      title: 'The directory sync status did not load',
+      detail: 'Identity provider rows and Sync now are missing until it loads.',
+      action: { label: 'Try again', onClick: () => void directorySync.refetch() },
+    })
 
   return (
     <IndexPage
@@ -92,6 +126,17 @@ function AdminDirectoryRoute() {
         subtitle: SUBTITLE,
         menu: [{ label: 'How the directory works', href: DOCS_HREF }],
       }}
+      secondaryAction={{ label: 'Import a file', onClick: () => setImporting(true) }}
+      primaryAction={
+        canSync
+          ? {
+              label: sync.isPending ? 'Syncing…' : 'Sync now',
+              onClick: () => {
+                if (!sync.isPending) sync.mutate()
+              },
+            }
+          : undefined
+      }
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/directory')} />}
       notice={items.length > 0 ? <Note items={byUrgency(items)} /> : null}
       aside={{
@@ -107,14 +152,15 @@ function AdminDirectoryRoute() {
           <IndexSection
             anchorId="sources"
             title="Sources"
-            query={sources}
+            meta={SOURCES_META}
+            query={sourceRows}
             toolbarLabel="Search sources"
             search={{
               label: 'Search sources',
               placeholder: 'Search sources…',
               value: term,
               onChange: setTerm,
-              searchText: (row) => row.source,
+              searchText: (row) => [row.name, row.what],
             }}
             count={{ noun: 'source' }}
             empty={
@@ -133,8 +179,8 @@ function AdminDirectoryRoute() {
             }
             nothingFound="No sources match this search."
             body={{
-              columns: sourceColumns,
-              rowKey: (row) => row.source,
+              columns: sourceColumns(),
+              rowKey: (row) => row.key,
               messages: {
                 loading: 'Loading sources…',
                 empty: '',
@@ -142,10 +188,11 @@ function AdminDirectoryRoute() {
               },
             }}
           />
-          <DirectorySyncSection query={directorySync} />
+          <DirectorySettings api={api} />
         </>
       }
     >
+      {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {transferring && (
         <TransferDialog
           client={client}

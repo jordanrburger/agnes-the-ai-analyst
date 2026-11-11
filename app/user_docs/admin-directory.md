@@ -110,6 +110,10 @@ source produced the rows (default: the file's `generated_at`, else now) and is
 what the sources list later shows as the export's date. A `.csv` file works
 the same way.
 
+Without the CLI, **Import a file** on [Admin → Directory](/admin/directory)
+takes the same CSV or JSON file and a source name, and replaces that source the
+same way.
+
 The command reports what it stored:
 
 ```text
@@ -221,15 +225,13 @@ Each provider needs one read permission, besides what its Group Source has:
 Without it the sync fills nothing and says which permission is missing; groups
 and the import keep working.
 
-[Admin → Directory](/admin/directory) shows a **Directory sync** card per
-provider: **People** (people it reported on its last read of them),
-**Filled** (people of another source with at least one field filled from it),
-**Only here** (people no admin edit or import names), **Shadowed** (people
-whose provider value differs from what an admin edit or import holds),
-**Stale** when there are any, and **Last read**. A missing permission shows on
-the card and at the top of the page as "Grant ‹permission› in ‹provider›, then
-sync again", with **Open settings**. **Sync now** reads up to a hundred people
-per provider at once.
+[Admin → Directory](/admin/directory) lists each provider among the sources,
+after the imports: how many people it reported on its last read and when that
+was, or **Not connected** with **Connect**. A missing permission shows on its
+row and at the top of the page as "Grant ‹permission› in ‹provider›, then sync
+again", with **Open settings**. **Sync now** in the header reads up to a
+hundred people per connected provider at once; `agnes admin directory sync
+status` gives the filled, shadowed and stale counts.
 
 A person the provider stops reporting (removed or disabled there) is
 **stale**: their values stay as they were, and become fresh again on the next

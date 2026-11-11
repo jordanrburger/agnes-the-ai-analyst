@@ -1,33 +1,155 @@
-import { Timestamp, type Column } from '../../patterns'
-import { formatNumber } from '../../patterns/numberFormat'
+import { AppLink, ResourceName, StatusMark, Timestamp, type Column } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import type { DirectorySource } from './api'
+import { settingsHref, type DirectorySyncProvider, type DirectorySyncStatus } from './syncModel'
 
-export const sourceColumns: Column<DirectorySource>[] = [
-  { id: 'source', header: 'Source', cell: (row) => row.source },
-  {
-    id: 'imported',
-    header: 'Imported',
-    cell: (row) => <Timestamp value={row.imported_at} />,
-    col: { width: '180px' },
-  },
-  {
-    id: 'people',
-    header: 'People',
-    cell: (row) => formatNumber(row.row_count),
-    col: { width: '120px' },
-  },
-  {
-    id: 'matched',
-    header: 'With an account',
-    cell: (row) => formatNumber(row.matched_count),
-    col: { width: '160px' },
-    compact: 'hide',
-  },
-  {
-    id: 'unmatched',
-    header: 'Without an account',
-    cell: (row) => formatNumber(row.unmatched_count),
-    col: { width: '170px' },
-    compact: 'hide',
-  },
-]
+export interface SourceRow {
+  key: string
+  precedence: number | null
+  name: string
+  what: string
+  knows: string
+  updated: string | null
+  never?: boolean
+  problem?: { tone: 'needs-you' | 'failed'; reason: string; href: string; cta: string }
+  connect?: string
+  unmatched?: number
+}
+
+function adminRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
+  return {
+    key: source.source,
+    name: 'Admin edits',
+    what: 'manager, unit or title set by hand',
+    knows: pluralize(source.row_count, 'person', 'people'),
+    updated: source.imported_at,
+  }
+}
+
+function importRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
+  return {
+    key: source.source,
+    name: source.source,
+    what: 'an HR export, imported from a file or the CLI',
+    knows: pluralize(source.row_count, 'person', 'people'),
+    updated: source.imported_at,
+    unmatched: source.unmatched_count,
+  }
+}
+
+function syncRow(row: DirectorySyncProvider): Omit<SourceRow, 'precedence'> {
+  const href = settingsHref(row.provider)
+  const base = {
+    key: row.source,
+    name: `${row.label} sync`,
+    what: `manager, title and unit from ${row.label}, next to the groups it already reads`,
+  }
+  if (!row.configured) return { ...base, knows: '—', updated: null, connect: href }
+  const problem =
+    row.scope === 'missing'
+      ? {
+          tone: 'needs-you' as const,
+          reason: `Grant ${row.missing_scope ?? 'the read permission'}`,
+          href,
+          cta: 'Open settings',
+        }
+      : row.last_error
+        ? {
+            tone: 'failed' as const,
+            reason: row.hint ?? 'The last read failed.',
+            href,
+            cta: 'Open settings',
+          }
+        : undefined
+  return {
+    ...base,
+    knows: pluralize(row.counts.people, 'person', 'people'),
+    updated: row.last_run_at,
+    never: row.last_run_at === null,
+    problem,
+  }
+}
+
+export function directorySourceRows(
+  sources: readonly DirectorySource[],
+  sync: DirectorySyncStatus | null | undefined,
+): SourceRow[] {
+  const admin = sources.filter((source) => source.kind === 'admin').map(adminRow)
+  const imports = sources
+    .filter((source) => source.kind !== 'admin' && source.kind !== 'sync')
+    .sort((a, b) => b.imported_at.localeCompare(a.imported_at))
+    .map(importRow)
+  const providers = sync?.providers ?? []
+  const synced = providers.filter((row) => row.configured).map(syncRow)
+  const offered = providers.filter((row) => !row.configured).map(syncRow)
+  const ranked = [...admin, ...imports, ...synced].map((row, index) => ({
+    ...row,
+    precedence: index + 1,
+  }))
+  return [...ranked, ...offered.map((row) => ({ ...row, precedence: null }))]
+}
+
+function Updated({ row }: { row: SourceRow }) {
+  if (row.connect)
+    return (
+      <>
+        Not connected · <AppLink href={row.connect}>Connect</AppLink>
+      </>
+    )
+  return (
+    <>
+      {row.updated ? <Timestamp value={row.updated} /> : row.never ? "Hasn't run yet" : null}
+      {row.problem && (
+        <>
+          {' · '}
+          <StatusMark quiet tone={row.problem.tone} /> {row.problem.reason} ·{' '}
+          <AppLink href={row.problem.href}>{row.problem.cta}</AppLink>
+        </>
+      )}
+    </>
+  )
+}
+
+function Knows({ row, unmatchedHref }: { row: SourceRow; unmatchedHref?: string }) {
+  if (!row.unmatched) return <>{row.knows}</>
+  return (
+    <>
+      {row.knows} · {pluralize(row.unmatched, 'person', 'people')} without an account
+      {unmatchedHref && (
+        <>
+          {' · '}
+          <AppLink href={unmatchedHref}>see them</AppLink>
+        </>
+      )}
+    </>
+  )
+}
+
+export function sourceColumns(unmatchedHref?: string): Column<SourceRow>[] {
+  return [
+    {
+      id: 'precedence',
+      header: 'Precedence',
+      cell: (row) => (row.precedence === null ? '—' : String(row.precedence)),
+      col: { width: '120px' },
+    },
+    {
+      id: 'source',
+      header: 'Source',
+      cell: (row) => <ResourceName title={row.name} meta={row.what} />,
+    },
+    {
+      id: 'knows',
+      header: 'Knows',
+      cell: (row) => <Knows row={row} unmatchedHref={unmatchedHref} />,
+      col: { width: '260px' },
+      compact: 'hide',
+    },
+    {
+      id: 'updated',
+      header: 'Last update',
+      cell: (row) => <Updated row={row} />,
+      col: { width: '260px' },
+    },
+  ]
+}

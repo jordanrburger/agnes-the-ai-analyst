@@ -197,7 +197,10 @@ user sees there, and when to send them.
   line of their Job Description; "Who handles payouts?" → here. Only on an
   instance with the People section on.
 - `/people/units` — **Units**: the company's units as a list or a tree, who
-  sits in each and the agents that work there. Reached from People.
+  sits in each and the agents that work there. A tab of People.
+- `/people/reporting-lines` — **Reporting lines**: who reports to whom across
+  the company, with an agent under the person who answers for it; a person's
+  card opens beside the tree. A tab of People.
 - `/people/{id}` — a person's page: their title, whom they report to, what
   they answer for, their team, the agents of theirs the user may run, and
   *Report a correction* when something is wrong. Opened from a row on People.

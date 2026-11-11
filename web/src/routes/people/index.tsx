@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
-import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
+import { IndexPage, type FacetSelection } from '../../patterns'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { PEOPLE_PAGE, peopleApi, peopleKey, unitsKey } from '../../features/people/api'
 import {
@@ -11,12 +11,12 @@ import {
   emptyMessage,
   emptyAdminAction,
   peopleFacets,
-  PEOPLE_VIEWS,
-  peopleViewHref,
+  viewFromLabel,
   type PeopleSearch,
 } from '../../features/people/PeopleIndex'
 import { peopleColumns, rowHref } from '../../features/people/PeopleTable'
-import type { PeopleSearchRow } from '../../features/people/model'
+import { PeopleTabs } from '../../features/people/PeopleTabs'
+import { personHref, type PeopleSearchRow } from '../../features/people/model'
 
 const VIEWS = ['my_unit', 'leads'] as const
 
@@ -77,6 +77,7 @@ function PeopleRoute() {
       replace: true,
       search: (prev) => ({
         ...prev,
+        view: viewFromLabel(next.view?.[0]),
         unit: next.unit?.[0] ?? undefined,
         agents: (next.agents ?? []).length > 0 ? true : undefined,
       }),
@@ -89,28 +90,13 @@ function PeopleRoute() {
         subtitle: directoryEmpty && !isAdmin && !nobody ? ACCOUNTS_ONLY : PEOPLE_SUBTITLE,
         count: nobody ? undefined : 'auto',
       }}
-      notice={directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined}
-      views={
-        directoryEmpty ? undefined : (
-          <ViewTabs
-            views={PEOPLE_VIEWS.map((view) => ({
-              id: view.id,
-              label: view.label,
-              href: peopleViewHref(search, view.id),
-            }))}
-            activeId={search.view ?? 'everyone'}
-            onSelect={(id) =>
-              void navigate({
-                resetScroll: false,
-                search: (prev) => ({
-                  ...prev,
-                  view: VIEWS.find((value) => value === id),
-                }),
-              })
-            }
-          />
-        )
+      tabs={<PeopleTabs active="people" />}
+      secondaryAction={
+        bootstrap.user.email
+          ? { label: 'My card', href: personHref(bootstrap.user.email) }
+          : undefined
       }
+      notice={directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined}
       chrome={nobody ? 'none' : undefined}
       search={{
         label: 'Search people',

@@ -398,9 +398,18 @@ export function agentLedUnits(units: readonly UnitNode[]): UnitNode[] {
   return flattenUnits(units).filter((unit) => isAgentLed(unit) && unit.lead)
 }
 
+function accountableKey(
+  unit: Pick<UnitNode, 'accountable'>,
+  present: ReadonlySet<string>,
+): string | null {
+  const key = unit.accountable ? `p:${emailKey(unit.accountable.email)}` : null
+  return key && present.has(key) ? key : null
+}
+
 export function buildOrgTree(
   rows: readonly PeopleSearchRow[],
   agentLed: readonly UnitNode[] = [],
+  { underAccountable = false }: { underAccountable?: boolean } = {},
 ): OrgNode[] {
   const nodes = new Map<string, OrgNode>()
   const ledBy = new Map<string, string>()
@@ -423,7 +432,8 @@ export function buildOrgTree(
     parents.set(
       node.key,
       node.kind === 'agent_led'
-        ? (unitByPath.get(unitParam(node.unit.unit_path.slice(0, -1))) ?? null)
+        ? (unitByPath.get(unitParam(node.unit.unit_path.slice(0, -1))) ??
+            (underAccountable ? accountableKey(node.unit, present) : null))
         : parentKey(node.row, present, ledBy),
     )
   const loops = (key: string): boolean => {

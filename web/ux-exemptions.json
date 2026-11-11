@@ -1,8 +1,8 @@
 {
   "list-quick-filter": {
-    "features/admin-directory/SyncStatus.tsx": {
+    "features/admin-directory/DirectorySettings.tsx": {
       "kind": "bounded",
-      "reason": "One card per identity provider directory sync reads from (Microsoft Entra ID, Okta, Google Workspace), so the section never holds more than three cards."
+      "reason": "One row per People setting the directory page shows (who is left out of People, help counts), so the section never holds more than two rows."
     },
     "features/improvement/HelpingSections.tsx": {
       "kind": "bounded",

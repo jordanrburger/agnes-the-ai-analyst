@@ -3,9 +3,11 @@ import { humanError } from '../../api/errorMessages'
 import { ApiError, errorCode, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { sessionFetch } from '../../api/sessionExpiry'
+import type { ImportBody } from './importFile'
 import type { CorrectionList, CorrectionOut, OrphanList } from '../people/model'
 
 export type DirectorySource = components['schemas']['DirectorySource']
+export type DirectoryImportResult = components['schemas']['DirectoryImportResult']
 export type AgentTransferred = components['schemas']['AdminAgentTransferred']
 
 export const ADMIN_DIRECTORY_KEY = ['admin-directory'] as const
@@ -13,7 +15,7 @@ export const sourcesKey = [...ADMIN_DIRECTORY_KEY, 'sources'] as const
 export const correctionsKey = [...ADMIN_DIRECTORY_KEY, 'corrections'] as const
 export const orphansKey = [...ADMIN_DIRECTORY_KEY, 'orphans'] as const
 
-async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
   const res = await sessionFetch(path, {
     method,
     credentials: 'include',
@@ -36,6 +38,10 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
     )
   }
   return (await res.json()) as T
+}
+
+export function importSource(source: string, body: ImportBody): Promise<DirectoryImportResult> {
+  return call('PUT', `/api/admin/directory/sources/${encodeURIComponent(source)}`, body)
 }
 
 export function adminDirectoryApi(api: ApiClient) {
