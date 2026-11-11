@@ -1342,6 +1342,38 @@ def test_reviving_an_ended_public_link_still_faces_the_audience_rule(world):
     assert _stored(artifact)[("public_link", "")]["ended"]
 
 
+@pytest.mark.parametrize(
+    ("kind", "columns"),
+    [("public_link", {"visibility": "public"}), ("everyone", {"instance_audience": "everyone"})],
+)
+def test_data_accepted_over_an_ended_broad_audience_reads_until_that_audience_is_live_again(world, kind, columns):
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.live_data import live_data_service
+    from src.repositories import artifact_access_ends_repo, artifacts_repo
+
+    g1 = world.groups["g1"]
+    account = _account_covering(world, [g1])
+    artifact = _make(world, **columns)
+    assert _put(world, artifact, group_ids=[g1]).status_code == 200
+    _end(artifact, kind)
+    base = f"/api/artifacts/{artifact['id']}"
+    headers = world.tokens[OWNER]
+    accepted = world.client.put(
+        f"{base}/data-settings", json={"data_mode": "shared", "data_identity_user_id": account}, headers=headers
+    )
+    assert accepted.status_code == 200, accepted.text
+    read = world.client.get(f"{base}/data", headers=headers)
+    assert read.status_code == 200, read.text
+    live_data_service()._require_audience(artifacts_repo().get(artifact["id"]))
+
+    artifact_access_ends_repo().delete(artifact["id"], kind)
+    blocked = world.client.get(f"{base}/data", headers=headers)
+    assert blocked.status_code == 409 and _error(blocked) == "audience_exceeded", blocked.text
+    with pytest.raises(ArtifactError) as refused:
+        live_data_service()._require_audience(artifacts_repo().get(artifact["id"]))
+    assert refused.value.code == "audience_exceeded"
+
+
 def test_one_approval_is_enough_for_a_request_that_widens_and_sets_an_end(world, monkeypatch):
     from fastapi import HTTPException
 

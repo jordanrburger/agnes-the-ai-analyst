@@ -190,6 +190,12 @@ def audience_covers(
     return not uncovered_users(artifact, audience, grant_user_ids)
 
 
+def live_audience_covers(artifact: dict) -> bool:
+    if (artifact.get("data_mode") or "none") != "shared":
+        return True
+    return audience_covers(artifact, **live_reach(artifact))
+
+
 def owner_covered(artifact: dict, allowed_group_ids: Iterable[str]) -> bool:
     """Whether the account's allowed groups cover the artifact's OWNER.
 
@@ -297,7 +303,7 @@ def uncovered_users(
 def require_audience(artifact: dict, *, status_code: int = 409) -> None:
     """Raise ``audience_exceeded`` unless the backing account covers the
     artifact's current audience — the check every data call makes."""
-    if not audience_covers(artifact):
+    if not live_audience_covers(artifact):
         raise ArtifactError(
             "audience_exceeded",
             status_code,
