@@ -3,11 +3,13 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import {
+  FactList,
   IndexPage,
   IndexSection,
   Note,
   SectionTabs,
   StateView,
+  Timestamp,
   byUrgency,
   type NoteItem,
 } from '../../patterns'
@@ -49,13 +51,26 @@ function correctionNames(items: readonly CorrectionOut[]): string {
   return names.length > 3 ? `${shown} and ${pluralize(names.length - 3, 'other')}` : shown
 }
 
-function orphanDetail(rows: readonly OrphanAgent[]): string {
-  const names = rows.slice(0, 3).map((row) => row.agent.name)
-  const more = rows.length > 3 ? ` and ${pluralize(rows.length - 3, 'other')}` : ''
-  const owners = [...new Set(rows.map((row) => personName(row.owner)))]
-  const verb = pluralWord(rows.length, 'runs', 'run')
-  const them = pluralWord(rows.length, 'it is', 'they are')
-  return `${names.join(', ')}${more} still ${verb} under the authority of ${owners.join(', ')} until ${them} transferred.`
+function orphanDetail(rows: readonly OrphanAgent[]) {
+  return (
+    <>
+      Each still runs under the authority of its former owner until it is transferred.
+      <FactList
+        wrapLabels
+        label="Agents without an active owner"
+        facts={rows.map((row) => ({
+          key: row.agent.id,
+          label: row.agent.name,
+          value: (
+            <>
+              {`${personName(row.owner)}’s, deactivated `}
+              <Timestamp value={row.owner_deactivated_at} />
+            </>
+          ),
+        }))}
+      />
+    </>
+  )
 }
 
 export const Route = createFileRoute('/admin/directory')({
