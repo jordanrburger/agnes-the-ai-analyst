@@ -519,7 +519,8 @@ export function useBoundApps(
     enabled: accountId !== null && enabled,
     retry: (count, error) => !notAServiceAccount(error) && count < 1,
   })
-  return { query, checking: accountId !== null && enabled && query.isPending }
+  const unknown = query.isPending || (query.isError && !notAServiceAccount(query.error))
+  return { query, blocked: accountId !== null && enabled && unknown }
 }
 
 export function BoundAppsWarning({
@@ -585,7 +586,7 @@ export function DeactivateAccountDialog({
   onCancel: () => void
   onConfirm: () => void
 }) {
-  const { query, checking } = useBoundApps(load, account?.id ?? null, checkApps)
+  const { query, blocked } = useBoundApps(load, account?.id ?? null, checkApps)
   const now = Date.now()
   return (
     <ConfirmAction
@@ -595,7 +596,7 @@ export function DeactivateAccountDialog({
       confirmLabel="Deactivate"
       busyLabel="Working…"
       busy={busy}
-      confirmDisabled={checking}
+      confirmDisabled={blocked}
       onCancel={onCancel}
       onConfirm={onConfirm}
     >

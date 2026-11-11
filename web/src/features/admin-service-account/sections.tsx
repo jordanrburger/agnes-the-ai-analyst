@@ -289,7 +289,12 @@ export function accountSections({
         columns={appColumns}
         rowKey={(app) => app.slug}
         searchText={(app) => [app.name, app.slug]}
-        empty={<StateView state="empty" message="No app runs as this account." />}
+        empty={
+          <StateView
+            state="empty"
+            message="No app runs as this account. An admin binds one on the app's page, under Data identity."
+          />
+        }
       />
     ),
   }

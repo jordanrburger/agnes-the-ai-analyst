@@ -373,7 +373,7 @@ function AdminUserDetailRoute() {
         }
         busyLabel="Working…"
         busy={confirmBusy}
-        confirmDisabled={boundApps.checking}
+        confirmDisabled={boundApps.blocked}
         tone={confirm?.kind === 'reset' ? 'primary' : 'danger'}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
