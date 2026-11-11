@@ -466,13 +466,18 @@ def _agent_exchange_allowed_emails(conn: Connection, old: str, new: str) -> tupl
 
 
 def _workflow_person_bindings(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    return rebind_workflow_persons(conn, old, new, None)
+
+
+def rebind_workflow_persons(conn: Connection, old: str, new: str, artifact_ids: list[str] | None) -> tuple[int, int]:
     old_key, new_key = normalize_email(old), normalize_email(new)
     rows = conn.execute(
         sa.text(
             "SELECT artifact_id, version_number, definition FROM workflow_versions "
-            "WHERE strpos(lower(CAST(definition AS text)), :needle) > 0 FOR UPDATE"
+            "WHERE strpos(lower(CAST(definition AS text)), :needle) > 0 "
+            "AND (CAST(:only AS text[]) IS NULL OR artifact_id = ANY(CAST(:only AS text[]))) FOR UPDATE"
         ),
-        {"needle": old_key},
+        {"needle": old_key, "only": artifact_ids},
     ).all()
     changed = 0
     for row in rows:

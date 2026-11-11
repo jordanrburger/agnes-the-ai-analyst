@@ -44,6 +44,7 @@ INACTIVE_CREDENTIALS = {
 PHONE_CHANNEL = ("user_phone_numbers", "user_phone_pins", "phone_enrolment_challenges")
 PHONE_CHANNEL_KEPT = "phone channel of an account deactivated before the merge"
 WORKFLOW_PAUSE_REASON = "ownership_transfer"
+TRANSFER_CLOSE_REASON = "account_merged"
 GRANT_KEPT = "access granted to an account deactivated before the merge"
 GROUP_MEMBERSHIP = ("user_group_members", "user_id")
 GRANT_LABELS: dict[tuple[str, str], str] = {
@@ -66,6 +67,9 @@ GRANT_LABELS: dict[tuple[str, str], str] = {
     "ORDER BY id",
     ("metric_owners", "owner_user_id"): "SELECT 'metric owner ' || metric_id FROM metric_owners "
     "WHERE owner_user_id = :id ORDER BY metric_id",
+    ("artifact_ownership_transfers", "to_user_id"): "SELECT 'artifact ownership offer ' || id || ' (cancelled)' "
+    "FROM artifact_ownership_transfers WHERE status = 'pending' AND (to_user_id = :id OR from_user_id = :id) "
+    "ORDER BY id",
     ("chat_session_participants", "user_id"): "SELECT 'chat session ' || session_id || ' (' || role || ')' "
     "FROM chat_session_participants WHERE user_id = :id AND left_at IS NULL "
     "AND session_id NOT IN (SELECT id FROM chat_sessions WHERE user_email = :address) ORDER BY session_id",
@@ -315,7 +319,7 @@ def _new_groups(conn: Connection, merged_id: str, survivor_id: str) -> dict[str,
     }
 
 
-def _email_grants(conn: Connection, address: str) -> list[str]:
+def _email_grants(conn: Connection, merged_id: str, address: str) -> list[str]:
     from src.accounts.references import connection_owner, names_person
 
     labels = [
@@ -331,9 +335,10 @@ def _email_grants(conn: Connection, address: str) -> list[str]:
     bound = conn.execute(
         sa.text(
             "SELECT artifact_id, definition FROM workflow_versions "
-            "WHERE strpos(lower(CAST(definition AS text)), :address) > 0"
+            "WHERE strpos(lower(CAST(definition AS text)), :address) > 0 "
+            "AND artifact_id NOT IN (SELECT artifact_id FROM workflows WHERE owner_user_id = :merged)"
         ),
-        {"address": address},
+        {"address": address, "merged": merged_id},
     ).all()
     labels.extend(
         f"workflow person binding {artifact_id}"
@@ -356,7 +361,7 @@ def _access_kept(conn: Connection, merged_id: str, address: str, groups: dict[st
         labels.extend(
             str(label) for label in conn.execute(sa.text(sql), {"id": merged_id, "address": address}).scalars()
         )
-    return labels + _email_grants(conn, address)
+    return labels + _email_grants(conn, merged_id, address)
 
 
 def _own_sessions(conn: Connection, address: str) -> list[str]:
@@ -372,7 +377,13 @@ def _move_own_session_participants(
 ) -> ColumnResult:
     from src.accounts.references import guarded_update
 
-    params = {"merged": merged_id, "survivor": survivor_id, "final": final, "sessions": sessions}
+    moved_sessions = list(
+        conn.execute(
+            sa.text("SELECT id FROM chat_sessions WHERE id = ANY(:sessions) AND user_email = :final ORDER BY id"),
+            {"sessions": sessions, "final": final},
+        ).scalars()
+    )
+    params = {"merged": merged_id, "survivor": survivor_id, "final": final, "sessions": moved_sessions}
     before = conn.execute(
         sa.text(
             "SELECT count(*) FROM chat_session_participants WHERE user_id = :merged AND session_id = ANY(:sessions)"
@@ -388,8 +399,48 @@ def _move_own_session_participants(
         params,
         attempts=2,
     )
+    conn.execute(
+        sa.text(
+            "UPDATE chat_session_participants s SET left_at = NULL WHERE s.user_id = :survivor "
+            "AND s.left_at IS NOT NULL AND s.session_id = ANY(:sessions) AND EXISTS "
+            "(SELECT 1 FROM chat_session_participants d WHERE d.session_id = s.session_id "
+            "AND d.user_id = :merged AND d.left_at IS NULL)"
+        ),
+        params,
+    )
+    conn.execute(
+        sa.text(
+            "UPDATE chat_session_participants SET left_at = CURRENT_TIMESTAMP WHERE user_id = :merged "
+            "AND session_id = ANY(:sessions) AND left_at IS NULL"
+        ),
+        params,
+    )
     total = int(before or 0)
     return ColumnResult(before=total, moved=moved, kept_conflict=total - moved)
+
+
+def _own_workflows(conn: Connection, merged_id: str) -> list[str]:
+    return list(
+        conn.execute(
+            sa.text("SELECT artifact_id FROM workflows WHERE owner_user_id = :id ORDER BY artifact_id"),
+            {"id": merged_id},
+        ).scalars()
+    )
+
+
+def _rebind_own_workflows(conn: Connection, tombstone: str, final: str, artifact_ids: list[str]) -> ColumnResult:
+    from src.accounts.references import rebind_workflow_persons
+
+    if not artifact_ids:
+        return ColumnResult(0, 0, 0)
+    moved, _kept = rebind_workflow_persons(conn, tombstone, final, artifact_ids)
+    return ColumnResult(before=moved, moved=moved, kept_conflict=0)
+
+
+def _cancel_transfer_offers(conn: Connection, merged_id: str) -> None:
+    from src.repositories import artifact_ownership_transfers_repo
+
+    artifact_ownership_transfers_repo().cancel_pending_for_user_in(conn, merged_id, TRANSFER_CLOSE_REASON)
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -564,6 +615,9 @@ def _merge_rows(
     groups = _new_groups(conn, merged_id, survivor_id)
     access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
     own_sessions = _own_sessions(conn, tombstone) if inactive else []
+    own_workflows = _own_workflows(conn, merged_id) if inactive else []
+    if inactive:
+        _cancel_transfer_offers(conn, merged_id)
     refs = [
         ref
         for ref in id_refs(conn)
@@ -581,7 +635,8 @@ def _merge_rows(
         {
             "chat_session_participants.user_id": _move_own_session_participants(
                 conn, merged_id, survivor_id, final, own_sessions
-            )
+            ),
+            WORKFLOW_BINDINGS: _rebind_own_workflows(conn, tombstone, final, own_workflows),
         }
         if inactive
         else {}
@@ -686,6 +741,13 @@ def _move_files(report: MergeReport, merged_side: tuple[str, ...] = ()) -> Merge
     return replace(report, files_status=status, files=files, duration_ms={**report.duration_ms, "files": elapsed})
 
 
+def _stored_groups(groups: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        key: value if isinstance(value, dict) else {"name": key, "privileged": bool(value)}
+        for key, value in groups.items()
+    }
+
+
 def _former_survivor_addresses(record: dict[str, Any], survivor_id: str) -> tuple[str, ...]:
     from src.repositories import account_merges_repo
 
@@ -722,7 +784,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool, on_recorded: Callable[[Mer
         user_fields=stored["user_fields"],
         unhandled_json=stored["unhandled_json"],
         access_kept=stored.get("access_kept", []),
-        groups_brought=stored.get("groups_brought", {}),
+        groups_brought=_stored_groups(stored.get("groups_brought", {})),
         oauth_tokens_revoked=stored.get("oauth_tokens_revoked", 0),
         deactivated_credentials_revoked=stored.get("deactivated_credentials_revoked", {}),
         phone_numbers_kept=stored.get("phone_numbers_kept", 0),

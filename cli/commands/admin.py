@@ -1941,7 +1941,11 @@ def _echo_merge_report(body: dict) -> None:
     for column, count in sorted(body["unhandled_json"].items()):
         typer.echo(f"  unhandled mention in {column}: {count}")
     preview = body["dry_run"] and not replay
-    for group_id, group in sorted((body.get("groups_brought") or {}).items(), key=lambda item: item[1]["name"]):
+    groups = {
+        key: value if isinstance(value, dict) else {"name": key, "privileged": bool(value)}
+        for key, value in (body.get("groups_brought") or {}).items()
+    }
+    for group_id, group in sorted(groups.items(), key=lambda item: item[1]["name"]):
         typer.echo(
             f"  group the duplicate {'would bring' if preview else 'brought'}{origin}: {group['name']} ({group_id})"
             f"{' (privileged)' if group['privileged'] else ''}"

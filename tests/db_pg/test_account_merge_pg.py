@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -780,33 +781,97 @@ def _join_admin_group(user_id: str) -> str:
     return str(group["id"])
 
 
-def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(env):
+def _binding(email: str) -> str:
+    return json.dumps({"bindings": {"approver": {"person": email}}})
+
+
+@pytest.mark.parametrize("keep_email", ["survivor", "merged"])
+def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(env, keep_email):
     from app.auth.access import is_user_admin
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
     from src.repositories import chat_session_participants_repo, chat_session_repo
 
+    final = ORIGINAL if keep_email == "survivor" else DUPLICATE
     env.client.app.state.chat_repo = ChatRepository(None)
     _switch_on(env)
     admin_group = _join_admin_group("dup1")
     _agent("admin1")
     other = chat_session_repo().create_session(user_email="someone@example.com", surface=Surface.WEB)
     own = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.WEB)
-    for session, role in ((other, "collaborator"), (own, "owner")):
-        chat_session_participants_repo().add_session_participant(
-            session_id=session.id, user_email=DUPLICATE, user_id="dup1", role=role
-        )
+    shared = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.WEB)
+    participants = chat_session_participants_repo()
+    for session, user_id, email, role in (
+        (other, "dup1", DUPLICATE, "collaborator"),
+        (own, "dup1", DUPLICATE, "owner"),
+        (shared, "dup1", DUPLICATE, "owner"),
+        (shared, "analyst1", ORIGINAL, "collaborator"),
+    ):
+        participants.add_session_participant(session_id=session.id, user_email=email, user_id=user_id, role=role)
+    participants.remove_participant(shared.id, ORIGINAL)
+    with env.engine.begin() as conn:
+        for artifact_id, owner in (("wf-foreign", "admin1"), ("wf-own", "dup1")):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifacts (id, share_id, owner_user_id, title, head_version) "
+                    "VALUES (:a, :a, :o, 't', 1)"
+                ),
+                {"a": artifact_id, "o": owner},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_versions (artifact_id, number, state, title, source_type, html_key, "
+                    "author_user_id) VALUES (:a, 1, 'live', 't', 'html', :key, :o)"
+                ),
+                {"a": artifact_id, "o": owner, "key": f"artifacts/{artifact_id}/v1/index.html"},
+            )
     with env.engine.begin() as conn:
         conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
-        for sql in (
-            "INSERT INTO workflow_approvals (id, root_run_id, invocation_id, policy, payload_hash, evidence_digest, "
-            "policy_digest, authority_epoch, assignee_user_id, expires_at) "
-            "VALUES ('ap1', 'r1', 'i1', 'person', 'h', 'd', 'pd', 0, 'dup1', now() + interval '1 day')",
-            "INSERT INTO issue_participants (issue_id, user_id) VALUES ('iss1', 'dup1')",
-            "INSERT INTO agent_exchange_policies (owner_user_id, agent_id, allowed_emails) "
-            "VALUES ('admin1', 'agent-dup', CAST('[\"new@example.com\"]' AS jsonb))",
+        for sql, params in (
+            (
+                "INSERT INTO workflow_approvals (id, root_run_id, invocation_id, policy, payload_hash, "
+                "evidence_digest, policy_digest, authority_epoch, assignee_user_id, expires_at) "
+                "VALUES ('ap1', 'r1', 'i1', 'person', 'h', 'd', 'pd', 0, 'dup1', now() + interval '1 day')",
+                {},
+            ),
+            (
+                "INSERT INTO workflow_human_tasks (id, root_run_id, run_id, step_run_id, step_name, assignee_user_id, "
+                "authority_epoch, task, output_schema, schema_digest, expires_at) VALUES ('task1', 'r1', 'r1', 's1', "
+                "'ask', 'dup1', 0, 't', CAST('{}' AS jsonb), 'sd', now() + interval '1 day')",
+                {},
+            ),
+            (
+                "INSERT INTO spending_mandates (id, wallet_id, funding_user_id, agent_id, task, amount_atomic, "
+                "expires_at) VALUES ('md1', 'w1', 'dup1', 'agent-dup', 't', 1, now() + interval '1 day')",
+                {},
+            ),
+            ("INSERT INTO issue_participants (issue_id, user_id) VALUES ('iss1', 'dup1')", {}),
+            (
+                "INSERT INTO agent_exchange_policies (owner_user_id, agent_id, allowed_emails) "
+                "VALUES ('admin1', 'agent-dup', CAST(:emails AS jsonb))",
+                {"emails": json.dumps([DUPLICATE])},
+            ),
+            (
+                "INSERT INTO source_connections (id, name, source_type, config) VALUES ('sc1', 'sc1', 'keboola', :c)",
+                {"c": json.dumps({"user_email": DUPLICATE})},
+            ),
+            (
+                "INSERT INTO workflows (artifact_id, owner_user_id) VALUES ('wf-foreign', 'admin1'), "
+                "('wf-own', 'dup1')",
+                {},
+            ),
+            (
+                "INSERT INTO workflow_versions (artifact_id, version_number, definition, digest, schema_version) "
+                "VALUES ('wf-foreign', 1, CAST(:d AS jsonb), :g, 1), ('wf-own', 1, CAST(:d AS jsonb), :g, 1)",
+                {"d": _binding(DUPLICATE), "g": "sha256:" + "0" * 64},
+            ),
+            (
+                "INSERT INTO artifact_ownership_transfers (id, artifact_id, from_user_id, to_user_id) "
+                "VALUES ('offer1', 'a2', 'admin1', 'dup1')",
+                {},
+            ),
         ):
-            conn.execute(sa.text(sql))
+            conn.execute(sa.text(sql), params)
     with env.engine.begin() as conn:
         conn.execute(
             sa.text(
@@ -828,7 +893,7 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
         )
     assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
 
-    merged = _api_merge(env)
+    merged = _api_merge(env, keep_email=keep_email)
 
     assert merged.status_code == 200, merged.text
     kept = {
@@ -837,29 +902,48 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
         "source connection credential conn1",
         f"chat session {other.id} (collaborator)",
         "workflow approval ap1",
+        "workflow task task1",
+        "spending mandate md1 (funding)",
         "issue iss1",
         "agent exchange allow-list of admin1",
+        "workflow person binding wf-foreign",
+        "source connection owner sc1",
+        "artifact ownership offer offer1 (cancelled)",
     }
-    assert kept <= set(merged.json()["access_kept"])
-    assert f"chat session {own.id} (owner)" not in merged.json()["access_kept"]
+    access_kept = set(merged.json()["access_kept"])
+    assert kept <= access_kept
+    assert not {f"chat session {own.id} (owner)", "workflow person binding wf-own"} & access_kept
     assert merged.json()["groups_brought"] == {}
     assert not is_user_admin("analyst1")
     assert _scalar(env, "SELECT count(*) FROM artifact_user_grants WHERE user_id = 'analyst1'") == 0
     assert _scalar(env, "SELECT user_id FROM source_user_credentials WHERE connection_key = 'conn1'") == "dup1"
-    assert _scalar(
-        env, "SELECT string_agg(user_id, ',') FROM chat_session_participants WHERE session_id = :s", s=other.id
-    ) == ("dup1")
+    participants_of = "SELECT string_agg(user_id || ':' || (left_at IS NULL), ',' ORDER BY user_id) "
+    participants_of += "FROM chat_session_participants WHERE session_id = :s"
+    assert _scalar(env, participants_of, s=other.id) == "dup1:true"
+    assert _scalar(env, participants_of, s=shared.id) == "analyst1:true,dup1:false"
     assert (
         _scalar(
             env, "SELECT user_id || ':' || user_email FROM chat_session_participants WHERE session_id = :s", s=own.id
         )
-        == f"analyst1:{ORIGINAL}"
+        == f"analyst1:{final}"
     )
     assert _scalar(env, "SELECT assignee_user_id FROM workflow_approvals WHERE id = 'ap1'") == "dup1"
+    assert _scalar(env, "SELECT assignee_user_id FROM workflow_human_tasks WHERE id = 'task1'") == "dup1"
+    assert _scalar(env, "SELECT funding_user_id FROM spending_mandates WHERE id = 'md1'") == "dup1"
     assert _scalar(env, "SELECT user_id FROM issue_participants WHERE issue_id = 'iss1'") == "dup1"
     assert _scalar(env, "SELECT allowed_emails FROM agent_exchange_policies WHERE owner_user_id = 'admin1'") == [
         TOMBSTONE
     ]
+    assert json.loads(_scalar(env, "SELECT config FROM source_connections WHERE id = 'sc1'")) == {
+        "user_email": TOMBSTONE
+    }
+    person = "SELECT definition->'bindings'->'approver'->>'person' FROM workflow_versions WHERE artifact_id = :a"
+    assert _scalar(env, person, a="wf-foreign") == TOMBSTONE
+    assert _scalar(env, person, a="wf-own") == final
+    assert _scalar(env, "SELECT owner_user_id FROM workflows WHERE artifact_id = 'wf-own'") == "analyst1"
+    assert _scalar(
+        env, "SELECT to_user_id || ':' || status || ':' || close_reason FROM artifact_ownership_transfers"
+    ) == ("dup1:cancelled:account_merged")
 
 
 def test_merge_dry_run_flags_a_privileged_group_the_duplicate_brings(env):
