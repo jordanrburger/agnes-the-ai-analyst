@@ -528,3 +528,16 @@ def test_the_sharing_audience_follows_the_end(world):
     _end(public, "public_link")
     assert artifact_audience(column["id"]) is None
     assert artifact_audience(public["id"]) is None
+
+
+def test_a_database_verdict_of_ended_is_not_reopened_by_a_slower_app_clock(world):
+    from datetime import UTC, datetime, timedelta
+
+    from app.artifacts.access import everyone_column_active, public_link_active
+    from src.repositories import artifacts_repo
+
+    soon = datetime.now(UTC) + timedelta(seconds=30)
+    public = artifacts_repo().get(_make(world, visibility="public")["id"])
+    assert not public_link_active({**public, "public_link_ended": True, "public_link_ends_at": soon})
+    column = artifacts_repo().get(_make(world, visibility="instance", instance_audience="everyone")["id"])
+    assert not everyone_column_active({**column, "everyone_ended": True, "everyone_ends_at": soon})

@@ -143,10 +143,10 @@ def _instant_passed(value: Any) -> bool:
 
 
 def _target_ended(artifact: dict, flag: str, at_key: str, kind: str) -> bool:
-    if at_key in artifact:
-        return _instant_passed(artifact[at_key])
     if artifact.get(flag) is True:
         return True
+    if at_key in artifact:
+        return _instant_passed(artifact[at_key])
     from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
 
     if not artifact.get("id"):
