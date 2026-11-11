@@ -156,8 +156,8 @@ apply): for an organization member's PR a clean Devin verdict supplies it
 automatically; an outside collaborator's PR needs a human approval, and the
 cut PR is approved by `release-cut-approve.yml` (a human only while its token
 is missing). `main` no longer requires an up-to-date branch, so never merge `main` into a PR
-because `main` moved. The cut PR rides the same queue: queue it after the
-feature PRs you want in that version; a fragment merged later rides the next
+because `main` moved. The cut PR rides the same queue, queued by hand (never `--auto`) once its checks
+are green: queue it after the feature PRs you want in that version; a fragment merged later rides the next
 cut. If a cut PR of an untagged version conflicts with `main`, close it and re-dispatch
 `daily-cut.yml` rather than resolving by hand; a released back-merge is resolved by merging `main` into it, never closed. Full text:
 `docs/RELEASING.md` → *Landing PRs through the merge queue*.
