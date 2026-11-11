@@ -10,4 +10,5 @@
   report's tool fetches. Admins turn it on in Instance settings and list the
   tools reports may call under **MCP tools reports may fetch from**. How it
   works, its limits and what it does not promise:
-  [Artifacts](/documentation/artifacts) and the admin guide.
+  [Artifacts](/documentation/artifacts) and the
+  [admin guide](/documentation/admin-guide).
