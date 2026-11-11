@@ -212,7 +212,7 @@ def test_a_failing_row_does_not_block_the_next_one_under_the_batch_cap(world, se
     _tick()
     assert len(_audited(world, "a2")) == 1 and len(_audited(world, "a3")) == 1
     assert _audited(world, "a1") == []
-    assert _row(world, "a1", "public_link")["last_error"] == "audit_failed"
+    assert _row(world, "a1", "public_link")["last_error"].startswith("audit_failed@")
 
 
 def test_nothing_runs_while_artifacts_are_off(world, sent, monkeypatch):
