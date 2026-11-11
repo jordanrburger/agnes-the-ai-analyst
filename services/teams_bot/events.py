@@ -36,21 +36,27 @@ _background_tasks: set[asyncio.Task[None]] = set()
 
 
 class _WorkingNote:
-    def __init__(self, activity: TeamsActivity, brand: str) -> None:
+    def __init__(self, activity: TeamsActivity, brand: str, receipt: str, holder: str) -> None:
         self._activity = activity
+        self._receipt = receipt
+        self._holder = holder
         self._task = asyncio.get_running_loop().create_task(self._post(brand))
         self._adopted = False
 
-    async def _post(self, brand: str) -> str | None:
-        activity = self._activity
+    @classmethod
+    async def start(cls, activity: TeamsActivity, brand: str) -> _WorkingNote | None:
         receipt = f"teams:ack:{activity.conversation_id}:{activity.activity_id}" if activity.activity_id else ""
         holder = uuid.uuid4().hex
         if receipt and not await _lease(receipt, holder, NEW_COMMAND_TTL_SECONDS):
             return None
+        return cls(activity, brand, receipt, holder)
+
+    async def _post(self, brand: str) -> str | None:
+        activity = self._activity
         note = sender.text_activity(working_message(brand))
         working_id = await sender.post_activity(activity.service_url, activity.conversation_id, note)
-        if working_id is None and receipt:
-            await _release(receipt, holder)
+        if working_id is None and self._receipt:
+            await _release(self._receipt, self._holder)
         return working_id
 
     def hand_to(self, sink: TeamsSinkBridge) -> None:
@@ -526,7 +532,7 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
         return
     note = None
     if activity.conversation_type == CHANNEL and await _thread_open_to(activity, email):
-        note = _WorkingNote(activity, get_instance_brand())
+        note = await _WorkingNote.start(activity, get_instance_brand())
     stop = asyncio.Event()
     typing = asyncio.create_task(_keep_typing(activity, stop))
     try:
