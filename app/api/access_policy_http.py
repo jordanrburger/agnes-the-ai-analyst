@@ -101,33 +101,3 @@ def policied_remote_surfaces_enabled() -> bool:
     from app import switches
 
     return bool(switches.switch_value("access_policy_remote_surfaces"))
-
-
-def required_identity_write(existing: dict, updates: dict, final_policy_sql: str | None) -> tuple[str | None, bool]:
-    stored = existing.get("access_policy_required_identity")
-    if "access_policy_required_identity" not in updates:
-        final = stored if final_policy_sql else None
-        return final, False
-    final = updates["access_policy_required_identity"]
-    if final is not None and final != stored:
-        from app import switches
-        from src.repositories import user_external_identities_repo
-
-        if not final_policy_sql:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "required_identity_without_policy: a required identity applies to a table's access rule; "
-                    "attach the rule in the same request or first"
-                ),
-            )
-        if not switches.switch_value("synced_row_rules"):
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "synced_row_rules_disabled: requiring a linked identity on a rule needs the "
-                    "synced_row_rules switch on this instance"
-                ),
-            )
-        user_external_identities_repo()
-    return final, final != stored and bool(final_policy_sql)
