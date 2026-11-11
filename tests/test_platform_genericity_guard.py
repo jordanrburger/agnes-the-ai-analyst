@@ -82,6 +82,14 @@ ALLOWED_FILES: dict[str, str] = {
 ALLOWED_LINES: dict[tuple[str, str], str] = {
     ("docs/README.md", "(power-bi-access-inventory.md)"): "index line of the Power BI access inventory",
     ("migrations/versions/0518_teams_threads.py", "down_revision"): "points at the 0517 revision id",
+    (
+        "src/policy_required_identity.py",
+        '_PROVIDER_TYPE = "entra_oidc"',
+    ): "pending decision on W03 required identity (Tomáš, 2026-11-11)",
+    (
+        "src/policy_required_identity.py",
+        "<Entra tenant GUID>",
+    ): "pending decision on W03 required identity (Tomáš, 2026-11-11)",
     ("app/auth/group_write_policy.py", '"system:microsoft-sync": ('): "provider table of sync origins",
     ("app/auth/group_write_policy.py", '"microsoft_managed_readonly",'): "provider table of sync origins",
     ("app/auth/group_write_policy.py", '"Microsoft Entra ID group sync",'): "provider table of sync origins",
