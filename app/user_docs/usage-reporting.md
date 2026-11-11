@@ -70,6 +70,16 @@ receiver can tell instances apart.
   made while {{ brand }} chat is answering carries the id of that answer, so a
   tool call can be matched to the answer it was part of.
 
+**Data access**
+
+- A table is refused to you on a query, a catalog read, a snapshot or a data
+  download: why (the table is in no data package, its package is not granted to
+  you, it is in a package you can add, it is an internal table, it was retired,
+  or the name matches no table), which next step was offered, how many packages
+  you could add, and the table's id when the table is registered. A name that
+  matches no table is never recorded, so what you typed does not leave the
+  instance. The answer you get does not change.
+
 **Coding-agent sessions**
 
 - A Claude Code or Codex session that reached {{ brand }} (see

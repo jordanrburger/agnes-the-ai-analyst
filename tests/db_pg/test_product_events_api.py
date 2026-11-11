@@ -242,3 +242,44 @@ def test_me_product_events_records_tool_call(env):
     )
     assert capture.status_code == 204
     assert len(list(product_events_repo().export_rows(**window))) == recorded
+
+
+def test_refused_table_records_why_and_never_what_was_typed(env, monkeypatch):
+    from app import switches
+    from src.repositories import product_events_repo
+
+    real = switches.switch_value
+    state = {"on": True}
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: state["on"] if name == "product_events_access_denials" else real(name),
+    )
+    registered = env.c.post(
+        "/api/admin/register-table",
+        json={"name": "locked_data", "source_type": "keboola", "query_mode": "local"},
+        headers=env.admin,
+    )
+    assert registered.status_code in (200, 201, 409)
+    window = {"since": datetime.now(UTC) - timedelta(days=1), "until": datetime.now(UTC) + timedelta(days=1)}
+
+    def denials() -> list[dict]:
+        return [r for r in product_events_repo().export_rows(**window) if r["event"] == "data.access_denied"]
+
+    assert env.c.get("/api/data/locked_data/check-access", headers=env.analyst).status_code == 403
+    assert env.c.get("/api/data/typed_by_a_person/check-access", headers=env.analyst).status_code == 403
+    queried = env.c.post("/api/query", json={"sql": "SELECT * FROM locked_data"}, headers=env.analyst)
+    assert queried.status_code == 403
+    rows = denials()
+    registered_rows = {r["tool_name"]: r for r in rows if r["object_id"] is not None}
+    (typed_row,) = [r for r in rows if r["object_id"] is None]
+    registered_row = registered_rows["data.access_check"]
+    assert registered_rows["query"]["attrs"]["denial_reason"] == "in_no_package"
+    assert registered_row["object_id"] == "locked_data" and registered_row["ok"] is False
+    assert registered_row["attrs"]["next_step"] == "ask_admin"
+    assert typed_row["object_id"] is None and typed_row["attrs"]["next_step"] == "check_name"
+    assert "typed_by_a_person" not in json.dumps(typed_row, default=str)
+
+    state["on"] = False
+    assert env.c.get("/api/data/locked_data/check-access", headers=env.analyst).status_code == 403
+    assert len(denials()) == 3

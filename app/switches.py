@@ -4053,6 +4053,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="product_events_access_denials",
+        purpose="rollout",
+        issue=7153,
+        introduced="2026-11-11",
+        config_keys=("features", "product_events_access_denials"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events record why a person was refused a table: each refusal on a query, catalog, snapshot or "
+            "data download gets data.access_denied with the reason (not in any package, package not granted to "
+            "the person, a package they can add, an internal table, an unregistered name), the next step and the "
+            "table id when the table is registered. Names a person typed that match no table are never recorded. "
+            "Needs the product_events switch. Off: refusals are answered as before and nothing is recorded."
+        ),
+    ),
+    Switch(
         name="ops_export",
         purpose="config",
         config_keys=("ops_export", "enabled"),

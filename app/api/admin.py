@@ -10098,6 +10098,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Needs product events turned on. Takes effect on the next sweep."
             ),
         },
+        "product_events_access_denials": {
+            "kind": "bool",
+            "default": _flag_default("features", "product_events_access_denials", False),
+            "hint": (
+                "Product events record why a person was refused a table, with the reason and the next step. "
+                "OFF by default. Needs product events turned on. Takes effect on the next refusal."
+            ),
+        },
         "admin_queue_skips_linked_reports": {
             "kind": "bool",
             "default": _flag_default("features", "admin_queue_skips_linked_reports", False),

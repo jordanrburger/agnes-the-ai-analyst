@@ -3089,6 +3089,15 @@ FIELDS: dict[str, _Field] = {
         "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
+    "features.product_events_access_denials": {
+        "label": "Report why a table was refused",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "A refused table read is reported with the reason and the next step, so the product events show "
+        "where people are blocked. Needs product events turned on. Off by default.",
+        "control": "toggle",
+    },
     "features.admin_queue_skips_linked_reports": {
         "label": "Leave reports sent to the support tracker out of Needs you",
         "area": "integrations",

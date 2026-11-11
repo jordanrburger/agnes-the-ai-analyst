@@ -852,12 +852,9 @@ def scan_estimate_endpoint(
                 detail={"error": "validator_rejected", "kind": exc.kind, "details": exc.detail or {}},
             )
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(str(exc) or "<unknown>", user, conn),
-            )
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.estimate", conn=conn)
         if isinstance(exc, FileNotFoundError):
             raise HTTPException(status_code=404, detail=f"table {exc!s} not found")
         if isinstance(exc, ValueError):
@@ -1437,12 +1434,9 @@ def scan_endpoint(
         if isinstance(exc, FileNotFoundError):
             raise HTTPException(status_code=404, detail="table not found")
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(str(exc) or "<unknown>", user, conn),
-            )
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.create", conn=conn)
         if isinstance(exc, ValueError):
             raise HTTPException(status_code=400, detail=str(exc))
         raise HTTPException(
