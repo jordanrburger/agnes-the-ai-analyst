@@ -195,7 +195,19 @@ def show(
             for t in data.get("tokens") or []
         ],
     )
-    _section("Apps", [f"{a['slug']:20s} {a['name']}  {a['state_label']}" for a in data.get("bound_apps") or []])
+    _section(
+        "Apps",
+        [
+            line
+            for a in data.get("bound_apps") or []
+            for line in [f"{a['slug']:20s} {a['name']}  {a['state_label']}"]
+            + [
+                f"  job {j['name']:18s} {j.get('last_run_status') or 'not run yet':10s} {j.get('last_run_at') or '-'}"
+                f"  {j.get('last_run_summary') or ''}".rstrip()
+                for j in a.get("jobs") or []
+            ]
+        ],
+    )
     typer.echo("")
     typer.echo("source: server")
 
