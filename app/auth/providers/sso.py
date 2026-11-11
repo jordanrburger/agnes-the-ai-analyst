@@ -408,8 +408,9 @@ def _audit_email_drift(user_id: str, reason: str, email: str) -> None:
 async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
     """Rename the account to the email its identity provider now asserts, from
     the sign-in response's background tasks: stop the person's running
-    conversations, then change the email. Nothing happens when the
-    ``account_email_change_and_merge`` switch is off by then. A refusal found
+    conversations, then change the email. The ``account_email_change_and_merge``
+    switch is read before the stop and again right before the rename; when it
+    is off at either point the email stays. A refusal found
     only now writes the same ``sso.identity.email_drift`` row as a refusal at
     sign-in. A failure is logged, never raised; the next sign-in detects the
     same drift and tries again."""
@@ -424,9 +425,14 @@ async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
     from src.accounts.errors import AccountChangeRefused
     from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER
 
+    async def switched_off() -> bool:
+        if await run_in_threadpool(feature_on):
+            return False
+        logger.info("sso login: user %s keeps its email; account email changes are switched off", user_id)
+        return True
+
     try:
-        if not await run_in_threadpool(feature_on):
-            logger.info("sso login: user %s keeps its email; account email changes are switched off", user_id)
+        if await switched_off():
             return
         person = await run_in_threadpool(check_email_change, user_id, email)
         await stop_user_sessions(
@@ -439,6 +445,8 @@ async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
             kill_reason=EMAIL_CHANGE_KILL_REASON,
             fence_user_runs=False,
         )
+        if await switched_off():
+            return
         await run_in_threadpool(change_account_email, user_id, email, actor_id=user_id, source="sso")
     except AccountChangeRefused as refused:
         logger.warning("sso login: user %s keeps its email (%s)", user_id, refused.code)

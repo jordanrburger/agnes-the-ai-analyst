@@ -456,6 +456,42 @@ def test_sso_follow_does_nothing_when_switched_off_before_it_runs(sso_pg, pg_eng
     assert _email_change_sources(pg_engine) == []
 
 
+def test_sso_follow_losing_the_address_race_at_the_rename_is_audited(sso_pg, pg_engine):
+    import asyncio
+
+    import sqlalchemy as sa
+    from starlette.requests import Request
+
+    from app.auth.providers.sso import follow_idp_email
+    from src.repositories import users_repo
+
+    client, admin_token = sso_pg
+    _switch_account_changes(client, admin_token)
+    _link_analyst()
+    _, _, follow_to = _bind_full(email=RENAMED)
+    assert follow_to == RENAMED
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION race_for_address() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                "IF NEW.email = 'renamed@example.com' THEN "
+                "INSERT INTO users (id, email, name) VALUES ('racer', NEW.email, 'Racer'); END IF; "
+                "RETURN NEW; END $$"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER race_for_address BEFORE UPDATE OF email ON users "
+                "FOR EACH ROW EXECUTE FUNCTION race_for_address()"
+            )
+        )
+
+    asyncio.run(follow_idp_email("analyst1", follow_to, Request({"type": "http", "app": client.app, "headers": []})))
+
+    assert users_repo().get_by_id("analyst1")["email"] == "analyst@test.com"
+    assert _email_drift_rows(pg_engine) == [{"user_id": "analyst1", "params": {"reason": "email_taken"}}]
+
+
 def test_sso_follow_refuses_listed_address(sso_pg, tmp_path, monkeypatch, pg_engine):
     import yaml
 
