@@ -9,7 +9,7 @@ shim mapping the table-grain helpers onto the generic resource_grants check.
 
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import duckdb
@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 NEXT_STEPS = {
     "retired": "use_successor",
+    "retired_no_successor": "check_name",
+    "outside_scope": "widen_scope",
     "internal_unavailable": "none",
     "internal_not_granted": "ask_admin",
     "package_addable": "add_package",
@@ -30,6 +32,11 @@ NEXT_STEPS = {
     "not_in_stack": "ask_admin",
     "unregistered": "check_name",
 }
+
+
+STACK_REASONS = frozenset(
+    {"internal_not_granted", "package_addable", "in_no_package", "package_not_granted", "not_in_stack"}
+)
 
 
 @dataclass(frozen=True)
@@ -60,6 +67,17 @@ def _credential_surface(user) -> str:
 def table_denial(
     table_id: str, user=None, conn: duckdb.DuckDBPyConnection | None = None, lookup: str | None = None
 ) -> TableDenial:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    denial = _stack_denial(table_id, user, conn, lookup)
+    if isinstance(user, PRINCIPAL_TYPES) and denial.reason in STACK_REASONS:
+        return replace(denial, reason="outside_scope")
+    return denial
+
+
+def _stack_denial(
+    table_id: str, user=None, conn: duckdb.DuckDBPyConnection | None = None, lookup: str | None = None
+) -> TableDenial:
     """Standardized 403 decision for table-access denial: why, what to do next, and the message.
 
     All CLI surfaces (`agnes query`, `agnes snapshot create`,
@@ -82,11 +100,13 @@ def table_denial(
     for a grant they may already hold and that could never surface the table.
     """
     from connectors.internal.access import is_aggregate_table, is_internal_table, is_switch_gated
-    from src.table_retirement import retired_refusal
+    from src.table_retirement import retired_denial
 
-    retired = retired_refusal(table_id, user, conn, lookup)
+    retired = retired_denial(table_id, user, conn, lookup)
     if retired is not None:
-        return TableDenial("retired", retired, _registered_id(lookup or table_id))
+        message, successor = retired
+        reason = "retired" if successor else "retired_no_successor"
+        return TableDenial(reason, message, _registered_id(lookup or table_id))
 
     if is_internal_table(table_id):
         from connectors.internal.registry import (

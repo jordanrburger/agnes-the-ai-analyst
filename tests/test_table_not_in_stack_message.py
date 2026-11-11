@@ -107,6 +107,17 @@ class TestTableNotInStackMessage:
         assert (ungranted.reason, ungranted.table_id) == ("package_not_granted", "other_data")
         assert table_denial("typed_by_a_person", analyst).reason == "unregistered"
 
+        from app.auth.session_principal import SessionPrincipal
+
+        scoped = SessionPrincipal(
+            session_id="chat_scoped",
+            participant_user_ids=["analyst1"],
+            participant_emails=["analyst@example.com"],
+            intersection={},
+        )
+        outside = table_denial("other_data", scoped)
+        assert (outside.reason, outside.addable_packages) == ("outside_scope", 0)
+
 
 class TestEffectiveAccessStackHint:
     @staticmethod

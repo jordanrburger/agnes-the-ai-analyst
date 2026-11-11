@@ -72,10 +72,12 @@ receiver can tell instances apart.
 
 **Data access**
 
-- A table is refused to you on a query, a catalog read, a snapshot or a data
-  download: why (the table is in no data package, its package is not granted to
-  you, it is in a package you can add, it is an internal table, it was retired,
-  or the name matches no table), which next step was offered, how many packages
+- When an administrator has turned on refusal reporting, a table refused to you
+  on a query, a catalog read, a snapshot or a data download is recorded: why
+  (the table is in no data package, its package is not granted to you, it is in
+  a package you can add, it is an internal table, it was retired, an agent's
+  scope does not include it, or the name matches no table), which next step was
+  offered, how many packages
   you could add, and the table's id when the table is registered. A name that
   matches no table is never recorded, so what you typed does not leave the
   instance. The answer you get does not change.
