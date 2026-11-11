@@ -187,6 +187,41 @@ for pages. A label on an app and the same label on a page are the same label: th
 While your administrator has this switched off, apps cannot be labelled and
 the filter lists only pages.
 
+## Alerts for your app
+
+When your administrator has turned **Alerts** on, the owner of an app is told
+when a production deploy succeeds or fails and when the app errors. Only the
+owner is told; collaborators and readers are not. Open the app's page and find
+**Alerts** (an admin sees it too). Everything is set per app.
+
+- **Alert me when**: Deploy succeeded, Deploy failed, App error. All three are on to
+  begin with. A failed manual deploy or rollback always reaches the Agnes bell. The
+  same app error, a failed wake of the app, or a repeat of the same deploy failure
+  alerts Telegram, Slack channels and webhooks once per cooldown (an hour unless
+  your administrator changed it), so a crashing app or a failing pipeline does not
+  flood them.
+- **Send to**: the Agnes bell (on to begin with) and My Telegram, which is offered
+  once you have linked Telegram on your profile page.
+- **Slack channels**: add as many as you like by channel ID or a link to the channel.
+  To find the ID, open the channel in Slack, choose the channel name at the top and
+  copy the ID at the bottom of the window (it starts with C or G). Invite the {{ brand }}
+  bot to the channel (`/invite` and the bot's name) or alerts will fail with a hint to do
+  so. A channel name cannot be used, and nothing is posted when you add a channel.
+- **Webhook**: an https address that receives a signed message. Its signing secret is
+  shown once; each request carries an `x-agnes-signature` header, `sha256=` and the
+  HMAC-SHA256 of the raw body made with that secret. A webhook gets the event, the app
+  and deployment details and a reason code, with no email address and no error text. It
+  is tried three times, a minute apart, and switched off after several failed deliveries
+  in a row, with a notice on the bell.
+- **Send test** sends one test alert to every place the app's alerts go and shows how
+  each went. The **Delivery log** lists the last 50 deliveries.
+
+When the app changes owner, its webhooks are switched off and its Telegram and Slack
+destinations are cleared; the new owner sets them again. Alerts are not available for
+drafts or linked apps.
+
+From a terminal use `agnes app alerts <slug>`, or `agnes app alerts show <slug>` when the slug is also a subcommand name (`show`, `set`, `log`, `test`, `slack`, `webhook`), and from an agent the `data_app_alerts` tools.
+
 ## Managing an app from its page
 
 Everything above can also be done from the app's own page, so

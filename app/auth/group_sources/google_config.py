@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any
 
+from src.request_memo import memoized
+
 SECTION = "group_sources"
 KEY = "google"
 VAULT_KEY = "group_sources/google_service_account_key"
@@ -109,6 +111,10 @@ def load() -> GoogleConfig:
 
 
 def active() -> GoogleConfig:
+    return memoized(("google_config_active",), _active)
+
+
+def _active() -> GoogleConfig:
     cfg = load()
     if cfg.managed and not cfg.enabled:
         return replace(cfg, group_prefix="", admin_group="")

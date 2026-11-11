@@ -64,6 +64,7 @@ EXCLUDED_FROM_SWEEP = {
     "product_events_unfinished_turns": "has no surface of its own: it only adds events to the product events stream, which is off on the shared instance",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
+    "data_app_owner_alerts": "its surface is an alerts section of one existing hosted app, and the shared instance has none",
     "data_app_labels": "its surface is a label on an existing hosted app, and the shared instance has none",
     "data_app_trash": "its surface is an action on an existing hosted app, and the shared instance has none",
     "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
@@ -316,6 +317,14 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_workflows": SweptFlag(
         ("features", "agent_workflows"),
         (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
+        surface_needs_on=("artifacts",),
+    ),
+    "agent_workflows_engine": SweptFlag(
+        ("features", "agent_workflows_engine"),
+        (
+            StatusProbe("admin", "/api/workflows", (404,), (200,), off_code="feature_disabled"),
+            StatusProbe("analyst_a", "/api/workflows", (404,), (404,), off_code="feature_disabled"),
+        ),
         surface_needs_on=("artifacts",),
     ),
     "workflow_shared_agents": SweptFlag(("features", "workflow_shared_agents"), surface_needs_on=("agent_workflows",)),
@@ -579,6 +588,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
     "graph_record_organisations": SweptFlag(("graph", "record_organisations")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
+    "artifact_embeds": SweptFlag(("features", "artifact_embeds")),
     "chat_llm_gateway": SweptFlag(
         ("features", "chat_llm_gateway_enabled"),
         (StatusProbe("admin", "/api/admin/ai/chat-gateway/key", (404,), (200,), off_code="chat_llm_gateway_disabled"),),

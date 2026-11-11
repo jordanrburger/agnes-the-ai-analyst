@@ -511,6 +511,19 @@ _COHORT: dict[str, tuple[str, str]] = {
     ),
     "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
     "/api/data-apps/{slug}/labels": ("app label", "data_app_label"),
+    "/api/data-apps/{slug}/alerts": ("app alerts show", "data_app_alerts_set"),
+    "/api/data-apps/{slug}/alerts/slack-channels": ("app alerts slack add", "data_app_alert_slack_channel_add"),
+    "/api/data-apps/{slug}/alerts/slack-channels/{channel_id}": (
+        "app alerts slack remove",
+        "data_app_alert_slack_channel_remove",
+    ),
+    "/api/data-apps/{slug}/alerts/webhooks": ("app alerts webhook add", "data_app_alert_webhook_add"),
+    "/api/data-apps/{slug}/alerts/webhooks/{webhook_id}": (
+        "app alerts webhook remove",
+        "data_app_alert_webhook_remove",
+    ),
+    "/api/data-apps/{slug}/alerts/test": ("app alerts test", "data_app_alerts_test"),
+    "/api/data-apps/{slug}/alerts/deliveries": ("app alerts log", "data_app_alerts_deliveries"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
@@ -4773,6 +4786,7 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/anthropic": _BROKER_REASON,
     "/api/broker/anthropic/{subpath}": _BROKER_REASON,
     "/api/broker/openai/chat/completions": _BROKER_REASON,
+    "/api/broker/openai/responses": _BROKER_REASON,
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,

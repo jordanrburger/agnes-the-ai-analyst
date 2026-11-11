@@ -6,13 +6,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.api.workflows import require_workflows_enabled
+from app.api.workflows import require_workflows_authoring
 from app.artifacts.access import require_person
 from app.auth.dependencies import get_current_user, require_session_token
 from src.workflows import human_tasks
 from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed, WorkflowError
 
-router = APIRouter(tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+router = APIRouter(tags=["workflows"], dependencies=[Depends(require_workflows_authoring)])
 
 
 class WorkflowTaskItem(BaseModel):

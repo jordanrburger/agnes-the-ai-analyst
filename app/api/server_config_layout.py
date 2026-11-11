@@ -794,6 +794,22 @@ FIELDS: dict[str, _Field] = {
         "Before enabling, the operator must set persistent memory limits on every active "
         "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
     },
+    "data_apps.alerts.cooldown_minutes": {
+        "label": "App error alert cooldown",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long the same app error, or a failed wake of an app, alerts its owner only once, "
+        "1 to 10080 minutes. A failed deploy always reaches the Agnes bell.",
+    },
+    "data_apps.alerts.tests_per_hour": {
+        "label": "Alert tests per app per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "Most Send test requests an owner may make per app in an hour, 1 to 1000.",
+    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",
@@ -2820,6 +2836,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
     },
+    "features.agent_workflows_engine": {
+        "label": "Workflows engine only",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Runs workflows (schedules, actions, signed triggers) while agentic workflows stay hidden: "
+        "people get 404, admins see only instance workflows. Off by default.",
+    },
     "features.workflow_shared_agents": {
         "label": "Other people's agents in workflows",
         "area": "server",
@@ -3043,6 +3067,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
         "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
         "Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
+    "features.data_app_owner_alerts_enabled": {
+        "label": "Owner alerts for apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Tells the owner of an app when a deploy succeeds or fails and when the app errors, on the "
+        "Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs a Postgres-backed "
+        "instance. Off by default.",
         "control": "toggle",
     },
     "features.review_status_column": {
@@ -4578,8 +4612,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI-compatible "
-        "named provider lists runs them all on that provider as one fixed model, while Copilot on named "
+        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI or "
+        "OpenAI-compatible named provider lists runs them all on that provider as one fixed model, while Copilot on named "
         "providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each turn; "
         "an agent's pinned model wins.",
     },
@@ -4596,7 +4630,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an "
+        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an OpenAI or "
         "OpenAI-compatible named provider lists runs it all on that provider as one fixed model, while Copilot on "
         "named providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each "
         "turn; an agent's pinned model wins.",
@@ -5254,6 +5288,16 @@ FIELDS: dict[str, _Field] = {
         "and selecting other text no longer replaces the passage of a comment you have started (on a computer, not a "
         "phone). Cmd/Ctrl+Enter sends a comment and Esc closes an empty comment box. The reader menu of every "
         "document shows the Open comments count.",
+        "control": "toggle",
+    },
+    "features.artifact_embeds": {
+        "label": "Embeds in artifact pages",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A link marked data-agnes-embed to YouTube, Vimeo, Loom or Figma becomes a card that plays in "
+        "a separate window, and a marked Google Sheets or Docs link shows inline on pages without live data or "
+        "form responses. Off, every such link stays an ordinary link.",
         "control": "toggle",
     },
     "features.artifact_access_request_context": {
@@ -5924,9 +5968,9 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI-compatible named provider: pin "
-        "the model on the agent and list it under that provider. Needs Route AI calls by task, the provider's key "
-        "and an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI or OpenAI-compatible named "
+        "provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
+        "provider's key and, for a compatible service, an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
         "default.",
     },
     "features.chat_durable_turns": {

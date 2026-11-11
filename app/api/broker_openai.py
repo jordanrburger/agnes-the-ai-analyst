@@ -8,6 +8,7 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,17 +18,21 @@ from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
 
 from app.api.broker_agent_policy import usage_accumulator
+from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, OPENAI_RESPONSES_WIRE
 from app.chat.turn_usage import add_turn_usage
 from src.observability import otel as _otel
-from src.observability.llm_record import usage_from_openai
+from src.observability.llm_record import usage_from_openai, usage_from_openai_responses
 from src.repositories import chat_session_repo
 
 logger = logging.getLogger(__name__)
 
 COMPLETION_PATH = "/chat/completions"
-PROVIDER_LABEL = "openai_compat"
+RESPONSES_PATH = "/responses"
 _EDGE_BYTES = 64 * 1024
+_EVENT_BYTES = 16 * 1024 * 1024
 _STOP_REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_RESPONSE_ENDS = frozenset({"response.completed", "response.incomplete", "response.failed"})
+_RESPONSE_EVENTS = frozenset(name.encode() for name in _RESPONSE_ENDS | {"error"})
 
 
 def _stream_events(text: str) -> Iterator[dict[str, Any] | None]:
@@ -86,7 +91,125 @@ def read_completion(body: bytes, content_type: str) -> tuple[dict[str, Any] | No
     return {"model": summary.model, **usage_from_openai(usage_block)}, summary
 
 
-def prepare_body(raw: bytes) -> tuple[bytes, str]:
+def _reason(*values: Any) -> str | None:
+    return next((value for value in values if isinstance(value, str) and _STOP_REASON.fullmatch(value)), None)
+
+
+def _read_response(response: Any, summary: _otel.CompletionSummary) -> dict[str, Any] | None:
+    if not isinstance(response, dict):
+        return None
+    model = response.get("model")
+    if isinstance(model, str) and model:
+        summary.model = model
+    status = response.get("status")
+    details = response.get("incomplete_details")
+    summary.stop_reason = _reason(details.get("reason") if isinstance(details, dict) else None, status)
+    if status == "failed":
+        error = response.get("error")
+        summary.stream_error_type = _reason(error.get("code") if isinstance(error, dict) else None) or "error"
+    usage = response.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    return {"model": summary.model, **usage_from_openai_responses(usage)}
+
+
+def read_response(body: bytes, content_type: str) -> tuple[dict[str, Any] | None, _otel.CompletionSummary]:
+    if "text/event-stream" in (content_type or "").lower():
+        stream = ResponseStream()
+        stream.feed(body)
+        usage, summary, _ = stream.finish()
+        return usage, summary
+    summary = _otel.CompletionSummary()
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        parsed = None
+    return _read_response(parsed, summary), summary
+
+
+class CompletionStream:
+    def __init__(self, content_type: str) -> None:
+        self.content_type = content_type
+        self.head = bytearray()
+        self.tail: collections.deque[bytes] = collections.deque()
+        self.tail_bytes = 0
+        self.forwarded = 0
+
+    def feed(self, chunk: bytes) -> None:
+        self.forwarded += len(chunk)
+        if len(self.head) < _EDGE_BYTES:
+            self.head.extend(chunk[: _EDGE_BYTES - len(self.head)])
+        self.tail.append(chunk)
+        self.tail_bytes += len(chunk)
+        while len(self.tail) > 1 and self.tail_bytes - len(self.tail[0]) >= _EDGE_BYTES:
+            self.tail_bytes -= len(self.tail.popleft())
+
+    def finish(self) -> tuple[dict[str, Any] | None, _otel.CompletionSummary, bool]:
+        truncated = self.forwarded > _EDGE_BYTES
+        mirrored = bytes(self.head) + b"\n" + b"".join(self.tail) if truncated else bytes(self.head)
+        usage, summary = read_completion(mirrored, self.content_type)
+        return usage, summary, truncated
+
+
+class ResponseStream:
+    def __init__(self) -> None:
+        self.line = bytearray()
+        self.oversized = False
+        self.event: bytes | None = None
+        self.usage: dict[str, Any] | None = None
+        self.summary = _otel.CompletionSummary(stream_complete=False)
+        self.truncated = False
+
+    def feed(self, chunk: bytes) -> None:
+        start = 0
+        while (end := chunk.find(b"\n", start)) >= 0:
+            self._extend(chunk[start:end])
+            self._close_line()
+            start = end + 1
+        self._extend(chunk[start:])
+
+    def _extend(self, part: bytes) -> None:
+        if self.oversized or not part:
+            return
+        if len(self.line) + len(part) > _EVENT_BYTES:
+            self.oversized = True
+            self.line.clear()
+        else:
+            self.line.extend(part)
+
+    def _close_line(self) -> None:
+        line, oversized = bytes(self.line).strip(), self.oversized
+        self.line.clear()
+        self.oversized = False
+        watched = self.event is None or self.event in _RESPONSE_EVENTS
+        if oversized:
+            self.truncated = self.truncated or watched
+            return
+        if not line:
+            self.event = None
+            return
+        if line.startswith(b"event:"):
+            self.event = line[len(b"event:") :].strip()
+            return
+        if not watched or not line.startswith(b"data:"):
+            return
+        try:
+            event = json.loads(line[len(b"data:") :])
+        except ValueError:
+            return
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == "error":
+            self.summary.stream_error_type = _reason(event.get("code")) or "error"
+        elif kind in _RESPONSE_ENDS:
+            self.summary.stream_complete = True
+            self.usage = _read_response(event.get("response"), self.summary) or self.usage
+
+    def finish(self) -> tuple[dict[str, Any] | None, _otel.CompletionSummary, bool]:
+        self._close_line()
+        return self.usage, self.summary, self.truncated
+
+
+def _request_body(raw: bytes) -> tuple[dict[str, Any], str]:
     try:
         body = json.loads(raw)
     except ValueError:
@@ -94,6 +217,11 @@ def prepare_body(raw: bytes) -> tuple[bytes, str]:
     model = body.get("model") if isinstance(body, dict) else None
     if not isinstance(body, dict) or not isinstance(model, str) or not model.strip():
         raise HTTPException(status_code=400, detail={"code": "provider_body_invalid"})
+    return body, model
+
+
+def prepare_body(raw: bytes) -> tuple[bytes, str]:
+    body, model = _request_body(raw)
     if body.get("stream") is True:
         options = body.get("stream_options")
         if not isinstance(options, dict) or options.get("include_usage") is not True:
@@ -102,7 +230,31 @@ def prepare_body(raw: bytes) -> tuple[bytes, str]:
     return raw, model
 
 
-async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Response:
+def prepare_response_body(raw: bytes) -> tuple[bytes, str]:
+    body, model = _request_body(raw)
+    if body.get("store") is not False:
+        body["store"] = False
+        raw = json.dumps(body).encode()
+    return raw, model
+
+
+@dataclass(frozen=True)
+class _Wire:
+    path: str
+    prepare: Callable[[bytes], tuple[bytes, str]]
+    read: Callable[[bytes, str], tuple[dict[str, Any] | None, _otel.CompletionSummary]]
+    stream: Callable[[str], CompletionStream | ResponseStream]
+
+
+_WIRES = {
+    OPENAI_COMPLETIONS_WIRE: _Wire(COMPLETION_PATH, prepare_body, read_completion, CompletionStream),
+    OPENAI_RESPONSES_WIRE: _Wire(
+        RESPONSES_PATH, prepare_response_body, read_response, lambda content_type: ResponseStream()
+    ),
+}
+
+
+async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     from app.api import broker
     from app.chat import copilot_providers
     from app.chat.copilot_policy import copilot_enabled
@@ -119,7 +271,8 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
         raw_body = await request.body()
     except ClientDisconnect:
         return Response(status_code=499)
-    body, model = prepare_body(raw_body)
+    served = _WIRES[wire]
+    body, model = served.prepare(raw_body)
     agent_row, caller_user_id = await asyncio.to_thread(broker._agent_and_caller_for_ticket, row, session)
     pinned = agent_row.get("model") if agent_row is not None else None
     allowed = (
@@ -146,6 +299,8 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
             status_code=503,
             detail={"code": exc.code, "message": "The provider of this model is not set up on this instance."},
         ) from exc
+    if target.wire != wire:
+        raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
 
     turn = broker._turn_for_row(row, started_at=datetime.now(UTC))
     context = broker._completion_context(row, agent_row=agent_row, caller_user_id=caller_user_id, turn=turn)
@@ -157,7 +312,7 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
             context=context,
             span=None,
             upstream=target.name,
-            provider=PROVIDER_LABEL,
+            provider=target.kind,
             external_rates=True,
             model_requested=model,
             usage=usage,
@@ -189,7 +344,7 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
     client = broker._upstream_client()
     upstream_request = client.build_request(
         "POST",
-        target.base_url + COMPLETION_PATH,
+        target.base_url + served.path,
         content=body,
         headers={
             "Content-Type": "application/json",
@@ -226,7 +381,7 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
 
     if 200 <= resp.status_code < 300 and content_type.startswith("text/event-stream"):
         return StreamingResponse(
-            _passthrough(resp, content_type, record=record, account=account, timing=timing),
+            _passthrough(resp, served.stream(content_type), record=record, account=account, timing=timing),
             status_code=resp.status_code,
             media_type=content_type,
             headers=broker._passthrough_response_headers(resp) or None,
@@ -240,7 +395,7 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
     finally:
         await resp.aclose()
     usage, summary = (
-        read_completion(resp.content, content_type) if resp.status_code == 200 else (None, _otel.CompletionSummary())
+        served.read(resp.content, content_type) if resp.status_code == 200 else (None, _otel.CompletionSummary())
     )
     account(usage)
     if resp.status_code == 200:
@@ -267,15 +422,12 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
 
 async def _passthrough(
     resp: httpx.Response,
-    content_type: str,
+    stream: CompletionStream | ResponseStream,
     *,
     record: Callable[..., None],
     account: Callable[[dict[str, Any] | None], None],
     timing: Callable[[float | None], None],
 ) -> AsyncIterator[bytes]:
-    head = bytearray()
-    tail: collections.deque[bytes] = collections.deque()
-    tail_bytes = 0
     forwarded = 0
     first_byte_at: float | None = None
     exhausted = False
@@ -285,12 +437,7 @@ async def _passthrough(
             if first_byte_at is None:
                 first_byte_at = time.perf_counter()
             forwarded += len(chunk)
-            if len(head) < _EDGE_BYTES:
-                head.extend(chunk[: _EDGE_BYTES - len(head)])
-            tail.append(chunk)
-            tail_bytes += len(chunk)
-            while len(tail) > 1 and tail_bytes - len(tail[0]) >= _EDGE_BYTES:
-                tail_bytes -= len(tail.popleft())
+            stream.feed(chunk)
             yield chunk
         exhausted = True
     except httpx.HTTPError:
@@ -298,9 +445,7 @@ async def _passthrough(
         raise
     finally:
         await resp.aclose()
-        truncated = forwarded > _EDGE_BYTES
-        mirrored = bytes(head) + b"\n" + b"".join(tail) if truncated else bytes(head)
-        usage, summary = read_completion(mirrored, content_type)
+        usage, summary, truncated = stream.finish()
         account(usage)
         record(
             usage,
@@ -319,19 +464,27 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
 
     async def chat_completions(request: Request, row: dict[str, Any] = Depends(require_ticket)) -> Response:
         """Forward one Chat Completions call of a Copilot chat session to the named provider that lists its model."""
-        return await forward_chat_completions(request, row)
+        return await forward(request, row, OPENAI_COMPLETIONS_WIRE)
 
-    router.add_api_route(
-        COMPLETION_PATH,
-        chat_completions,
-        methods=["POST"],
-        operation_id="broker_openai_chat_completions",
-        response_class=StreamingResponse,
-        responses={
-            200: {
-                "description": "The provider's completion, passed through as it arrives",
-                "content": {"text/event-stream": {}},
-            }
-        },
-    )
+    async def responses(request: Request, row: dict[str, Any] = Depends(require_ticket)) -> Response:
+        """Forward one Responses call of a Copilot chat session to the OpenAI named provider that lists its model."""
+        return await forward(request, row, OPENAI_RESPONSES_WIRE)
+
+    for path, endpoint, operation_id in (
+        (COMPLETION_PATH, chat_completions, "broker_openai_chat_completions"),
+        (RESPONSES_PATH, responses, "broker_openai_responses"),
+    ):
+        router.add_api_route(
+            path,
+            endpoint,
+            methods=["POST"],
+            operation_id=operation_id,
+            response_class=StreamingResponse,
+            responses={
+                200: {
+                    "description": "The provider's completion, passed through as it arrives",
+                    "content": {"text/event-stream": {}},
+                }
+            },
+        )
     return router

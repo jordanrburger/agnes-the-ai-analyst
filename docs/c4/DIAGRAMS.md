@@ -45,6 +45,7 @@ flowchart TB
   e_acmeCa["Public ACME CA<br/>[Software System]"]
   e_cdnjs["cdnjs<br/>[Software System]"]
   e_gravatar["Gravatar<br/>[Software System]"]
+  e_embedProviders["Embed providers<br/>[Software System]"]
   e_huggingFaceHub["Hugging Face Hub<br/>[Software System]"]
   e_packageIndex["Python package index<br/>[Software System]"]
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
@@ -128,11 +129,12 @@ flowchart TB
   e_agnes -->|"Obtains TLS certificates"| e_acmeCa
   e_agnes -->|"Browsers load the CodeMirror editor"| e_cdnjs
   e_agnes -->|"Admins' browsers load people's avatar images"| e_gravatar
+  e_agnes -->|"Readers' browsers frame embedded players and Google files"| e_embedProviders
   e_workstation -->|"Installs and upgrades the CLI's dependencies"| e_packageIndex
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -1481,6 +1483,7 @@ flowchart LR
   e_keboola["Keboola<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
+  e_openaiApi["OpenAI API<br/>[Software System]"]
   e_openaiCompat["OpenAI-compatible endpoint<br/>[Software System]"]
   e_llmDispatcher["LLM dispatcher<br/>[Software System]"]
   e_llmGateway["LLM gateway<br/>[Software System]"]
@@ -1593,6 +1596,7 @@ flowchart LR
   e_apiBroker -->|"Forwards /v1/messages when a dispatcher is configured [HTTPS]"| e_llmDispatcher
   e_apiBroker -->|"Forwards Messages calls and token counts with the gateway's vault key when…"| e_llmGateway
   e_apiBroker -->|"Forwards a Copilot session's chat completions with the named provider's vault…"| e_openaiCompat
+  e_apiBroker -->|"Forwards a Copilot session's Responses calls with the named provider's vault…"| e_openaiApi
   e_apiBroker -->|"Git smart HTTP with the agent's git credential; mints a GitHub App…"| e_gitHosts
   e_apiBroker -->|"Relays the engine sandbox's OTLP batches [HTTPS]"| e_otlpCollector
   e_apiBroker -->|"Per-turn usage counters and the monthly budget cache [Redis]"| e_coordination
@@ -1650,7 +1654,7 @@ flowchart LR
   class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAudit,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiConversationalAgents,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwAgentExchanges,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_sandbox ephemeral
-  class e_keboola,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_llmGateway,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
+  class e_keboola,e_anthropic,e_vertex,e_openaiApi,e_openaiCompat,e_llmDispatcher,e_llmGateway,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
   class e_coordination infra
 ```
 

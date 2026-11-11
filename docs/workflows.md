@@ -8,6 +8,8 @@ the shape of the process, the goal and everything the workflow may do outside
 are written in the definition.
 
 Off by default (`features.agent_workflows`, see [`feature-flags.md`](feature-flags.md)).
+`features.agent_workflows_engine` runs workflows without showing them; see
+[Engine only](#engine-only-agent_workflows_engine).
 Needs Artifacts and the Postgres app-state backend. The decision record is
 [ADR 0016](adr/0016-workflows-are-artifacts-with-a-typed-definition.md).
 
@@ -870,6 +872,46 @@ a binding, and the trigger needs only `agent_workflows` (it does not depend on t
   `project_key`, `issue_type`, `summary`, `description` (plain text from the Atlassian document or string, up to 8 KB,
   cut with a marker), `reporter`, `created` and `url`. It is untrusted content like any `$run.input`.
 - The run kind stays `webhook`; nobody is its initiator and the owner's rights apply.
+
+## Engine only (`agent_workflows_engine`)
+
+Two switches decide whether workflows work and whether people see them:
+
+| `agent_workflows` | `agent_workflows_engine` | Mode |
+|---|---|---|
+| off | off | off: nothing runs; cancellation and cleanup of runs keep going |
+| off | on | engine only |
+| on | either | full: works and is visible, as before the split |
+
+Engine only runs everything the engine does in full mode: schedules, the
+coordinator, actions, authority checks, approval and task expiry, the watcher,
+telemetry, run events and the signed webhook trigger
+(`POST /api/v1/workflow-triggers/{id}/fire`). What people see:
+
+| Surface | Non-admin | Admin |
+|---|---|---|
+| `GET /api/workflows` | `404 feature_disabled` | Instance Workflows only |
+| Routes under `/api/workflows/{id}` gated today | `404` | an Instance Workflow only; any other `404` |
+| Create, `dsl`, `validate`, `bpmn-drafts`, `/api/workflow-tasks*`, `/api/workflow-approvals*`, the reply mailbox | `404` | `404` |
+| `agnes workflow` | follows REST | follows REST |
+| `workflow_*` MCP tools that author or start runs | hidden | hidden |
+| `/workflows`, `/workflows/{id}` pages and the menu entry | not found, hidden | shown |
+| `/workflow-tasks/{id}`, `/workflow-approvals/{id}` pages | not found | not found |
+| Designer, its skill, the workflow user docs | off | off |
+
+Unchanged in every mode, because they are how a person stops something: pause,
+deactivate and withdraw a consent, run cancel and reconcile, run reads
+(`GET /api/workflows/{id}/runs`, `GET /api/workflow-runs/{id}`), the settle page
+and the run-view MCP tools, all by artifact access. A workflow is still an
+Artifact, so artifact lists, search and inbox notices follow artifact access.
+
+An Instance Workflow is one whose owner is the Agnes system identity
+(`agnes@system.local`, a system user). Until that identity exists, engine only
+shows admins an empty list. Engine only does not stop people's own active
+workflows: turning `agent_workflows` off on an instance with workflows keeps
+them running, with their owners able only to pause them and read runs. Pause
+them first if they should stop. Approvals and tasks of such workflows wait
+until they expire, since their routes answer `404`.
 
 ## Not built yet
 

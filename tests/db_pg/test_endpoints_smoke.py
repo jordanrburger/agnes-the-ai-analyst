@@ -287,6 +287,45 @@ class TestDataAppTrashSmoke:
             instance_config._instance_config = None
 
 
+@pytest.mark.pg_only
+class TestDataAppAlertsSmoke:
+    def test_alerts_round_trip(self, seeded_app_both, monkeypatch):
+        from app import instance_config
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        instance_config._instance_config = None
+        monkeypatch.setattr("app.instance_config.get_data_app_owner_alerts_enabled", lambda: True)
+        try:
+            data_apps_repo().create(slug="alerted", name="Alerted", owner_user_id="admin1")
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            body = c.get("/api/data-apps/alerted/alerts", headers=h).json()
+            assert body["settings"]["events"] == ["deploy_succeeded", "deploy_failed", "app_error"]
+            assert body["settings"]["bell"] is True
+            put = c.put("/api/data-apps/alerted/alerts", json={"events": ["deploy_failed"], "bell": False}, headers=h)
+            assert put.status_code == 200, put.text
+            assert put.json()["settings"]["events"] == ["deploy_failed"]
+            link = "https://acme.slack.com/archives/C0123ABCDEF"
+            added = c.post("/api/data-apps/alerted/alerts/slack-channels", json={"channel": link}, headers=h)
+            assert added.json() == {"channel_id": "C0123ABCDEF", "created": True}
+            bad = c.post("/api/data-apps/alerted/alerts/slack-channels", json={"channel": "#general"}, headers=h)
+            assert bad.status_code == 422
+            refused = c.post(
+                "/api/data-apps/alerted/alerts/webhooks", json={"url": "http://example.com/hook"}, headers=h
+            )
+            assert refused.status_code == 422
+            for bad_url in ("https://user:pw@example.com/hook", "https://example.com:abc/hook", "https://[::1/hook"):
+                hook = c.post("/api/data-apps/alerted/alerts/webhooks", json={"url": bad_url}, headers=h)
+                assert hook.status_code == 422, bad_url
+            assert c.delete("/api/data-apps/alerted/alerts/slack-channels/C0123ABCDEF", headers=h).status_code == 204
+            assert c.get("/api/data-apps/alerted/alerts/deliveries", headers=h).json()["data"] == []
+            monkeypatch.setattr("app.instance_config.get_data_app_owner_alerts_enabled", lambda: False)
+            off = c.get("/api/data-apps/alerted/alerts", headers=h)
+            assert off.status_code == 404 and off.json()["detail"] == "data_app_owner_alerts_disabled"
+        finally:
+            instance_config._instance_config = None
+
+
 class TestVoiceSecretsSmoke:
     def test_round_trip(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet

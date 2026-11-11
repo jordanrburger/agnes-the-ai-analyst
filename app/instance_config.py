@@ -1290,6 +1290,20 @@ def get_data_app_trash_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("data_app_trash"))
+def get_data_app_alert_cooldown_minutes() -> int:
+    raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
+
+
+def get_data_app_alert_tests_per_hour() -> int:
+    raw = get_value("data_apps", "alerts", "tests_per_hour", default=10)
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 1000 else 10
+
+
+def get_data_app_owner_alerts_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_owner_alerts"))
 
 
 def get_data_app_discuss_chat_enabled() -> bool:
@@ -1466,10 +1480,10 @@ def get_onboarding_enabled() -> bool:
     return bool(switch_value("onboarding"))
 
 
-def get_agent_workflows_enabled() -> bool:
-    from app.switches import switch_value
+def get_agent_workflows_works() -> bool:
+    from src.workflows import exposure
 
-    return bool(switch_value("agent_workflows"))
+    return exposure.engine_on()
 
 
 def get_workflow_jira_actions_enabled() -> bool:

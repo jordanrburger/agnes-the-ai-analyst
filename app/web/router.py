@@ -786,7 +786,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
         "can_company_decisions": company_decisions_available(),
-        "can_workflows": workflows_available(),
+        "can_workflows": workflows_available(user),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.

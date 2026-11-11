@@ -3434,6 +3434,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
     ),
+    "data_app.alerts_read": AuditEvent(
+        "data_app.alerts_read",
+        "read",
+        "A data app's alert settings or delivery log was read.",
+    ),
     "data_app.admin_apps_read": AuditEvent(
         "data_app.admin_apps_read",
         "read",
@@ -3468,6 +3473,36 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.deployment_note",
         "mutation",
         "A note on a hosted data app's deployment was set or cleared. Params carry the deployment id and the note length, never its text.",
+    ),
+    "data_app.alerts_update": AuditEvent(
+        "data_app.alerts_update",
+        "mutation",
+        "The owner alert settings of a hosted data app were changed. Params carry the events, bell and Telegram values set.",
+    ),
+    "data_app.alert_slack_channel_add": AuditEvent(
+        "data_app.alert_slack_channel_add",
+        "mutation",
+        "A Slack channel was added as an alert destination of a hosted data app. Params carry the channel id.",
+    ),
+    "data_app.alert_slack_channel_remove": AuditEvent(
+        "data_app.alert_slack_channel_remove",
+        "mutation",
+        "A Slack channel was removed as an alert destination of a hosted data app. Params carry the channel id.",
+    ),
+    "data_app.alert_webhook_add": AuditEvent(
+        "data_app.alert_webhook_add",
+        "mutation",
+        "A signed webhook was added as an alert destination of a hosted data app. Params carry the webhook id and events, never the URL or the signing secret.",
+    ),
+    "data_app.alert_webhook_remove": AuditEvent(
+        "data_app.alert_webhook_remove",
+        "mutation",
+        "A webhook alert destination of a hosted data app was removed. Params carry the webhook id.",
+    ),
+    "data_app.alerts_test": AuditEvent(
+        "data_app.alerts_test",
+        "mutation",
+        "A test alert was sent to every alert destination of a hosted data app. Params carry the number of destinations.",
     ),
     "data_app_files.secret.set": AuditEvent(
         "data_app_files.secret.set",

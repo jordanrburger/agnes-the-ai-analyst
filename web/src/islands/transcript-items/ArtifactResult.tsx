@@ -47,7 +47,9 @@ function PreviewFrame({ artifact, onGone }: { artifact: ArtifactItem; onGone: ()
           if (!active) return
           const code = res?.codes?.[String(artifact.version)]
           if (code)
-            setSrc(`${artifact.url}/v/${artifact.version}/embed?c=${encodeURIComponent(code)}`)
+            setSrc(
+              `${artifact.url}/v/${artifact.version}/embed?c=${encodeURIComponent(code)}&inert=1`,
+            )
           else setState('unavailable')
         })
         .catch((err: { status?: number }) => {

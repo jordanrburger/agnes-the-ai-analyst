@@ -1014,3 +1014,31 @@ def test_knowledge_pages_carry_the_canonical_id_and_kind(state_backend, seeded_a
     items = body.json()["pages"]["data"]
     assert [(p["id"], p["kind"]) for p in items] == [("home", "home"), (page["id"], "page")]
     assert items[0]["canonical_id"].startswith("ap_") and items[1]["canonical_id"] == page["id"]
+
+
+@pytest.mark.pg_only
+def test_creating_an_html_page_carries_the_publish_notices(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from app import switches
+
+    real = switches.switch_value
+    on = {"artifact_knowledge_spaces", "artifact_space_reader"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+    seen: list[tuple[str | None, str]] = []
+
+    def notices(html, artifact):
+        seen.append((html, artifact["id"]))
+        return [{"code": "embeds_google_hidden", "message": "hidden"}]
+
+    monkeypatch.setattr("app.api.artifact_pages.publish_notices", notices)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
+    html = "<html><body>page</body></html>"
+    created = c.post(
+        f"/api/artifacts/{pub['id']}/pages",
+        json={"title": "Page", "html": html, "markdown_source": "# Page\n\nThe page body."},
+        headers=tok,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["notices"] == [{"code": "embeds_google_hidden", "message": "hidden"}]
+    assert seen == [(html, pub["id"])]

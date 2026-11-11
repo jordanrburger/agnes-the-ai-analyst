@@ -58,7 +58,7 @@ from fastapi.responses import (
 from fastapi.routing import APIRoute
 from starlette.datastructures import QueryParams
 
-from app.artifacts import pages
+from app.artifacts import embed_support, pages
 from app.artifacts.access import artifacts_enabled
 from app.artifacts.headers import (
     DESCRIBED_BY_LINK,
@@ -66,6 +66,7 @@ from app.artifacts.headers import (
     apply_chrome_headers,
     apply_content_headers,
     apply_embed_headers,
+    apply_player_headers,
     apply_static_headers,
     asset_origin_for,
     assets_source_for,
@@ -160,6 +161,8 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "engagement.js": ("artifacts/engagement.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
+    "embeds.js": ("artifacts/embeds.js", "application/javascript; charset=utf-8"),
+    "review-embed.js": ("artifacts/review-embed.js", "application/javascript; charset=utf-8"),
     "marked.min.js": ("vendor/marked.min.js", "application/javascript; charset=utf-8"),
     "markdown-safe.js": ("js/components/markdown_safe.js", "application/javascript; charset=utf-8"),
     "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
@@ -915,15 +918,35 @@ def _document_response(
     tail: bytes | None = None,
     frame: bool = False,
     head: bytes | None = None,
+    embeds: embed_support.EmbedPlan | None = None,
 ) -> StreamingResponse:
     if head:
         iterator = _with_head_snippet(iterator, head)
+    if embeds is not None and embeds.tail:
+        tail = (tail or b"") + embeds.tail
     body = _chain(iterator, tail) if tail else iterator
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(
-        response, frame=frame, asset_origin=asset_origin_for(request), assets=assets_source_for(request)
+        response,
+        frame=frame,
+        asset_origin=asset_origin_for(request),
+        assets=assets_source_for(request),
+        google_frames=bool(embeds and embeds.google_frames),
     )
     return response
+
+
+def _embed_plan(
+    request: Request,
+    artifact: dict | None,
+    *,
+    mode: str = embed_support.TOP,
+    parent_origin: str = "",
+    inert: bool = False,
+) -> embed_support.EmbedPlan:
+    return embed_support.embed_plan(
+        artifact, reader_origin=asset_origin_for(request), mode=mode, parent_origin=parent_origin, inert=inert
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1251,6 +1274,14 @@ always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches).
 {"Final marks a completed creation phase; ordinary edit permissions still apply, and updates keep the Final status." if switch_value("artifact_settings_redesign") else 'Stop if the artifact status is "final" (its versions are frozen).'}
 """
+    if embed_support.embeds_enabled():
+        body += (
+            "\nEmbeds: in an HTML page, mark a link with the bare attribute data-agnes-embed, "
+            '<a href="PROVIDER URL" data-agnes-embed>Title</a>, and never write an iframe. YouTube, Vimeo, Loom '
+            "and Figma links become a card that plays outside the page; Google Sheets and Docs links "
+            "(/spreadsheets/d/ID, /document/d/ID) show inline only on a static page, that is one without "
+            "live data and without form responses, and are a plain link otherwise. Anything else stays a link.\n"
+        )
     response = PlainTextResponse(body)
     apply_chrome_headers(response)
     return response
@@ -2514,6 +2545,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         tail=(_tail(ctx, request, pub["head_version"], head=True) or b"")
         + _engagement_tail(ctx, request, pub["head_version"]),
         head=_preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
+        embeds=_embed_plan(request, pub),
     )
 
 
@@ -2750,7 +2782,9 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         + _map_tail(ctx, request, page_id=page_id, version=number)
         + _engagement_tail(ctx, request, int(row["number"]), page_id=ref.canonical_id)
     )
-    return _document_response(stream, request=request, tail=tail, head=snippet)
+    return _document_response(
+        stream, request=request, tail=tail, head=snippet, embeds=_embed_plan(request, ctx.artifact)
+    )
 
 
 @router.get("/p/{share_id}/map", dependencies=[Depends(_require_host_scope)])
@@ -3063,12 +3097,15 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
         request=request,
         tail=(_tail(ctx, request, number) or b"") + _engagement_tail(ctx, request, number),
         head=_ai_snippet(ctx, number),
+        embeds=_embed_plan(request, ctx.artifact),
     )
 
 
 @router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def version_embed(request: Request, share_id: str, number: int, c: str = "", vs: str = "", ask: str = "") -> Response:
+def version_embed(
+    request: Request, share_id: str, number: int, c: str = "", vs: str = "", ask: str = "", inert: str = ""
+) -> Response:
     """One version as a preview the MAIN Agnes origin may frame.
 
     The compare modal's "Side by side" tab (``/artifacts/{id}``) renders two
@@ -3130,17 +3167,46 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
         body = _chain(body, diff_tail)
+    plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
+    if plan.tail:
+        body = _chain(body, plan.tail)
     if ask_mode:
         body = _chain(
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
         )
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
-    apply_content_headers(response, asset_origin=asset_origin_for(request), assets=assets_source_for(request))
+    apply_content_headers(
+        response,
+        asset_origin=asset_origin_for(request),
+        assets=assets_source_for(request),
+        google_frames=plan.google_frames,
+    )
     apply_embed_headers(
         response,
-        csp=embed_csp(asset_origin_for(request), parent, ask=ask_mode, assets=assets_source_for(request)),
+        csp=embed_csp(
+            asset_origin_for(request),
+            parent,
+            ask=ask_mode,
+            assets=assets_source_for(request),
+            google_frames=plan.google_frames,
+        ),
         parent_origin=parent,
     )
+    return response
+
+
+@router.get("/_embed/play", dependencies=[Depends(_require_host_scope)])
+def embed_player(request: Request) -> Response:
+    from src.artifacts import embeds
+
+    if not embed_support.embeds_enabled():
+        raise NotFound("not found")
+    ref = embeds.parse_player_query(request.query_params.multi_items())
+    if ref is None:
+        raise NotFound("not found")
+    provider = embeds.PROVIDERS[ref.provider]
+    response = HTMLResponse(pages.embed_player_page(ref))
+    apply_player_headers(response, player_origins=provider.frame_origins, parent_origin=main_origin())
     return response
 
 
@@ -3176,10 +3242,20 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
     )
     svc.check_built_sizes(built, row["markdown"].encode("utf-8"))
     built_html = page_links.rewrite_text(built.html, page_links.resolver_for(artifact, svc))
-    page = built_html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
+    plan = _embed_plan(request, artifact, mode=embed_support.FRAMED, parent_origin=parent)
+    page = (
+        built_html
+        + "\n"
+        + pages.present_script_tag(str(row["id"]), presentation="available")
+        + plan.tail.decode("utf-8")
+    )
     response = Response(content=page, media_type="text/html; charset=utf-8")
-    apply_content_headers(response, asset_origin=asset_origin_for(request))
-    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=False), parent_origin=parent)
+    apply_content_headers(response, asset_origin=asset_origin_for(request), google_frames=plan.google_frames)
+    apply_embed_headers(
+        response,
+        csp=embed_csp(asset_origin_for(request), parent, ask=False, google_frames=plan.google_frames),
+        parent_origin=parent,
+    )
     return response
 
 
@@ -3446,6 +3522,7 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
         tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)) + forms_tail,
         frame=True,
         head=_ai_snippet(ctx, int(number)),
+        embeds=_embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=_host_origin()),
     )
 
 
@@ -3676,6 +3753,7 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             signed_in=ctx.actor is not None,
             base_url=_host_origin(),
             comment_flow=bool(switch_value("artifact_comment_flow")),
+            embeds=embed_support.embeds_enabled(),
             closed_note=(
                 "You are viewing as another person, read-only: comments are closed."
                 if ctx.read_only
@@ -3751,6 +3829,7 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
             signed_in=ctx.actor is not None,
             base_url=_host_origin(),
             comment_flow=bool(switch_value("artifact_comment_flow")),
+            embeds=embed_support.embeds_enabled(),
             closed_note=(
                 "You are viewing as another person, read-only: comments are closed."
                 if ctx.read_only
@@ -3786,7 +3865,13 @@ def reader_page_review_frame(
         int(row["number"]),
         page_id,
     )
-    return _document_response(stream, request=request, tail=tag.encode("utf-8"), frame=True)
+    return _document_response(
+        stream,
+        request=request,
+        tail=tag.encode("utf-8"),
+        frame=True,
+        embeds=_embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=_host_origin()),
+    )
 
 
 def _respond_state(ctx: ReaderContext) -> str:

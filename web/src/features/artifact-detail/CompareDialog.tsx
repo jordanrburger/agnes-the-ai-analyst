@@ -7,6 +7,9 @@ import type { ArtifactDetailApi, ArtifactVersion } from './api'
 import { DiffLines } from './DiffLines'
 import { comparePair, gateText, parseUnified, sortedVersions } from './model'
 import { useEmbedFrames } from './useEmbedFrames'
+import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
+import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
+import { useEmbedPlayer } from '../artifact-embeds/useEmbedPlayer'
 import { humanError } from '../../api/errorMessages'
 
 type Tab = 'changes' | 'side'
@@ -47,6 +50,10 @@ export function CompareDialog({
     tab === 'side' && !same,
     scrollTogether,
   )
+  const player = useEmbedPlayer({
+    enabled: artifactEmbedsOn(),
+    readerOrigin: originOf(readerUrl),
+  })
   const items = sortedVersions(versions).map((v) => ({
     value: String(v.number),
     label: `v${v.number}`,
@@ -174,8 +181,8 @@ export function CompareDialog({
             </div>
             <div className="tw:grid tw:grid-cols-2 tw:gap-3">
               {[
-                { number: older, ref: frames.fromRef, src: frames.sources?.from },
-                { number: newer, ref: frames.toRef, src: frames.sources?.to },
+                { key: 'from', number: older, ref: frames.fromRef, src: frames.sources?.from },
+                { key: 'to', number: newer, ref: frames.toRef, src: frames.sources?.to },
               ].map((side) => (
                 <div key={side.number} className="tw:flex tw:flex-col tw:gap-1">
                   <div className="tw:flex tw:items-center tw:justify-between tw:text-sm">
@@ -185,7 +192,7 @@ export function CompareDialog({
                     </Link>
                   </div>
                   <iframe
-                    ref={side.ref}
+                    ref={player.frameRef(side.key, side.ref)}
                     title={`Version ${side.number}`}
                     src={side.src}
                     sandbox="allow-scripts"
@@ -203,6 +210,16 @@ export function CompareDialog({
           </div>
         )}
       </div>
+      <EmbedPlayerDialog player={player} />
     </DialogShell>
   )
+}
+
+const originOf = (url: string | null | undefined): string => {
+  if (!url) return ''
+  try {
+    return new URL(url).origin
+  } catch {
+    return ''
+  }
 }

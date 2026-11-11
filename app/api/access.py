@@ -1107,12 +1107,12 @@ async def groups_member_search(
     """
     people = users_repo().search_recent(limit=500, search=q)
     live = [u for u in people if u.get("active", True) is not False]
-    members_repo = user_group_members_repo()
+    memberships = user_group_members_repo().list_groups_with_meta_for_users([str(u["id"]) for u in live])
     per_group: dict[str, list[dict]] = {}
     for u in live:
         label = {"name": u.get("name") or "", "email": u.get("email") or ""}
-        for gid in members_repo.list_groups_for_user(str(u["id"])):
-            bucket = per_group.setdefault(str(gid), [])
+        for row in memberships[str(u["id"])]:
+            bucket = per_group.setdefault(str(row["group_id"]), [])
             if len(bucket) < 3:
                 bucket.append(label)
     return {

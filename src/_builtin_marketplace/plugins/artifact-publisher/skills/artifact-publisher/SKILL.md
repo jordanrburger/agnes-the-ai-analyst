@@ -217,8 +217,28 @@ Policy blocks every external host:
   `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans. External font stylesheets (Google
   Fonts) do not load.
 - No `fetch()` to other hosts, no storage (`localStorage`, cookies), no
-  workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes.
+  workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes of your own
+  (to embed a video, a design or a Google file use the link marker below).
 - Keep it responsive and readable in dark mode (`prefers-color-scheme`).
+
+### Embedding a video, a design or a Google file
+
+Where the instance has embeds on, mark an ordinary link and Agnes does the
+rest: `<a href="https://www.youtube.com/watch?v=ID" data-agnes-embed>Title
+you want shown</a>`. The attribute is the whole interface; do not write an
+`<iframe>`.
+
+- YouTube, Vimeo, Loom and Figma links become a card with the provider and
+  your link text as the title; the reader presses Play and the player opens
+  outside the page (a window, a new tab or a dialog in Agnes).
+- Google Sheets and Docs links (`/spreadsheets/d/ID`, `/document/d/ID`, also
+  with `/edit`, `/view`) show inline, only on a page without live data and
+  without form responses; otherwise the reader gets the link. Forms, Slides,
+  Drive and published-to-web links are not supported and stay links.
+- A marked link to anything else, the switch off, no JavaScript and an agent
+  reading the page all give a plain working link. Keep the link text
+  meaningful. The publish response may carry `notices` (for example
+  `embeds_google_hidden`): read them.
 
 ### Title, summary, tags (keywords)
 

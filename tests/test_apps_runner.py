@@ -286,6 +286,17 @@ def test_stop_and_status(client):
     assert fake.by_name["agnes-dataapp-s"].removed
 
 
+def test_status_reports_serving_only_when_asked(client):
+    c, fake, tmp = client
+    headers = {"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+    c.post("/apps/s/up", headers=headers, json={"spec": SPEC(tmp), "config_json": {}})
+    fake.by_name["agnes-dataapp-s"].exec_run = lambda cmd: (0, b"")
+    assert "serving" not in c.get("/apps/s/status", headers=headers).json()
+    assert c.get("/apps/s/status?serving=true", headers=headers).json()["serving"] is True
+    fake.by_name["agnes-dataapp-s"].exec_run = lambda cmd: (1, b"")
+    assert c.get("/apps/s/status?serving=true", headers=headers).json()["serving"] is False
+
+
 def test_up_twice_removes_old_container_and_reruns(client):
     c, fake, tmp = client
     c.post(
