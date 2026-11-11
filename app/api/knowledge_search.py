@@ -57,6 +57,13 @@ from src.sharepoint_access.scope import ReadScope
 #: exactly the wrong one for a query whose candidate cap filled, which will
 #: fail identically on every retry until the SCOPE or the WORDS change. That
 #: case builds its own note at the call site (2026-09).
+_CHUNK_LEG_TIMED_OUT_NOTE = (
+    "Document search ran out of time matching passages word by word, so the document "
+    "results below come from only part of the documents in scope and may be incomplete. "
+    "Search documents again with fewer, more distinctive words, or with collections_search "
+    "and a path_prefix to narrow to one folder. Other results below are unaffected."
+)
+
 _CHUNK_LEG_DEGRADED_NOTE = (
     "Document search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly, or narrow with a specific collection."
@@ -366,6 +373,10 @@ def knowledge_search(
             # it off whatever chunk list it is handed and re-emits it on its
             # own return value, which the payload below reads).
             chunk_hits = SearchResults(chunk_meta["results"], capped=bool(chunk_meta["truncated"]))
+            if chunk_meta.get("timed_out"):
+                chunk_degraded = True
+                chunk_degraded_reason = "timed_out"
+                chunk_degraded_note = _CHUNK_LEG_TIMED_OUT_NOTE
         except SearchQueryTooBroad as exc:
             # A query the cap ate — no usable term, or nothing matched in the
             # slice that was read — is refused OUTRIGHT by collections_search
@@ -381,7 +392,7 @@ def knowledge_search(
             chunk_degraded_reason = "search_query_too_broad"
             chunk_degraded_note = (
                 "Document search read only part of the documents in scope for this query "
-                f"(its {exc.cap:,}-chunk candidate limit filled first), so an empty document "
+                f"(it reached its {exc.cap:,}-chunk candidate limit or its time limit first), so an empty document "
                 "result below is NOT evidence a document is absent. Narrow with a specific "
                 "collection or a more distinctive query term and search documents again. "
                 "Other results below are unaffected."

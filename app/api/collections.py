@@ -466,7 +466,7 @@ def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
     )
 
 
-def _truncated_note(cap: int | None, source: str | None) -> str:
+def _truncated_note(cap: int | None, source: str | None, *, timed_out: bool = False) -> str:
     """What a capped candidate scan actually means, per candidate path.
 
     One ``truncated`` flag covered two very different events and this note
@@ -480,9 +480,11 @@ def _truncated_note(cap: int | None, source: str | None) -> str:
     matching your query terms", which told the agent to narrow a query that
     had in fact matched no passage whatsoever.
     """
-    from src.ingest.retrieval import BROAD_CORPUS_HINT
+    from src.ingest.retrieval import BROAD_CORPUS_HINT, TIMED_OUT_NOTE
 
     n = f"{cap:,}" if cap is not None else "the configured limit"
+    if timed_out:
+        return TIMED_OUT_NOTE
     if source == "filename":
         return (
             f"More than {n} FILE NAMES in scope matched your query terms (name matching is "
@@ -606,7 +608,7 @@ async def search_collections(
                     BROAD_CORPUS_HINT
                     if exc.reason == "no_usable_term"
                     else (
-                        "This search filled its candidate limit before finding a match, so it "
+                        "This search reached its candidate or time limit before finding a match, so it "
                         "read only part of the documents in scope — an empty result here is NOT "
                         "evidence the document is absent. " + BROAD_CORPUS_HINT
                     )
@@ -674,7 +676,9 @@ async def search_collections(
         # the field was never on the wire for it to read. (Devin Review on
         # #2420.)
         payload["truncated_source"] = meta.get("truncated_source")
-        payload["truncated_note"] = _truncated_note(meta["cap"], payload["truncated_source"])
+        payload["truncated_note"] = _truncated_note(
+            meta["cap"], payload["truncated_source"], timed_out=bool(meta.get("timed_out"))
+        )
         payload["candidates_capped"] = True
     if not results:
         payload["searched_collections"] = len(allowed)
