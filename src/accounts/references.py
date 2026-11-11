@@ -850,7 +850,10 @@ def _notification_targets(conn: Connection, old: str, new: str) -> tuple[int, in
         key = _replace_segment(row.event_key, old, new)
         owner = new if row.user_id == old else row.user_id
         already_there = conn.execute(
-            sa.text("SELECT 1 FROM notifications WHERE user_id = :owner AND event_key = :key AND id <> :id"),
+            sa.text(
+                "SELECT 1 FROM notifications WHERE user_id = :owner AND event_key = :key AND id <> :id "
+                "AND resolved_at IS NULL"
+            ),
             {"owner": owner, "key": key, "id": row.id},
         ).first()
         if already_there is not None:

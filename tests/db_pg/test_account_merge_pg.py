@@ -1000,6 +1000,53 @@ def test_merge_moves_a_time_limited_artifact_share_with_its_end(env):
     assert _scalar(env, "SELECT ends_at < now() + interval '8 days' FROM artifact_access_ends WHERE artifact_id = 'a5'")
 
 
+def test_merge_moves_email_client_identities_to_the_final_address(env):
+    with env.engine.begin() as conn:
+        for identity_id, kind in (("ci-email", "email"), ("ci-other", "machine")):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO client_identities (id, kind, value, first_seen_at, last_seen_at) "
+                    "VALUES (:id, :kind, :value, now(), now())"
+                ),
+                {"id": identity_id, "kind": kind, "value": DUPLICATE},
+            )
+
+    _merge(keep_email="survivor")
+
+    values = "SELECT value FROM client_identities WHERE id = :id"
+    assert _scalar(env, values, id="ci-email") == ORIGINAL
+    assert _scalar(env, values, id="ci-other") == DUPLICATE
+
+
+def test_merge_moves_notices_about_the_duplicate_without_duplicating_open_ones(env):
+    with env.engine.begin() as conn:
+        for notice_id, user_id, key, resolved in (
+            ("n-screen", "dup1", "memory_screen:dup10:dup1", False),
+            ("n-open-dup", "dup1", "open:dup1", False),
+            ("n-open-own", "analyst1", "open:analyst1", False),
+            ("n-closed-dup", "dup1", "closed:dup1", False),
+            ("n-closed-own", "analyst1", "closed:analyst1", True),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO notifications (id, user_id, kind, title, target_type, target_id, event_key, "
+                    "resolved_at) VALUES (:id, :u, 'k', 't', 'user', :u, :key, "
+                    "CASE WHEN :resolved THEN now() END)"
+                ),
+                {"id": notice_id, "u": user_id, "key": key, "resolved": resolved},
+            )
+
+    _merge()
+
+    notice = "SELECT user_id || '|' || target_id || '|' || event_key || '|' || (resolved_at IS NULL) "
+    notice += "FROM notifications WHERE id = :id"
+    assert _scalar(env, notice, id="n-screen") == "analyst1|analyst1|memory_screen:dup10:analyst1|true"
+    assert _scalar(env, notice, id="n-open-dup") == "analyst1|dup1|open:dup1|false"
+    assert _scalar(env, notice, id="n-open-own") == "analyst1|analyst1|open:analyst1|true"
+    assert _scalar(env, notice, id="n-closed-dup") == "dup1|analyst1|closed:analyst1|true"
+    assert _scalar(env, notice, id="n-closed-own") == "analyst1|analyst1|closed:analyst1|false"
+
+
 def test_merge_dry_run_flags_a_privileged_group_the_duplicate_brings(env):
     _switch_on(env)
     admin_group = _join_admin_group("dup1")
