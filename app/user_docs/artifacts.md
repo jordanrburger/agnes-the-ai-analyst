@@ -508,6 +508,8 @@ styles, scripts, SVG and images. Supply the HTML together with its Markdown
 companion. Pages use the same sandbox as an artifact's authored content.
 They do not inherit the homepage's live-query or form-response helper.
 
+To link one page to another, in Markdown or in HTML, see [Page links and backlinks](/documentation/artifact-page-links#writing-a-link-to-another-page).
+
 ## Spaces
 
 When your instance enables Spaces, an artifact can serve as a
