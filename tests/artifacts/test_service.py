@@ -2319,6 +2319,84 @@ def test_data_settings_default_to_off(svc):
     }
 
 
+_FETCH_BUNDLE = {
+    "schema": 1,
+    "fetches": [
+        {
+            "name": "issues",
+            "source": "github",
+            "tool": "search_issues",
+            "arguments": {"q": "is:open"},
+            "rows_path": "items",
+            "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+        }
+    ],
+    "queries": [{"name": "open_issues", "sql": "SELECT count(*) AS n FROM issues", "over": "fetches"}],
+}
+
+
+@pytest.fixture
+def fetches_admitted(monkeypatch):
+    from src.artifacts import mcp_fetch_admission
+
+    monkeypatch.setattr(mcp_fetch_admission, "enabled", lambda: True)
+    monkeypatch.setattr(
+        mcp_fetch_admission,
+        "admit_all",
+        lambda fetches, **_kw: [mcp_fetch_admission.Admission(fetch.name) for fetch in fetches],
+    )
+
+
+def _shared_backing(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: _FakeUsers({"svc_all": ["Sales", "Finance"]}), raising=False
+    )
+
+
+def test_a_bundle_with_fetches_is_refused_while_the_switch_is_off(svc, catalog, monkeypatch):
+    monkeypatch.setattr("src.artifacts.mcp_fetch_admission.enabled", lambda: False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, queries=_FETCH_BUNDLE)
+    assert exc.value.code == "fetches_disabled"
+
+
+def test_fetches_cannot_be_published_while_the_data_mode_is_shared(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
+):
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    _shared_backing(monkeypatch)
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, queries=_FETCH_BUNDLE)
+    assert (exc.value.code, exc.value.status) == ("fetch_needs_viewer_mode", 409)
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live",))] == [1]
+
+
+def test_switching_to_shared_is_refused_while_the_head_declares_fetches(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
+):
+    pub = _create(svc, queries=_FETCH_BUNDLE, visibility="instance", instance_audience="shared")
+    _shared_backing(monkeypatch)
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
+    assert (exc.value.code, exc.value.status) == ("fetch_needs_viewer_mode", 409)
+    assert svc.data_settings(pub["id"])["data_mode"] == "none"
+
+
+def test_a_fetch_argument_change_moves_the_code_review_binding(svc, catalog, fetches_admitted):
+    import copy
+
+    from src.artifacts.code_review import binding_for
+
+    pub = _create(svc, queries=_FETCH_BUNDLE)
+    changed = copy.deepcopy(_FETCH_BUNDLE)
+    changed["fetches"][0]["arguments"]["q"] = "is:closed"
+    second = _submit(svc, pub, queries=changed)
+    first = svc.repo.get_version(pub["id"], 1)
+    assert first["queries_hash"] != second["queries_hash"]
+    assert binding_for({**first, "html_sha256": "same"}) != binding_for({**second, "html_sha256": "same"})
+
+
 # -- ninth review: every change in a subscribed domain notifies ----------------
 
 

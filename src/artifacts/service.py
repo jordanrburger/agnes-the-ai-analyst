@@ -1051,6 +1051,10 @@ class ArtifactsService:
             self.repo.engine.begin() as conn,
         ):
             locked = self.repo.get_in(conn, artifact_id, for_update=True)
+            if queries is not None and queries.fetches and locked is not None:
+                from src.artifacts.mcp_fetch_admission import require_viewer_mode
+
+                require_viewer_mode(locked.get("data_mode"), queries)
             if properties is not None:
                 refuse_when_off()
                 if locked is not None:
@@ -1822,6 +1826,9 @@ class ArtifactsService:
         manifest = checked["queries"]
         if manifest is None:
             manifest = self._inherited_queries(base)
+        from src.artifacts.mcp_fetch_admission import require_viewer_mode
+
+        require_viewer_mode(artifact.get("data_mode"), manifest)
         if artifact.get("data_mode") == "shared" and artifact.get("data_identity_user_id"):
             self._require_identity_reads(artifact["data_identity_user_id"], manifest)
         if checked["actions"] is None:
@@ -1990,8 +1997,8 @@ class ArtifactsService:
         with self.repo.reach_lock(artifact_id):
             current = self._require(artifact_id)
             self._reauthorize(actor, current, "manage")
-            if current.get("data_mode") == "shared" and current.get("data_identity_user_id"):
-                self._require_head_candidate_reads(current, number if mode == "pinned" else None)
+            if current.get("data_mode") == "shared":
+                self._require_shared_head_candidate(current, number if mode == "pinned" else None)
             with self.repo.engine.begin() as conn:
                 self.repo.update_settings_in(
                     conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
@@ -2471,6 +2478,10 @@ class ArtifactsService:
                 ):
                     require_approved_author(self._user_id(actor, required=False))
             if effective_mode == "shared":
+                if patch.get("data_mode") == "shared":
+                    from src.artifacts.mcp_fetch_admission import require_viewer_mode
+
+                    require_viewer_mode("shared", self._head_manifest(artifact))
                 if not identity:
                     raise InvalidContent(
                         "shared data needs a backing account",
@@ -2526,13 +2537,17 @@ class ArtifactsService:
             return []
         return self.live_data.tables_unreadable_by(identity_user_id, manifest)
 
-    def _require_head_candidate_reads(self, artifact: dict, number: int | None) -> None:
+    def _require_shared_head_candidate(self, artifact: dict, number: int | None) -> None:
+        from src.artifacts.mcp_fetch_admission import require_viewer_mode
+
         if number is None:
             number = max((int(v["number"]) for v in self.repo.list_versions(artifact["id"])), default=None)
         if number is None:
             return
-        version = self._require_version(artifact["id"], number)
-        self._require_identity_reads(artifact["data_identity_user_id"], self._inherited_queries(version))
+        manifest = self._inherited_queries(self._require_version(artifact["id"], number))
+        require_viewer_mode("shared", manifest)
+        if artifact.get("data_identity_user_id"):
+            self._require_identity_reads(artifact["data_identity_user_id"], manifest)
 
     def _require_identity_reads(self, identity_user_id: str, manifest: Manifest | None) -> None:
         if manifest is None or not manifest.queries:
@@ -2692,6 +2707,7 @@ class ArtifactsService:
             return None
         from src.artifacts import reader_params
         from src.artifacts.certified_entries import pin_entry as pin_certified
+        from src.artifacts.mcp_fetch_admission import PUBLISH_GATE
         from src.artifacts.verified_metrics import pin_entry
         from src.repositories import table_registry_repo
 
@@ -2702,6 +2718,7 @@ class ArtifactsService:
             metric_pinner=pin_entry,
             certified_pinner=pin_certified,
             parameters_gate=reader_params.require_enabled,
+            fetch_gate=PUBLISH_GATE,
         )
 
     @staticmethod

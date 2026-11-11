@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import inspect
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from src.artifacts import mcp_fetch_admission as admission
+from src.artifacts.errors import ArtifactError
+from src.artifacts.queries import parse_manifest, validate_manifest
+
+FETCH = {
+    "name": "issues",
+    "source": "github",
+    "tool": "search_issues",
+    "arguments": {"q": {"$concat": ["updated:>=", {"$relative_date": {"days_ago": 7}}]}, "perPage": 50},
+    "rows_path": "items",
+    "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+    "paging": {"page_arg": "page", "per_page_arg": "perPage"},
+    "max_pages": 3,
+}
+BUNDLE = {
+    "schema": 1,
+    "fetches": [FETCH],
+    "queries": [{"name": "n", "sql": "SELECT count(*) AS n FROM issues", "over": "fetches"}],
+}
+PROPERTIES = {"q": {"type": "string"}, "perPage": {"type": "integer"}, "page": {"type": "integer"}}
+SCHEMA = {
+    "type": "object",
+    "properties": PROPERTIES,
+    "required": ["q"],
+    "additionalProperties": False,
+}
+SOURCE = {"id": "src-1", "name": "github", "enabled": True, "scope": "per_user"}
+TOOL = {
+    "tool_id": "t-1",
+    "source_id": "src-1",
+    "original_name": "search_issues",
+    "mode": "passthrough",
+    "enabled": True,
+    "mutating": False,
+    "input_schema": SCHEMA,
+}
+
+
+class _Sources:
+    def __init__(self, *rows: dict) -> None:
+        self.rows = {row["name"]: row for row in rows}
+
+    def get_by_name(self, name: str):
+        return self.rows.get(name)
+
+
+class _Tools:
+    def __init__(self, *rows: dict) -> None:
+        self.rows = list(rows)
+
+    def list_for_source(self, source_id: str):
+        return [row for row in self.rows if row["source_id"] == source_id]
+
+
+def _fetches(**over):
+    return parse_manifest({**BUNDLE, "fetches": [{**FETCH, **over}]}).fetches
+
+
+def _admit(fetches=None, *, source=SOURCE, tool=TOOL, allowlist=("github/search_issues",), switch_on=True):
+    return admission.admit_all(
+        _fetches() if fetches is None else fetches,
+        switch_on=switch_on,
+        allowlist=allowlist,
+        sources_repo=_Sources(*([source] if source else [])),
+        tools_repo=_Tools(*([tool] if tool else [])),
+    )[0]
+
+
+def test_a_listed_read_only_passthrough_tool_of_a_per_user_source_is_admitted_with_its_schema_checked():
+    result = _admit()
+    assert result.admitted and result.schema_checked and result.tool == TOOL
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "code"),
+    [
+        ({"switch_on": False}, "fetches_disabled"),
+        ({"allowlist": ()}, "fetch_tool_not_allowed"),
+        ({"allowlist": ("github/other_tool",)}, "fetch_tool_not_allowed"),
+        ({"source": None}, "fetch_source_unavailable"),
+        ({"source": {**SOURCE, "enabled": False}}, "fetch_source_unavailable"),
+        ({"source": {**SOURCE, "scope": "shared"}}, "fetch_source_not_per_user"),
+        ({"source": {**SOURCE, "scope": None}}, "fetch_source_not_per_user"),
+        ({"tool": None}, "fetch_tool_unavailable"),
+        ({"tool": {**TOOL, "enabled": False}}, "fetch_tool_unavailable"),
+        ({"tool": {**TOOL, "mode": "materialize"}}, "fetch_tool_unavailable"),
+        ({"tool": {**TOOL, "mutating": True}}, "fetch_tool_mutating"),
+        ({"tool": {**TOOL, "mutating": None}}, "fetch_tool_mutating"),
+    ],
+)
+def test_a_fetch_is_refused_unless_every_admission_rule_holds(kwargs, code):
+    result = _admit(**kwargs)
+    assert not result.admitted and result.code == code
+
+
+def test_a_mutating_tool_is_refused_for_everyone_since_admission_takes_no_caller():
+    assert "actor" not in inspect.signature(admission.admit_all).parameters
+    assert "user" not in inspect.signature(admission.admit_all).parameters
+    assert _admit(tool={**TOOL, "mutating": True}).code == "fetch_tool_mutating"
+
+
+def test_arguments_are_checked_against_the_tool_inputs_after_dates_resolve_and_paging_is_injected():
+    assert admission.sample_arguments(_fetches()[0]) == {"q": "updated:>=1999-12-25", "perPage": 50, "page": 1}
+    wrong_type = _admit(
+        tool={**TOOL, "input_schema": {**SCHEMA, "properties": {**PROPERTIES, "q": {"type": "integer"}}}}
+    )
+    assert wrong_type.code == "fetch_arguments_invalid" and "q" in wrong_type.message
+    no_page = {**SCHEMA, "properties": {"q": {"type": "string"}, "perPage": {"type": "integer"}}}
+    assert _admit(tool={**TOOL, "input_schema": no_page}).code == "fetch_arguments_invalid"
+
+
+def test_a_tool_without_a_stored_or_valid_schema_is_admitted_without_a_schema_check():
+    for schema in (None, {}, {"type": 12}):
+        result = _admit(tool={**TOOL, "input_schema": schema})
+        assert result.admitted and not result.schema_checked
+
+
+def test_publishing_refuses_with_the_first_refusal_and_lists_every_refused_fetch(monkeypatch):
+    monkeypatch.setattr(admission, "enabled", lambda: True)
+    monkeypatch.setattr(admission, "allowed_tools", lambda: frozenset())
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: _Sources(SOURCE), raising=False)
+    monkeypatch.setattr("src.repositories.tool_registry_repo", lambda: _Tools(TOOL), raising=False)
+    bundle = {**BUNDLE, "fetches": [FETCH, {**FETCH, "name": "more"}]}
+    with pytest.raises(ArtifactError) as exc:
+        validate_manifest(bundle, remote_allowed=False, catalog=[], fetch_gate=admission.PUBLISH_GATE)
+    assert exc.value.code == "fetch_tool_not_allowed" and exc.value.status == 422
+    assert [f["name"] for f in exc.value.extra["findings"]] == ["issues", "more"]
+    monkeypatch.setattr(admission, "allowed_tools", lambda: frozenset({"github/search_issues"}))
+    manifest = validate_manifest(bundle, remote_allowed=False, catalog=[], fetch_gate=admission.PUBLISH_GATE)
+    assert manifest.fetch_names == ["issues", "more"]
+
+
+def test_publishing_fetches_with_the_switch_off_is_fetches_disabled(monkeypatch):
+    monkeypatch.setattr(admission, "enabled", lambda: False)
+    with pytest.raises(ArtifactError) as exc:
+        validate_manifest(BUNDLE, remote_allowed=False, catalog=[], fetch_gate=admission.PUBLISH_GATE)
+    assert exc.value.code == "fetches_disabled" and exc.value.status == 422
+
+
+def test_viewer_mode_is_required_for_a_manifest_with_fetches():
+    manifest = parse_manifest(BUNDLE)
+    with pytest.raises(ArtifactError) as exc:
+        admission.require_viewer_mode("shared", manifest)
+    assert exc.value.code == "fetch_needs_viewer_mode" and exc.value.status == 409
+    admission.require_viewer_mode("viewer", manifest)
+    admission.require_viewer_mode("none", manifest)
+    admission.require_viewer_mode("shared", parse_manifest([{"name": "n", "sql": "SELECT 1"}]))
+
+
+def test_the_owner_only_chat_pin_exemption_never_covers_a_version_with_fetches(monkeypatch):
+    from src.artifacts import owner_only_data
+
+    sql = "SELECT count(*) AS n FROM issues"
+    pinned = {"schema": 1, "queries": [{"name": "value", "sql": sql, "max_rows": 1}]}
+    stored: dict[str, bytes] = {}
+    monkeypatch.setattr(
+        "src.artifacts.store.artifacts_object_store", lambda: SimpleNamespace(get_bytes=stored.get), raising=False
+    )
+    key = owner_only_data.query_key_of(sql)
+    stored["plain"] = json.dumps(pinned).encode()
+    assert owner_only_data._version_runs_only_the_pinned_query({"queries_key": "plain"}, key)
+    stored["fetches"] = json.dumps({**pinned, "fetches": [FETCH]}).encode()
+    assert not owner_only_data._version_runs_only_the_pinned_query({"queries_key": "fetches"}, key)
+    over = {"schema": 1, "queries": [{"name": "value", "sql": sql, "max_rows": 1, "over": "fetches"}]}
+    stored["over"] = json.dumps(over).encode()
+    assert not owner_only_data._version_runs_only_the_pinned_query({"queries_key": "over"}, key)
