@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
+from functools import partial
 from typing import Any, TypedDict
 
+from src.corporate_memory.scope import MemoryReader
 from src.repositories import (
     agent_exchanges_repo,
     agent_questions_repo,
@@ -112,7 +114,10 @@ def _artifacts(
 def _person_sources(since: datetime, limit: int, holder: str | None, receiver: str | None) -> list[EvidenceItem]:
     readers: list[tuple[str, Callable[..., list[dict[str, Any]]]]] = [
         ("question_answered", agent_questions_repo().capability_evidence),
-        ("memory_taught", improvement_proposals_repo().capability_evidence),
+        (
+            "memory_taught",
+            partial(improvement_proposals_repo().capability_evidence, reader=MemoryReader.organisation()),
+        ),
         ("certification_resolved", certification_requests_repo().capability_evidence),
     ]
     items: list[EvidenceItem] = []

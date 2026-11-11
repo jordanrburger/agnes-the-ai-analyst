@@ -8,6 +8,7 @@ from app.api.people_gate import acting_user_id, require_people
 from app.api.people_models import JobDescriptionIn, JobDescriptionOut, PeopleSearchResponse, UnitTree
 from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 from src.people import search as people_search
 from src.people.text import split_path
@@ -46,7 +47,7 @@ def search_people(
     unit: str = Query(default="", max_length=4000, description="A unit path with ` / ` between the levels."),
     include_agents: bool = Query(default=False, description="Also list the agents you may run or own."),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:

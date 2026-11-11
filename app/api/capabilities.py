@@ -9,6 +9,7 @@ from app.api.people_gate import acting_user_id, require_capabilities
 from app.api.people_models import CapabilityIn, CapabilityList, CapabilityOut, CapabilityUpdate
 from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 from src.people import capabilities as caps
 from src.people.place import visible_agent_ids
@@ -130,7 +131,7 @@ def find_capabilities(
     person: str = Query(default="", max_length=320, description="Only this person's Capabilities, by email."),
     agent_id: str = Query(default="", max_length=64, description="Only this agent's Capabilities."),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_capabilities),
 ) -> dict:
@@ -154,7 +155,7 @@ def list_my_capabilities(
         default=None, description="Only Capabilities in this state."
     ),
     limit: int = Query(default=200, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_capabilities),
 ) -> dict:

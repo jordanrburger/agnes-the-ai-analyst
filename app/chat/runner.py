@@ -497,6 +497,12 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_validate",
         "my_schedules_list",
         "my_settings_get",
+        "capabilities_list",
+        "directory_job_description",
+        "directory_search",
+        "directory_units",
+        "find_capability",
+        "help_records_list",
     }
 )
 
