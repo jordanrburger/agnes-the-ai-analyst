@@ -276,7 +276,7 @@ def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
         pytest.skip("the batched copy is the Postgres path")
     import pandas as pd
 
-    import connectors.internal.access as access
+    from connectors.internal import access
     from src.db_pg import get_engine
     from src.duckdb_conn import _open_duckdb
 
@@ -313,7 +313,7 @@ def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
 def test_busy_internal_copy_is_refused_and_frees_its_slot_pg(_env, monkeypatch):
     if _env != "pg":
         pytest.skip("the copy slots guard the Postgres path")
-    import connectors.internal.access as access
+    from connectors.internal import access
 
     slots = access._InternalCopySlots()
     monkeypatch.setattr(access, "_internal_copy_slots", slots)
@@ -335,3 +335,79 @@ def test_busy_internal_copy_is_refused_and_frees_its_slot_pg(_env, monkeypatch):
     assert access.execute_internal_query(**query)[1] == [(0,)]
     slots.acquire()
     slots.release()
+
+
+def test_slow_copy_of_builtin_table_spends_the_query_timeout_both_backends(_env, monkeypatch):
+    import threading
+
+    import duckdb
+
+    from connectors.internal import access
+
+    open_copy = access._open_internal_copy_duckdb
+
+    def slow_open():
+        threading.Event().wait(0.3)
+        return open_copy()
+
+    monkeypatch.setattr(access, "_open_internal_copy_duckdb", slow_open)
+    _seed_events()
+    with pytest.raises(duckdb.InterruptException):
+        access.execute_internal_query(
+            system_db_path="",
+            user={"id": "ua", "email": "a@example.com"},
+            is_admin=False,
+            sql="SELECT COUNT(*) AS n FROM agnes_telemetry",
+            limit=100,
+            timeout_s=0.25,
+        )
+
+
+def test_database_error_while_copying_is_an_access_error_and_frees_its_slot_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the copy reads from Postgres only on the Postgres backend")
+    from connectors.internal import access
+    from src.db_pg import get_engine
+
+    slots = access._InternalCopySlots()
+    monkeypatch.setattr(access, "_internal_copy_slots", slots)
+    with get_engine().begin() as pg:
+        pg.exec_driver_sql(f'DROP TABLE "{access.INTERNAL_TABLES_BY_ID["agnes_audit"].source_table}" CASCADE')
+
+    with pytest.raises(access.InternalAccessError):
+        access.execute_internal_query(
+            system_db_path="",
+            user={"id": "ua", "email": "a@example.com"},
+            is_admin=False,
+            sql="SELECT COUNT(*) FROM agnes_audit",
+            limit=1,
+        )
+    assert slots._active == 0
+
+
+def test_admin_query_closes_the_system_cursor_it_opens_duckdb(_env, monkeypatch):
+    if _env != "duckdb":
+        pytest.skip("only the DuckDB backend reads the shared system database directly")
+    import duckdb
+
+    import src.db
+    from connectors.internal.access import execute_internal_query
+
+    opened = []
+    open_system_db = src.db.get_system_db
+
+    def recording_open():
+        opened.append(open_system_db())
+        return opened[-1]
+
+    monkeypatch.setattr(src.db, "get_system_db", recording_open)
+    execute_internal_query(
+        system_db_path="",
+        user={"id": "admin", "email": "admin@example.com"},
+        is_admin=True,
+        sql="SELECT COUNT(*) AS n FROM agnes_telemetry",
+        limit=100,
+    )
+    assert len(opened) == 1
+    with pytest.raises(duckdb.ConnectionException):
+        opened[0].execute("SELECT 1")
