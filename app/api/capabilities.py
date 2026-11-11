@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.people_gate import acting_user_id, require_capabilities
+from app.api.people_gate import acting_user_id, refuse_shared_run, require_capabilities, shared_run
 from app.api.people_models import CapabilityIn, CapabilityList, CapabilityOut, CapabilityUpdate
 from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
@@ -42,7 +42,10 @@ def _reach(user: Any) -> tuple[dict[str, Any], set[str] | None]:
     acting = acting_user_id(user)
     caller = (users_repo().get_by_id(acting) if acting else None) or {}
     if isinstance(user, AgentPrincipal):
-        return caller, visible_agent_ids(str(caller.get("id") or "")) if caller else set()
+        visible = visible_agent_ids(str(caller.get("id") or "")) if caller else set()
+        if shared_run(user):
+            return {"email": caller.get("email")}, visible & visible_agent_ids(str(user.owner_user_id))
+        return caller, visible
     return caller, set()
 
 
@@ -134,7 +137,7 @@ def find_capabilities(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_capabilities),
 ) -> dict:
-    """Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`."""
+    """Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees, and an agent shared with you only what both you and its owner see, without anyone's topics or evidence kinds. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`."""
     caller, visible = _reach(user)
     return caps.find(
         caller,
@@ -158,7 +161,8 @@ def list_my_capabilities(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_capabilities),
 ) -> dict:
-    """Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's. While Capabilities are switched off it answers `409 capabilities_disabled`."""
+    """Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's; an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off it answers `409 capabilities_disabled`."""
+    refuse_shared_run(user, "Capabilities in every state")
     caller, visible = _reach(user)
     user_id = str(caller.get("id") or "")
     owned = (

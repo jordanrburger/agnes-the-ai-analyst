@@ -7,7 +7,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.api.people_gate import acting_user_id, require_capabilities
+from app.api.people_gate import acting_user_id, refuse_shared_run, require_capabilities
 from app.api.people_models import AgentRefOut, CapabilityOut, PersonRefOut
 from app.auth.access import request_agent_id
 from app.auth.agent_management import PERSON_CREDENTIAL_REQUIRED, require_person_credential
@@ -320,7 +320,8 @@ def list_help_records(
     _gate: None = Depends(require_capabilities),
     repo: Any = Depends(_help_repo),
 ) -> dict[str, Any]:
-    """Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`). Nobody else's records are listed; an admin sees only the counts on a person's card. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    refuse_shared_run(user, "Help Records")
     caller = acting_user_id(user)
     if not caller:
         raise HTTPException(

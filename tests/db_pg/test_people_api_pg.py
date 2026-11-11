@@ -470,6 +470,27 @@ class TestHelpRecords:
         assert limited.json()["detail"]["scope"] == "session"
         assert help_records_repo().list_for("analyst1", as_="helped", state=None, limit=50, offset=0)[1] == 3
 
+    def test_a_shared_agent_run_reads_none_of_its_drivers_private_records_A8(self, world):
+        from app.auth.dependencies import get_current_user
+
+        client = world
+        assert self._post(client, "Reconciled the March Stripe payouts", session_id="s1").status_code == 201
+        reads = (HELP, "/api/directory/me/capabilities", "/api/v1/capability-evidence/no-such-key")
+        try:
+            self._as_agent(client, session_id="s1", driver="analyst1", driver_email="analyst@test.com")
+            shared = [client.get(path) for path in reads]
+            found = client.get("/api/directory/capabilities")
+            self._as_agent(client, session_id="s2", driver="owner1", driver_email="owner@test.com")
+            own = [client.get(path) for path in reads]
+        finally:
+            client.app.dependency_overrides.pop(get_current_user, None)
+        assert [(r.status_code, r.json().get("detail", {}).get("code")) for r in shared] == [
+            (403, "person_credential_required")
+        ] * 3
+        assert found.status_code == 200, found.text
+        assert [r.status_code for r in own] == [200, 200, 404]
+        assert own[0].json()["items"][0]["you_are"] == "helper"
+
     def test_the_helped_person_confirms_the_owner_hides_and_nobody_else_sees_it(self, world):
         from src.repositories import help_records_repo, notifications_inbox_repo
 

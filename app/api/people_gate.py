@@ -36,3 +36,26 @@ def acting_user_id(user: Any) -> str | None:
     if isinstance(user, dict) and user.get("id"):
         return str(user["id"])
     return None
+
+
+def shared_run(user: Any) -> bool:
+    from app.auth.session_principal import AgentPrincipal
+
+    return (
+        isinstance(user, AgentPrincipal)
+        and bool(user.caller_user_id)
+        and str(user.caller_user_id) != str(user.owner_user_id)
+    )
+
+
+def refuse_shared_run(user: Any, what: str) -> None:
+    from app.auth.agent_management import PERSON_CREDENTIAL_REQUIRED
+
+    if shared_run(user):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": PERSON_CREDENTIAL_REQUIRED,
+                "message": f"An agent shared with you does not read your {what}; the person reads them themselves.",
+            },
+        )
