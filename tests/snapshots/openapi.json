@@ -12911,6 +12911,17 @@
             "description": "Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). Omitted, the cover is extracted from the document or generated.",
             "title": "Cover"
           },
+          "data_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CreateDataSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the same gate before the first version exists. Send remote_allowed=true with data_mode 'viewer' or 'shared' to publish queries over remote tables in one call. Omitted, null or {} changes nothing."
+          },
           "design_system": {
             "anyOf": [
               {
@@ -13335,6 +13346,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -13609,6 +13646,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -14484,6 +14547,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -14787,6 +14876,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -17376,6 +17491,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -17785,6 +17926,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -18433,6 +18600,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -18700,6 +18893,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -39913,6 +40132,73 @@
           "slug"
         ],
         "title": "CreateDataPackageRequest",
+        "type": "object"
+      },
+      "CreateDataSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "data_identity_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Identity User Id"
+          },
+          "data_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "shared",
+                  "viewer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
+          "public_snapshot_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Snapshot Allowed"
+          },
+          "refresh_min_interval_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Min Interval S"
+          },
+          "remote_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Allowed"
+          }
+        },
+        "title": "CreateDataSettings",
         "type": "object"
       },
       "CreateDraftRequest": {
@@ -116443,6 +116729,26 @@
         "title": "ShadowRunsResponse",
         "type": "object"
       },
+      "ShareEndOut": {
+        "properties": {
+          "ended": {
+            "description": "The end has passed: this access grants nothing, though the row stays.",
+            "title": "Ended",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ends_at",
+          "ended"
+        ],
+        "title": "ShareEndOut",
+        "type": "object"
+      },
       "SharePointAccessRefreshJob": {
         "properties": {
           "connection_id": {
@@ -117430,6 +117736,21 @@
             ],
             "title": "Declined"
           },
+          "group_ends": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ShareEndOut"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: access end dates per group id, and `everyone` for the Everyone audience.",
+            "title": "Group Ends"
+          },
           "group_ids": {
             "items": {
               "type": "string"
@@ -117574,6 +117895,24 @@
               }
             ],
             "title": "Email"
+          },
+          "ended": {
+            "default": false,
+            "title": "Ended",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this person's access ends; null = no end.",
+            "title": "Ends At"
           },
           "level": {
             "title": "Level",
@@ -143443,7 +143782,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -191227,7 +191566,7 @@
         ]
       },
       "get": {
-        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.",
+        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.",
         "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
         "parameters": [
           {

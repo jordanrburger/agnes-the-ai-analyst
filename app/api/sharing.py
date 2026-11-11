@@ -286,12 +286,34 @@ def _resolve_share_users(
 
 def _share_users(resource_id: str) -> list[dict[str, Any]]:
     """The direct grants as the Share dialog shows them."""
+    from app.artifacts.access import access_end_rows
     from src.repositories import artifacts_repo
 
+    ends = {row["target_id"]: row for row in access_end_rows(resource_id) if row["target_kind"] == "user"}
     return [
-        {"user_id": g["user_id"], "email": g["email"], "name": g["name"], "level": g["level"]}
+        {
+            "user_id": g["user_id"],
+            "email": g["email"],
+            "name": g["name"],
+            "level": g["level"],
+            "ends_at": (ends.get(g["user_id"]) or {}).get("ends_at"),
+            "ended": bool((ends.get(g["user_id"]) or {}).get("ended")),
+        }
         for g in artifacts_repo().user_grants_for(resource_id)
     ]
+
+
+def _share_group_ends(resource_id: str) -> dict[str, dict[str, Any]]:
+    from app.artifacts.access import access_end_rows
+
+    return {
+        (EVERYONE_TARGET_ID if row["target_kind"] == "everyone" else row["target_id"]): {
+            "ends_at": row["ends_at"],
+            "ended": bool(row["ended"]),
+        }
+        for row in access_end_rows(resource_id)
+        if row["target_kind"] in ("everyone", "group")
+    }
 
 
 router = APIRouter(prefix="/api/sharing", tags=["sharing"])
@@ -309,11 +331,18 @@ class ShareTargetResponse(BaseModel):
     is_everyone: bool
 
 
+class ShareEndOut(BaseModel):
+    ends_at: datetime
+    ended: bool = Field(description="The end has passed: this access grants nothing, though the row stays.")
+
+
 class ShareUserOut(BaseModel):
     user_id: str
     email: str | None = None
     name: str | None = None
     level: str
+    ends_at: datetime | None = Field(default=None, description="When this person's access ends; null = no end.")
+    ended: bool = False
 
 
 class DeclinedShareOut(BaseModel):
@@ -360,6 +389,10 @@ class ShareStateResponse(BaseModel):
     # Artifacts only: the direct (per-person) grants, spec §1 API. Declared
     # here so the response model does not drop it.
     users: list[ShareUserOut] | None = None
+    group_ends: dict[str, ShareEndOut] | None = Field(
+        default=None,
+        description="Artifacts only: access end dates per group id, and `everyone` for the Everyone audience.",
+    )
     share_generation: int | None = Field(
         default=None,
         description="Artifacts only: moves on every sharing change; pass it back as expected_share_generation",
@@ -613,6 +646,7 @@ async def get_share_state(
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
         "levels": _share_levels(resource_type, resource_id),
         "users": _share_users(resource_id) if resource_type == "artifact" else None,
+        "group_ends": _share_group_ends(resource_id) if resource_type == "artifact" else None,
         "share_generation": _share_generation(resource_id) if resource_type == "artifact" else None,
         "declined": unseen_declines(resource_type, resource_id) if approval_gated(resource_type, resource_id) else None,
         "locked_groups": _locked_groups(resource_type, resource_id, granted, user),
@@ -1506,4 +1540,5 @@ async def put_share_state(
         "pending_group_ids": result["pending_group_ids"],
         "levels": levels,
         "users": users,
+        "group_ends": _share_group_ends(resource_id) if resource_type == "artifact" else None,
     }
