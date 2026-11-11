@@ -244,6 +244,30 @@ def test_create_shows_the_title_the_audience_and_the_document(readable):
     assert any("Anyone with the link" in w for w in p["warnings"])
 
 
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        (
+            "artifact_create",
+            {
+                "title": "KPIs",
+                "data_settings": {"data_mode": "shared", "public_snapshot_allowed": "true", "remote_allowed": "yes"},
+            },
+        ),
+        (
+            "artifact_data_settings",
+            {"artifact_id": ARTIFACT["id"], "public_snapshot_allowed": "true", "remote_allowed": "yes"},
+        ),
+    ],
+)
+def test_live_data_settings_on_the_card_read_values_the_way_the_api_will(readable, tool, args):
+    p = _preview(tool, args)
+    facts = _facts(p)
+    assert facts["People on the public link see the data"] == "Yes"
+    assert facts["May query tables that aren't stored on this server"] == "Yes"
+    assert any("public link" in w for w in p["warnings"])
+
+
 def test_create_body_is_an_excerpt(readable):
     big = "x" * (aa.CREATE_BODY_MAX_CHARS + 5)
     p = _preview("artifact_create", {"html": big})
