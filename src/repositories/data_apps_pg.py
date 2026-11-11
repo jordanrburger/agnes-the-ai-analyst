@@ -461,7 +461,8 @@ class DataAppsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT source_ref FROM data_apps WHERE repo_mode = 'linked' "
-                        "AND state = 'linked' AND managed = true AND source_ref LIKE :prefix"
+                        "AND state = 'linked' AND managed = true AND trashed_at IS NULL "
+                        "AND source_ref LIKE :prefix"
                     ),
                     {"prefix": source_ref_prefix + "%"},
                 )

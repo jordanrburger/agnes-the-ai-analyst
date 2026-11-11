@@ -488,7 +488,7 @@ export function ArtifactsFiltersPage({
     queryKey: ['data-apps', 'trashed'],
     queryFn: () => appsClient.list(true),
     staleTime: 30_000,
-    enabled: appsMerged && appTrash && place === 'trash',
+    enabled: appTrash && place === 'trash',
   })
   const tags: TagCount[] = useMemo(
     () => mergeTagCounts(allPlace.data?.my_labels ?? [], apps.data?.apps ?? []),
@@ -504,10 +504,10 @@ export function ArtifactsFiltersPage({
         ? (apps.data?.apps ?? [])
             .filter((app) => appInPlace(place, app, me) && appMatches(app, search.q))
             .map(appToRow)
-        : appsMerged && appTrash && place === 'trash'
+        : appTrash && place === 'trash'
           ? (trashedApps.data?.apps ?? []).filter((app) => appMatches(app, search.q)).map(appToRow)
           : [],
-    [apps.data, trashedApps.data, appsPlace, appsMerged, appTrash, place, me, search.q],
+    [apps.data, trashedApps.data, appsPlace, appTrash, place, me, search.q],
   )
   const placeTabs: Place[] = [
     'all',
@@ -715,7 +715,7 @@ export function ArtifactsFiltersPage({
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
   const total = rows.length
-  const trashAppsPlace = appsMerged && appTrash && place === 'trash'
+  const trashAppsPlace = appTrash && place === 'trash'
   const trashAppsFailed = trashAppsPlace && trashedApps.isError && trashedApps.data === undefined
   const appsFailed = (appsPlace && apps.isError && apps.data === undefined) || trashAppsFailed
   const loading =

@@ -3991,8 +3991,8 @@ async def trash_data_app(
             if not (current.get("state") == "created" and not current.get("deployed_sha")):
                 try:
                     await run_in_threadpool(_runner().stop, slug, "recreate")
-                except (RunnerUnavailable, RunnerError):
-                    logger.warning("trash_data_app: runner stop failed for %s (continuing)", slug)
+                except (RunnerUnavailable, RunnerError) as exc:
+                    raise _runner_http_error(exc)
             _revoke_service_token(current)
             await run_in_threadpool(repo.update, current["id"], service_token_id="")
             _rmtree_config_dir(slug)
@@ -4024,8 +4024,16 @@ def restore_data_app(
             status_code=409,
             detail={"error": "data_app_not_trashed", "message": "The app is not in trash."},
         )
-    holder = require_op_lease(slug)
+    from app.auth.elevation import admin_reach
+
+    reach = admin_reach(user)
+    create_held = False
+    create_lease = create_holder = ""
+    if not reach:
+        create_held, create_lease, create_holder = _acquire_create_lease(row["owner_user_id"])
+    holder = None
     try:
+        holder = require_op_lease(slug)
         latest = data_apps_repo().get_by_slug(slug, include_trashed=True)
         if latest is None or latest["id"] != row["id"]:
             raise HTTPException(status_code=404, detail="data_app_not_found")
@@ -4034,16 +4042,17 @@ def restore_data_app(
                 status_code=409,
                 detail={"error": "data_app_not_trashed", "message": "The app is not in trash."},
             )
-        from app.auth.elevation import admin_reach
-
-        if not admin_reach(user):
+        if not reach:
             live = data_apps_repo().list(owner_user_id=row["owner_user_id"], include_drafts=False)
             if len(live) >= _effective_config()["max_apps_per_user"]:
                 raise HTTPException(status_code=403, detail="app_quota_exceeded")
         data_apps_repo().restore(row["id"])
         _audit(conn, user["id"], "data_app.restore", f"data_app:{slug}")
     finally:
-        release_op_lease(slug, holder)
+        if holder is not None:
+            release_op_lease(slug, holder)
+        if create_held:
+            _release_create_lease(create_lease, create_holder)
     return {"slug": slug, "trashed_at": None}
 
 
