@@ -13346,6 +13346,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -13620,6 +13646,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -14495,6 +14547,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -14798,6 +14876,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -17387,6 +17491,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -17796,6 +17926,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -18444,6 +18600,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -18711,6 +18893,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -47500,6 +47708,70 @@
           "allowed_transitions"
         ],
         "title": "DbStateResponse",
+        "type": "object"
+      },
+      "DeactivatedOwnerOut": {
+        "properties": {
+          "artifact_count": {
+            "title": "Artifact Count",
+            "type": "integer"
+          },
+          "can_reassign": {
+            "title": "Can Reassign",
+            "type": "boolean"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/OwnerOut"
+          }
+        },
+        "required": [
+          "owner",
+          "artifact_count",
+          "can_reassign"
+        ],
+        "title": "DeactivatedOwnerOut",
+        "type": "object"
+      },
+      "DeactivatedOwnersResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DeactivatedOwnerOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total_artifacts": {
+            "title": "Total Artifacts",
+            "type": "integer"
+          },
+          "total_owners": {
+            "title": "Total Owners",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "total_owners",
+          "total_artifacts"
+        ],
+        "title": "DeactivatedOwnersResponse",
         "type": "object"
       },
       "DecisionBody": {
@@ -90174,6 +90446,135 @@
         "title": "OwnSettingsPatch",
         "type": "object"
       },
+      "OwnedArtifactOut": {
+        "properties": {
+          "data_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
+          "details_hidden": {
+            "default": false,
+            "title": "Details Hidden",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "title_hidden": {
+            "default": false,
+            "title": "Title Hidden",
+            "type": "boolean"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WarningOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "OwnedArtifactOut",
+        "type": "object"
+      },
+      "OwnedByResponse": {
+        "properties": {
+          "artifact_count": {
+            "title": "Artifact Count",
+            "type": "integer"
+          },
+          "can_reassign": {
+            "title": "Can Reassign",
+            "type": "boolean"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OwnedArtifactOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "hidden_count": {
+            "title": "Hidden Count",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/OwnerOut"
+          },
+          "warning_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Warning Counts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "owner",
+          "artifact_count",
+          "can_reassign",
+          "warning_counts",
+          "hidden_count"
+        ],
+        "title": "OwnedByResponse",
+        "type": "object"
+      },
       "OwnerAssignment": {
         "properties": {
           "assigned_at": {
@@ -90244,6 +90645,64 @@
           "entity_count"
         ],
         "title": "OwnerOption",
+        "type": "object"
+      },
+      "OwnerOut": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "deactivated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deactivated At"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "OwnerOut",
         "type": "object"
       },
       "OwnerRef": {
@@ -98200,6 +98659,182 @@
           }
         },
         "title": "ReasonBody",
+        "type": "object"
+      },
+      "ReassignBody": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "artifact_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Ids"
+          },
+          "from_user_id": {
+            "minLength": 1,
+            "title": "From User Id",
+            "type": "string"
+          },
+          "new_owner_user_id": {
+            "minLength": 1,
+            "title": "New Owner User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_user_id",
+          "new_owner_user_id"
+        ],
+        "title": "ReassignBody",
+        "type": "object"
+      },
+      "ReassignResponse": {
+        "properties": {
+          "already_owned": {
+            "title": "Already Owned",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "moved": {
+            "title": "Moved",
+            "type": "integer"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
+          },
+          "remaining_owned": {
+            "title": "Remaining Owned",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ReassignResultOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "results",
+          "moved",
+          "already_owned",
+          "skipped",
+          "failed",
+          "remaining_owned"
+        ],
+        "title": "ReassignResponse",
+        "type": "object"
+      },
+      "ReassignResultOut": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "details_hidden": {
+            "default": false,
+            "title": "Details Hidden",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "title_hidden": {
+            "default": false,
+            "title": "Title Hidden",
+            "type": "boolean"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WarningOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings"
+          },
+          "workflow_handover": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Handover"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "outcome"
+        ],
+        "title": "ReassignResultOut",
         "type": "object"
       },
       "ReattachRequest": {
@@ -116521,6 +117156,26 @@
         "title": "ShadowRunsResponse",
         "type": "object"
       },
+      "ShareEndOut": {
+        "properties": {
+          "ended": {
+            "description": "The end has passed: this access grants nothing, though the row stays.",
+            "title": "Ended",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ends_at",
+          "ended"
+        ],
+        "title": "ShareEndOut",
+        "type": "object"
+      },
       "SharePointAccessRefreshJob": {
         "properties": {
           "connection_id": {
@@ -117508,6 +118163,21 @@
             ],
             "title": "Declined"
           },
+          "group_ends": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ShareEndOut"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: access end dates per group id, and `everyone` for the Everyone audience.",
+            "title": "Group Ends"
+          },
           "group_ids": {
             "items": {
               "type": "string"
@@ -117652,6 +118322,24 @@
               }
             ],
             "title": "Email"
+          },
+          "ended": {
+            "default": false,
+            "title": "Ended",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this person's access ends; null = no end.",
+            "title": "Ends At"
           },
           "level": {
             "title": "Level",
@@ -138308,6 +138996,24 @@
         "title": "WalletStatusView",
         "type": "object"
       },
+      "WarningOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "WarningOut",
+        "type": "object"
+      },
       "WatchChannel": {
         "description": "A watch channel without its signing key; ``secret`` only on create.",
         "properties": {
@@ -143521,7 +144227,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -147187,6 +147893,90 @@
         ]
       }
     },
+    "/api/admin/artifacts/deactivated-owners": {
+      "get": {
+        "description": "Deactivated people who still own at least one artifact, newest\ndeactivation first, with how many. Trashed and importing artifacts are not\ncounted. ``can_reassign`` is false for an owner only a super admin may move.\nPage with ``next_cursor``.",
+        "operationId": "deactivated_owners_api_admin_artifacts_deactivated_owners_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeactivatedOwnersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deactivated Owners",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/admin/artifacts/gc": {
       "post": {
         "description": "Enqueue the three artifacts GC job kinds.\n\nSelf-gates on ``artifacts.enabled``: when the feature switch is off\nthis is a no-op 200 rather than queuing jobs nothing will ever look at\n(or, on an instance with no artifacts bucket configured at all, jobs\nthat would just fail every retry \u2014 see ``src.artifacts.store\n.artifacts_object_store``'s ``ArtifactsStoreUnavailable``). The\ndaily scheduler tuple hits this same route, so the self-gate also keeps\na disabled instance's scheduler quiet without a separate check there.\n\nReturns ``{\"status\": \"queued\", \"jobs\": {<kind>: <job_id>, ...}}`` on a\nfresh enqueue (idempotency-keyed per kind+day, so a burst of manual\ntriggers on the same day coalesces rather than piling up duplicate\nsweeps), or ``{\"status\": \"skipped\", \"reason\": \"artifacts_disabled\"}``\nwhen the switch is off.",
@@ -147240,6 +148030,165 @@
         "summary": "Trigger Artifacts Gc",
         "tags": [
           "admin",
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/owned-by/{user_id}": {
+      "get": {
+        "description": "The artifacts one person owns (any account, active or not), ordered by\nid, with the warnings a handover to someone else would raise.\n``warning_counts`` covers every readable artifact the person owns, not just\nthis page. An artifact the caller cannot read is listed by id only\n(``details_hidden``) and counted in ``hidden_count``. Page with\n``next_cursor``.",
+        "operationId": "owned_by_api_admin_artifacts_owned_by__user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnedByResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Owned By",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/reassign": {
+      "post": {
+        "description": "Move artifacts from one person to another owner, one artifact at a time.\n\nGive ``artifact_ids`` (1 to 100) to move exactly those, or leave it out to\ndrain: the next up to 100 artifacts the source still owns, after the\n``after`` cursor, in id order; continue with ``next_after`` until it is\nnull. Answers ``200`` with a per-artifact outcome even when some failed.\nA retry of explicit ids reports the moved ones as ``already_owned`` without\nwriting again; a retried drain selects only what the source still owns.\nThe request stops starting new artifacts once its time budget is used.",
+        "operationId": "reassign_api_admin_artifacts_reassign_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reassign",
+        "tags": [
           "artifacts"
         ]
       }
@@ -191305,7 +192254,7 @@
         ]
       },
       "get": {
-        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.",
+        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.",
         "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
         "parameters": [
           {
