@@ -2758,7 +2758,10 @@ def visibility(
     tz: str | None = typer.Option(None, "--tz", help=access_end.TZ_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set an artifact's visibility, and optionally the day its public link stops working."""
+    """Set an artifact's visibility.
+
+    With public, --ends sets the day the public link stops working and --no-end removes it.
+    """
     end_given, end_iso = access_end.end_value(ends, no_end, tz)
     if end_given and value != "public":
         typer.echo("--ends and --no-end only apply to public.", err=True)
