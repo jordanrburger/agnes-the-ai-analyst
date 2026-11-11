@@ -1592,7 +1592,7 @@ result, calls `src/data_apps/alerts.py::emit_deploy_result`; every error-state w
 failure (a context variable set by `recorded_deployment` and `run_recorded_deploy`). `emit` never raises, re-reads
 the owner and the active flag at send time, and records one `data_app_alert_events` row per event under a unique
 dedupe key; a repeat of the same error reason, a failed wake or a repeat of the same deploy failure inside
-`data_apps.alerts.cooldown_minutes` is stored as `suppressed`; a suppressed failed deploy still reaches the bell, every other
+`data_apps.alerts.cooldown_minutes` is stored as `suppressed`; a suppressed failed deploy still reaches the bell (while the bell is on for the app), every other
 destination records `suppressed`. Destinations are per app: the bell, the owner's linked Telegram chat, Slack channels (posted with
 `services/slack_bot/sender.py::post_channel_message_checked`, which returns Slack's answer) and signed webhooks.
 A webhook is delivered by the `data-app-alert-deliver` job through the pinned-IP transport of

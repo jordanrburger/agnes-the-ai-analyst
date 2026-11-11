@@ -283,6 +283,11 @@ def _emit(
         and reason_code in SHADOWED_BY_DEPLOY_FAILURE
         and repo.recent_deploy_failure(app_id, minutes=DEPLOY_FAILURE_SHADOW_MINUTES)
     )
+    owner = users_repo().get_by_id(app["owner_user_id"])
+    destinations = _destinations(repo, app, event, settings)
+    if not destinations and reserved is None and event != EVENT_TEST:
+        return []
+    bell_always = bell_always or shadowed
     repo.prune_events(app_id)
     recorded = reserved or repo.record_event(
         app_id,
@@ -298,13 +303,11 @@ def _emit(
         return None
     event_id = recorded["id"]
 
-    owner = users_repo().get_by_id(app["owner_user_id"])
     base = {"event_id": event_id, "app_id": app_id, "event": event}
     if owner is None or owner.get("active") is False:
         repo.add_delivery(**base, channel="bell", status="skipped", error="the app's owner is deactivated")
         return []
 
-    destinations = _destinations(repo, app, event, settings)
     if recorded["suppressed"]:
         held = [d for d in destinations if not (bell_always and d[0] == "bell")]
         for channel, target_id, _ in held:
@@ -368,6 +371,13 @@ def _owner_unchanged(context: dict) -> bool:
     return current is not None and current.get("owner_user_id") == context["app"]["owner_user_id"]
 
 
+def _owner_deactivated(owner_user_id: str) -> bool:
+    from src.repositories import users_repo
+
+    owner = users_repo().get_by_id(owner_user_id)
+    return owner is None or owner.get("active") is False
+
+
 def _run_delivery(
     repo: Any, context: dict, base: dict, delivery_id: str, channel: str, target_id: str | None, extra: Any
 ) -> dict[str, Any]:
@@ -377,6 +387,8 @@ def _run_delivery(
             status, error, attempts = "skipped", "alerts are switched off", 0
         elif not _owner_unchanged(context):
             status, error, attempts = "skipped", "the app changed owner before this was sent", 0
+        elif _owner_deactivated(context["app"]["owner_user_id"]):
+            status, error, attempts = "skipped", "the app's owner is deactivated", 0
         elif channel == "bell":
             status, error = _deliver_bell(context)
         elif channel == "telegram":
@@ -572,6 +584,10 @@ def run_deliver(payload: dict) -> None:
     if app is None or webhook.get("created_by") != app.get("owner_user_id"):
         if delivery_id:
             repo.update_delivery(delivery_id, status="skipped", error="the app changed owner", attempts=0)
+        return
+    if _owner_deactivated(app["owner_user_id"]):
+        if delivery_id:
+            repo.update_delivery(delivery_id, status="skipped", error="the app's owner is deactivated", attempts=0)
         return
     attempts = repo.bump_delivery_attempts(delivery_id) if delivery_id else 1
     ok, error = _send_webhook(webhook, payload["body"])

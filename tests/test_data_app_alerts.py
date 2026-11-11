@@ -209,3 +209,20 @@ def test_a_failed_autoscaling_rollback_alerts_once(monkeypatch, state, alerted):
     monkeypatch.setattr("app.api.data_apps.redeploy_current", _fail)
     autoscaling_run._restore(_Apps(), {"id": "a1", "slug": "planner"}, "small")
     assert bool(marked) is alerted
+
+
+def test_an_error_with_nowhere_to_send_does_not_start_the_cooldown(setup):
+    repo, published = setup()
+    recorded = []
+    repo.get_settings = lambda app_id: {"events": list(alerts.EVENTS), "bell": False, "telegram": False}
+    repo.record_event = lambda app_id, **kwargs: recorded.append(kwargs) or {"id": "evt_1", "suppressed": False}
+    alerts.emit_app_error("a1", "boom")
+    assert recorded == [] and repo.deliveries == [] and published == []
+
+
+def test_a_queued_alert_is_not_sent_to_an_owner_deactivated_meanwhile(setup):
+    repo, published = setup(active=False)
+    context = {"app": {"id": "a1", "owner_user_id": "u1"}, "event": alerts.EVENT_APP_ERROR}
+    delivery_id = repo.add_delivery(channel="bell", status="pending")
+    result = alerts._run_delivery(repo, context, {"app_id": "a1"}, delivery_id, "bell", None, None)
+    assert result["status"] == "skipped" and published == []
