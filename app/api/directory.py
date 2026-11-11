@@ -54,7 +54,7 @@ class DirectoryPersonCard(BaseModel):
     updated_at: datetime | None = None
     field_sources: dict[str, str] | None = Field(
         default=None,
-        description="Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider.",
+        description="Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider. Null while the People section is off.",
     )
 
 
@@ -116,6 +116,19 @@ def _subject(card: dict[str, Any]) -> dict[str, str]:
     return {"target_email_sha256": hashlib.sha256(email.encode("utf-8")).hexdigest()[:16]} if email else {}
 
 
+def _card_without_field_sources(card: Any) -> Any:
+    return {**card, "field_sources": None} if isinstance(card, dict) else card
+
+
+def _without_field_sources(card: dict[str, Any]) -> dict[str, Any]:
+    out = _card_without_field_sources(card)
+    if "manager" in out:
+        out["manager"] = _card_without_field_sources(out["manager"])
+    if "reports" in out:
+        out["reports"] = [_card_without_field_sources(r) for r in out["reports"] or []]
+    return out
+
+
 @router.get("/person", response_model=DirectoryPerson)
 def get_directory_person(
     email: str | None = Query(default=None, max_length=320, description="Whose card; your own when left out."),
@@ -127,7 +140,9 @@ def get_directory_person(
     found = resolve.person(wanted)
     if found is None:
         raise HTTPException(status_code=404, detail={"error": "directory_person_not_found"})
-    if people_enabled():
+    if not people_enabled():
+        found = _without_field_sources(found)
+    else:
         hidden = hidden_people()
         if is_hidden(found, hidden):
             if not _is_self(found, user):
@@ -156,11 +171,14 @@ def get_directory_unit(
     _gate: None = Depends(require_directory),
 ) -> dict:
     """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. People imported with the unit but no path are listed under the name's only branch; a path lookup lists only the people whose path matches. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `members`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    found = resolve.unit(name, frozenset(hidden_people()) if people_enabled() else frozenset())
+    people_on = people_enabled()
+    found = resolve.unit(name, frozenset(hidden_people()) if people_on else frozenset())
     if found is None:
         raise HTTPException(status_code=404, detail={"error": "directory_unit_not_found"})
     if "ambiguous" in found:
         raise HTTPException(status_code=409, detail={"error": "directory_unit_ambiguous", "paths": found["ambiguous"]})
+    if not people_on:
+        found = {**found, "members": [_without_field_sources(m) for m in found.get("members") or []]}
     log_safe(
         user_id=(user or {}).get("id") if isinstance(user, dict) else None,
         action="directory.unit_read",

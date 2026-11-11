@@ -5023,9 +5023,11 @@ path matches. 404 for an unknown email or unit name, `409 directory_disabled` wh
 ### `/api/directory/people`, `/units` and `/me/job-description` — People
 
 Behind the rollout switch `people` (`features.people`, off by default, and only on while `directory` is
-on); while it is off every route here answers `409 people_disabled`, the MCP tools `directory_search`,
-`directory_units`, `directory_job_description` and `directory_job_description_set` are hidden, and
-`GET /api/directory/person` answers exactly what it answers without it. Postgres app-state only
+on); while it is off, the directory included, every route here answers `409 people_disabled`, the MCP
+tools `directory_search`, `directory_units`, `directory_job_description`, `directory_job_description_set`
+and `directory_correction_report` are hidden, and `GET /api/directory/person` answers exactly what it
+answers without it: its People fields are empty and `field_sources` is `null` on the card, its manager,
+its reports and the members of `GET /api/directory/unit`. Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Any signed-in person reads them.
 
 `GET /people?q=&view=everyone|my_unit|leads&unit=&include_agents=&limit=&offset=` finds colleagues: every

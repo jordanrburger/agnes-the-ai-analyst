@@ -2417,11 +2417,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         if not feature_enabled_with_legacy(section, key, env_var=env_var, default=default):
             hidden |= names
     try:
-        from src.people.switch import capabilities_enabled
+        from src.people.switch import capabilities_enabled, people_enabled
 
+        people_on = people_enabled()
         capabilities_on = capabilities_enabled()
     except Exception:  # noqa: BLE001
-        capabilities_on = False
+        people_on = capabilities_on = False
+    if not people_on:
+        hidden |= PEOPLE_TOOL_NAMES
     if not capabilities_on:
         hidden |= CAPABILITIES_TOOL_NAMES
     try:
