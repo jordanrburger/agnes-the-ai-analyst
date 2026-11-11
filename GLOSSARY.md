@@ -668,6 +668,10 @@ _Avoid_: Auto-resize, scaler, optimizer
 What Autoscaling does with a decision: Dry run records it, Notify only also tells the Admins, Automatic also changes the App's size and redeploys it. New instances start in Dry run.
 _Avoid_: Autoscaling level, scale policy
 
+**App Page**:
+One page of an App, identified by the first part of its path in the App's address (`/tab-1`), counted in App usage while the instance counts every open. Not an Artifact Page, which is a page within an Artifact.
+_Avoid_: Sub-page, tab (the browser can switch tabs without the App's server seeing a page), route, screen
+
 **Open count**:
 How many times an Artifact or an App was opened and by how many different people, without names, shown in the Opens column of the Artifacts list, the Apps list and Admin › Apps. Where the instance counts every open, every item has one and everyone who can see the item sees it; otherwise only items with Access analytics or Usage tracking on have one, and only their owner, managers and Admins see it. Who opened an item is Access analytics for an Artifact and App usage for an App.
 _Avoid_: Views, hits, page views, readership

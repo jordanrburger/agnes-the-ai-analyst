@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from datetime import date
 from types import SimpleNamespace
 
 import httpx
@@ -85,11 +86,12 @@ def _opens(world, days: int = 30) -> dict:
     return r.json()
 
 
-def _wait_for_opens(world, expected: int) -> dict:
+def _wait_for_opens(world, expected: int, paths: int | None = None) -> dict:
     deadline = time.monotonic() + 5
     while True:
         report = _opens(world)
-        if report["summary"]["opens"] == expected or time.monotonic() > deadline:
+        done = report["summary"]["opens"] == expected and (paths is None or len(report.get("paths", [])) == paths)
+        if done or time.monotonic() > deadline:
             return report
         time.sleep(0.05)
 
@@ -213,3 +215,78 @@ def test_a_signed_in_visit_under_apps_writes_one_access_row_per_window(world, fr
     fresh_access_window._seen[("owner1", SLUG)] = time.monotonic() - fresh_access_window._SEEN_TTL_S - 1
     assert world.client.get(f"/apps/{SLUG}/page", headers={**world.owner, **DOCUMENT}).status_code == 200
     assert len(access_rows()) == 2
+
+
+def test_normalize_path_drops_query_fragment_and_ids():
+    from src.data_apps.usage import normalize_path
+
+    assert normalize_path("Tab-1/?x=1#top") == "/tab-1"
+    assert normalize_path("orders/123/items/") == "/orders"
+    assert normalize_path("123/items") == "/:id"
+    assert normalize_path("") == "/"
+    assert normalize_path("customers/john@acme.com") == "/customers"
+    assert normalize_path("john@acme.com/orders") == "/:other"
+    assert normalize_path("a%1b%0a/b\x00") == "/:other"
+    assert normalize_path("/".join("abcdefgh")) == "/a"
+    assert normalize_path("/a\n/b") == "/:other"
+
+
+def test_sub_pages_are_counted_separately_while_the_switch_is_on(world, open_counts_on):
+    world.client.patch(f"/api/data-apps/{SLUG}", json={"usage_tracking": True}, headers=world.owner)
+    for page in ("tab-1", "tab-2", "tab-1?x=1"):
+        assert world.client.get(f"/apps/{SLUG}/{page}", headers={**world.owner, **DOCUMENT}).status_code == 200
+
+    report = _wait_for_opens(world, 1, paths=2)
+    by_path = {entry["path"]: entry for entry in report["paths"]}
+    assert set(by_path) == {"/tab-1", "/tab-2"}
+    assert by_path["/tab-1"]["opens"] == 1
+    assert by_path["/tab-1"]["unique_viewers"] == 1
+    assert by_path["/tab-1"]["share"] == 1.0
+
+
+def test_the_report_has_no_paths_while_the_switch_is_off(world):
+    world.client.patch(f"/api/data-apps/{SLUG}", json={"usage_tracking": True}, headers=world.owner)
+    assert world.client.get(f"/apps/{SLUG}/tab-1", headers={**world.owner, **DOCUMENT}).status_code == 200
+    assert "paths" not in _wait_for_opens(world, 1)
+
+
+def test_a_full_app_replaces_its_least_opened_page(world):
+    from src.repositories import data_app_usage_repo
+
+    repo = data_app_usage_repo()
+    for _ in range(2):
+        repo.record_path_open(world.app_id, "owner1", "/p0", max_paths=2, window_s=0)
+    repo.record_path_open(world.app_id, "owner1", "/p1", max_paths=2)
+    repo.record_path_open(world.app_id, "owner1", "/p2", max_paths=2)
+    paths = repo.paths(world.app_id, since=date(2000, 1, 1))
+    assert sorted(p["path"] for p in paths) == ["/p0", "/p2"]
+
+
+def test_a_page_counts_one_open_per_person_per_window(world):
+    from src.repositories import data_app_usage_repo
+
+    repo = data_app_usage_repo()
+    repo.record_path_open(world.app_id, "owner1", "/w")
+    repo.record_path_open(world.app_id, "owner1", "/w")
+    assert repo.paths(world.app_id, since=date(2000, 1, 1))[0]["opens"] == 1
+    repo.record_path_open(world.app_id, "owner1", "/w", window_s=0)
+    assert repo.paths(world.app_id, since=date(2000, 1, 1))[0]["opens"] == 2
+
+
+def test_rows_older_than_a_year_are_dropped_when_a_new_row_is_written(world):
+    import sqlalchemy as sa
+
+    from src.repositories import data_app_usage_repo
+
+    with world.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO data_app_path_usage_days (app_id, day, user_id, path, opens, last_opened_at) "
+                "VALUES (:app_id, (now() AT TIME ZONE 'UTC')::date - 400, 'owner1', '/old', 1, now())"
+            ),
+            {"app_id": world.app_id},
+        )
+    repo = data_app_usage_repo()
+    repo.record_path_open(world.app_id, "owner1", "/new")
+    paths = repo.paths(world.app_id, since=date(2000, 1, 1))
+    assert [p["path"] for p in paths] == ["/new"]
