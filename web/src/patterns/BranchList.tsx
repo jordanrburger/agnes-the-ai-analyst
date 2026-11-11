@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -92,6 +93,7 @@ function TreeRootList({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const spot = useRef<Spot | null>(null)
+  const focused = useRef<HTMLElement | null>(null)
   const typed = useRef({ text: '', at: 0 })
   const [active, setActive] = useState<string | undefined>(initial)
   const [seenInitial, setSeenInitial] = useState(initial)
@@ -106,7 +108,10 @@ function TreeRootList({
   useLayoutEffect(() => {
     const root = box.current
     if (!root) return
-    const lost = document.activeElement === document.body || !document.activeElement
+    const lost =
+      (document.activeElement === document.body || !document.activeElement) &&
+      focused.current !== null &&
+      !focused.current.isConnected
     const current = wrapFor(active)
     if (current) {
       if (lost && spot.current?.key === active) itemOf(current)?.focus()
@@ -132,11 +137,22 @@ function TreeRootList({
     const key = next?.dataset.treeKey
     if (!key) return
     setActive(key)
-    if (lost && gone) {
+    if (lost && gone && gone.key === active) {
       spot.current = spotOf(root, next as HTMLElement)
       itemOf(next as HTMLElement)?.focus()
     }
   }, [active, children])
+  const leave = () => {
+    spot.current = null
+    focused.current = null
+  }
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) leave()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [])
   const focusWrap = (wrap: Element | null | undefined) => {
     itemOf(wrap ?? null)?.focus()
   }
@@ -160,7 +176,7 @@ function TreeRootList({
     } else if (event.key === 'ArrowLeft') {
       if (expanded === 'true') onExpand(key, false)
       else focusWrap(wrapFor(wrap.dataset.treeParent))
-    } else if (event.key.length === 1 && /\S/.test(event.key)) {
+    } else if (/^[\p{L}\p{N}]$/u.test(event.key)) {
       const now = Date.now()
       typed.current = {
         text: (now - typed.current.at < 700 ? typed.current.text : '') + event.key.toLowerCase(),
@@ -175,6 +191,7 @@ function TreeRootList({
           .startsWith(text),
       )
       if (found) focusWrap(found)
+      else handled = false
     } else handled = false
     if (handled) {
       event.preventDefault()
@@ -203,8 +220,18 @@ function TreeRootList({
         onFocus={(event) => {
           const wrap = wrapOf(event.target as Element)
           if (!wrap || !box.current) return
+          focused.current = event.target as HTMLElement
           spot.current = spotOf(box.current, wrap)
           setActive(spot.current.key)
+        }}
+        onBlur={(event) => {
+          const next = event.relatedTarget as Node | null
+          if (next && box.current?.contains(next)) return
+          const left = event.target as HTMLElement
+          window.setTimeout(() => {
+            if (!left.isConnected || box.current?.contains(document.activeElement)) return
+            leave()
+          }, 0)
         }}
       >
         {children}

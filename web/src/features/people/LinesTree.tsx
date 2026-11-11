@@ -188,7 +188,9 @@ function StateItem({
         level,
         setSize,
         posInSet,
-        label: failed ? `${failedMessage(error)} Press Enter to try again.` : loadingMessage,
+        label: failed
+          ? 'These people could not be loaded. Press Enter to try again.'
+          : loadingMessage,
         busy: !failed,
         onActivate: failed ? onRetry : undefined,
       }}

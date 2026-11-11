@@ -10,7 +10,7 @@ function Tree() {
   return (
     <BranchList tree="root" label="Lines" onExpand={(_key, next) => setOpen(next)}>
       <BranchItem tree={{ key: 'ana', level: 1, setSize: 2, posInSet: 1, expanded: open }}>
-        <ListRow card href="#ana" title="Ana" />
+        <ListRow card href="#ana" title="Ana" sub="Lead" />
         {open && (
           <BranchList label="Under Ana" tree="group">
             <BranchItem tree={{ key: 'ben', level: 2, setSize: 2, posInSet: 1 }}>
@@ -69,5 +69,39 @@ describe('BranchList tree mode', () => {
     expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Cleo' }))
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
     expect(document.activeElement).toBe(screen.getAllByRole('treeitem')[0])
+  })
+
+  it('names a row by its title, open or closed, and lets other keys through', () => {
+    render(<Tree />)
+    const ana = screen.getAllByRole('treeitem')[0]!
+    expect(ana).toHaveAccessibleName('Ana')
+    expect(ana).toHaveAccessibleDescription('Lead')
+    ana.focus()
+    fireEvent.keyDown(ana, { key: 'ArrowRight' })
+    expect(screen.getByRole('treeitem', { name: 'Ana' })).toHaveAttribute('aria-expanded', 'true')
+    const question = fireEvent.keyDown(ana, { key: '?' })
+    const unmatched = fireEvent.keyDown(ana, { key: 'z' })
+    expect([question, unmatched]).toEqual([true, true])
+    expect(document.activeElement).toBe(ana)
+  })
+
+  it('does not pull focus back once it has left the tree', () => {
+    const { rerender } = render(
+      <>
+        <Tree />
+        <p>Outside</p>
+      </>,
+    )
+    const ana = screen.getAllByRole('treeitem')[0]!
+    ana.focus()
+    fireEvent.pointerDown(screen.getByText('Outside'))
+    ana.blur()
+    rerender(
+      <>
+        <Tree />
+        <p>Outside</p>
+      </>,
+    )
+    expect(document.activeElement).toBe(document.body)
   })
 })

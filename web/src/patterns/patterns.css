@@ -7268,7 +7268,7 @@ button.resource-chip:active {
   outline-offset: -2px;
 }
 
-* + .branch-list[data-tree-root] {
+.pattern-section__body > * + .branch-list[data-tree-root] {
   margin-top: var(--space-3);
 }
 

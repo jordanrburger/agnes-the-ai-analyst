@@ -1,5 +1,12 @@
 import { Card } from '@keboola/design'
-import type { ButtonHTMLAttributes, CSSProperties, MouseEvent, ReactNode, Ref } from 'react'
+import {
+  useId,
+  type ButtonHTMLAttributes,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from 'react'
 import { AppLink } from './AppLink'
 import { useBranchTreeRow, type BranchTreeRow } from './BranchList'
 
@@ -65,16 +72,23 @@ function Body({
   trailing,
   unread,
   clamp = 2,
-}: ListRowBase) {
+  ids,
+}: ListRowBase & { ids?: RowIds }) {
   const hasEnd = meta != null || trailing != null || unread === true
   return (
     <>
       {mark != null && <span className="list-row__mark">{mark}</span>}
       <span className="list-row__text" style={{ '--list-row-clamp': clamp } as CSSProperties}>
-        <span className="list-row__title">{title}</span>
-        {sub != null && <span className="list-row__sub">{sub}</span>}
+        <span className="list-row__title" id={ids?.title}>
+          {title}
+        </span>
+        {sub != null && (
+          <span className="list-row__sub" id={ids?.sub}>
+            {sub}
+          </span>
+        )}
         {note != null && (
-          <span className="list-row__note" data-tone={noteTone}>
+          <span className="list-row__note" data-tone={noteTone} id={ids?.note}>
             {noteMark}
             <span className="list-row__note-text">{note}</span>
           </span>
@@ -151,10 +165,30 @@ function Shell({
   )
 }
 
-function treeAttributes(row: BranchTreeRow | null) {
+interface RowIds {
+  title: string
+  sub: string
+  note: string
+}
+
+function useRowIds(tree: BranchTreeRow | null): RowIds | undefined {
+  const base = useId()
+  return tree ? { title: `${base}-title`, sub: `${base}-sub`, note: `${base}-note` } : undefined
+}
+
+function treeAttributes(
+  row: BranchTreeRow | null,
+  ids?: RowIds,
+  parts?: { sub?: unknown; note?: unknown },
+) {
   if (!row) return {}
+  const described = [parts?.sub != null ? ids?.sub : null, parts?.note != null ? ids?.note : null]
+    .filter(Boolean)
+    .join(' ')
   return {
     role: 'treeitem',
+    'aria-labelledby': ids?.title,
+    'aria-describedby': described || undefined,
     tabIndex: row.tabIndex,
     'aria-level': row.level,
     'aria-setsize': row.setSize,
@@ -179,6 +213,7 @@ function LinkRow({
   ...row
 }: ListRowLinkProps) {
   const tree = useBranchTreeRow()
+  const ids = useRowIds(tree)
   return (
     <Shell {...row} selected={selected}>
       <AppLink
@@ -193,9 +228,9 @@ function LinkRow({
         tabIndex={tabIndex}
         title={tooltip}
         onClick={onClick}
-        {...treeAttributes(tree)}
+        {...treeAttributes(tree, ids, row)}
       >
-        <Body {...row} />
+        <Body {...row} ids={ids} />
       </AppLink>
     </Shell>
   )
@@ -228,8 +263,9 @@ function ButtonRow({
   ...rest
 }: ListRowButtonProps) {
   const tree = useBranchTreeRow()
+  const ids = useRowIds(tree)
   const state = tree
-    ? treeAttributes(tree)
+    ? treeAttributes(tree, ids, { sub, note })
     : role === 'option'
       ? { 'aria-selected': selected ?? false }
       : { 'aria-pressed': selected }
@@ -245,6 +281,7 @@ function ButtonRow({
       trailing={trailing}
       unread={unread}
       clamp={clamp}
+      ids={ids}
     />
   )
   return (
