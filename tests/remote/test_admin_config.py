@@ -47,6 +47,7 @@ EXCLUDED_FROM_SWEEP = {
     ),
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
+    "copilot_model_choice": "needs a Copilot chat session and a model listed in chat.copilot.choice.models",
     "copilot_model_providers": "needs a Copilot chat session and a named provider with a real key; its broker route takes a sandbox ticket, so the personas have nothing to probe",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
@@ -433,9 +434,7 @@ SWEEP: dict[str, SweptFlag] = {
     "improvement_review_counts": SweptFlag(
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
-    "memory_check_recovery": SweptFlag(
-        ("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)
-    ),
+    "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),

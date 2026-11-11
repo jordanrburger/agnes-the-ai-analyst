@@ -137,7 +137,7 @@
   align-self: center;
   margin-left: 6px;
   border-radius: var(--ds-radius-pill);
-  background: var(--ds-primary);
+  background: var(--ds-action);
 }
 
 .list-pane-header__search {

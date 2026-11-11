@@ -144,7 +144,7 @@
 }
 
 .transcript-step__connect {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .transcript-step__toggle {
@@ -198,6 +198,6 @@
 }
 
 .transcript-run__needs a {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
   font-weight: var(--fw-600, 600);
 }

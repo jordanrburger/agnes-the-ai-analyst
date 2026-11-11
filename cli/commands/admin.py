@@ -1831,11 +1831,61 @@ def set_role(
 
 
 @admin_app.command("deactivate", rich_help_panel=_SECTION_USERS)
-def deactivate(user_ref: str = typer.Argument(..., help="User id or email")):
-    """Deactivate a user (blocks login, existing tokens also rejected)."""
+def deactivate(
+    user_ref: str = typer.Argument(..., help="User id or email"),
+    reassign_artifacts_to: str | None = typer.Option(
+        None,
+        "--reassign-artifacts-to",
+        help="After deactivating, move the Artifacts this person owns to this active user (id or email).",
+    ),
+):
+    """Deactivate a user (blocks login, existing tokens also rejected).
+
+    Prints how many Artifacts the person still owns. With --reassign-artifacts-to
+    the new owner is checked first (nobody is deactivated when it is unknown or
+    inactive) and the Artifacts are then moved; exits 1 when the move is incomplete.
+    """
+    from cli.commands.admin_artifacts import print_reassign_summary, reassign_artifacts, resolve_user_id
+
     uid = _resolve_user_id(user_ref)
+    target_id: str | None = None
+    if reassign_artifacts_to:
+        target_id = resolve_user_id(reassign_artifacts_to)
+        if target_id == uid:
+            typer.echo("Error: the new owner is the person being deactivated.", err=True)
+            raise typer.Exit(1)
+        check = api_get(f"/api/users/{target_id}")
+        if check.status_code != 200:
+            typer.echo(f"Error: cannot use {reassign_artifacts_to} as the new owner: {error_detail(check)}", err=True)
+            raise typer.Exit(1)
+        target = check.json()
+        if not target.get("active", True) or target.get("deactivated_at"):
+            typer.echo(f"Error: {reassign_artifacts_to} is not an active account; nobody was deactivated.", err=True)
+            raise typer.Exit(1)
     resp = api_post(f"/api/users/{uid}/deactivate")
     _print_user_result(resp, f"Deactivated {user_ref}")
+    count_resp = api_get(f"/api/admin/artifacts/owned-by/{uid}", params={"limit": 1})
+    if count_resp.status_code != 200:
+        typer.echo("Could not check which Artifacts this person owns.", err=True)
+        raise typer.Exit(1 if target_id else 0)
+    owned = int(count_resp.json().get("artifact_count", 0))
+    if owned == 0:
+        return
+    if target_id is None:
+        typer.echo(
+            f"{user_ref} still owns {owned} Artifact(s). Move them with: "
+            f"agnes admin artifacts reassign --from {user_ref} --to <new owner>"
+        )
+        return
+    typer.echo(f"Reassigning {owned} Artifact(s) to {reassign_artifacts_to} ...")
+    summary = reassign_artifacts(uid, target_id, None)
+    if not print_reassign_summary(summary):
+        typer.echo(
+            f"The reassignment is incomplete; {user_ref} is deactivated. Retry with: "
+            f"agnes admin artifacts reassign --from {user_ref} --to {reassign_artifacts_to}",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 @admin_app.command("activate", rich_help_panel=_SECTION_USERS)

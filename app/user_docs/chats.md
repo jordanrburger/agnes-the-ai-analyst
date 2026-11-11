@@ -118,6 +118,28 @@ to a stronger tier within that answer. An explicitly chosen agent model takes
 precedence. Shared conversations and unattended work use their existing model
 selection.
 
+### Choosing the model yourself
+
+When your administrator allows a model choice, you can hold one of your web
+conversations to a model from the list they set. The conversation then
+answers on that model, without automatic model choice, until you clear the
+choice; cleared, {{ brand }} picks the model again. A change applies to your
+next message, and you cannot change the model while an answer is being
+written.
+
+An agent with an explicitly chosen model always uses that model, so its
+conversations offer no choice. Slack and Telegram conversations offer none
+either.
+
+Changing the model in the middle of a conversation can cost more. For a few
+minutes after an answer the provider keeps the conversation ready for the
+next message at a reduced price; another model cannot use that, so the first
+message after a change sends the whole conversation again at full price.
+
+From a terminal, `agnes chat sessions model <chat_id>` lists the models you
+may choose, `agnes chat sessions model <chat_id> <model>` chooses one and
+`agnes chat sessions model <chat_id> --auto` clears the choice.
+
 Where preparation is available, a fresh conversation gets ready while you
 compose. You can still choose the agent and whether to use personal memory
 before sending. Nothing is sent as a question until you press Send, and
