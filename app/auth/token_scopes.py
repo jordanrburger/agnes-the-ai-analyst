@@ -48,18 +48,17 @@ def data_app_scope(slug: str) -> str:
     return f"{DATA_APP_SCOPE_PREFIX}{slug}"
 
 
-def _on_data_app_surface(slug: str, path: str) -> bool:
-    app_path = path.startswith("/api/data-apps/")
-    if app_path and not path.startswith(f"/api/data-apps/{slug}/"):
-        return False
-    return _data_app_path_allowed(path)
+def _on_data_app_surface(slug: str, method: str, path: str) -> bool:
+    if path.startswith("/api/data-apps/"):
+        return path.startswith(f"/api/data-apps/{slug}/") and _data_app_path_allowed(path)
+    return _on_read_surface(method, path)
 
 
 def _surface_of(scope_id: object) -> Callable[[str, str], bool] | None:
     text = str(scope_id)
     if text.startswith(DATA_APP_SCOPE_PREFIX):
         slug = text[len(DATA_APP_SCOPE_PREFIX) :]
-        return (lambda method, path: _on_data_app_surface(slug, path)) if slug else None
+        return (lambda method, path: _on_data_app_surface(slug, method, path)) if slug else None
     return _SURFACES.get(text)
 
 

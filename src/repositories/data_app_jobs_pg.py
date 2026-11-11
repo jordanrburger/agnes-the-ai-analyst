@@ -220,6 +220,13 @@ class DataAppJobsPgRepository:
                 {"id": run_id, "ids": json.dumps(list(credential_ids))},
             )
 
+    def mark_started(self, run_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE data_app_job_runs SET started_at = now() WHERE id = :id AND status = 'running'"),
+                {"id": run_id},
+            )
+
     def finish_run(
         self, run_id: str, *, status: str, exit_code: int | None, summary: str, log_tail: str
     ) -> dict[str, Any] | None:

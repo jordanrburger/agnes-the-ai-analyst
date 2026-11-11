@@ -1475,7 +1475,8 @@ data_app_jobs_disabled`); any other value is `422 job_scope_invalid`. Only a
 `user.service_account_update` audit rows carry `job_scopes`. They never reach
 a hand-minted token. Changing them deletes the tokens of the jobs that are running
 for apps bound to the account (the audit row names those apps in
-`job_runs_revoked`), so a removed right stops at once.
+`job_runs_revoked`), so a removed right stops working at once; the run's
+container keeps going until it ends but can no longer call Agnes.
 
 Every job run token carries `scopes` = `data-app:<slug>` plus the job rights
 of the service account the app is bound to (none for an app that runs as its

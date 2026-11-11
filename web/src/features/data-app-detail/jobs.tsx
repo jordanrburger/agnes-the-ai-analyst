@@ -24,6 +24,7 @@ import { jobRunMark } from './present'
 import type { DataAppDetail, DataAppJob, DataAppJobRun, DataAppJobRunDetail } from './types'
 
 const POLL_MS = 5000
+const RUNNABLE_STATES = new Set(['running', 'sleeping', 'deploying'])
 
 const ENDING: Record<string, string> = {
   timed_out: 'Stopped at its time limit',
@@ -276,6 +277,7 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
     },
     { id: 'last', header: 'Last run', cell: (job) => <LastRun run={job.last_run} now={now} /> },
   ]
+  const runnable = Boolean(app.deployed_sha) && RUNNABLE_STATES.has(app.state)
   return (
     <div id="dda-jobs-panel" className="tw:flex tw:flex-col tw:gap-4">
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
@@ -305,7 +307,7 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         rowActions={{
           label: (job) => `Actions for ${job.name}`,
           quick: (job) =>
-            enabled && job.last_run?.status !== 'running' ? (
+            enabled && runnable && job.last_run?.status !== 'running' ? (
               <Button
                 variant="secondary"
                 size="small"

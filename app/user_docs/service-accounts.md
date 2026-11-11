@@ -136,8 +136,9 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
 - **Report service problems** (`write:service-problems`): tell every admin
   in their inbox about a problem the job cannot fix itself.
 
-An account has no job rights until you give them. Changing them stops
-the jobs that are running for its apps at once. {{ brand }} puts them only
+An account has no job rights until you give them. Changing them deletes
+the tokens of the jobs that are running for its apps at once: those runs lose
+their access to Agnes and fail, and the next runs get the new rights. {{ brand }} puts them only
 on the token of one job run of an app bound to the account, never on the
 app's web part and never on a token you mint. Each job run token also names
 its app: it reads data and its own app's tables and files, and nothing of

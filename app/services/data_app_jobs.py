@@ -158,6 +158,7 @@ def start_run(row: dict, job: dict, *, triggered_by: str, actor_id: str | None) 
         _require_same_identity(row, identity, job_token_scopes(row, identity))
         spec = build_job_spec(row, job, run_id=run_id, defaults=api._effective_config(), data_dir=_data_dir())
         api._runner().job_up(slug, run_id, spec, config_json)
+        repo.mark_started(run_id)
     except Exception as exc:
         _abandon(run, credentials, exc)
         _audit_start(row, job, run_id, triggered_by, actor_id, outcome="failed")
@@ -427,7 +428,7 @@ def start_due_runs(now: datetime | None = None) -> list[str]:
         previous = last.get((app_id, job["name"]))
         if previous is not None and previous["status"] == grammar.RUNNING:
             continue
-        anchor = _aware(previous["started_at"] if previous else job["defined_at"])
+        anchor = _schedule_anchor(job, previous)
         if not is_table_due(job["schedule"], anchor.isoformat(), now=now):
             continue
         try:
@@ -523,6 +524,13 @@ def purge_for_app(row: dict) -> int:
     return int(repo.delete_for_app(row["id"]))
 
 
+def _schedule_anchor(job: dict, previous: dict | None) -> datetime:
+    defined = _aware(job["defined_at"])
+    if previous is None:
+        return defined
+    return max(defined, _aware(previous["started_at"]))
+
+
 def schedule_words(schedule: str) -> str:
     return "Run by hand only" if schedule == grammar.MANUAL else describe_schedule(schedule)
 
@@ -530,7 +538,7 @@ def schedule_words(schedule: str) -> str:
 def _next_run_at(row: dict, job: dict, previous: dict | None, now: datetime) -> datetime | None:
     if job["schedule"] == grammar.MANUAL or not schedulable(row):
         return None
-    anchor = _aware(previous["started_at"] if previous else job["defined_at"])
+    anchor = _schedule_anchor(job, previous)
     return next_due_at(job["schedule"], anchor.isoformat(), now=now)
 
 

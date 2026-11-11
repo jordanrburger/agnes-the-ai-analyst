@@ -717,7 +717,15 @@ def shortest_gap_minutes(schedule: str | None) -> int | None:
     if not minutes:
         return None
     gaps = [later - earlier for earlier, later in pairwise(minutes)]
-    return min([*gaps, minutes[0] + 24 * 60 - minutes[-1]])
+    if daily or _cron_runs_on_consecutive_days(fields):
+        gaps.append(minutes[0] + 24 * 60 - minutes[-1])
+    return min(gaps) if gaps else None
+
+
+def _cron_runs_on_consecutive_days(fields: list[set[int]]) -> bool:
+    first = date(2024, 1, 1)
+    days = [first + timedelta(days=offset) for offset in range(366 * 4 + 1)]
+    return any(_cron_date_matches(day, fields) and _cron_date_matches(later, fields) for day, later in pairwise(days))
 
 
 def next_due_at(
@@ -920,6 +928,7 @@ def filter_due_tables(
             )
     return out
 
+
 _DAY_NAMES = (
     "Sunday",
     "Monday",
@@ -1003,10 +1012,7 @@ def describe_schedule(schedule: str | None, tz: str | None = None) -> str:
             return f"Weekends at {at} {zone_label}"
         days = dow.split(",")
         if all(d.isdigit() and 0 <= int(d) <= 6 for d in days):
-            names = [
-                _DAY_NAMES[int(d)] + "s"
-                for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)
-            ]
+            names = [_DAY_NAMES[int(d)] + "s" for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)]
             return f"{_and_join(names)} at {at} {zone_label}"
         return raw
     if dom.isdigit() and dow == "*":
