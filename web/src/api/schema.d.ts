@@ -15449,7 +15449,7 @@ export interface paths {
          * Get Cover
          * @description The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
          *
-         *     1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+         *     1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.
          */
         get: operations["get_cover_api_artifacts__artifact_id__cover_get"];
         /**
@@ -43820,6 +43820,10 @@ export interface components {
              * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
              */
             effective_updated_at?: string | null;
+            /** Everyone Ended */
+            everyone_ended?: boolean | null;
+            /** Everyone Ends At */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -43885,6 +43889,10 @@ export interface components {
             password_epoch?: number | null;
             /** Presentation */
             presentation?: string | null;
+            /** Public Link Ended */
+            public_link_ended?: boolean | null;
+            /** Public Link Ends At */
+            public_link_ends_at?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -44094,6 +44102,10 @@ export interface components {
              * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
              */
             effective_updated_at?: string | null;
+            /** Everyone Ended */
+            everyone_ended?: boolean | null;
+            /** Everyone Ends At */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -44163,6 +44175,10 @@ export interface components {
             password_epoch?: number | null;
             /** Presentation */
             presentation?: string | null;
+            /** Public Link Ended */
+            public_link_ended?: boolean | null;
+            /** Public Link Ends At */
+            public_link_ends_at?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -44911,6 +44927,10 @@ export interface components {
              * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
              */
             effective_updated_at?: string | null;
+            /** Everyone Ended */
+            everyone_ended?: boolean | null;
+            /** Everyone Ends At */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -45003,6 +45023,10 @@ export interface components {
             password_epoch?: number | null;
             /** Presentation */
             presentation?: string | null;
+            /** Public Link Ended */
+            public_link_ended?: boolean | null;
+            /** Public Link Ends At */
+            public_link_ends_at?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -45168,6 +45192,10 @@ export interface components {
              * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
              */
             effective_updated_at?: string | null;
+            /** Everyone Ended */
+            everyone_ended?: boolean | null;
+            /** Everyone Ends At */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -45231,6 +45259,10 @@ export interface components {
             password_epoch?: number | null;
             /** Presentation */
             presentation?: string | null;
+            /** Public Link Ended */
+            public_link_ended?: boolean | null;
+            /** Public Link Ends At */
+            public_link_ends_at?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -78879,6 +78911,19 @@ export interface components {
             /** Window */
             window: string;
         };
+        /** ShareEndOut */
+        ShareEndOut: {
+            /**
+             * Ended
+             * @description The end has passed: this access grants nothing, though the row stays.
+             */
+            ended: boolean;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+        };
         /** SharePointAccessRefreshJob */
         SharePointAccessRefreshJob: {
             /** Connection Id */
@@ -79215,6 +79260,13 @@ export interface components {
             audience?: string | null;
             /** Declined */
             declined?: components["schemas"]["DeclinedShareOut"][] | null;
+            /**
+             * Group Ends
+             * @description Artifacts only: access end dates per group id, and `everyone` for the Everyone audience.
+             */
+            group_ends?: {
+                [key: string]: components["schemas"]["ShareEndOut"];
+            } | null;
             /** Group Ids */
             group_ids?: string[];
             /** Levels */
@@ -79265,6 +79317,16 @@ export interface components {
         ShareUserOut: {
             /** Email */
             email?: string | null;
+            /**
+             * Ended
+             * @default false
+             */
+            ended: boolean;
+            /**
+             * Ends At
+             * @description When this person's access ends; null = no end.
+             */
+            ends_at?: string | null;
             /** Level */
             level: string;
             /** Name */
