@@ -91,7 +91,8 @@ from app.artifacts.export_response import TempFileResponse
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
-from app.instance_config import artifacts_config, get_metric_governance_enabled
+from app import instance_config
+from app.instance_config import get_metric_governance_enabled
 from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
@@ -116,6 +117,10 @@ _require_owner = require_artifact_level("owner")
 #: a public link to a signed-in person, as the reader host does
 #: (``app/artifacts/access.py::agent_read_level``).
 _require_agent_read = require_agent_read_level("read")
+
+
+def artifacts_config() -> dict:
+    return instance_config.artifacts_config()
 
 
 def _service() -> Any:
