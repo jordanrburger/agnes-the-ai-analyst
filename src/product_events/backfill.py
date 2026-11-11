@@ -333,7 +333,7 @@ def agents_created_builder(conn: Connection, start: datetime, end: datetime) -> 
             "agent_slug": row["slug"],
             "client_kind": "web",
             "source_ref": ("agent", row["id"]),
-            "attrs": _attrs(origin=row["created_via"]),
+            "attrs": {"origin": row["created_via"]},
             **_person(row["email"], row["kind"]),
         }
 
