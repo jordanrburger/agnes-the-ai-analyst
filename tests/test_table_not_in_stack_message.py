@@ -98,6 +98,16 @@ class TestTableNotInStackMessage:
         assert pkg_id in denial("main.addable_data")
         assert other_pkg_id not in denial("other_data")
 
+        from src.rbac import table_denial
+
+        analyst = {"id": "analyst1"}
+        addable = table_denial("addable_data", analyst)
+        assert (addable.reason, addable.next_step, addable.addable_packages) == ("package_addable", "add_package", 1)
+        ungranted = table_denial("other_data", analyst)
+        assert (ungranted.reason, ungranted.next_step) == ("package_not_granted", "ask_admin")
+        assert ungranted.table_id == "other_data"
+        assert table_denial("typed_by_a_person", analyst).reason == "unregistered"
+
 
 class TestEffectiveAccessStackHint:
     @staticmethod
