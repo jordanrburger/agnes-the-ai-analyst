@@ -1225,14 +1225,10 @@ ai:
 materialize:
   lock_ttl_seconds: 86400
 
-# --- Disk guard (optional) ---
-# Settings of the disk guard, behind the `features.disk_guard` switch (off by
-# default; nothing reads these values yet). All keys are read on every call
-# and editable in /admin/server-config without a restart.
 disk_guard:
   floor_gib: 2
   floor_pct: 10
-  transient_backoff_minutes: [5, 15, 60]
+  transient_backoff_minutes: ["5", "15", "60"]
   max_wait_minutes: 60
   alert_reminder_hours: 24
 

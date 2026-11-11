@@ -1,10 +1,3 @@
-"""sync_state: the disk-wait columns of the disk guard.
-
-Revision ID: 0524_sync_state_disk_wait
-Revises: 0523_data_app_jobs
-Create Date: 2026-11-11
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

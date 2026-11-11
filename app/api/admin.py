@@ -6930,8 +6930,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "transient_backoff_minutes": {
             "kind": "array",
-            "item_kind": "int",
-            "default": list(DEFAULT_TRANSIENT_BACKOFF_MINUTES),
+            "item_kind": "string",
+            "default": [str(minutes) for minutes in DEFAULT_TRANSIENT_BACKOFF_MINUTES],
             "hint": (
                 "Minutes to wait before each successive retry after a disk shortage, as whole numbers above 0. "
                 "Read on every call."

@@ -567,7 +567,7 @@ without a restart; an invalid stored value falls back to its default.
 |---|---|---|
 | `disk_guard.floor_gib` | `2` | Free space in GiB the data disk should keep. A number above 0. |
 | `disk_guard.floor_pct` | `10` | Free space as a percentage of the data disk it should keep. A number above 0, up to 100. |
-| `disk_guard.transient_backoff_minutes` | `[5, 15, 60]` | Minutes to wait before each successive retry. Whole numbers above 0. |
+| `disk_guard.transient_backoff_minutes` | `["5", "15", "60"]` | Minutes to wait before each successive retry. Whole numbers above 0. |
 | `disk_guard.max_wait_minutes` | `60` | Longest any wait for disk lasts: a waiting table is checked again at least this often. A whole number above 0. |
 | `disk_guard.alert_reminder_hours` | `24` | Hours between reminders to admins while a shortage lasts. A whole number above 0. |
 
