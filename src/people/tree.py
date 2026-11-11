@@ -264,9 +264,14 @@ def reporting_lines(
             "total": 0,
             "outside_directory_count": graph.outside,
             "directory_empty": graph.rows == 0,
+            "viewer_outside_directory": False,
         }
     root_id = node_id(root)
     focus_id = node_id(focus)
+    viewer_id = node_id(normalize_email(user.get("email")) or None)
+    viewer_outside = viewer_id is not None and viewer_id not in graph.nodes
+    if focus_id is not None and focus_id == viewer_id and viewer_outside:
+        focus, focus_id = None, None
     if root and (root_id is None or root_id not in graph.nodes):
         raise TreeNodeNotFound("root", root)
     if focus and (focus_id is None or focus_id not in graph.nodes):
@@ -331,4 +336,5 @@ def reporting_lines(
         "total": len(graph.nodes),
         "outside_directory_count": graph.outside,
         "directory_empty": False,
+        "viewer_outside_directory": viewer_outside,
     }

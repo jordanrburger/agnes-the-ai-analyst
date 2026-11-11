@@ -199,7 +199,7 @@ def _line_node(node: dict, focus_id: str | None) -> str:
         hidden = "" if node.get("children_included") else ", not shown"
         parts.append(f"{direct:,} direct, {below:,} below{hidden}")
     reason = {
-        "manager_not_listed": "manager not listed",
+        "manager_not_listed": "manager not in the directory",
         "manager_cycle": "manager loop",
         "accountable_not_listed": "accountable person not in the directory",
     }.get(node.get("root_reason") or "")
@@ -266,7 +266,7 @@ def reporting_lines(
             typer.echo(f"{tops - after:,} more at the top: add --roots-offset {after}")
     else:
         typer.echo(f"Nobody at the top past {roots_offset:,}; lower --roots-offset.")
-    outside = body.get("outside_directory_count") or 0
+    outside = 0 if root else body.get("outside_directory_count") or 0
     if outside:
         noun = "person has" if outside == 1 else "people have"
         typer.echo(f"{outside:,} {noun} an account but {'is' if outside == 1 else 'are'} not in the directory")

@@ -276,6 +276,11 @@ class TestReportingLines:
         ]
         assert branch["nodes"][1]["title"] == "Controller"
 
+        loner = _auth(create_access_token("loner1", "loner@test.com"))
+        outside = client.get(url, params={"depth": 0, "focus": "loner@test.com"}, headers=loner).json()
+        assert (outside["viewer_outside_directory"], outside["focus_id"]) == (True, None)
+        assert outside["root_ids"] == top["root_ids"]
+
         missing = client.get(url, params={"focus": "nobody@test.com"}, headers=analyst)
         assert (missing.status_code, missing.json()["detail"]["param"]) == (404, "focus")
         outside = client.get(url, params={"root": "petra@test.com", "focus": "kid@test.com"}, headers=analyst)

@@ -182,6 +182,10 @@ class ReportingLines(BaseModel):
         description="People you may see who have an account but no row in the directory; they are not in the tree."
     )
     directory_empty: bool = Field(description="The directory has no rows, so the tree has no nodes.")
+    viewer_outside_directory: bool = Field(
+        default=False,
+        description="You are not in the tree; a `focus` on yourself is then dropped and the answer starts at the top.",
+    )
 
 
 class PersonAgent(BaseModel):

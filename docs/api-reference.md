@@ -5110,7 +5110,8 @@ removed with the Settings Change key `leads_unit` (`/api/v1/agent-settings-chang
 tree from the server, a branch at a time, with no limit on the size of the company. The tree holds the
 people in the directory: someone with an account but no directory row is not a node, and
 `outside_directory_count` says how many such people the caller may see. A directory with no rows answers
-`directory_empty: true` with no nodes. `nodes` lists the nodes of this answer, each after its parent and
+`directory_empty: true` with no nodes. `viewer_outside_directory` says the caller is not in the tree; a
+`focus` on the caller is then ignored and the answer starts at the top instead of answering 404. `nodes` lists the nodes of this answer, each after its parent and
 siblings in name order: `{id, kind: "person"|"agent", name, email, user_id, title, unit, unit_path,
 parent_id, root_reason, level, children_count, descendants_count, children_included, agent}`. `id` is
 `person:<email>` or `agent:<id>`, stable across calls; `name` is the display name (account, else
