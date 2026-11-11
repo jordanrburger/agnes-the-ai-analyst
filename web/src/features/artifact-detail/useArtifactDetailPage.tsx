@@ -1006,6 +1006,7 @@ export function useArtifactDetailPage(
                   <SpaceSection
                     client={client}
                     artifactId={artifactId}
+                    spaceTitle={artifact.title || 'this space'}
                     enabled={context.is_space}
                     spaceShareId={artifact.share_id}
                     ancestorPath={activePath}

@@ -14366,9 +14366,12 @@ def register_foundation_tools(
         "opens_total", "opens_unique", "open_comments",
         "head_topics", "access_label", "created_by_agent_name",
         "verifiable_numbers", "effective_created_at", "effective_updated_at",
-        "is_space", "space_member_count", "spaces", ...}, ...], "total", "limit",
-        "offset", "view"}``. ``space_member_count`` counts the documents you can
-        open; ``spaces`` names the spaces you can read that it sits in.
+        "is_space", "space_member_count", "space_locked_count", "spaces", ...}, ...],
+        "total", "limit",
+        "offset", "view"}``. ``space_member_count`` counts the space's
+        artifacts, including the ones you can't open, and
+        ``space_locked_count`` says how many of those you can't open;
+        ``spaces`` names the spaces you can read that it sits in.
         ``effective_*`` are the dates the list sorts and shows: an imported
         artifact keeps its source dates until someone publishes here.
         ``verifiable_numbers`` counts the current version's bound queries
