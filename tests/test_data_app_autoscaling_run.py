@@ -336,3 +336,31 @@ def test_an_app_that_does_not_serve_after_the_resize_is_rolled_back(world, monke
     monkeypatch.setattr(run, "_restore", lambda repo_, fresh, previous: restored.append(previous))
     assert run._apply(apps.rows[0], "small", "xsmall", 1) == (False, "app_not_serving")
     assert restored == ["xsmall"]
+
+
+def _item(**kw):
+    base = {
+        "name": "Crit",
+        "action": "scale_up",
+        "applied": False,
+        "attempted": True,
+        "reason": "app_not_serving",
+        "from_size": "xsmall",
+        "to_size": "small",
+    }
+    return {**base, **kw}
+
+
+def test_a_resize_that_was_put_back_says_so():
+    text = run._wording(_item(), run.MODE_AUTO)
+    assert text == "Crit was scaled up (xsmall to small) and put back to xsmall: app not serving"
+
+
+def test_a_resize_that_never_started_is_not_called_a_change():
+    text = run._wording(_item(reason="operation_in_progress"), run.MODE_AUTO)
+    assert text == "Crit could not be scaled up (xsmall to small): operation in progress"
+
+
+def test_a_dry_run_decision_still_says_would_scale_up():
+    text = run._wording(_item(attempted=False, reason="memory_pressure"), run.MODE_DRY_RUN)
+    assert text == "Crit would scale up (xsmall to small): memory pressure"

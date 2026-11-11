@@ -255,12 +255,23 @@ def _admin_ids() -> list[str]:
     return [m["id"] for m in members if m.get("active", True) and m.get("kind") in (None, "person", "human")]
 
 
+_REVERTED_REASONS = frozenset({"redeploy_failed", "app_failed_to_start", "app_not_serving"})
+
+
 def _wording(item: dict[str, Any], current_mode: str) -> str:
+    action = item["action"]
+    if item.get("attempted") and not item["applied"] and action != autoscaling.ACTION_NEEDS_HUMAN:
+        direction = "up" if action == autoscaling.ACTION_SCALE_UP else "down"
+        sizes_text = f" ({item['from_size']} to {item['to_size']})" if item["to_size"] else ""
+        reason = item["reason"].replace("_", " ")
+        if item["reason"] in _REVERTED_REASONS:
+            return f"{item['name']} was scaled {direction}{sizes_text} and put back to {item['from_size']}: {reason}"
+        return f"{item['name']} could not be scaled {direction}{sizes_text}: {reason}"
     verb = {
         autoscaling.ACTION_SCALE_UP: "scaled up" if item["applied"] else "would scale up",
         autoscaling.ACTION_SCALE_DOWN: "scaled down" if item["applied"] else "would scale down",
         autoscaling.ACTION_NEEDS_HUMAN: "needs a person to look at",
-    }[item["action"]]
+    }[action]
     line = f"{item['name']} {verb}"
     if item["to_size"]:
         line += f" ({item['from_size']} to {item['to_size']})"
@@ -361,6 +372,7 @@ def _review_app(
     decision = autoscaling.decide(size_name, criticality, signals, current_policy)
 
     applied = False
+    attempted = False
     reason = decision.reason
     record = dict(
         app_id=row["id"],
@@ -375,6 +387,7 @@ def _review_app(
     )
     if decision.action in (autoscaling.ACTION_SCALE_UP, autoscaling.ACTION_SCALE_DOWN) and current_mode == MODE_AUTO:
         decision_id = decisions.add(**record, reason=reason, applied=True)
+        attempted = True
         try:
             applied, outcome = _apply(row, decision.target_size, size_name, criticality)
         except Exception:
@@ -408,6 +421,7 @@ def _review_app(
         "name": row.get("name") or row["slug"],
         "action": decision.action,
         "applied": applied,
+        "attempted": attempted,
         "reason": reason,
         "from_size": decision.current_size,
         "to_size": decision.target_size,
