@@ -1033,14 +1033,6 @@ def run_code_review_job(payload: dict) -> dict:
         # Decided by the parser-independent text rule, never by "our parser
         # found no script" (review round 4: ``<script/>`` and legacy types).
         return finish("approved", [], reviewer="scan", note="the document has no script or other active content")
-    verified = verified_scripts()
-    if only_trusted_scripts(html, scan, verified):
-        return finish(
-            "approved",
-            [],
-            reviewer="scan",
-            note="the document's only scripts are Agnes's own report components, which keep the data on the page",
-        )
 
     cfg = review_config()
     if not cfg["enabled"]:
@@ -1049,6 +1041,14 @@ def run_code_review_job(payload: dict) -> dict:
             scan_findings,
             reviewer=None,
             note="the automatic check is switched off on this instance; an admin approves each version",
+        )
+    verified = verified_scripts()
+    if only_trusted_scripts(html, scan, verified):
+        return finish(
+            "approved",
+            [],
+            reviewer="scan",
+            note="the document's only scripts are Agnes's own report components, which keep the data on the page",
         )
     try:
         extractor = _extractor(cfg)

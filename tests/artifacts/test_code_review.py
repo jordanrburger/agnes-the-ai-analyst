@@ -378,6 +378,9 @@ def test_a_report_built_from_agnes_components_is_approved_without_a_model(env, m
         assert svc.repo.get_version(pub["id"], 1)["code_review_reviewer"] == "scan"
         assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
     assert fake.calls == []
+    monkeypatch.setenv("AGNES_ARTIFACTS_CODE_REVIEW_ENABLED", "0")
+    pub = _viewer_artifact(svc, COMPONENTS_KPI)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "needs_admin"
 
 
 def test_the_model_is_told_what_the_components_do_on_the_system_channel(env, monkeypatch):
