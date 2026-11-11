@@ -44249,6 +44249,11 @@ export interface components {
             filters?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Max Wait S
+             * @description On a 202 from the POST: how long the run may stay in flight, queue wait included; poll until then.
+             */
+            max_wait_s?: number | null;
             /** Mode */
             mode?: string | null;
             /** Name */

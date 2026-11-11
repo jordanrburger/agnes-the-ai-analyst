@@ -1285,7 +1285,9 @@ container; a design system can restyle the grid and card sizes.
 
 A report can also offer filters, such as a region or a period. Choosing one
 re-runs the numbers it covers and shows what was applied; while it runs the
-cards say so instead of showing old numbers. A card the filter does not
+cards say so instead of showing old numbers. A long period can take a few
+minutes: the cards then say it is still running and fill in when the numbers
+are ready, so there is no need to pick it again. A card the filter does not
 apply to says which restriction stops it: the metric's owner has switched that
 filter off, the number does not support that dimension, or the report does not
 offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
