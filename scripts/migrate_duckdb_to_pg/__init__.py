@@ -240,6 +240,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # node_aliases, likewise PG-only with no DuckDB source.
     "node_alias_sources": ["type", "natural_key", "corpus_id"],
     "node_alias_file_sources": ["type", "natural_key", "corpus_file_id"],
+    "node_match_keys": ["type", "key_kind", "key_value", "natural_key"],
+    "node_match_key_sources": ["type", "natural_key", "corpus_file_id"],
+    "graph_keep_apart": ["apart_id", "side", "natural_key"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
