@@ -146,21 +146,22 @@ def _places_with_ancestors(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
     return places
 
 
+def owner_unit(owner_id: str) -> list[str] | None:
+    owner = users_repo().get_info_by_ids([owner_id]).get(owner_id) if owner_id else None
+    if not owner:
+        return None
+    attrs = resolve.attributes_for_users([{"id": owner_id, "email": owner.get("email")}]).get(owner_id) or {}
+    return attributes_unit_path(attrs)
+
+
 def projected_unit(agent: dict[str, Any], parent_agent_id: str | None, unit_path: list[str] | None) -> list[str]:
     from src.people.agent_units import led_names
 
     agent_id = str(agent["id"])
     places = _places_with_ancestors([agent_id, *([parent_agent_id] if parent_agent_id else [])])
     places[agent_id] = {**(places.get(agent_id) or {}), "parent_agent_id": parent_agent_id, "unit_path": unit_path}
-    owner_id = agent.get("owner_user_id") or ""
-    owner = users_repo().get_info_by_ids([owner_id]).get(owner_id) if owner_id else None
-    attrs = (
-        resolve.attributes_for_users([{"id": owner_id, "email": owner.get("email")}]).get(owner_id) or {}
-        if owner
-        else {}
-    )
     led = {k: v for k, v in led_names().items() if k != agent_id}
-    owner_path = attributes_unit_path(attrs)
+    owner_path = owner_unit(agent.get("owner_user_id") or "")
     return effective_unit(agent_id, places, dict.fromkeys(places, owner_path), led)[0] or []
 
 
@@ -369,7 +370,25 @@ def validated_place(agent: dict[str, Any], requested: dict[str, Any], owner_id: 
         checked = validated_lead(agent, lead_name, owner_id, parent_path=parent_path)
         if "leads_unit" in requested:
             values.update(checked)
+    if (moved or values.get("leads_unit")) and not _is_admin(owner_id):
+        _validated_inside_owner_unit(agent, values, owner_id)
     return values
+
+
+def _validated_inside_owner_unit(agent: dict[str, Any], values: dict[str, Any], owner_id: str) -> None:
+    held = place_settings(str(agent["id"]))
+    path = projected_unit(
+        agent,
+        values.get("parent_agent_id", held.get("parent_agent_id")) or None,
+        values.get("unit_path", held.get("unit_path")) or None,
+    )
+    own = owner_unit(owner_id)
+    if path and not (own and path[: len(own)] == own):
+        raise _place_error(
+            "agent_unit_outside_owner_unit",
+            None,
+            "An agent sits in its owner's unit or a unit below it; only an admin places it elsewhere.",
+        )
 
 
 PLACE_KEYS = ("parent_agent_id", "unit_path", "backup_user_id", "leads_unit")

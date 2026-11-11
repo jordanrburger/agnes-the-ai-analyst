@@ -253,8 +253,9 @@ class TestAgentPlace:
                         "unit_path": ["Finance", "Controlling"],
                         "manager_email": "admin@test.com",
                     },
-                    {"email": "petra@test.com", "unit_path": ["Finance", "Treasury"]},
+                    {"email": "petra@test.com", "unit_path": ["Finance", "Controlling", "Audit"]},
                     {"email": "admin@test.com", "unit_path": ["Finance"]},
+                    {"email": "gone@test.com", "unit_path": ["Sales"]},
                 ],
             },
             headers=_auth(admin_token),
@@ -298,18 +299,29 @@ class TestAgentPlace:
         self._refused(
             self._change(world, "B", {"parent_agent_id": ids["X"]}), "agent_parent_invalid", "parent_other_owner"
         )
-        self._refused(self._change(world, "B", {"unit_path": ["Finance", "Treasury"]}), "agent_unit_follows_parent")
+        self._refused(
+            self._change(world, "B", {"unit_path": ["Finance", "Controlling", "Audit"]}), "agent_unit_follows_parent"
+        )
         self._refused(self._change(world, "A", {"unit_path": ["Finance", "Nowhere"]}), "agent_unit_unknown")
         self._refused(self._change(world, "A", {"backup_user_id": "gone1"}), "agent_backup_invalid", "backup_inactive")
 
-        unit = self._change(world, "A", {"unit_path": ["Finance", "Treasury"]})
+        self._refused(self._change(world, "A", {"unit_path": ["Finance"]}), "agent_unit_outside_owner_unit")
+        self._refused(
+            self._change(world, "C", {"unit_path": ["Sales"], "leads_unit": "Desk"}), "agent_unit_outside_owner_unit"
+        )
+        admin_x = world.client.put(
+            f"/api/v1/agents/{ids['X']}", json={"unit_path": ["Sales"]}, headers=_auth(world.admin)
+        )
+        assert admin_x.status_code == 200, admin_x.text
+
+        unit = self._change(world, "A", {"unit_path": ["Finance", "Controlling", "Audit"]})
         assert unit.status_code == 201 and unit.json()["status"] == "applied", unit.text
         backup = self._change(world, "A", {"backup_user_id": "petra1"})
         assert backup.status_code == 201 and backup.json()["status"] == "applied", backup.text
 
         child = world.client.get(f"/api/v1/agents/{ids['B']}", headers=_auth(world.owner)).json()["accountability"]
         assert child["parent"]["id"] == ids["A"]
-        assert (child["unit_path"], child["unit_source"]) == (["Finance", "Treasury"], "parent")
+        assert (child["unit_path"], child["unit_source"]) == (["Finance", "Controlling", "Audit"], "parent")
         assert [step["role"] for step in child["escalation"]] == ["owner", "manager"]
         parent = world.client.get(f"/api/v1/agents/{ids['A']}", headers=_auth(world.owner)).json()["accountability"]
         assert parent["backup"]["user_id"] == "petra1"
@@ -338,11 +350,13 @@ class TestAgentPlace:
         assert kept == 0
 
         agent_c = f"/api/v1/agents/{ids['C']}"
-        put = world.client.put(agent_c, json={"unit_path": ["Finance", "Treasury"]}, headers=_auth(world.owner))
+        put = world.client.put(
+            agent_c, json={"unit_path": ["Finance", "Controlling", "Audit"]}, headers=_auth(world.owner)
+        )
         assert put.status_code == 200, put.text
         assert put.json()["accountability"]["unit_source"] == "agent"
         shown = world.client.get(agent_c, headers=_auth(world.owner)).json()["accountability"]
-        assert (shown["unit_path"], shown["unit_source"]) == (["Finance", "Treasury"], "agent")
+        assert (shown["unit_path"], shown["unit_source"]) == (["Finance", "Controlling", "Audit"], "agent")
         foreign = world.client.put(agent_c, json={"unit_path": None}, headers=_auth(world.admin))
         assert foreign.status_code == 403, foreign.text
         back = world.client.put(agent_c, json={"unit_path": None}, headers=_auth(world.owner))

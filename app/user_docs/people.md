@@ -105,10 +105,12 @@ An owner can give an agent a place beyond the default:
 
 - **Under another agent** of the same owner. The agent then follows that
   agent's unit, and escalation from it runs through the agent above.
-- **A unit** other than the owner's, for an agent that works for another team.
-  Placing it there moves neither accountability nor access: the owner still
-  answers for it, and the unit's people can use it only if the owner also
-  shares it with their group.
+- **A unit** below the owner's own, for an agent that works for one team of
+  theirs. An owner places an agent only in their own unit or a unit below it,
+  so an agent, and a unit it leads, always sits under the person who answers
+  for it; an admin can place an agent in any unit. Placing it moves neither
+  accountability nor access: the owner still answers for it, and the unit's
+  people can use it only if the owner also shares it with their group.
 - **A backup**: one of the agent's contacts, who answers for it when the owner
   cannot, and who is offered first when the owner leaves. When the backup's
   account is deactivated they stop being the backup of every agent, and the
