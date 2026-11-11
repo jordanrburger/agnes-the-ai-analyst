@@ -37,6 +37,7 @@ class _GroupData:
     gone: frozenset[str] = frozenset()
     loaded: bool = False
     attempted_at: float = 0.0
+    read_at: float = 0.0
     error: str = ""
     member_count: int = 0
 
@@ -144,6 +145,7 @@ def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
     data.ids = frozenset(m.id for m in active)
     data.gone = frozenset(m.id for m in members if m.status in GONE_STATUSES)
     data.member_count = len(active)
+    data.read_at = data.attempted_at
     data.loaded = True
     data.error = ""
     if name:
@@ -220,6 +222,12 @@ def _held_groups(user_id: str) -> dict[str, str]:
     }
 
 
+def _last_seen_gone(rows: list[tuple[str, _GroupData]], okta_id: str) -> bool:
+    gone_at = max((data.read_at for _, data in rows if data.loaded and okta_id in data.gone), default=None)
+    active_at = max((data.read_at for _, data in rows if data.loaded and okta_id in data.ids), default=None)
+    return gone_at is not None and (active_at is None or gone_at >= active_at)
+
+
 def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: str) -> FetchResult:
     from src.repositories import group_sync_state_repo
     from src.repositories.group_sync_state_pg import BindingConflictError
@@ -243,7 +251,7 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
                 repo.link(user_id, SOURCE, external_id=okta_id, external_tenant=cfg.domain, login_at_link=address)
             except BindingConflictError:
                 return Unavailable("binding_conflict")
-    elif any(data.loaded and not data.error and bound_id in data.gone for _, data in rows):
+    elif _last_seen_gone(rows, bound_id):
         return UserGone()
     elif bound_id not in {i for _, data in rows for i in data.ids} and candidates - {bound_id}:
         return UserGone(conflict=True)

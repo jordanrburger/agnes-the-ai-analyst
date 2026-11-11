@@ -258,10 +258,14 @@ def test_group_mode_deactivated_member_loses_every_group(group_org, alice, pg_in
     assert report.groups == ()
 
 
-def test_group_mode_a_failed_read_does_not_revoke_a_reactivated_member(group_org, alice, fast_refresh):
+def test_group_mode_status_follows_the_latest_successful_group_read(group_org, alice, fast_refresh):
     _refresh(alice)
     group_org.users["00u1"]["status"] = "SUSPENDED"
+    group_org.failing_groups = {"00gB"}
     assert _refresh(alice) == "user_gone"
+    group_org.failing_groups = {"00gA", "00gB"}
+    assert _refresh(alice) == "user_gone"
+    assert _groups(alice["id"]) == {}
     group_org.users["00u1"]["status"] = "ACTIVE"
     group_org.failing_groups = {"00gA"}
     assert _refresh(alice) == "applied"
