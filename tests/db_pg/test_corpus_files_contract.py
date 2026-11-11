@@ -1369,11 +1369,6 @@ def test_count_under_folder_matches_whole_segments_case_insensitively_and_caps(r
     assert repo.count_under_folder("col_other", "Projects/Aurora", cap=100, scope=collection_scope(None)) == 0
 
 
-# ---------------------------------------------------------------------------
-# folder browsing: list/count ``folder=`` + ``subfolders`` (both engines)
-# ---------------------------------------------------------------------------
-
-
 def _seed_tree(repo):
     paths = {
         "root.md": None,
@@ -1398,7 +1393,10 @@ def _seed_tree(repo):
 
 def test_folder_filter_keeps_only_direct_children(repo):
     _seed_tree(repo)
-    names = lambda folder: sorted(r["filename"] for r in repo.list_for_corpus(CORPUS_ID, folder=folder))  # noqa: E731
+
+    def names(folder: str) -> list[str]:
+        return sorted(r["filename"] for r in repo.list_for_corpus(CORPUS_ID, folder=folder))
+
     assert names("") == ["loose.md", "root.md"]
     assert names("engagements/alpine") == ["a1.md", "a2.md"]
     assert names("/engagements/alpine/") == ["a1.md", "a2.md"]
@@ -1411,7 +1409,9 @@ def test_folder_filter_keeps_only_direct_children(repo):
 
 def test_subfolders_counts_nested_files_and_sorts_by_name(repo):
     _seed_tree(repo)
-    assert [(f["name"], f["path"], f["files"]) for f in repo.subfolders(CORPUS_ID)] == [("engagements", "engagements", 5)]
+    assert [(f["name"], f["path"], f["files"]) for f in repo.subfolders(CORPUS_ID)] == [
+        ("engagements", "engagements", 5)
+    ]
     inside = repo.subfolders(CORPUS_ID, "engagements")
     assert [(f["name"], f["path"], f["files"]) for f in inside] == [
         ("100%_done", "engagements/100%_done", 1),
