@@ -282,6 +282,13 @@ def _withheld_names(names: list[str]) -> set[str]:
     return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 
+def _restricted_bytes(data: bytes, actor: dict) -> bool:
+    from app.auth.session_sensitivity import is_hidden_from
+    from services.session_pipeline.lib import parse_jsonl_text, thread_id_of
+
+    return is_hidden_from(actor, "analyst", thread_id_of(parse_jsonl_text(data.decode("utf-8", "replace"))))
+
+
 @router.get("/users/{user_id}/sessions/download-all")
 def download_all_sessions(
     user_id: str,
@@ -334,6 +341,8 @@ def download_all_sessions(
                     )
                     continue
                 data = p.read_bytes()
+                if _restricted_bytes(data, user):
+                    continue
                 zf.writestr(p.name, data)
                 seen_names.add(p.name)
                 total_bytes += len(data)
@@ -423,6 +432,16 @@ def download_session(
         resolved.relative_to(base_resolved)
     except ValueError:
         raise HTTPException(status_code=400, detail="Resolved path escapes session directory")
+
+    if _restricted_bytes(path.read_bytes(), user):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_restricted",
+                "message": "Session analysis marked this session as sensitive, so only a super admin can read its "
+                "messages.",
+            },
+        )
 
     size = path.stat().st_size
 

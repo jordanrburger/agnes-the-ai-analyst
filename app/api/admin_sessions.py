@@ -746,7 +746,7 @@ def list_sessions(
         "with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps "
         "one window and does not shift as new sessions arrive. Not combined with `offset`.",
     ),
-    _user: dict = Depends(require_transcript_access),
+    user: dict = Depends(require_transcript_access),
 ):
     """One page of sessions across all users.
 
@@ -797,6 +797,7 @@ def list_sessions(
     )
     out = _decorate_rows(rows, repo)
     verdict_read_failed = _attach_verdicts(store, out)
+    _attach_sensitivity(out, user)
     annotation_read_failed = _attach_annotations(annotations, out)
 
     return {
@@ -982,6 +983,7 @@ def search_sessions(
         repo,
     )
     verdict_read_failed = _attach_verdicts(store, rows)
+    _attach_sensitivity(rows, user)
     annotation_read_failed = _attach_annotations(annotations, rows)
 
     folded = q.casefold()
@@ -990,7 +992,7 @@ def search_sessions(
     by_key: dict[str, dict] = {}
     stored: dict[str, dict] = {}
     unresolved = 0
-    withheld = _withheld_chat_files(rows) | _private_files(rows)
+    withheld = _withheld_chat_files(rows) | _private_files(rows) | _restricted_files(rows)
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
         if folded in name_hay:
@@ -1836,6 +1838,11 @@ def _repository_withheld(session_file: str | None) -> bool:
     return chat_id is not None and repository_touched(chat_id)
 
 
+_TRANSCRIPT_RESTRICTED = {
+    "code": "transcript_restricted",
+    "message": "Session analysis marked this session as sensitive, so only a super admin can read its messages.",
+}
+
 _TRANSCRIPT_PRIVATE = {
     "code": "transcript_private",
     "message": "Its owner marked this session private, so its messages are not shown to admins.",
@@ -1848,6 +1855,40 @@ def _private_upload(session_dir: str, turns: list[dict]) -> bool:
     from services.session_processors.telemetry_merge import marked_private
 
     return marked_private(resolve_user_id(session_dir), [thread_id_of(turns)])
+
+
+def _attach_sensitivity(rows: list[dict], user: dict) -> None:
+    from app.auth.session_sensitivity import hidden_from
+    from src.repositories import RequiresPostgresBackend, session_classification_repo
+
+    keys = {str(row["session_file"]): _facet_key(row) for row in rows if row.get("session_file")}
+    thread_ids = [key[1] for key in keys.values() if key and key[0] == "analyst"]
+    try:
+        held = session_classification_repo().held_back("analyst", thread_ids) if thread_ids else {}
+    except RequiresPostgresBackend:
+        return
+    if not held:
+        return
+    hidden = hidden_from(user, "analyst", list(held))
+    for row in rows:
+        key = keys.get(str(row.get("session_file") or ""))
+        if not key or key[0] != "analyst" or key[1] not in held:
+            continue
+        row["sensitivity"] = "held_back"
+        if key[1] in hidden:
+            row["content_hidden"] = True
+            row["outcome"] = None
+
+
+def _restricted_files(rows: list[dict]) -> set[str]:
+    return {str(row["session_file"]) for row in rows if row.get("content_hidden") and row.get("session_file")}
+
+
+def _restricted_upload(session_dir: str, turns: list[dict], user: dict) -> bool:
+    from app.auth.session_sensitivity import is_hidden_from
+    from services.session_pipeline.lib import thread_id_of
+
+    return is_hidden_from(user, "analyst", thread_id_of(turns))
 
 
 def _private_files(rows: list[dict]) -> set[str]:
@@ -2297,6 +2338,8 @@ def download(
         stored_turns = _stored_session_turns(username, session_file)
         if stored_turns is None:
             raise
+        if _restricted_upload(username, stored_turns, user):
+            raise HTTPException(status_code=403, detail=_TRANSCRIPT_RESTRICTED)
         payload = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in stored_turns).encode("utf-8")
         log_safe(
             user_id=user.get("id"),
@@ -2312,8 +2355,11 @@ def download(
 
     from services.session_pipeline.lib import parse_jsonl
 
-    if _private_upload(session_dir, parse_jsonl(path)):
+    download_turns = parse_jsonl(path)
+    if _private_upload(session_dir, download_turns):
         raise HTTPException(status_code=403, detail=_TRANSCRIPT_PRIVATE)
+    if _restricted_upload(session_dir, download_turns, user):
+        raise HTTPException(status_code=403, detail=_TRANSCRIPT_RESTRICTED)
 
     def _iter():
         with path.open("rb") as fh:
@@ -2786,9 +2832,13 @@ def transcript(
         turns = parse_jsonl_text(raw, source=path)
         if _private_upload(session_dir, turns):
             raise HTTPException(status_code=403, detail=_TRANSCRIPT_PRIVATE)
+        if _restricted_upload(session_dir, turns, user):
+            raise HTTPException(status_code=403, detail=_TRANSCRIPT_RESTRICTED)
         freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
     else:
         turns = stored_turns
+        if _restricted_upload(session_dir, turns, user):
+            raise HTTPException(status_code=403, detail=_TRANSCRIPT_RESTRICTED)
         freshness_note = None
 
     events = _render_transcript(turns)

@@ -548,21 +548,24 @@ class FacetsProcessor:
         return ProcessorResult(items_count=1)
 
     def _store_classification(self, facets: Facets) -> None:
-        config = self._sensitivity
-        scored = facets.sensitivity
-        scores = dict(scored.scores) if scored is not None else {}
-        session_classification_repo().upsert(
-            source="analyst",
-            thread_id=facets.record.thread_id,
-            user_id=facets.record.user_id,
-            scores=scores,
-            reasons=dict(scored.reasons) if scored is not None else {},
-            decision=NORMAL if facets.is_probe else decide(scores, config),
-            thresholds_version=config.version,
-            model=facets.model,
-            prompt_version=facets.prompt_version,
-            conversation_end=facets.record.conversation_end,
-        )
+        store_classification(facets, self._sensitivity)
+
+
+def store_classification(facets: Facets, config: SensitivityConfig) -> None:
+    scored = facets.sensitivity
+    scores = dict(scored.scores) if scored is not None else {}
+    session_classification_repo().upsert(
+        source="analyst",
+        thread_id=facets.record.thread_id,
+        user_id=facets.record.user_id,
+        scores=scores,
+        reasons=dict(scored.reasons) if scored is not None else {},
+        decision=NORMAL if facets.is_probe else decide(scores, config),
+        thresholds_version=config.version,
+        model=facets.model,
+        prompt_version=facets.prompt_version,
+        conversation_end=facets.record.conversation_end,
+    )
 
 
 def facets_config_fingerprint() -> "tuple | None":

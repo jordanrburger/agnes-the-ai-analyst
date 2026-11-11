@@ -1178,10 +1178,15 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
 
     knowledge_signals = get_memory_config() is not None
     personal_signals = knowledge_signals and personal_capture_on()
-    version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
+    sensitivity = _scoring_sensitivity("analyst")
+    version = facets_prompt_version(
+        knowledge_signals=knowledge_signals, personal_signals=personal_signals, sensitivity=sensitivity is not None
+    )
     return {
         "prompt_version": version,
-        "system_prompt": system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
+        "system_prompt": system_prompt(
+            knowledge_signals=knowledge_signals, personal_signals=personal_signals, sensitivity=sensitivity
+        ),
         "transcript_abridgement": abridgement_note(
             knowledge_signals=knowledge_signals, personal_signals=personal_signals
         ),
@@ -1376,7 +1381,7 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
 def extraction(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_transcript_access),
+    user: dict = Depends(require_transcript_access),
 ) -> dict:
     """The per-conversation "what actually produced this" reconstruction
     (design TEAG-37).
@@ -1405,12 +1410,17 @@ def extraction(
     if row is None:
         raise HTTPException(status_code=404, detail="no facets stored for this conversation")
 
+    _guard_restricted(user, source, thread_id)
     record = _locate_record(source, thread_id)
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
     personal_signals = _personal_signals(source, knowledge_signals)
-    current_version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
+    current_version = facets_prompt_version(
+        knowledge_signals=knowledge_signals,
+        personal_signals=personal_signals,
+        sensitivity=_scoring_sensitivity(source) is not None,
+    )
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
     if personal_signals and not _rendered_as_today(row, record):
@@ -1424,6 +1434,25 @@ def extraction(
         "transcript": transcript,
         "prompt_version": current_version,
     }
+
+
+def _scoring_sensitivity(source: str):
+    from app.instance_config import get_session_sensitivity_config
+
+    return get_session_sensitivity_config() if source == "analyst" else None
+
+
+def _guard_restricted(user: dict, source: str, thread_id: str) -> None:
+    from app.auth.session_sensitivity import is_hidden_from
+
+    if is_hidden_from(user, source, thread_id):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_restricted",
+                "message": "Session analysis marked this session as sensitive, so only a super admin can read it.",
+            },
+        )
 
 
 def _personal_signals(source: str, knowledge_signals: bool) -> bool:
@@ -1446,7 +1475,7 @@ def _rendered_as_today(row: dict, record: ConversationRecord) -> bool:
 def reextract(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
     _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Re-run extraction for one conversation now, synchronously.
@@ -1473,6 +1502,7 @@ def reextract(
     ):
         raise HTTPException(status_code=409, detail="analysis of telemetry sessions is off for session_analysis")
 
+    _guard_restricted(user, source, thread_id)
     record = _locate_record(source, thread_id)
     if record is None:
         raise HTTPException(
@@ -1483,6 +1513,7 @@ def reextract(
     extractor, model = _build_extractor(cfg)
     knowledge_signals = get_memory_config() is not None
     personal_signals = _personal_signals(source, knowledge_signals)
+    sensitivity = _scoring_sensitivity(source)
     if personal_signals:
         from app.worker.kinds_session_facets import note_ending_kept_rendering
 
@@ -1494,6 +1525,7 @@ def reextract(
         timeout_s=120.0,
         knowledge_signals=knowledge_signals,
         personal_signals=personal_signals,
+        sensitivity=sensitivity,
     )
     if source == "analyst" and not _feeds_memory(thread_id):
         facets = replace(facets, knowledge_signals=())
@@ -1502,6 +1534,10 @@ def reextract(
     repo = _repo()
     with analyst_mark_held(record) as private:
         stored = not private and repo.upsert(facets.to_row())
+        if stored and sensitivity is not None:
+            from services.session_processors.facets import store_classification
+
+            store_classification(facets, sensitivity)
     if private:
         raise HTTPException(
             status_code=409, detail="the conversation was marked private during re-extraction; nothing was stored"
