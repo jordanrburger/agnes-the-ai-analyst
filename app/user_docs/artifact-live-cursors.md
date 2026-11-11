@@ -45,7 +45,7 @@ You can change it any time from the reader menu with **Show my cursor** or
 ## Turning it off for an artifact
 
 The owner or an Editor can turn live cursors off for one artifact: on the
-artifact's page, open **Collaboration permissions** and untick **Readers see
-each other's cursors**. From the CLI: `agnes artifact settings <id>
+artifact's page, open **Collaboration permissions** and untick **Live
+cursors**. From the CLI: `agnes artifact settings <id>
 --no-live-cursors`. Readers who have the document open stop seeing cursors
 within half a minute.

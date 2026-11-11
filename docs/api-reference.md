@@ -6471,7 +6471,7 @@ no cookie and answer `Origin: null` like the data routes.
 
 - `POST /p/{share_id}/presence/ticket` — re-checks the switch, the artifact's `live_cursors` setting, the
   reader's access and the version or page, then `200 {ticket, token, visibility, ws}`: a one-shot ticket valid
-  30 seconds, a fresh token and the `choice` page path. `403 sign_in_required` / `invalid_presence_token` / `access_ended` /
+  30 seconds (a signed, purpose-typed token spent once by its `jti`), a fresh token and the `choice` page path. `403 sign_in_required` / `invalid_presence_token` / `access_ended` /
   `live_cursors_off` / `version_gone`, `404` for a missing or trashed artifact, `429 rate_limited`.
 - `POST /p/{share_id}/presence/visibility` — body `{"visibility": "hidden"}` only, stores the reader's own
   preference: `200 {visibility}`; open sockets get a `vis` frame. `"visible"` is `403 consent_required` (the token
@@ -6480,10 +6480,13 @@ no cookie and answer `Origin: null` like the data routes.
   others see the reader's cursor; changes nothing. `POST` the same path (form fields `csrf_token`, `visibility`
   = `visible`|`hidden`, own origin) stores the choice and tells every open socket of that person. `404` for an
   anonymous reader or while the switch, the setting or the reader menu is off; `403` without the CSRF proof.
-- `WS /p/{share_id}/presence/ws` — first frame `{"t":"auth","ticket":…}` within 5 seconds (else `4401`); then
-  `cur` frames in, `hello` / `delta` / `vis` frames out. Closes `4400` (three malformed frames in a row), `4403`
-  (access, switch or setting gone; re-checked every 30 seconds), `4408` (renew after 10 minutes), `4429`
-  (limits), `4512` (drain). Details: `docs/artifacts.md` → *Live cursors*.
+- `WS /p/{share_id}/presence/ws` — first frame `{"t":"auth","ticket":…}`, the whole sign-in within 5 seconds (else
+  `4401`); then `cur` frames in, `hello` / `delta` / `vis` frames out. Closes `4400` (a frame over 1024 bytes, or three
+  malformed frames in a row), `4403` (access, switch, setting or reader menu gone; re-checked every 20 seconds, closed
+  after 75 seconds without a successful check), `4408` (renew after 10 minutes), `4429` (limits, or five seconds in a
+  row over 40 frames a second) and `1013` (too far behind, or refused before accept while too many sockets wait for
+  their ticket). A restart closes with `1012`. Every presence route of the reader host must reach one app process (the
+  gateway in a role-split deployment). Details: `docs/artifacts.md` → *Live cursors*.
 
 **Postgres-only** (A3 ratchet): every route resolves `artifacts_repo()`
 (or `design_systems_repo()`) before doing anything else, so a DuckDB-backed

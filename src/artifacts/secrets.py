@@ -104,6 +104,8 @@ ENGAGEMENT_TOKEN_TYPE = "artengage"
 ENGAGEMENT_TOKEN_TTL_SECONDS = 24 * 60 * 60
 PRESENCE_TOKEN_TYPE = "artpresence"
 PRESENCE_TOKEN_TTL_SECONDS = 15 * 60
+PRESENCE_TICKET_TYPE = "artpresticket"
+PRESENCE_TICKET_TTL_SECONDS = 30
 
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
@@ -438,6 +440,21 @@ def mint_presence_token(
 
 def read_presence_token(value: str) -> dict[str, Any] | None:
     return _payload(value, PRESENCE_TOKEN_TYPE)
+
+
+def mint_presence_ticket(claims: dict[str, Any]) -> str:
+    return create_access_token(
+        "",
+        "",
+        timedelta(seconds=PRESENCE_TICKET_TTL_SECONDS),
+        token_id=_secrets.token_urlsafe(18),
+        typ=PRESENCE_TICKET_TYPE,
+        extra_claims=dict(claims),
+    )
+
+
+def read_presence_ticket(value: str) -> dict[str, Any] | None:
+    return _payload(value, PRESENCE_TICKET_TYPE)
 
 
 def read_asset_token(value: str, host: str) -> dict[str, Any] | None:

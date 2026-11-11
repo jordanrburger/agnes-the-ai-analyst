@@ -1381,20 +1381,19 @@ def engagement_script_tag(
     )
 
 
-def presence_choice_page(
-    share_id: str, *, question: str, csrf_token: str, current: str, done: bool = False
-) -> str:
+def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: bool = False) -> str:
     state = {
         "visible": "Others reading the same page see your cursor and name.",
         "hidden": "Others reading the same page do not see your cursor.",
     }.get(current, "You have not chosen yet, so nobody sees your cursor.")
     if done:
-        body = f"""<p>{html.escape(state)}</p>
-<p>You can close this tab.</p>"""
+        title = "Your cursor is shown" if current == "visible" else "Your cursor is hidden"
+        body = "<p>You can close this tab.</p>"
     else:
+        title = "Show your cursor to others?"
         action = html.escape("/p/" + quote(share_id, safe="") + "/presence/choice", quote=True)
         field = f'<input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">'
-        body = f"""<p>{html.escape(question)}</p>
+        body = f"""<p>This applies to every artifact you open.</p>
 <p>{html.escape(state)}</p>
 <form method="post" action="{action}">
 {field}
@@ -1407,12 +1406,12 @@ def presence_choice_page(
 <button type="submit" class="btn btn-wide">Hide my cursor</button>
 </form>"""
     return _page(
-        "Your cursor",
+        title,
         _CONTROLS_CSS + _UNLOCK_CSS,
         f"""<div class="gate">
 <div class="rule">reader host</div>
 <div class="card">
-<h1>Your cursor</h1>
+<h1>{html.escape(title)}</h1>
 {body}
 </div>
 </div>""",

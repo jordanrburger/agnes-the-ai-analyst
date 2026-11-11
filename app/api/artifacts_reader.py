@@ -5030,6 +5030,12 @@ async def presence_visibility(request: Request, share_id: str) -> Response:
         return _presence_json({"error": "consent_required", "choice": presence.choice_path(share_id)}, 403)
     if value not in presence.TOKEN_VISIBILITIES:
         return _presence_json({"error": "invalid_visibility"}, 422)
+    if not await asyncio.to_thread(
+        _under_limit, presence.TICKET_RATE_LIMIT, "artifact-presence-visibility", reader.user_id
+    ):
+        return _presence_json({"error": "rate_limited"}, 429)
+    if await asyncio.to_thread(presence.visibility_of, reader.user_id) == value:
+        return _presence_json({"visibility": value})
     stored = await asyncio.to_thread(presence.set_visibility, reader.user_id, value)
     log_safe(
         user_id=reader.user_id,
@@ -5048,7 +5054,6 @@ def _choice_response(request: Request, ctx: ReaderContext, *, done: bool = False
     response = HTMLResponse(
         pages.presence_choice_page(
             ctx.share_id,
-            question=presence.CHOICE_QUESTION,
             csrf_token=token,
             current=current,
             done=done,

@@ -9,10 +9,12 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).parents[1] / "app/web/static/artifacts/presence.js"
+MENU = Path(__file__).parents[1] / "app/web/static/artifacts/reader-menu.js"
 
 _HARNESS = r"""
 const vm = require('node:vm');
 const SOURCE = __SOURCE__;
+const MENU = __MENU__;
 const SCENARIO = __SCENARIO__;
 
 let clock = 1000;
@@ -53,6 +55,7 @@ class El {
   contains(o) { let n = o; while (n) { if (n === this) { return true; } n = n.parentElement; } return false; }
   getClientRects() { return this.rendered ? [this.box] : []; }
   getBoundingClientRect() { return this.rendered ? Object.assign({}, this.box) : {left: 0, top: 0, width: 0, height: 0}; }
+  focus() {}
   attachShadow() { const r = new El('#shadow'); this.shadow = r; return r; }
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
   set textContent(v) { this.text = String(v); this.children = []; }
@@ -80,7 +83,9 @@ const document = {
   querySelectorAll: sel => all(html, []).filter(e => sel.charAt(0) === '#' && e.id === sel.slice(1)),
   elementsFromPoint: () => [],
   addEventListener: (t, f) => { (docListeners[t] = docListeners[t] || []).push(f); },
-  dispatchEvent: e => { events.push(e.type); return true; },
+  dispatchEvent: e => { events.push(e.type); (docListeners[e.type] || []).forEach(f => f(e)); return true; },
+  querySelector: () => null,
+  createTextNode: s => { const n = new El('#text'); n.text = String(s); return n; },
 };
 
 class FakeSocket {
@@ -103,7 +108,8 @@ const context = {
   CustomEvent: class { constructor(type) { this.type = type; } },
   performance: {now: () => clock},
   CSS: {escape: s => s},
-  matchMedia: () => ({matches: false}),
+  matchMedia: q => ({matches: q.indexOf('any-pointer') !== -1}),
+  location: {origin: 'https://reader.example'},
   getComputedStyle: e => ({visibility: e.vis || 'visible'}),
   requestAnimationFrame: f => { frames.push(f); return frames.length; },
   setTimeout: (f, ms) => { timers.push({f, due: clock + ms}); return timers.length; },
@@ -228,6 +234,18 @@ const scenarios = {
       fired: events.slice(eventsBefore).filter(e => e === 'agnes:presence').length};
   },
 
+  async notice_opens_when_presence_loads_after_the_menu() {
+    const presenceScript = document.currentScript;
+    document.currentScript = {src: 'https://reader.example/_static/reader-menu.js', getAttribute: n => (n === 'data-share' ? 'sh1' : null)};
+    vm.runInNewContext(MENU, context);
+    document.currentScript = presenceScript;
+    const early = body.children.filter(c => c.className === 'pubmenu-notice').length;
+    await start('unset');
+    const notice = body.children.filter(c => c.className === 'pubmenu-notice');
+    const link = notice.length ? all(notice[0], []).find(c => c.localName === 'a') : null;
+    return {early, shown: notice.length, href: link && link.href, label: link && link.attrs['aria-label']};
+  },
+
   async names_are_text() {
     const ws = await start();
     const name = '<img src=x onerror=alert(1)>';
@@ -248,8 +266,10 @@ def _run(scenario: str) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is needed to execute the live-cursor script")
-    script = _HARNESS.replace("__SOURCE__", json.dumps(SCRIPT.read_text())).replace(
-        "__SCENARIO__", json.dumps(scenario)
+    script = (
+        _HARNESS.replace("__SOURCE__", json.dumps(SCRIPT.read_text()))
+        .replace("__MENU__", json.dumps(MENU.read_text()))
+        .replace("__SCENARIO__", json.dumps(scenario))
     )
     run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
@@ -318,3 +338,11 @@ def test_show_never_calls_the_api_and_a_vis_frame_flips_the_state():
     assert result["visibility"] == "visible"
     assert result["fired"] == 1
     assert result["choiceUrl"] == "https://reader.example/p/sh1/presence/choice"
+
+
+def test_the_notice_opens_when_presence_connects_after_the_menu_loaded():
+    result = _run("notice_opens_when_presence_loads_after_the_menu")
+    assert result["early"] == 0
+    assert result["shown"] == 1
+    assert result["href"] == "https://reader.example/p/sh1/presence/choice"
+    assert result["label"] == "Show my cursor (opens in a new tab)"

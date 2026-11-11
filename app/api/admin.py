@@ -2446,7 +2446,8 @@ _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS: dict[str, tuple[int, int]] = {
 _ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS: dict[str, tuple[int, int]] = {
     "max_sockets_per_user": (1, 50),
     "max_sockets_per_room": (1, 5000),
-    "max_sockets_total": (1, 1000000),
+    "max_sockets_per_process": (1, 100000),
+    "max_unauthenticated_sockets": (1, 10000),
 }
 
 _ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
@@ -4761,7 +4762,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("engagement", "max_new_visits_per_hour"),
         ("live_cursors", "max_sockets_per_user"),
         ("live_cursors", "max_sockets_per_room"),
-        ("live_cursors", "max_sockets_total"),
+        ("live_cursors", "max_sockets_per_process"),
+        ("live_cursors", "max_unauthenticated_sockets"),
     ),
     "observability": (("otlp", "endpoint"),),
     "agents": (
@@ -7525,8 +7527,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "live_cursors": {
             "kind": "object",
             "hint": (
-                "Limits for live cursors on artifact documents (switch features.artifact_live_cursors). "
-                "Read per connection, so a save applies to the next socket."
+                "Limits for live cursors on artifact documents (switch features.artifact_live_cursors), each "
+                "per app process. Read per connection, so a save applies to the next socket."
             ),
             "fields": {
                 "max_sockets_per_user": {
@@ -7539,10 +7541,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 300,
                     "hint": "Open cursor connections per document version on one app process.",
                 },
-                "max_sockets_total": {
+                "max_sockets_per_process": {
                     "kind": "int",
-                    "default": 5000,
-                    "hint": "Open cursor connections across the deployment, counted every 10 seconds.",
+                    "default": 3000,
+                    "hint": "Open cursor connections on one app process, all documents together.",
+                },
+                "max_unauthenticated_sockets": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": "Cursor connections on one app process still waiting for their ticket; above it new ones are refused.",
                 },
             },
         },

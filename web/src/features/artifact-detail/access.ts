@@ -97,8 +97,8 @@ export const RULES: readonly {
   },
   {
     key: 'live_cursors',
-    label: 'Readers see each other’s cursors',
-    hint: 'Signed-in readers who chose Show my cursor see each other’s pointer and name. Needs the reader menu on.',
+    label: 'Live cursors',
+    hint: 'Readers see each other’s cursors. Needs the reader menu on.',
     on: 'Readers see each other’s cursors.',
     off: 'Readers do not see each other’s cursors.',
   },

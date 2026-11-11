@@ -2168,6 +2168,20 @@ paid. Put plainly: **no stickiness is REQUIRED for correctness — affinity
 is RECOMMENDED for UX** (fewer needless takeovers, fewer dropped in-flight
 turns on an ordinary reconnect).
 
+### Live cursors in a multi-replica deployment
+
+Live cursors on artifact documents (switch `artifact_live_cursors`,
+[`artifacts.md`](artifacts.md) → *Live cursors*) keep their rooms in the memory
+of one app process; nothing about cursors goes through the coordination
+backend apart from spending each one-shot ticket. A role-split deployment
+therefore routes the reader host's `/p/*/presence/*` paths (ticket,
+visibility, choice page and socket) to the gateway, the same way the main site
+pins chat and notifications: both `Caddyfile` and
+`deploy/caddy/Caddyfile.mtier` carry an `@presence` matcher in their reader-host
+block. Readers only see each other when their sockets sit in the same process,
+so the gateway that serves them runs one uvicorn worker. A restart closes every
+cursor socket with `1012` and the readers' pages reconnect on their own.
+
 ### Chat LLM credential failures (runbook)
 
 When the LLM API key the chat broker uses is invalid, expired, or the account

@@ -13,7 +13,6 @@ import hashlib
 import hmac
 import json
 import logging
-import secrets
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -22,20 +21,18 @@ log = logging.getLogger(__name__)
 
 SWITCH = "artifact_live_cursors"
 TICKET_TTL_SECONDS = 30
-TICKET_KEY_PREFIX = "artifact-presence-ticket:"
+TICKET_KEY_PREFIX = "artifact-presence-ticket-used:"
 TICKET_RATE_LIMIT = "60/minute"
 VISIBILITIES = ("unset", "visible", "hidden")
 SETTABLE_VISIBILITIES = ("visible", "hidden")
 TOKEN_VISIBILITIES = ("hidden",)
-CHOICE_QUESTION = (
-    "Show your cursor and name to others reading the same page? This applies to every artifact you open."
-)
 MAX_NAME_CHARS = 80
 
 LIMIT_DEFAULTS: dict[str, int] = {
     "max_sockets_per_user": 5,
     "max_sockets_per_room": 300,
-    "max_sockets_total": 5000,
+    "max_sockets_per_process": 3000,
+    "max_unauthenticated_sockets": 200,
 }
 
 _USER_KEY_DOMAIN = b"agnes-artifacts:presence-user:v1"
@@ -231,26 +228,22 @@ def visibility_of(user_id: str) -> str:
 
 
 def issue_ticket(reader: PresenceReader) -> dict[str, str]:
-    from app.coordination.factory import coordination
-    from src.artifacts.secrets import mint_presence_token
+    from src.artifacts.secrets import mint_presence_ticket, mint_presence_token
 
     visibility = visibility_of(reader.user_id)
     binding = dict(reader.claims.get("bnd") or {})
-    grant = {
-        "art": str(reader.artifact["id"]),
-        "shr": str(reader.artifact["share_id"]),
-        "ver": reader.version,
-        "pag": reader.page_id,
-        "usr": reader.user_id,
-        "bnd": binding,
-        "gen": int(reader.artifact.get("share_generation") or 0),
-        "pep": int(reader.artifact.get("password_epoch") or 0),
-        "name": display_name(reader.user),
-        "colour": colour(reader.user_id),
-        "vis": visibility,
-    }
-    ticket = secrets.token_urlsafe(32)
-    coordination().kv_set(TICKET_KEY_PREFIX + ticket, json.dumps(grant), ttl_s=TICKET_TTL_SECONDS)
+    ticket = mint_presence_ticket(
+        {
+            "art": str(reader.artifact["id"]),
+            "shr": str(reader.artifact["share_id"]),
+            "ver": reader.version,
+            "pag": reader.page_id,
+            "usr": reader.user_id,
+            "bnd": binding,
+            "gen": int(reader.artifact.get("share_generation") or 0),
+            "pep": int(reader.artifact.get("password_epoch") or 0),
+        }
+    )
     token = mint_presence_token(
         reader.artifact,
         user_id=reader.user_id,
@@ -287,19 +280,45 @@ def may_choose(ctx: Any) -> bool:
 
 def consume_ticket(ticket: Any) -> dict | None:
     from app.coordination.factory import coordination
+    from src.artifacts.secrets import read_presence_ticket
 
-    if not isinstance(ticket, str) or not 16 <= len(ticket) <= 128:
+    if not isinstance(ticket, str) or len(ticket) > 4096:
         return None
-    raw = coordination().kv_delete(TICKET_KEY_PREFIX + ticket)
-    if raw is None:
+    claims = read_presence_ticket(ticket)
+    if claims is None or not claims.get("jti") or not claims.get("usr") or not claims.get("art"):
         return None
-    try:
-        grant = json.loads(raw)
-    except (TypeError, ValueError):
+    if not isinstance(claims.get("ver"), int):
         return None
-    if not isinstance(grant, dict) or not grant.get("usr") or not grant.get("art"):
+    used = coordination().incr(TICKET_KEY_PREFIX + str(claims["jti"]), ttl_s=TICKET_TTL_SECONDS * 2)
+    if used != 1:
         return None
-    return grant
+    return claims
+
+
+def join_grant(ticket: Any, share_id: str) -> dict | None:
+    claims = consume_ticket(ticket)
+    if claims is None or str(claims.get("shr") or "") != share_id or not switch_on():
+        return None
+    artifact = open_artifact(str(claims["art"]), int(claims["ver"]), str(claims.get("pag") or "") or None)
+    if artifact is None or str(artifact.get("share_id") or "") != share_id:
+        return None
+    held = access_holds(artifact, claims)
+    if held is None:
+        return None
+    user_id = str(claims["usr"])
+    return {
+        "art": str(claims["art"]),
+        "shr": share_id,
+        "ver": int(claims["ver"]),
+        "pag": str(claims.get("pag") or ""),
+        "usr": user_id,
+        "bnd": claims.get("bnd"),
+        "gen": claims.get("gen"),
+        "pep": claims.get("pep"),
+        "name": display_name(held["user"]),
+        "colour": colour(user_id),
+        "vis": visibility_of(user_id),
+    }
 
 
 def set_visibility(user_id: str, value: str) -> str:
@@ -307,7 +326,7 @@ def set_visibility(user_id: str, value: str) -> str:
     from src.repositories import user_preferences_repo
 
     stored = str(user_preferences_repo().set_artifact_live_cursors(user_id, value))
-    presence_hub.announce_visibility(user_id, stored)
+    presence_hub.refresh_visibility(user_id)
     return stored
 
 

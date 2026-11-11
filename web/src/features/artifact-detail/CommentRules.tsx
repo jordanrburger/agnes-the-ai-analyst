@@ -31,7 +31,7 @@ export function CommentRules({
   const save = useMutation({
     mutationFn: () => client.updateSettings(artifact.id, rules),
     onSuccess: async () => {
-      if (!register) toast.success('Comment rules saved')
+      if (!register) toast.success('Collaboration settings saved')
       await queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
     },
   })
@@ -51,7 +51,7 @@ export function CommentRules({
   }, [register])
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      <p className="tw:m-0 tw:font-semibold">How others can contribute</p>
+      <p className="tw:m-0 tw:font-semibold">Collaboration settings</p>
       <p className="tw:m-0 tw:text-muted-foreground">
         <strong>Passage comments</strong> — people on the page select text and comment on it.{' '}
         <strong>Document comments</strong> — a whole Markdown reply from a person or their
@@ -72,13 +72,13 @@ export function CommentRules({
       ))}
       {save.error && (
         <Note tone="danger" role="alert">
-          Could not save the comment settings: {humanError(save.error)}
+          Could not save the collaboration settings: {humanError(save.error)}
         </Note>
       )}
       {dirty && !register && (
         <div>
           <Button size="small" disabled={save.isPending} onClick={() => save.mutate()}>
-            {save.isPending ? 'Saving…' : 'Save comment rules'}
+            {save.isPending ? 'Saving…' : 'Save collaboration settings'}
           </Button>
           {showCancel && (
             <Button

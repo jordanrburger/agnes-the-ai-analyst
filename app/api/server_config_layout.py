@@ -1032,12 +1032,19 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Open cursor connections per document version on one app process. Above it, new readers see no cursors.",
     },
-    "artifacts.live_cursors.max_sockets_total": {
-        "label": "Live cursor connections in total",
+    "artifacts.live_cursors.max_sockets_per_process": {
+        "label": "Live cursor connections per app process",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Open cursor connections across the deployment, counted every 10 seconds.",
+        "help": "Open cursor connections on one app process, all documents together.",
+    },
+    "artifacts.live_cursors.max_unauthenticated_sockets": {
+        "label": "Live cursor connections waiting to sign in",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
     },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",

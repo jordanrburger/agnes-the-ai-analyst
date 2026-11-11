@@ -3066,12 +3066,6 @@ async def lifespan(app):
         _restart_watch_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _restart_watch_task
-        try:
-            from app.artifacts.presence_hub import drain_all
-
-            await drain_all()
-        except Exception:
-            logger.exception("live cursor drain failed during shutdown (non-fatal)")
         _otlp_ledger_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _otlp_ledger_task

@@ -886,7 +886,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     var link = el("a", cls, "Show my cursor ↗");
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.setAttribute("aria-label", "Show my cursor (opens a new tab)");
+    link.setAttribute("aria-label", "Show my cursor (opens in a new tab)");
     return link;
   }
 
@@ -932,8 +932,8 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     return Promise.resolve(call).then(function () { return true; }, function () { return false; });
   }
 
-  function closePresenceNotice() {
-    presenceNoticeDone = true;
+  function closePresenceNotice(chosen) {
+    if (chosen) { presenceNoticeDone = true; }
     if (presenceNotice && presenceNotice.contains(document.activeElement)) { btn.focus(); }
     if (presenceNotice && presenceNotice.parentNode) { presenceNotice.parentNode.removeChild(presenceNotice); }
     presenceNotice = null;
@@ -965,7 +965,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
       noticeError.hidden = true;
       choosePresence(next).then(function (saved) {
         if (saved) {
-          closePresenceNotice();
+          closePresenceNotice(true);
           renderPresence();
           return;
         }
@@ -982,7 +982,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     var info = presenceState();
     if (!info || info.status === "off") {
       presenceGroup.hidden = true;
-      closePresenceNotice();
+      closePresenceNotice(false);
       return;
     }
     if (info.status !== "live") {
@@ -1025,7 +1025,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     presenceToggle.hidden = !shown;
     presenceShow.hidden = shown || !choiceUrl;
     if (choiceUrl) { presenceShow.href = choiceUrl; } else { presenceShow.removeAttribute("href"); }
-    if (info.visibility === "unset") { openPresenceNotice(choiceUrl); } else if (presenceNotice) { closePresenceNotice(); }
+    if (info.visibility === "unset") { openPresenceNotice(choiceUrl); } else { closePresenceNotice(true); }
   }
 
   presenceToggle.addEventListener("click", function () {
@@ -1038,12 +1038,13 @@ html.agnes-presenting .pubmenu-notice { display: none; }
       presenceBusy = false;
       presenceToggle.disabled = false;
       if (saved) {
-        closePresenceNotice();
+        closePresenceNotice(true);
       } else {
         presenceError.hidden = false;
         presenceError.textContent = CHOICE_FAILED;
       }
       renderPresence();
+      if (saved) { (presenceShow.hidden ? closeBtn : presenceShow).focus(); }
     });
   });
   document.addEventListener("agnes:presence", renderPresence);

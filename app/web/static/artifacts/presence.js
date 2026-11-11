@@ -173,13 +173,8 @@
     var body = document.body;
     if (!body) { return null; }
     if (!body.contains(el)) { el = body; }
-    while (el) {
-      var a = encode(el);
-      if (a !== null && a.length <= 256) { return { a: a, el: el }; }
-      if (el === body) { return null; }
-      el = el.parentElement;
-    }
-    return null;
+    var a = encode(el);
+    return a !== null && a.length <= 256 && /^[\x20-\x7e]+$/.test(a) ? { a: a, el: el } : null;
   }
 
   function resolve(a) {
@@ -219,7 +214,9 @@
   function send(message, beforeAuth) {
     if (!socket || socket.readyState !== 1 || (!authed && !beforeAuth)) { return false; }
     try {
-      socket.send(JSON.stringify(message));
+      var text = JSON.stringify(message);
+      if (encodeURIComponent(text).replace(/%[0-9A-F]{2}/g, "x").length > 1024) { return false; }
+      socket.send(text);
       return true;
     } catch (error) {
       return false;
