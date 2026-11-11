@@ -133,6 +133,41 @@ def test_set_skipped_preserves_prior_sync_fields(sync_repo):
     assert state["last_sync"] is not None
 
 
+def test_skip_with_wait_args_is_accepted_and_pg_clears_it_on_the_next_write(sync_repo):
+    repo, _, backend = sync_repo
+    wait_until = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    repo.update_sync(table_id="bucket.orders", rows=1, file_size_bytes=10, hash="h1")
+    repo.set_skipped("bucket.orders", "disk_wait", wait_until=wait_until, wait_state={"attempt": 1})
+
+    state = repo.get_table_state("bucket.orders")
+    assert state["status"] == "skipped"
+    assert state["error"] == "disk_wait"
+    assert state["hash"] == "h1"
+    if backend != "pg":
+        return
+
+    assert state["wait_until"] == wait_until
+    assert state["wait_state"] == {"attempt": 1}
+
+    repo.update_sync(table_id="bucket.orders", rows=1, file_size_bytes=10, hash="h2")
+    state = repo.get_table_state("bucket.orders")
+    assert state["wait_until"] is None
+    assert state["wait_state"] is None
+
+    repo.set_skipped("bucket.orders", "disk_wait", wait_until=wait_until, wait_state={"attempt": 2})
+    repo.set_error("bucket.orders", "boom")
+    state = repo.get_table_state("bucket.orders")
+    assert state["wait_until"] is None
+    assert state["wait_state"] is None
+
+    repo.set_skipped("bucket.orders", "disk_wait", wait_until=wait_until, wait_state={"attempt": 3})
+    repo.set_skipped("bucket.orders", "source_filter")
+    state = repo.get_table_state("bucket.orders")
+    assert state["wait_until"] is None
+    assert state["wait_state"] is None
+
+
 def test_update_sync_can_preserve_last_sync(sync_repo):
     """`bump_last_sync=False` records fresh rows/hash and clears a prior
     error WITHOUT touching last_sync — the filesystem-fallback publish path

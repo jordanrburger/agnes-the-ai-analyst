@@ -313,6 +313,44 @@ descendant and the tree holds at most 11 levels. Trashing a Page lifts its child
 level up. Without the page tree the tool is not listed and the call answers
 `confluence_import_disabled`.
 
+## Pages that link to each other
+
+Link to another Page of the same Artifact by its id, never by its reader URL:
+a hard-coded `/p/<share>/pages/<id>` breaks when the share link is rotated,
+while an `agnes-page:` link is resolved to the current URL on every read.
+`agnes-page:home` links to the Home Page. A link to another Page resolves only
+while `artifact_space_reader` is on; otherwise it is shown as plain text.
+
+To publish a set of Pages that link to each other, publish each Page once:
+
+1. Reserve their ids first: `artifact_page_reserve_ids(artifact_id=ID, count=N)`
+   (CLI `agnes artifact page reserve-ids ID --count N`), at most 100 per call.
+   A reserved id works only in that Artifact, and an unused one costs nothing.
+2. Write every link with those ids.
+3. Create each Page once with `artifact_page_create(..., page_id=RESERVED_ID)`
+   (CLI `--page-id`).
+
+Do not create empty Pages to learn their ids and then publish the links as a
+second version: every new version, of the Home Page or of any Page, counts
+toward the publisher's daily version limit for that Artifact
+(`artifacts.limits.max_versions_per_day`, 200 by default, reset at midnight
+UTC), and readers see the empty Pages in between.
+
+In Markdown, write `[label](agnes-page:ap_<32 hex>)`. On the reader's rendered
+page, Markdown links become links only in a version published while
+`artifact_web_editor` is on; the Page's Markdown read resolves them at read
+time either way. In an HTML Page or HTML
+Home Page, put `<meta name="agnes-page-links" content="NONCE">` near the start
+of `<head>`, within the first 16 KiB of the document, where NONCE is 16
+characters 0-9 and a-f, and write each link exactly as
+`<a href="agnes-page:TARGET" data-agnes-page="TARGET" data-agnes-n="NONCE">label</a><!--/agnes-page:NONCE-->`:
+the opening tag on one line, attributes in this order, single spaces, and an
+optional HTML-escaped ` title="..."` of at most 200 characters after
+`data-agnes-n`; the label may span lines. A link written any other way is left
+as written. Put the same `agnes-page:` links in the
+Markdown companion, because backlinks are read from it. A link to a deleted or
+unpublished Page is shown as plain text.
+
 ## Explicit agent content editing grants
 
 Only the human Artifact owner, using a human credential, can list, grant or

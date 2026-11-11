@@ -4139,6 +4139,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="disk_guard",
+        purpose="rollout",
+        issue=7200,
+        introduced="2026-11-11",
+        config_keys=("features", "disk_guard"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Disk guard: a table sync waits (shown as waiting for disk) instead of failing when the data disk is "
+            "below the disk floor, and retries by itself. Its settings are the disk_guard section. Only the switch "
+            "and the settings exist so far: turning it on changes nothing yet."
+        ),
+    ),
+    Switch(
         name="ops_export",
         purpose="config",
         config_keys=("ops_export", "enabled"),

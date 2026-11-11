@@ -24,7 +24,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
-| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, page backlinks, space membership and agent content editing grants |
+| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, links between Pages and publishing Pages that link to each other, page backlinks, space membership and agent content editing grants |
 | `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, the full settings list, or the whole-artifact ZIP export and import |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
@@ -465,6 +465,32 @@ only version, or one an open passage comment quotes). An artifact keeps at most 
 versions (9999 by default); at the cap a publish is refused (`retention_full`)
 until an old version is deleted (documents) or an admin raises the limit in Server
 config; a page has no version delete, so only the raise applies.
+
+### Publishing on a schedule (service account)
+
+When the user wants a report that a nightly job or a CI pipeline republishes,
+do not publish it with their personal token: it stops when they leave or the
+token expires. Point them to the guide at
+`/documentation/artifact-scheduled-publishing` and keep to it:
+
+- An admin creates a service account and mints its token (365 days at most).
+  The token must not be read-only: leave **Only read data** unticked (CLI:
+  no `--scope`), or every publish is refused.
+- Publish the first version once with that token. The service account owns
+  the artifact, so it keeps working when the person who set it up leaves.
+- Each run publishes a new version of the same artifact against the newest
+  live version from `artifact_versions` (CLI: `agnes artifact update ID
+  --base-version N ...`). Never create a new artifact per run: only new
+  versions keep the reader link.
+- Before the token expires, admins get a reminder in Needs you (where
+  **Service accounts for automations** is enabled) and, in the last 7 days, the CLI writes a renewal warning to the job's log. Renewal is a
+  new token in the job's secret; the artifact and its link stay.
+- A service account does not see artifacts shared with everyone. Share what
+  the job must read or edit with a group the service account belongs to.
+- The limits are admin settings in Server config, not fixed numbers:
+  **Largest page** (`artifacts.limits.max_html_bytes`) and **Versions per
+  artifact per day** (`artifacts.limits.max_versions_per_day`). Do not quote
+  a number as final; an admin can change both.
 
 ### Feedback form
 
