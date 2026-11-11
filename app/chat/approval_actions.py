@@ -903,7 +903,7 @@ def _transfer_offer_row(ctx: _Ctx, transfer_id: Any, party: str) -> dict | None:
         row = ownership_offers._transfers().get(transfer_id.strip())
         if not row or str(row[party]) != _user_id(ctx.user):
             return None
-        return ownership_offers.present(row)
+        return ownership_offers.present(row, ctx.user)
     except Exception:
         logger.debug("action approval preview: ownership offer lookup failed", exc_info=True)
         return None
@@ -917,13 +917,28 @@ def _person_label(person: dict | None) -> str | None:
     return _str(label)
 
 
+def _offer_target_label(value: Any) -> str | None:
+    raw = _str(value)
+    if not raw:
+        return None
+    try:
+        from src.repositories import users_repo
+
+        users = users_repo()
+        person = users.get_by_email_ci(raw) if "@" in raw else users.get_by_id(raw)
+        label = _person_label(person)
+        return label or raw
+    except Exception:
+        return raw
+
+
 def _transfer_offer(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("offer ownership")
     ctx.text(" of ")
     ctx.target()
     ctx.text(" to ")
-    ctx.strong(_str(ctx.get("to")) or "someone")
+    ctx.strong(_offer_target_label(ctx.get("to")) or "someone")
     ctx.fact("Message", _str(ctx.get("message")))
     ctx.note(
         "Nothing changes until they accept, and you can cancel until then. You stay an Editor. "

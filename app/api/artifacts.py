@@ -944,11 +944,16 @@ def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 
 
 def _add_ownership_transfer(out: dict, pub: dict, user: Any) -> None:
+    import logging
+
     from src.artifacts import ownership_offers
 
     try:
         transfer = ownership_offers.detail_for(pub, user)
     except RequiresPostgresBackend:
+        return
+    except Exception:
+        logging.getLogger(__name__).warning("artifacts: could not read the ownership offer of %s", pub.get("id"), exc_info=True)
         return
     if transfer is not None:
         out["ownership_transfer"] = transfer

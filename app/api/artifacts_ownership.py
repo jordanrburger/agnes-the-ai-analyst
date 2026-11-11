@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Query
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _translate
 from app.api.artifacts_models import OwnershipTransfer
-from app.auth.dependencies import require_person_credential
+from app.auth.dependencies import get_current_user, require_person_credential
 from app.cursor import MAX_OFFSET
 from src.artifacts import ownership_offer_notify, ownership_offers
 from src.artifacts.errors import ArtifactError
@@ -23,11 +23,36 @@ class OwnershipTransferCreate(BaseModel):
     to_email: str | None = Field(
         default=None, max_length=320, description="The person to hand the artifact to, by email address."
     )
-    message: str = Field(default="", description="Optional note for them, at most 1000 characters.")
+    message: str = Field(default="", max_length=10000, description="Optional note for them, at most 1000 characters.")
 
 
 class OwnershipTransferList(BaseModel):
     items: list[OwnershipTransfer]
+    has_more: bool = Field(
+        default=False, description="More offers exist past this page; ask again with a larger offset."
+    )
+
+
+PERSON_ONLY_MESSAGE = (
+    "Ownership changes need your own sign-in: a chat assistant or an OAuth connector cannot offer, accept, "
+    "decline or cancel them."
+)
+PERSON_ONLY_HINT = (
+    "Do it on the artifact page, with `agnes artifact transfer`, or from an MCP client signed in with your "
+    "personal token."
+)
+
+
+def require_ownership_person(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return require_person_credential(request, user)
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "person_credential_required", "message": PERSON_ONLY_MESSAGE, "hint": PERSON_ONLY_HINT},
+        ) from exc
 
 
 def _decided(user: Any, action: str, row: dict, extra: dict | None = None) -> None:
@@ -44,7 +69,7 @@ def offer_ownership(
     artifact_id: str,
     body: OwnershipTransferCreate,
     background: BackgroundTasks,
-    user: dict = Depends(require_person_credential),
+    user: dict = Depends(require_ownership_person),
 ) -> dict:
     """Offer the artifact to another person; it changes hands only when they accept.
 
@@ -76,34 +101,34 @@ def offer_ownership(
         resource=artifact_id,
         params={"transfer_id": row["id"], "to_user_id": row["to_user_id"], "message_chars": len(row["message"])},
     )
-    return ownership_offers.present(row)
+    return ownership_offers.present(row, user)
 
 
 @router.get("/api/artifacts/{artifact_id}/ownership-transfer", response_model=OwnershipTransfer | None)
-def get_artifact_ownership_transfer(artifact_id: str, user: dict = Depends(require_person_credential)) -> dict | None:
+def get_artifact_ownership_transfer(artifact_id: str, user: dict = Depends(require_ownership_person)) -> dict | None:
     """The artifact's pending ownership offer, or `null`. Only the owner who made it and the person it
     is offered to see it; for anyone else the answer is `null`."""
     try:
         row = ownership_offers.pending_for_artifact(artifact_id, user)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return ownership_offers.present(row) if row else None
+    return ownership_offers.present(row, user) if row else None
 
 
 @router.get("/api/artifact-ownership-transfers/{transfer_id}", response_model=OwnershipTransfer)
-def get_ownership_transfer(transfer_id: str, user: dict = Depends(require_person_credential)) -> dict:
+def get_ownership_transfer(transfer_id: str, user: dict = Depends(require_ownership_person)) -> dict:
     """One offer, of any status. `404 not_found` for anyone but the owner who made it and the person it
     is offered to."""
     try:
         row = ownership_offers.get_offer(transfer_id, user)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return ownership_offers.present(row)
+    return ownership_offers.present(row, user)
 
 
 @router.post("/api/artifact-ownership-transfers/{transfer_id}/accept", response_model=OwnershipTransfer)
 def accept_ownership_transfer(
-    transfer_id: str, background: BackgroundTasks, user: dict = Depends(require_person_credential)
+    transfer_id: str, background: BackgroundTasks, user: dict = Depends(require_ownership_person)
 ) -> dict:
     """Accept the offer and become the artifact's owner, as the artifact is at this moment.
 
@@ -133,12 +158,12 @@ def accept_ownership_transfer(
                 "transfer_id": row["id"],
             },
         )
-    return ownership_offers.present(row)
+    return ownership_offers.present(row, user)
 
 
 @router.post("/api/artifact-ownership-transfers/{transfer_id}/decline", response_model=OwnershipTransfer)
 def decline_ownership_transfer(
-    transfer_id: str, background: BackgroundTasks, user: dict = Depends(require_person_credential)
+    transfer_id: str, background: BackgroundTasks, user: dict = Depends(require_ownership_person)
 ) -> dict:
     """Decline the offer; the owner is told and stays the owner. Only the person it is offered to. `404
     not_found` for anyone else, `409 transfer_closed` when it is no longer open; declining again returns
@@ -150,11 +175,11 @@ def decline_ownership_transfer(
     if result.changed:
         background.add_task(ownership_offer_notify.notify_outcome, result.row["id"])
         _decided(user, "artifact.ownership.offer_decline", result.row)
-    return ownership_offers.present(result.row)
+    return ownership_offers.present(result.row, user)
 
 
 @router.post("/api/artifact-ownership-transfers/{transfer_id}/cancel", response_model=OwnershipTransfer)
-def cancel_ownership_transfer(transfer_id: str, user: dict = Depends(require_person_credential)) -> dict:
+def cancel_ownership_transfer(transfer_id: str, user: dict = Depends(require_ownership_person)) -> dict:
     """Withdraw the offer. Only the owner who made it, by the offer's id, so a stale screen cannot withdraw a
     newer offer. `404 not_found` for anyone else, `409 transfer_closed` when it is no longer open; cancelling
     again returns the cancelled offer."""
@@ -164,7 +189,7 @@ def cancel_ownership_transfer(transfer_id: str, user: dict = Depends(require_per
         raise _translate(exc) from exc
     if result.changed:
         _decided(user, "artifact.ownership.offer_cancel", result.row)
-    return ownership_offers.present(result.row)
+    return ownership_offers.present(result.row, user)
 
 
 @router.get("/api/me/artifact-ownership-transfers", response_model=OwnershipTransferList)
@@ -174,11 +199,11 @@ def list_my_ownership_transfers(
     ),
     limit: int = Query(default=50, ge=1, le=50),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
-    user: dict = Depends(require_person_credential),
+    user: dict = Depends(require_ownership_person),
 ) -> dict:
     """Your pending ownership offers, newest first."""
     try:
-        rows = ownership_offers.list_pending(user, direction=direction, limit=limit, offset=offset)
+        rows, has_more = ownership_offers.list_pending(user, direction=direction, limit=limit, offset=offset)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {"items": [ownership_offers.present(row) for row in rows]}
+    return {"items": [ownership_offers.present(row, user) for row in rows], "has_more": has_more}

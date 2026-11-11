@@ -90369,6 +90369,7 @@
           "message": {
             "default": "",
             "description": "Optional note for them, at most 1000 characters.",
+            "maxLength": 10000,
             "title": "Message",
             "type": "string"
           },
@@ -90404,6 +90405,12 @@
       },
       "OwnershipTransferList": {
         "properties": {
+          "has_more": {
+            "default": false,
+            "description": "More offers exist past this page; ask again with a larger offset.",
+            "title": "Has More",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/OwnershipTransfer"

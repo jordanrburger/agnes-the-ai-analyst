@@ -122,6 +122,7 @@ def transfer_list(
     incoming: bool = typer.Option(False, "--incoming", help="Offers made to you (the default)"),
     outgoing: bool = typer.Option(False, "--outgoing", help="Offers you made"),
     limit: int = typer.Option(50, "--limit", min=1, max=50, help="At most this many, newest first"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Skip this many, to read the next page"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List your pending ownership offers.
@@ -132,7 +133,9 @@ def transfer_list(
         typer.echo("Error: choose --incoming or --outgoing, not both", err=True)
         raise typer.Exit(2)
     direction = "outgoing" if outgoing else "incoming"
-    resp = api_get("/api/me/artifact-ownership-transfers", params={"direction": direction, "limit": limit})
+    resp = api_get(
+        "/api/me/artifact-ownership-transfers", params={"direction": direction, "limit": limit, "offset": offset}
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -146,4 +149,6 @@ def transfer_list(
         typer.echo(_line(row))
         if row.get("message"):
             typer.echo(f"    message: {row['message']}")
+    if body.get("has_more"):
+        typer.echo(f"More offers exist: add --offset {offset + len(rows)} to read the next page.")
     typer.echo("source: server")

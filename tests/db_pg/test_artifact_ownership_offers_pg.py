@@ -460,3 +460,122 @@ def test_declining_keeps_the_owner_and_tells_them(env):
     assert env["calls"]["outcome"] == [tid]
     listed = env["c"].get("/api/me/artifact-ownership-transfers?direction=outgoing", headers=env["h"]["owner"])
     assert listed.json() == {"items": []}
+
+
+def test_a_public_artifact_gives_the_target_no_link_and_not_open(env):
+    env["repo"].update_settings(env["pid"], visibility="public")
+    created = _offer(env)
+    assert created.status_code == 201, created.text
+    assert created.json()["target_can_open"] is False
+    env["real"]["target"](created.json()["id"])
+    [notice] = _notices("bob1", "artifact_ownership_offer")
+    assert notice["url"] is None
+
+
+def test_an_offer_to_a_person_deactivated_in_flight_is_refused_under_the_lock(env, monkeypatch):
+    from src.repositories import users_repo
+
+    real = __import__("src.artifacts.ownership_offers", fromlist=["x"])._resolve_target
+
+    def resolve_then_deactivate(*args, **kwargs):
+        target = real(*args, **kwargs)
+        users_repo().update(id="bob1", active=False)
+        return target
+
+    monkeypatch.setattr("src.artifacts.ownership_offers._resolve_target", resolve_then_deactivate)
+    refused = _offer(env)
+    assert refused.status_code == 422 and _error(refused) == "invalid_transfer_target"
+
+
+def test_a_chat_or_connector_credential_gets_a_plain_refusal_with_a_hint(env):
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    token = _auth(mint_mcp_oauth_token(env["owner"], env["owner_email"]))
+    r = env["c"].get("/api/me/artifact-ownership-transfers", headers=token)
+    assert r.status_code == 403
+    detail = r.json()["detail"]
+    assert detail["error"] == "person_credential_required" and "agnes artifact transfer" in detail["hint"]
+
+
+def test_cancel_racing_an_accept_answers_409_not_404(env, monkeypatch):
+    from src.artifacts import ownership_offers
+
+    tid = _offer(env).json()["id"]
+    stale = _row(tid)
+    assert _act(env, "accept", tid, "bob1").status_code == 200
+    monkeypatch.setattr(ownership_offers, "_load_party", lambda *a, **k: stale)
+    late = _act(env, "cancel", tid, "owner")
+    assert late.status_code == 409 and _error(late) == "transfer_closed"
+
+
+def test_a_closed_offer_does_not_show_a_renamed_title_to_a_person_who_cannot_open_it(env):
+    tid = _offer(env).json()["id"]
+    assert _act(env, "decline", tid, "bob1").status_code == 200
+    env["repo"].update_settings(env["pid"], title="Renamed secret")
+    seen = env["c"].get(f"/api/artifact-ownership-transfers/{tid}", headers=env["h"]["bob1"]).json()
+    assert seen["artifact_title"] is None
+    mine = env["c"].get(f"/api/artifact-ownership-transfers/{tid}", headers=env["h"]["owner"]).json()
+    assert mine["artifact_title"] == "Renamed secret"
+
+
+def test_the_blocked_notice_is_resolved_when_the_offer_ends(env, monkeypatch):
+    tid = _offer(env).json()["id"]
+    with monkeypatch.context() as m:
+        m.setattr("src.artifacts.audience.audience_covers", lambda *a, **k: False)
+        m.setattr("src.artifacts.audience.audience_gap", lambda *a, **k: {"uncovered_groups": []})
+        assert _act(env, "accept", tid, "bob1").status_code == 409
+    assert _act(env, "cancel", tid, "owner").status_code == 200
+    [blocked] = [
+        n for n in _notices(env["owner"], "artifact_ownership_answered") if n["event_key"].endswith(":blocked")
+    ]
+    assert blocked["resolved_at"] is not None
+
+
+def test_the_list_pages_and_says_when_more_exist(env):
+    _offer(env)
+    _offer(env, pid=_make(env), to="bob1@test.com")
+    c, h = env["c"], env["h"]["bob1"]
+    first = c.get("/api/me/artifact-ownership-transfers?limit=1", headers=h).json()
+    assert len(first["items"]) == 1 and first["has_more"] is True
+    second = c.get("/api/me/artifact-ownership-transfers?limit=1&offset=1", headers=h).json()
+    assert len(second["items"]) == 1 and second["has_more"] is False
+
+
+def test_a_failing_offer_read_never_breaks_the_artifact_page(env, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("src.artifacts.ownership_offers.detail_for", boom)
+    r = env["c"].get(f"/api/artifacts/{env['pid']}", headers=env["h"]["owner"])
+    assert r.status_code == 200 and "ownership_transfer" not in r.json()
+
+
+def test_a_huge_message_is_refused_at_parse(env):
+    assert _offer(env, message="x" * 20000).status_code == 422
+
+
+def test_concurrent_accept_and_trash_leave_one_consistent_outcome(env):
+    tid = _offer(env).json()["id"]
+    barrier = threading.Barrier(2)
+    out: dict = {}
+
+    def accept():
+        barrier.wait(10)
+        out["accept"] = _act(env, "accept", tid, "bob1")
+
+    def trash():
+        barrier.wait(10)
+        out["trash"] = env["c"].delete(f"/api/artifacts/{env['pid']}", headers=env["h"]["owner"])
+
+    threads = [threading.Thread(target=accept), threading.Thread(target=trash)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    row = _row(tid)
+    owner = env["repo"].get(env["pid"])["owner_user_id"]
+    if out["accept"].status_code == 200:
+        assert row["status"] == "accepted" and owner == "bob1"
+    else:
+        assert out["accept"].status_code == 409 and _error(out["accept"]) == "transfer_closed"
+        assert row["status"] == "cancelled" and row["close_reason"] == "trashed" and owner == env["owner"]

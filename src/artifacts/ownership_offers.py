@@ -111,6 +111,13 @@ def _resolve_target(to_user_id: str | None, to_email: str | None, owner_id: str)
     return user
 
 
+def _lock_active_person(conn: Any, user_id: str) -> bool:
+    import sqlalchemy as sa
+
+    row = conn.execute(sa.text("SELECT active FROM users WHERE id = :u FOR SHARE"), {"u": user_id}).first()
+    return row is not None and row[0] is not False
+
+
 def _check_audience(pub: dict, artifacts: Any, target_id: str, owner_id: str) -> None:
     from src.artifacts.audience import audience_covers, audience_exceeded, audience_gap
 
@@ -127,10 +134,10 @@ def _check_audience(pub: dict, artifacts: Any, target_id: str, owner_id: str) ->
 
 
 def _can_read(user: Any, artifact: dict) -> bool:
-    from app.artifacts.reader_auth import reader_level
+    from app.artifacts.access import effective_level
 
     try:
-        return reader_level(user, artifact) is not None
+        return effective_level(user, artifact) is not None
     except Exception:
         return False
 
@@ -170,6 +177,8 @@ def offer(
                 raise TransferPending(
                     "this artifact already has a pending offer", hint="cancel it first, or wait for the answer"
                 )
+            if not _lock_active_person(conn, str(target["id"])) or not _lock_active_person(conn, owner_id):
+                raise InvalidTransferTarget("pick another active person on this instance")
             _check_audience(pub, artifacts, str(target["id"]), owner_id)
             used = artifacts.bump_counter(conn, "ownership_offers", owner_id, _utc_day())
             if used > OWNER_DAILY_QUOTA:
@@ -214,13 +223,17 @@ def pending_for_artifact(artifact_id: str, actor: Any) -> dict | None:
     return row
 
 
-def list_pending(actor: Any, *, direction: str, limit: int = LIST_LIMIT_MAX, offset: int = 0) -> list[dict]:
+def list_pending(
+    actor: Any, *, direction: str, limit: int = LIST_LIMIT_MAX, offset: int = 0
+) -> tuple[list[dict], bool]:
     _gate()
     actor_id = _person_id(actor)
     bound = max(1, min(int(limit), LIST_LIMIT_MAX))
     if direction == "incoming":
-        return _transfers().list_pending(to_user_id=actor_id, limit=bound, offset=offset)
-    return _transfers().list_pending(from_user_id=actor_id, limit=bound, offset=offset)
+        rows = _transfers().list_pending(to_user_id=actor_id, limit=bound + 1, offset=offset)
+    else:
+        rows = _transfers().list_pending(from_user_id=actor_id, limit=bound + 1, offset=offset)
+    return rows[:bound], len(rows) > bound
 
 
 def _person(user: dict | None, fallback_id: str) -> dict:
@@ -231,15 +244,18 @@ def _person(user: dict | None, fallback_id: str) -> dict:
     }
 
 
-def present(row: dict) -> dict:
+def present(row: dict, viewer: Any = None) -> dict:
     users = _users()
     artifact = _artifacts().get(row["artifact_id"])
     sender = users.get_by_id(row["from_user_id"])
     receiver = users.get_by_id(row["to_user_id"])
+    title = (artifact or {}).get("title")
+    if row["status"] != "pending" and not (artifact and viewer is not None and _can_read(viewer, artifact)):
+        title = None
     return {
         "id": row["id"],
         "artifact_id": row["artifact_id"],
-        "artifact_title": (artifact or {}).get("title"),
+        "artifact_title": title,
         "from_user": _person(sender, row["from_user_id"]),
         "to_user": _person(receiver, row["to_user_id"]),
         "message": row["message"],
@@ -257,13 +273,14 @@ def detail_for(artifact: dict, actor: Any) -> dict | None:
     row = _transfers().pending_for_artifact(None, artifact["id"])
     if row is None or str(actor["id"]) not in (str(row["from_user_id"]), str(row["to_user_id"])):
         return None
-    return present(row)
+    return present(row, actor)
 
 
 def resolve_offer_notice(transfer_id: str, outcome: str, by_user_id: str | None) -> None:
     from app.notifications import resolve_notifications
 
     resolve_notifications(notice_key(transfer_id), outcome, by_user_id=by_user_id)
+    resolve_notifications(f"ownership_transfer:{transfer_id}:blocked", outcome, by_user_id=by_user_id)
 
 
 def decline(transfer_id: str, actor: Any) -> OfferResult:
@@ -280,7 +297,10 @@ def cancel(transfer_id: str, actor: Any) -> OfferResult:
     if row["status"] == "pending":
         artifact = _artifacts().get(row["artifact_id"])
         if artifact is None or str(artifact.get("owner_user_id") or "") != actor_id:
-            raise NotFound("transfer not found")
+            fresh = _transfers().get(transfer_id)
+            if fresh is None or fresh["status"] == "pending":
+                raise NotFound("transfer not found")
+            row = fresh
     return _close_by_party(row, to="cancelled", actor_id=actor_id, outcome=OUTCOME_CANCELLED)
 
 

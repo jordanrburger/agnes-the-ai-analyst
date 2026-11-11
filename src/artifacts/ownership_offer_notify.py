@@ -44,10 +44,10 @@ def _absolute(path: str) -> str:
 
 
 def _can_read(user: dict, artifact: dict) -> bool:
-    from app.artifacts.reader_auth import reader_level
+    from app.artifacts.access import effective_level
 
     try:
-        return reader_level(user, artifact) is not None
+        return effective_level(user, artifact) is not None
     except Exception:
         return False
 

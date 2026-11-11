@@ -70137,6 +70137,12 @@ export interface components {
         };
         /** OwnershipTransferList */
         OwnershipTransferList: {
+            /**
+             * Has More
+             * @description More offers exist past this page; ask again with a larger offset.
+             * @default false
+             */
+            has_more: boolean;
             /** Items */
             items: components["schemas"]["OwnershipTransfer"][];
         };

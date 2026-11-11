@@ -30,6 +30,10 @@ title, your name, your note and the date, even if they cannot open the artifact 
 its content, its summary, who it is shared with or its live-data account, so do not write anything in
 the title or the note that they should not read.
 
+Only you can do this, signed in as yourself: the web chat assistant and OAuth connectors cannot offer,
+accept, decline or cancel an offer. Use the artifact page, the `agnes` command line, or an MCP client
+signed in with your personal token.
+
 A workflow cannot be offered this way: a workflow's handover also moves its approvals, triggers and
 tasks, so an Admin does it.
 
