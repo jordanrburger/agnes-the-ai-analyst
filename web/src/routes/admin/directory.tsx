@@ -37,7 +37,7 @@ const SUBTITLE =
 const SOURCES_META =
   'A higher source wins where both know a field; a Job Description is always the person’s own.'
 
-const DOCS_HREF = '/documentation/people#for-admins-corrections-and-orphaned-agents'
+const DOCS_HREF = '/documentation/admin-directory'
 
 function correctionNames(items: readonly CorrectionOut[]): string {
   const names = [
@@ -70,8 +70,13 @@ function AdminDirectoryRoute() {
   const [importing, setImporting] = useState(false)
 
   const sources = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
-  const corrections = useQuery({ queryKey: correctionsKey, queryFn: client.corrections })
-  const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans })
+  const peopleOn = bootstrap.flags?.guards.people === true
+  const corrections = useQuery({
+    queryKey: correctionsKey,
+    queryFn: client.corrections,
+    enabled: peopleOn,
+  })
+  const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans, enabled: peopleOn })
   const settingValues = useSettingValues(api)
   const directorySync = useDirectorySync(
     settingValues.isError || settingValues.data?.get('features.directory_sync') === true,

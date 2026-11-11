@@ -294,8 +294,16 @@ export type Bootstrap = z.infer<typeof BootstrapSchema>
     pathname: an exact entry wins, then a parameterized template that matches
     it, skipping the literal siblings the server answers first — the same
     precedence as `servedAsSpa`. */
+function tabSwitchedOff(bootstrap: Bootstrap, tab: SectionTab): boolean {
+  const guards = bootstrap.flags?.guards
+  if (!guards || tab.active) return false
+  const guard = bootstrap.routes.find((r) => r.path === tab.href.split('?')[0])?.guard
+  return guard !== undefined && guards[guard] === false
+}
+
 export function sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[] {
-  return routeEntryFor(bootstrap, path)?.section_tabs ?? []
+  const tabs = routeEntryFor(bootstrap, path)?.section_tabs ?? []
+  return tabs.filter((tab) => !tabSwitchedOff(bootstrap, tab))
 }
 
 export function detailBackFor(

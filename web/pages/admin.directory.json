@@ -8,7 +8,7 @@
     "title": "Directory",
     "chrome": "admin",
     "admin": true,
-    "guard": "people",
+    "guard": "directory",
     "section_tabs": true
   },
   "gate": {}

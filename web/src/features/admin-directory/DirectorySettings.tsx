@@ -31,7 +31,7 @@ function onOff(value: unknown, fallback: boolean): string {
 
 function settingRows(values: ReadonlyMap<string, unknown>): SettingRow[] {
   const rows: SettingRow[] = []
-  if (values.has('people.hidden_groups')) {
+  if (values.get('features.people') === true && values.has('people.hidden_groups')) {
     const hidden = groupsOf(values.get('people.hidden_groups'))
     rows.push({
       key: 'people.hidden_groups',
@@ -50,7 +50,7 @@ function settingRows(values: ReadonlyMap<string, unknown>): SettingRow[] {
         ),
     })
   }
-  if (values.has('capabilities.help_counts'))
+  if (values.get('features.capabilities') === true && values.has('capabilities.help_counts'))
     rows.push({
       key: 'capabilities.help_counts',
       title: 'Help Records',
@@ -181,22 +181,29 @@ function SettingsSection({
 
 export function DirectorySettings({ api }: { api: ApiClient }) {
   const values = useSettingValues(api)
-  const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units, retry: false })
+  const peopleOn = values.data?.get('features.people') === true
+  const units = useQuery({
+    queryKey: unitsKey,
+    queryFn: peopleApi.units,
+    retry: false,
+    enabled: peopleOn,
+  })
   const derived = <T,>(build: (data: ReadonlyMap<string, unknown>) => T[]) => ({
     ...values,
     data: values.data ? build(values.data) : undefined,
     refetch: () => void values.refetch(),
   })
-  const peopleOn = values.data?.get('features.people') === true
   return (
     <>
-      <SettingsSection
-        id="directory-settings"
-        title="Settings"
-        meta="Changed in Admin → Settings → Privacy."
-        query={derived(settingRows)}
-        change
-      />
+      {peopleOn && (
+        <SettingsSection
+          id="directory-settings"
+          title="Settings"
+          meta="Changed in Admin → Settings → Privacy."
+          query={derived(settingRows)}
+          change
+        />
+      )}
       {peopleOn && (
         <SettingsSection
           id="directory-agents"

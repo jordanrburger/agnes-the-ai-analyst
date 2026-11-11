@@ -304,6 +304,12 @@ def _people_enabled() -> bool:
     return people_enabled()
 
 
+def _directory_enabled() -> bool:
+    from src.directory.resolve import directory_enabled
+
+    return directory_enabled()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
@@ -342,6 +348,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "teams_bot": _teams_bot_enabled,
     "debug": _debug_enabled,
     "people": _people_enabled,
+    "directory": _directory_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,

@@ -31,7 +31,10 @@ pages](/admin/server-config/privacy#setting-features-directory). The change
 applies without a restart. While it is off, the directory commands answer that
 the directory is switched off on this instance, the chat agent's directory
 tools are hidden, and the leaderboard takes its teams from groups; rows you
-imported earlier stay stored.
+imported earlier stay stored. While it is on, [Admin → Directory](/admin/directory)
+lists the sources and imports a file; its correction reports and agents
+without an active owner show only while **People** is on too, and **Sync
+now** only while **Directory sync** is on.
 
 Two settings in the same place decide what the Activity center shows:
 
