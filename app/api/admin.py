@@ -2721,7 +2721,7 @@ def _validate_artifacts_mcp_fetch_tools(tools: Any) -> None:
             status_code=422,
             detail=f"artifacts.mcp_fetch_tools may list at most {_ARTIFACTS_MAX_MCP_FETCH_TOOLS} tools",
         )
-    bad = next((item for item in tools if not _ARTIFACTS_MCP_FETCH_TOOL_RE.match(item.strip())), None)
+    bad = next((item for item in tools if not _ARTIFACTS_MCP_FETCH_TOOL_RE.fullmatch(item.strip())), None)
     if bad is not None:
         raise HTTPException(
             status_code=422,

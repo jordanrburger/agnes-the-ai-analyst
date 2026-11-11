@@ -692,10 +692,24 @@ def _fetch_caps(trusted: bool) -> tuple[int, int]:
     return fetches, pages
 
 
+def fetch_limit_error(manifest: Manifest) -> str | None:
+    cap, page_cap = _fetch_caps(False)
+    if len(manifest.fetches) > cap:
+        return f"an artifact may declare at most {cap} fetches ({len(manifest.fetches)} given)"
+    over = next((f for f in manifest.fetches if f.max_pages > page_cap), None)
+    if over is not None:
+        return f"fetch {over.name} reads up to {over.max_pages} pages; this instance allows at most {page_cap}"
+    return None
+
+
 def _shape_fetches(
     raw: Any, items: list[Any], queries: list[Query], findings: list[dict[str, Any]], *, trusted: bool
 ) -> tuple[Fetch, ...]:
-    item_names = {item.get("name"): index for index, item in enumerate(items) if isinstance(item, dict)}
+    item_names = {
+        item["name"]: index
+        for index, item in enumerate(items)
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
     over_queries = [q for q in queries if q.over_fetches]
     if raw is None or raw == []:
         for query in over_queries:
@@ -748,13 +762,13 @@ def _fetch_error(item: Any, page_cap: int) -> str | None:
     if unknown:
         return f"{unknown[0]} is not a fetch field"
     name = item.get("name")
-    if not isinstance(name, str) or not NAME_RE.match(name):
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         return "name must match ^[a-z][a-z0-9_]{0,63}$"
     source = item.get("source")
-    if not isinstance(source, str) or not SOURCE_RE.match(source):
+    if not isinstance(source, str) or not SOURCE_RE.fullmatch(source):
         return "source must be the name of an MCP source"
     tool = item.get("tool")
-    if not isinstance(tool, str) or not TOOL_RE.match(tool):
+    if not isinstance(tool, str) or not TOOL_RE.fullmatch(tool):
         return "tool must be the name of a tool of that source"
     arguments = item.get("arguments", {})
     if not isinstance(arguments, dict):
@@ -763,7 +777,7 @@ def _fetch_error(item: Any, page_cap: int) -> str | None:
     if error is not None:
         return error
     rows_path = item.get("rows_path")
-    if not isinstance(rows_path, str) or not PATH_RE.match(rows_path):
+    if not isinstance(rows_path, str) or not PATH_RE.fullmatch(rows_path):
         return "rows_path is required: the dotted path to the list of rows in the tool's result, such as items"
     columns = item.get("columns")
     if not isinstance(columns, list) or not 1 <= len(columns) <= MAX_FETCH_COLUMNS:
@@ -777,7 +791,7 @@ def _fetch_error(item: Any, page_cap: int) -> str | None:
             return error
         names.add(column["name"])
     if "incomplete_path" in item and (
-        not isinstance(item["incomplete_path"], str) or not PATH_RE.match(item["incomplete_path"])
+        not isinstance(item["incomplete_path"], str) or not PATH_RE.fullmatch(item["incomplete_path"])
     ):
         return "incomplete_path must be a dotted path to a true/false value in the tool's result"
     if "paging" in item:
@@ -792,7 +806,7 @@ def _fetch_error(item: Any, page_cap: int) -> str | None:
             return "max_pages above 1 needs paging"
     elif "paging" in item:
         return "max_pages is required with paging"
-    if "dedupe_on" in item and item["dedupe_on"] not in names:
+    if "dedupe_on" in item and (not isinstance(item["dedupe_on"], str) or item["dedupe_on"] not in names):
         return "dedupe_on must name one of the declared columns"
     return None
 
@@ -804,10 +818,10 @@ def _column_error(column: Any) -> str | None:
     if unknown:
         return f"{unknown[0]} is not a column field"
     name = column.get("name")
-    if not isinstance(name, str) or not NAME_RE.match(name):
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         return "a column name must match ^[a-z][a-z0-9_]{0,63}$"
     path = column.get("path")
-    if not isinstance(path, str) or not PATH_RE.match(path):
+    if not isinstance(path, str) or not PATH_RE.fullmatch(path):
         return f"column {name} needs a path: the dotted path to its value inside a row, such as user.login"
     if column.get("type") not in FETCH_COLUMN_TYPES:
         return f"column {name} type must be one of {', '.join(FETCH_COLUMN_TYPES)}"
@@ -825,15 +839,15 @@ def _paging_error(paging: Any, arguments: dict[str, Any]) -> str | None:
         unknown = sorted(str(key) for key in paging if key not in _CURSOR_KEYS)
         if unknown:
             return f"paging.{unknown[0]} is not a cursor paging field"
-        if not isinstance(paging["cursor_arg"], str) or not ARG_NAME_RE.match(paging["cursor_arg"]):
+        if not isinstance(paging["cursor_arg"], str) or not ARG_NAME_RE.fullmatch(paging["cursor_arg"]):
             return "paging.cursor_arg must name the argument that carries the cursor"
         if paging["cursor_arg"] in arguments:
             return "paging.cursor_arg is set by Agnes on each page; leave it out of arguments"
         cursor_path = paging.get("next_cursor_path")
-        if not isinstance(cursor_path, str) or not PATH_RE.match(cursor_path):
+        if not isinstance(cursor_path, str) or not PATH_RE.fullmatch(cursor_path):
             return "paging.next_cursor_path must be the dotted path to the next cursor in the tool's result"
         if "has_more_path" in paging and (
-            not isinstance(paging["has_more_path"], str) or not PATH_RE.match(paging["has_more_path"])
+            not isinstance(paging["has_more_path"], str) or not PATH_RE.fullmatch(paging["has_more_path"])
         ):
             return "paging.has_more_path must be the dotted path to a true/false value in the tool's result"
         return None
@@ -842,11 +856,11 @@ def _paging_error(paging: Any, arguments: dict[str, Any]) -> str | None:
         if unknown:
             return f"paging.{unknown[0]} is not a page paging field"
         page_arg, per_page_arg = paging["page_arg"], paging.get("per_page_arg")
-        if not isinstance(page_arg, str) or not ARG_NAME_RE.match(page_arg):
+        if not isinstance(page_arg, str) or not ARG_NAME_RE.fullmatch(page_arg):
             return "paging.page_arg must name the argument that carries the page number"
         if page_arg in arguments:
             return "paging.page_arg is set by Agnes on each page; leave it out of arguments"
-        if not isinstance(per_page_arg, str) or not ARG_NAME_RE.match(per_page_arg) or per_page_arg == page_arg:
+        if not isinstance(per_page_arg, str) or not ARG_NAME_RE.fullmatch(per_page_arg) or per_page_arg == page_arg:
             return "paging.per_page_arg must name the argument that holds the page size"
         size = arguments.get(per_page_arg)
         if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
@@ -897,6 +911,9 @@ def arguments_error(arguments: Any) -> str | None:
         return "arguments must be plain JSON values (no NaN or Infinity)"
     if len(encoded.encode("utf-8")) > MAX_ARGUMENTS_BYTES:
         return f"arguments are larger than {MAX_ARGUMENTS_BYTES} bytes"
+    reserved = next((key for key in arguments if not isinstance(key, str) or key.startswith("$")), None)
+    if reserved is not None:
+        return f"{reserved} is reserved: arguments is an object of named arguments, and only an argument's value may be a $ marker"
     return _template_error(arguments, 0)
 
 
@@ -956,7 +973,8 @@ def _concat_error(parts: Any) -> str | None:
             error = _relative_date_error(part[RELATIVE_DATE])
             if error is not None:
                 return error
-            length += len("0000-00-00T00:00:00Z")
+            spec = part[RELATIVE_DATE]
+            length += 20 if isinstance(spec, dict) and spec.get("format") == "datetime" else 10
         else:
             return "$concat parts must be strings or $relative_date markers"
     if length > MAX_CONCAT_CHARS:

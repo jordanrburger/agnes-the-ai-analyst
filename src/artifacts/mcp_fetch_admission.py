@@ -52,13 +52,18 @@ def require_enabled() -> None:
         raise disabled_error()
 
 
+class FetchNeedsViewerMode(ArtifactError):
+    def __init__(self) -> None:
+        super().__init__(
+            "fetch_needs_viewer_mode",
+            409,
+            "fetches run as each reader with their own sign-in, so they need the viewer data mode",
+            hint="use the viewer data mode, or remove the fetches before switching to shared",
+        )
+
+
 def needs_viewer_mode_error() -> ArtifactError:
-    return ArtifactError(
-        "fetch_needs_viewer_mode",
-        409,
-        "fetches run as each reader with their own sign-in, so they need the viewer data mode",
-        hint="use the viewer data mode, or remove the fetches before switching to shared",
-    )
+    return FetchNeedsViewerMode()
 
 
 def require_viewer_mode(data_mode: str | None, manifest: Manifest | None) -> None:
@@ -128,6 +133,16 @@ def require_admitted(fetches: Sequence[Fetch], **kwargs: Any) -> list[Admission]
     )
 
 
+def require_publishable(manifest: Manifest) -> None:
+    from src.artifacts.queries import InvalidQueries, fetch_limit_error
+
+    require_enabled()
+    error = fetch_limit_error(manifest)
+    if error is not None:
+        raise InvalidQueries([], message=error)
+    require_admitted(manifest.fetches)
+
+
 class PublishGate:
     def require_enabled(self) -> None:
         require_enabled()
@@ -161,32 +176,38 @@ def _admit(fetch: Fetch, allowed: frozenset[str], sources_repo: Any, tools_repo:
         return Admission(
             fetch.name, "fetch_tool_mutating", f"{ref} can change data, and a fetch may only read", tool, source
         )
-    error, checked = _schema_error(fetch, tool.get("input_schema"))
-    if error is not None:
-        return Admission(fetch.name, "fetch_arguments_invalid", error, tool, source, checked)
-    return Admission(fetch.name, tool=tool, source=source, schema_checked=checked)
+    code, message = _schema_refusal(fetch, tool.get("input_schema"))
+    if code is not None:
+        return Admission(fetch.name, code, message, tool, source)
+    return Admission(fetch.name, tool=tool, source=source, schema_checked=True)
 
 
-def _schema_error(fetch: Fetch, schema: Any) -> tuple[str | None, bool]:
-    if not isinstance(schema, dict) or not schema:
-        return None, False
+def _schema_refusal(fetch: Fetch, schema: Any) -> tuple[str | None, str | None]:
+    unavailable = "fetch_tool_schema_unavailable"
+    if not isinstance(schema, (dict, bool)):
+        return unavailable, f"{fetch.tool_ref} has no stored input schema, so its arguments cannot be checked"
+    try:
+        arguments = sample_arguments(fetch)
+    except ValueError as exc:
+        return "fetch_arguments_invalid", str(exc)
+    except Exception:  # noqa: BLE001
+        return "fetch_arguments_invalid", f"the arguments of fetch {fetch.name} cannot be resolved"
     import jsonschema
 
     try:
         validator_class = jsonschema.validators.validator_for(schema)
         validator_class.check_schema(schema)
-    except jsonschema.SchemaError:
-        return None, False
-    try:
-        arguments = sample_arguments(fetch)
-    except ValueError as exc:
-        return str(exc), False
-    errors = sorted(validator_class(schema).iter_errors(arguments), key=lambda e: [str(p) for p in e.absolute_path])
+        errors = sorted(validator_class(schema).iter_errors(arguments), key=lambda e: [str(p) for p in e.absolute_path])
+    except Exception:  # noqa: BLE001
+        return (
+            unavailable,
+            f"the stored input schema of {fetch.tool_ref} is not valid, so its arguments cannot be checked",
+        )
     if not errors:
-        return None, True
+        return None, None
     first = errors[0]
     where = ".".join(str(p) for p in first.absolute_path) or "arguments"
     return (
+        "fetch_arguments_invalid",
         f"arguments do not match the inputs of {fetch.tool_ref}: {where}: {first.message[:MAX_SCHEMA_MESSAGE_CHARS]}",
-        True,
     )

@@ -498,7 +498,27 @@ def test_fetches_without_a_gate_or_with_the_switch_off_are_refused_before_their_
         (_fetch(arguments={"q": {"$concat": []}}), "$concat takes"),
         (_fetch(arguments={"q": {"$concat": ["a"] * 17}}), "$concat takes"),
         (_fetch(arguments={"q": {"$concat": [1]}}), "$concat parts"),
-        (_fetch(arguments={"q": {"$concat": ["a" * 1990, {"$relative_date": "today"}]}}), "longer than 2000"),
+        (_fetch(arguments={"q": {"$concat": ["a" * 1991, {"$relative_date": "today"}]}}), "longer than 2000"),
+        (
+            _fetch(
+                arguments={"q": {"$concat": ["a" * 1981, {"$relative_date": {"days_ago": 1, "format": "datetime"}}]}}
+            ),
+            "longer than 2000",
+        ),
+        (_fetch(dedupe_on=["id"]), "dedupe_on must name"),
+        (_fetch(dedupe_on={"id": 1}), "dedupe_on must name"),
+        (_fetch(arguments={"$relative_date": "today"}), "is reserved"),
+        (_fetch(arguments={"$concat": ["a"]}), "is reserved"),
+        (_fetch(name="issues\n"), "name must match"),
+        (_fetch(source="github\n"), "source must be"),
+        (_fetch(tool="search_issues\n"), "tool must be"),
+        (_fetch(rows_path="items\n"), "rows_path is required"),
+        (_fetch(incomplete_path="incomplete\n"), "incomplete_path must be"),
+        (_fetch(columns=[{"name": "id\n", "path": "id", "type": "BIGINT"}]), "a column name must match"),
+        (_fetch(columns=[{"name": "id", "path": "id\n", "type": "BIGINT"}]), "needs a path"),
+        (_fetch(paging={"cursor_arg": "after\n", "next_cursor_path": "c"}, max_pages=2), "paging.cursor_arg"),
+        (_fetch(paging={"cursor_arg": "after", "next_cursor_path": "c\n"}, max_pages=2), "next_cursor_path"),
+        (_fetch(paging={"page_arg": "page\n", "per_page_arg": "perPage"}, max_pages=2), "paging.page_arg"),
         (_fetch(arguments={"limit": float("nan")}), "no NaN"),
         (_fetch(arguments={"q": "x" * 20000}), "larger than"),
     ],
@@ -507,6 +527,21 @@ def test_every_malformed_fetch_is_refused_with_its_reason(fetch, error):
     findings = _fetch_findings(_bundle(fetches=[fetch]))
     fetch_findings = [f for f in findings if f.get("kind") == "fetch"]
     assert fetch_findings and error in fetch_findings[0]["error"], findings
+
+
+def test_concat_counts_each_relative_date_by_its_format():
+    for parts in (
+        ["a" * 1990, {"$relative_date": "today"}],
+        ["a" * 1980, {"$relative_date": {"days_ago": 0, "format": "datetime"}}],
+    ):
+        assert _fetch_validate(_bundle(fetches=[_fetch(arguments={"q": {"$concat": parts}})])).fetch_names == ["issues"]
+
+
+@pytest.mark.parametrize("name", [["x"], {"a": 1}, 7, None])
+def test_a_query_name_that_is_not_a_string_is_a_finding_not_a_crash(name):
+    assert _findings([_q(name=name)])[0]["error"].startswith("name must match")
+    findings = _fetch_findings(_bundle(queries=[_over(name=name), _over()]))
+    assert findings[0]["error"].startswith("name must match")
 
 
 def test_fetch_names_are_unique_and_never_shadow_a_query():

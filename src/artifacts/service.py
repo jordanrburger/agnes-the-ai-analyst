@@ -109,6 +109,7 @@ from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.page_design import render_page
 from src.artifacts.pages import DAILY_VERSION_HINT, home_page_id
 from src.artifacts.properties import PropertiesDisabled, refuse_when_off, validate_properties
+from src.artifacts.mcp_fetch_admission import FetchNeedsViewerMode
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.revision_links import prepare as prepare_links
@@ -1409,6 +1410,7 @@ class ArtifactsService:
             Finalized,
             PropertiesDisabled,
             UnknownAsset,
+            FetchNeedsViewerMode,
         ):
             self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key)
             raise
@@ -1826,6 +1828,10 @@ class ArtifactsService:
         manifest = checked["queries"]
         if manifest is None:
             manifest = self._inherited_queries(base)
+            if manifest is not None and manifest.fetches:
+                from src.artifacts.mcp_fetch_admission import require_publishable
+
+                require_publishable(manifest)
         from src.artifacts.mcp_fetch_admission import require_viewer_mode
 
         require_viewer_mode(artifact.get("data_mode"), manifest)
@@ -2490,7 +2496,8 @@ class ArtifactsService:
                 self._require_audience_covers(artifact_id, identity, actor)
                 if "data_mode" in patch or "data_identity_user_id" in patch:
                     self._require_identity_reads(identity, self._head_manifest(artifact))
-            self.repo.set_data_settings(artifact_id, **patch)
+            guard = self._fetch_free_head_guard(artifact_id) if patch.get("data_mode") == "shared" else None
+            self.repo.set_data_settings(artifact_id, guard=guard, **patch)
         self._shared_data_became_stale(artifact_id, actor)
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
@@ -2536,6 +2543,16 @@ class ArtifactsService:
         if manifest is None or not manifest.queries:
             return []
         return self.live_data.tables_unreadable_by(identity_user_id, manifest)
+
+    def _fetch_free_head_guard(self, artifact_id: str) -> Callable[[Connection], None]:
+        from src.artifacts.mcp_fetch_admission import require_viewer_mode
+
+        def guard(conn: Connection) -> None:
+            locked = self.repo.get_in(conn, artifact_id, for_update=True)
+            if locked is not None:
+                require_viewer_mode("shared", self._head_manifest(locked))
+
+        return guard
 
     def _require_shared_head_candidate(self, artifact: dict, number: int | None) -> None:
         from src.artifacts.mcp_fetch_admission import require_viewer_mode

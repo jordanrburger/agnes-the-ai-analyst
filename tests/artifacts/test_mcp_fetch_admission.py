@@ -117,10 +117,30 @@ def test_arguments_are_checked_against_the_tool_inputs_after_dates_resolve_and_p
     assert _admit(tool={**TOOL, "input_schema": no_page}).code == "fetch_arguments_invalid"
 
 
-def test_a_tool_without_a_stored_or_valid_schema_is_admitted_without_a_schema_check():
-    for schema in (None, {}, {"type": 12}):
-        result = _admit(tool={**TOOL, "input_schema": schema})
-        assert result.admitted and not result.schema_checked
+@pytest.mark.parametrize(
+    ("schema", "code"),
+    [
+        (None, "fetch_tool_schema_unavailable"),
+        ("{not json", "fetch_tool_schema_unavailable"),
+        ({"type": 12}, "fetch_tool_schema_unavailable"),
+        (False, "fetch_arguments_invalid"),
+        (True, None),
+        ({}, None),
+    ],
+)
+def test_the_schema_check_fails_closed_and_honours_boolean_schemas(schema, code):
+    result = _admit(tool={**TOOL, "input_schema": schema})
+    assert result.code == code
+    assert result.admitted is (code is None)
+
+
+def test_an_unexpected_failure_building_the_sample_arguments_is_a_refusal_not_a_crash(monkeypatch):
+    def broken(fetch, day=admission.SAMPLE_DATE):
+        raise TypeError("boom")
+
+    monkeypatch.setattr(admission, "sample_arguments", broken)
+    result = _admit()
+    assert result.code == "fetch_arguments_invalid" and "boom" not in str(result.message)
 
 
 def test_publishing_refuses_with_the_first_refusal_and_lists_every_refused_fetch(monkeypatch):
