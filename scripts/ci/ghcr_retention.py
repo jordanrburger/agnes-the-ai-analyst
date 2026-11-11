@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 
 API = "https://api.github.com"
 REGISTRY = "https://ghcr.io"
@@ -33,6 +34,30 @@ class RetentionError(RuntimeError):
 
 class BudgetExhausted(RuntimeError):
     pass
+
+
+ATTEMPTS = 5
+
+
+def retry_after_seconds(value: str) -> float:
+    try:
+        return max(float(value), 0.0)
+    except ValueError:
+        return max((parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds(), 0.0)
+
+
+def backoff_seconds(status: int, headers: dict[str, str], body: bytes, attempt: int) -> float | None:
+    if status >= 500:
+        return 10.0 * attempt
+    if status not in (403, 429):
+        return None
+    if headers.get("retry-after"):
+        return retry_after_seconds(headers["retry-after"])
+    if headers.get("x-ratelimit-remaining") == "0":
+        return max(float(headers.get("x-ratelimit-reset", "0")) - time.time(), 0) + 5
+    if status == 429 or b"rate limit" in body.lower():
+        return 60.0 * attempt
+    return None
 
 
 @dataclass(frozen=True)
@@ -97,19 +122,34 @@ class GitHub:
         self.last_delete = 0.0
 
     def _request(self, method: str, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
-        if time.monotonic() > self.deadline:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
             raise BudgetExhausted("the deadline passed")
         request = urllib.request.Request(url, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                return response.status, dict(response.headers.items()), response.read()
+            with urllib.request.urlopen(request, timeout=max(1.0, min(60.0, remaining))) as response:
+                return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
         except urllib.error.HTTPError as error:
-            return error.code, dict(error.headers.items()), error.read()
+            return error.code, {k.lower(): v for k, v in error.headers.items()}, error.read()
 
     def _wait(self, seconds: float) -> None:
         if time.monotonic() + seconds > self.deadline:
             raise BudgetExhausted(f"the next request would wait {seconds:.0f}s past the deadline")
         time.sleep(seconds)
+
+    def _retrying(
+        self, url: str, send: Callable[[], tuple[int, dict[str, str], bytes]]
+    ) -> tuple[int, dict[str, str], bytes]:
+        for attempt in range(1, ATTEMPTS + 1):
+            status, headers, body = send()
+            wait = backoff_seconds(status, headers, body, attempt)
+            if wait is None:
+                return status, headers, body
+            if attempt < ATTEMPTS:
+                self._wait(wait)
+        if status >= 500:
+            raise RetentionError(f"{url} still failed after {ATTEMPTS} attempts with HTTP {status}")
+        raise BudgetExhausted(f"{url} was still rate limited after {ATTEMPTS} attempts")
 
     def _api(self, method: str, path_or_url: str) -> tuple[int, dict[str, str], bytes]:
         url = path_or_url if path_or_url.startswith("https://") else API + path_or_url
@@ -118,25 +158,7 @@ class GitHub:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
-        for attempt in range(1, 6):
-            status, response_headers, body = self._request(method, url, headers)
-            lowered = {k.lower(): v for k, v in response_headers.items()}
-            if status >= 500:
-                self._wait(10 * attempt)
-                continue
-            if status not in (403, 429):
-                return status, lowered, body
-            if lowered.get("retry-after"):
-                self._wait(float(lowered["retry-after"]))
-            elif lowered.get("x-ratelimit-remaining") == "0":
-                self._wait(max(float(lowered.get("x-ratelimit-reset", "0")) - time.time(), 0) + 5)
-            elif status == 429 or b"rate limit" in body.lower():
-                self._wait(60 * attempt)
-            else:
-                return status, lowered, body
-        if status >= 500:
-            raise RetentionError(f"{method} {url} still failed after 5 attempts with HTTP {status}")
-        raise BudgetExhausted(f"{method} {url} was still rate limited after 5 attempts")
+        return self._retrying(url, lambda: self._request(method, url, headers))
 
     def versions(self) -> list[Version]:
         url = f"/orgs/{self.org}/packages/container/{self.package}/versions?per_page=100"
@@ -162,19 +184,8 @@ class GitHub:
         return found
 
     def _registry(self, url: str, headers: dict[str, str]) -> tuple[int, bytes]:
-        for attempt in range(1, 6):
-            status, response_headers, body = self._request("GET", url, headers)
-            if status == 429:
-                retry_after = {k.lower(): v for k, v in response_headers.items()}.get("retry-after")
-                self._wait(float(retry_after) if retry_after else 30 * attempt)
-                continue
-            if status >= 500:
-                self._wait(10 * attempt)
-                continue
-            return status, body
-        if status == 429:
-            raise BudgetExhausted(f"the registry was still rate limiting {url} after 5 attempts")
-        raise RetentionError(f"the registry still failed {url} after 5 attempts with HTTP {status}")
+        status, _, body = self._retrying(url, lambda: self._request("GET", url, headers))
+        return status, body
 
     def _registry_auth(self) -> str:
         if self.registry_token is None:
@@ -219,17 +230,25 @@ class GitHub:
             self._wait(pause)
         if time.monotonic() > self.deadline:
             raise BudgetExhausted("the deadline passed")
-        tags = self.current_tags(version)
-        if tags is None:
-            return False
-        gained = set(tags) - set(version.tags)
-        if gained:
-            raise BudgetExhausted(
-                f"version {version.id} gained {','.join(sorted(gained))} since the listing, so the plan is stale"
-            )
-        status, _, body = self._api(
-            "DELETE", f"/orgs/{self.org}/packages/container/{self.package}/versions/{version.id}"
-        )
+        url = f"{API}/orgs/{self.org}/packages/container/{self.package}/versions/{version.id}"
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        def checked_delete() -> tuple[int, dict[str, str], bytes]:
+            tags = self.current_tags(version)
+            if tags is None:
+                return 404, {}, b""
+            gained = set(tags) - set(version.tags)
+            if gained:
+                raise BudgetExhausted(
+                    f"version {version.id} gained {','.join(sorted(gained))} since the listing, so the plan is stale"
+                )
+            return self._request("DELETE", url, headers)
+
+        status, _, body = self._retrying(url, checked_delete)
         self.last_delete = time.monotonic()
         if status in (204, 404):
             return status == 204

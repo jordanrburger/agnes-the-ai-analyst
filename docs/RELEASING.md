@@ -1285,16 +1285,20 @@ Cron `30 4 * * *` (04:30 UTC) + `workflow_dispatch`. Runs
   tagged.
 
 A version that a kept version or any version younger than 7 days references,
-directly or through another index, is never deleted. A manifest the run cannot read stops it before anything is
-deleted. Tagged versions go first, then untagged ones, each newest first, so an
-index is deleted before the manifests it references. Right before each
-deletion the run reads the version again; if it gained a tag since the listing,
-the plan is stale and the run stops. The read and the deletion are two API
-calls, so a re-tag that lands between them is not caught: a rollback or a
-promotion to a build older than 7 days that runs at the same time as retention
-can lose its image. `rollback.yml` picks the newest `stable-*` build without
-an age limit, so after a gap of more than 7 days between main builds even the
-automatic rollback can pick such a build.
+directly or through another index, is never deleted, as far as the listing at
+the start of the run shows: an index published during the run that references
+an old manifest is not seen. A manifest the run cannot read stops it before
+anything is deleted. Tagged versions go first, then untagged ones, each newest
+first; for the images `release.yml` pushes (a tagged index with untagged image
+and attestation manifests) an index is deleted before the manifests it
+references. Right before each DELETE attempt, retries included, the run reads
+the version again; if it gained a tag since the listing, the plan is stale and
+the run stops. The read and the DELETE are two API calls, so a re-tag that
+lands between them is not caught: a rollback or a promotion to a build older
+than 7 days that runs at the same time as retention can lose its image.
+`rollback.yml` picks the newest `stable-*` build without an age limit, so after
+a gap of more than 7 days between main builds even the automatic rollback can
+pick such a build.
 
 A run deletes at most 5,000 versions. GitHub also limits writes to about 500
 an hour, so a run deletes until it hits that limit, waits as the response tells
