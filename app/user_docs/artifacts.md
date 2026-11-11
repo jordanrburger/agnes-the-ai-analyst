@@ -1189,7 +1189,10 @@ with. A report starts with live data off, so its numbers appear once its
 queries are published and a mode is chosen. Per-reader numbers are computed
 when a reader first opens the report: nothing runs when you publish. If the
 version's security check is still running, the page shows the data as held and
-loads the numbers by itself when the check passes. For shared data, the first
+loads the numbers by itself when the check passes. A report built only from
+Agnes's report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
+filters) passes the check at once; a report with scripts of its own waits for
+the check to read them. For shared data, the first
 run is queued as soon as the queries and settings are valid. A new version
 with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish

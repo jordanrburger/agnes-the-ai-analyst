@@ -1397,6 +1397,34 @@ approved author (no model spend on data that could not be served anyway).
   (`<script/>` opens a script in a browser; every WHATWG JavaScript MIME
   type, `text/javascript1.0`–`1.5` included, runs, and an unknown `type` is
   read as code). Everything else is context for the model.
+- **Pages built with the report components pass on their own.** Agnes's own
+  scripts the check trusts are pinned in
+  `src/artifacts/code_review_trusted.py` (`TRUSTED_SCRIPTS`): today
+  `/_static/agnes-components.js` and `/_static/chart.umd.min.js`, each with
+  the sha256 of the file `GET /_static/{name}` serves. A file whose bytes no
+  longer match its pin is not trusted (a test fails first, so a change to
+  either file is re-audited and re-pinned in the same PR; a change that
+  alters what a pinned file does with rows also bumps `POLICY_VERSION`, so
+  approvals made under the old file are reviewed again). While the
+  automatic check is on, a document is approved by the scan without a model
+  call when its only active-content
+  marker is `<script`, and every `<script` in its raw text is exactly
+  `<script src="<trusted path>"></script>` (any quote style, ASCII
+  whitespace only, nothing between the tags), with no `<svg`, `<math`,
+  `<link` or `style` anywhere (author CSS can select on what a component
+  rendered, such as `:has()` on a row's `data-agnes-key`, and reveal a link
+  or load a font only for some values): decided on the raw text, never on what the scan's parser made of
+  it, because the parser reads attribute separators and SVG scripts
+  differently from a browser. That covers the report starter's skeleton and a page
+  of `<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>` and filters. The
+  components render rows into their own elements only (text, a table, a
+  Chart.js canvas) and link only to the reader host's own `/numbers` and
+  `/actions/{id}` pages, and nothing the author wrote runs. A page that also
+  has its own script still goes to the model, which is told on the system
+  channel what each trusted script it loads does with rows and which
+  attributes feed it; author code that reads rows back out of a component is
+  judged like any other code. Other `/_static/` scripts are not trusted:
+  `ask-helper.js`, for one, posts selected page text to its parent frame.
 - **The model** (the instance's server-side LLM, the same `ai:` resolution
   summaries use) is asked one question — can data from the live-data helper,
   or anything derived from it, leave the reader's page by any means — with
