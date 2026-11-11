@@ -1,14 +1,15 @@
 import { FileText } from '@keboola/design/icons'
-import { useQuery } from '@tanstack/react-query'
-import { ArtifactCover, SpaceStack } from '../../patterns'
+import { PageSheet, SpaceStack } from '../../patterns'
 import { useLookNext } from '../../patterns/look'
-import { useEffect, useRef, useState } from 'react'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
-import { KEYS, type FiltersApi } from './api'
+import type { FiltersApi } from './api'
 
 const FRAME_WIDTH = 1280
 const FRAME_HEIGHT = 800
+const DOC_WIDTH = 480
 export const PREVIEW_RATIO = '16 / 10'
 const MAX_LOADING = 3
 const MAX_LIVE = 16
@@ -78,6 +79,10 @@ export function coverImageUrl(row: ArtifactRowData): string | null {
   return cover_source === 'author' || cover_source === 'extracted' ? cover_url : null
 }
 
+export function isDocument(row: ArtifactRowData): boolean {
+  return row.head_source_type === 'markdown'
+}
+
 type State = 'waiting' | 'loading' | 'ready' | 'unavailable'
 
 export function ArtifactPreview({
@@ -145,8 +150,8 @@ function CoverImage({
                 display: 'block',
                 width: '100%',
                 height: '100%',
-                objectFit: 'contain',
-                objectPosition: 'center',
+                objectFit: 'cover',
+                objectPosition: 'top center',
               }
             : { display: 'block', width: '100%', height: '100%', objectFit: 'cover' }
         }
@@ -155,36 +160,63 @@ function CoverImage({
   )
 }
 
+function DocSheet({
+  row,
+  state,
+  boxRef,
+  sheetRef,
+  children,
+}: {
+  row: ArtifactRowData
+  state?: string
+  boxRef?: Ref<HTMLDivElement>
+  sheetRef?: Ref<HTMLSpanElement>
+  children?: ReactNode
+}) {
+  return (
+    <PageSheet
+      ref={boxRef}
+      aria-hidden
+      inert
+      data-preview={state}
+      title={row.title || 'Untitled artifact'}
+      summary={row.head_summary}
+      seed={row.id}
+      layout={row.head_source_type === 'html' ? 'page' : 'text'}
+      sheetRef={sheetRef}
+    >
+      {children}
+    </PageSheet>
+  )
+}
+
 function PlaceholderPreview({ row, next }: { row: ArtifactRowData; next: boolean }) {
+  if (next) return <DocSheet row={row} state="placeholder" />
   return (
     <div
       aria-hidden
       data-preview="placeholder"
-      className={next ? 'tw:relative tw:overflow-hidden' : CLASSIC_FRAME.className}
-      style={
-        next
-          ? { aspectRatio: PREVIEW_RATIO, background: T.surfaceDim }
-          : { aspectRatio: `${FRAME_WIDTH} / ${FRAME_HEIGHT}`, ...CLASSIC_FRAME.style }
-      }
+      className={CLASSIC_FRAME.className}
+      style={{ aspectRatio: `${FRAME_WIDTH} / ${FRAME_HEIGHT}`, ...CLASSIC_FRAME.style }}
     >
-      {next ? (
-        <span className="tw:absolute tw:inset-0">
-          <ArtifactCover title={row.title || 'Untitled artifact'} kind="page" seed={row.id} />
-        </span>
-      ) : (
-        <span
-          className="tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center"
-          style={{ color: T.textMuted }}
-        >
-          <FileText size={28} strokeWidth={1.5} />
-        </span>
-      )}
+      <span
+        className="tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center"
+        style={{ color: T.textMuted }}
+      >
+        <FileText size={28} strokeWidth={1.5} />
+      </span>
     </div>
   )
 }
 
 function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi; next: boolean }) {
+  const doc = next && isDocument(row)
+  const frameWidth = doc ? DOC_WIDTH : FRAME_WIDTH
+  const { dark } = useMotionEnv()
+  const scheme = useRef(dark ? 'dark' : 'light')
   const box = useRef<HTMLDivElement | null>(null)
+  const sheet = useRef<HTMLSpanElement | null>(null)
+  const [frameHeight, setFrameHeight] = useState(FRAME_HEIGHT)
   const frame = useRef<HTMLIFrameElement | null>(null)
   const release = useRef<(() => void) | null>(null)
   const freeSlot = () => {
@@ -243,14 +275,17 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
   }, [near, dead])
 
   useEffect(() => {
-    const el = box.current
+    const el = doc ? sheet.current : box.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setScale(entry.contentRect.width / FRAME_WIDTH)
+      if (!entry) return
+      const ratio = entry.contentRect.width / frameWidth
+      setScale(ratio)
+      if (doc && ratio > 0) setFrameHeight(Math.ceil(entry.contentRect.height / ratio))
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [doc, frameWidth])
 
   const version = row.head_version
   useEffect(() => {
@@ -278,7 +313,9 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
             free()
             return
           }
-          setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}&inert=1`)
+          setSrc(
+            `${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}&inert=1&scheme=${scheme.current}`,
+          )
         })
         .catch(() => {
           if (!cancelled) giveUpRef.current()
@@ -306,6 +343,38 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
   }, [src])
 
   const shown = state === 'ready'
+  const frameNode = src && state !== 'unavailable' && (
+    <iframe
+      ref={frame}
+      src={src}
+      title={`Preview of ${row.title || 'artifact'}`}
+      tabIndex={-1}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+      onLoad={() => {
+        freeSlot()
+        window.setTimeout(() => setState((s) => (s === 'loading' ? 'ready' : s)), REVEAL_DELAY_MS)
+      }}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: frameWidth,
+        height: doc ? frameHeight : FRAME_HEIGHT,
+        border: 0,
+        transform: `scale(${scale})`,
+        transformOrigin: '0 0',
+        pointerEvents: 'none',
+        opacity: shown ? 1 : 0,
+        transition: 'opacity 200ms',
+      }}
+    />
+  )
+  if (doc)
+    return (
+      <DocSheet row={row} state={state} boxRef={box} sheetRef={sheet}>
+        {frameNode}
+      </DocSheet>
+    )
   return (
     <div
       ref={box}
@@ -319,39 +388,11 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
           : { aspectRatio: `${FRAME_WIDTH} / ${FRAME_HEIGHT}`, ...CLASSIC_FRAME.style }
       }
     >
-      {src && state !== 'unavailable' && (
-        <iframe
-          ref={frame}
-          src={src}
-          title={`Preview of ${row.title || 'artifact'}`}
-          tabIndex={-1}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
-          onLoad={() => {
-            freeSlot()
-            window.setTimeout(
-              () => setState((s) => (s === 'loading' ? 'ready' : s)),
-              REVEAL_DELAY_MS,
-            )
-          }}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: FRAME_WIDTH,
-            height: FRAME_HEIGHT,
-            border: 0,
-            transform: `scale(${scale})`,
-            transformOrigin: '0 0',
-            pointerEvents: 'none',
-            opacity: shown ? 1 : 0,
-            transition: 'opacity 200ms',
-          }}
-        />
-      )}
+      {frameNode}
       {!shown &&
         (next ? (
           <span className="tw:absolute tw:inset-0">
-            <ArtifactCover title={row.title || 'Untitled artifact'} kind="page" seed={row.id} />
+            <DocSheet row={row} />
           </span>
         ) : (
           <span

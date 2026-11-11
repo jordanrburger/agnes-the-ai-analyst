@@ -3917,27 +3917,6 @@ a.app-header-logo:focus-visible {
     font-weight: var(--fw-500, 500);
 }
 
-.app-avatar {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: var(--primary-light, #eef2ff);
-    color: var(--primary, #6366f1);
-    font-size: var(--fs-13, 13px);
-    font-weight: var(--fw-600, 600);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    letter-spacing: 0.3px;
-}
-
-.app-avatar-img {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    border: 2px solid var(--border, #e5e7eb);
-}
-
 /* Top-nav entries. Both <a class="app-nav-link"> and
    <button class="app-nav-link app-nav-menu-trigger"> share this rule
    so the Admin dropdown trigger renders identical to its siblings —

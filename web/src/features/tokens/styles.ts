@@ -15,22 +15,6 @@ export const TOKEN_MAIN: CSSProperties = {
   gap: 12,
 }
 
-export const AVATAR: CSSProperties = {
-  width: 32,
-  height: 32,
-  borderRadius: '50%',
-  background: 'var(--ds-primary)',
-  color: 'var(--ds-text-inverse)',
-  fontSize: 12,
-  fontWeight: 600,
-  letterSpacing: '0.3px',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  flexShrink: 0,
-  textTransform: 'uppercase',
-}
-
 export const OWNER_EMAIL: CSSProperties = { minWidth: 0, overflowWrap: 'break-word' }
 
 export const TOKEN_TEXT: CSSProperties = { minWidth: 0 }

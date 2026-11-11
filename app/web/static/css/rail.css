@@ -2182,28 +2182,6 @@ html[data-ui-layout="rail"] .rail-user:hover {
     background: var(--rail-hover-bg);
 }
 
-/* The one rail icon whose size wasn't already pinned. Every other leading icon
-   in the column declares `flex-shrink: 0` (`.rail-i svg`, the onboarding ring,
-   the brand orb); `.app-avatar` is a shared component from style-custom.css that
-   the topnav header uses too, so the floor belongs here rather than on it.
-   It matters because the collapsed rail keeps its labels IN FLOW now (hidden,
-   not `display: none` — see the collapse section at the foot of this file): the
-   profile row's flex line became avatar + gap + label against a ~38px content
-   box, and the only shrinkable item was the avatar, which measured 19px instead
-   of 36. Expanded there is room for all three, so this changes nothing there. */
-html[data-ui-layout="rail"] .rail-user .app-avatar,
-html[data-ui-layout="rail"] .rail-user .app-avatar-img {
-    flex-shrink: 0;
-    width: 24px;
-    height: 24px;
-    /* Circular, matching the brand ORB at the other end of the column. The
-       reference this anatomy comes from uses rounded-square tiles at both ends;
-       Agnes's mark is a sphere, so squaring the avatar to copy it would make
-       the pair LESS consistent. Take the anatomy, not the radius. */
-    border-radius: var(--ds-radius-pill);
-    font-size: var(--fs-10, 10px);
-}
-
 html[data-ui-layout="rail"] .rail-user-txt {
     display: flex;
     flex-direction: column;

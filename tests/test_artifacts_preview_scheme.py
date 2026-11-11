@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.artifacts import reader_fixtures as _fx
+
+HOST = _fx.HOST
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
+reader_state = _fx.reader_state
+reader_client = _fx.reader_client
+
+SHARE = "sharE1"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "app" / "web" / "static" / "artifacts" / "preview-scheme.js"
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_an_inert_preview_is_pinned_to_the_requested_scheme(reader_client, scheme):
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed?inert=1&scheme={scheme}")
+    assert response.status_code == 200
+    tag = f'<script src="/_static/preview-scheme.js" data-scheme="{scheme}"></script>'
+    assert tag in response.text
+    assert response.text.index(tag) < response.text.index("Hello world")
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["scheme=light", "inert=1", "inert=1&scheme=sepia", "inert=0&scheme=dark", "inert=1&scheme=Dark"],
+)
+def test_the_scheme_pin_needs_an_inert_preview_and_a_known_scheme(reader_client, query):
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed?{query}")
+    assert response.status_code == 200
+    assert "preview-scheme.js" not in response.text
+
+
+def test_the_reading_page_never_carries_the_scheme_pin(reader_client):
+    response = reader_client.get(f"/p/{SHARE}/v/1?inert=1&scheme=light")
+    assert "preview-scheme.js" not in response.text
+
+
+def test_the_scheme_script_is_served_from_the_reader_host(reader_client):
+    response = reader_client.get("/_static/preview-scheme.js")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/javascript")
+
+
+_SHIM = r"""
+function list(text) { return { mediaText: text }; }
+const sheets = [
+  { media: list(''), cssRules: [
+    { media: list('(prefers-color-scheme: dark)') },
+    { media: list('screen and (prefers-color-scheme: light)') },
+    { cssRules: [ { media: list('(prefers-color-scheme:dark) and (min-width: 600px)') } ] },
+    { selectorText: 'body' },
+  ] },
+  { media: list('(prefers-color-scheme: dark)'), get cssRules() { throw new Error('cross-origin'); } },
+];
+const listeners = {};
+const asked = [];
+global.window = {
+  addEventListener(k, f) { listeners[k] = f; },
+  matchMedia(q) { asked.push(q); return { matches: q === '(min-width: 0px)', media: q }; },
+  getComputedStyle() { return { colorScheme: DECLARED }; },
+};
+global.document = {
+  currentScript: { getAttribute(k) { return k === 'data-scheme' ? SCHEME : null; } },
+  documentElement: { style: {} },
+  styleSheets: sheets,
+  querySelector() { return null; },
+  addEventListener(k, f) { listeners[k] = f; },
+};
+"""
+
+
+def _run(scheme: str, declared: str = "light dark") -> dict:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    program = (
+        f"const SCHEME = {json.dumps(scheme)};\nconst DECLARED = {json.dumps(declared)};\n"
+        + _SHIM
+        + SCRIPT.read_text()
+        + "\nlisteners.load && listeners.load();\n"
+        + "const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;\n"
+        + "console.log(JSON.stringify({ dark, scheme: document.documentElement.style.colorScheme || null, media: ["
+        + "sheets[0].cssRules[0].media.mediaText, sheets[0].cssRules[1].media.mediaText,"
+        + "sheets[0].cssRules[2].cssRules[0].media.mediaText, sheets[1].media.mediaText] }));"
+    )
+    out = subprocess.run([node, "-e", program], capture_output=True, text=True, check=True, timeout=30)
+    return json.loads(out.stdout)
+
+
+def test_a_light_pin_turns_dark_rules_off_and_light_rules_on():
+    got = _run("light")
+    assert got["scheme"] == "light"
+    assert got["dark"] is False
+    assert got["media"] == [
+        "(max-width: 0px) and (min-width: 1px)",
+        "screen and (min-width: 0px)",
+        "(max-width: 0px) and (min-width: 1px) and (min-width: 600px)",
+        "(max-width: 0px) and (min-width: 1px)",
+    ]
+
+
+def test_a_dark_pin_turns_dark_rules_on_and_light_rules_off():
+    got = _run("dark")
+    assert got["scheme"] == "dark"
+    assert got["dark"] is True
+    assert got["media"] == [
+        "(min-width: 0px)",
+        "screen and (max-width: 0px) and (min-width: 1px)",
+        "(min-width: 0px) and (min-width: 600px)",
+        "(min-width: 0px)",
+    ]
+
+
+def test_a_page_that_only_knows_light_keeps_its_own_colours():
+    got = _run("dark", declared="normal")
+    assert got["scheme"] is None
+    assert got["media"][0] == "(min-width: 0px)"
+
+
+def test_an_unknown_scheme_changes_nothing():
+    got = _run("sepia")
+    assert got["scheme"] is None
+    assert got["media"][0] == "(prefers-color-scheme: dark)"

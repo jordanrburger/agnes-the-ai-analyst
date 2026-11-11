@@ -41,22 +41,6 @@ export function relTime(s: string | null | undefined): string {
   return sign + Math.floor(days / 365) + 'y' + suf
 }
 
-export function initialsFor(email: string | null | undefined): string {
-  if (!email) return '??'
-  const clean = String(email).trim()
-  if (clean.includes('@')) {
-    const local = clean.split('@')[0] ?? ''
-    if (local.includes('.')) {
-      const parts = local.split('.').filter(Boolean)
-      const first = parts[0] ?? ''
-      const second = parts[1] ?? ''
-      return ((first[0] || '') + (second[0] || first[1] || '')).toUpperCase()
-    }
-    return ((local[0] || '') + (local[1] || '')).toUpperCase()
-  }
-  return clean.slice(0, 2).toUpperCase()
-}
-
 export function computeStatus(
   t: { revoked_at: string | null; expires_at: string | null },
   now: number,
