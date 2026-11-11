@@ -42,7 +42,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, SkipValidation
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 from starlette.concurrency import run_in_threadpool
 
 from app.api._people_search import find_people
@@ -197,6 +197,10 @@ class DataSettingsUpdate(BaseModel):
         return {k: v for k, v in self.model_dump().items() if v is not None}
 
 
+class CreateDataSettings(DataSettingsUpdate):
+    model_config = ConfigDict(extra="forbid")
+
+
 class ArtifactCreate(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     html: str | None = None
@@ -232,7 +236,7 @@ class ArtifactCreate(BaseModel):
         ),
     )
     queries: list[dict] | None = None
-    data_settings: DataSettingsUpdate | None = Field(
+    data_settings: CreateDataSettings | None = Field(
         default=None,
         description=(
             "Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the "

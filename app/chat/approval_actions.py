@@ -1245,7 +1245,8 @@ def _create(ctx: _Ctx) -> None:
     if isinstance(settings, dict) and settings:
         _data_settings_facts(ctx, settings.get, "Live data runs")
         for key in sorted(set(settings) - set(_DATA_SETTING_NAMES), key=str):
-            ctx.fact(f"Live-data setting {key}", _raw(settings[key]))
+            ctx.fact(f"Not a live-data setting: {key}", _raw(settings[key]))
+            ctx.refuse(f"{key} is not a live-data setting, so the create will be refused")
     declared = ctx.get("actions")
     if isinstance(declared, list) and declared:
         for position, action in enumerate(declared[:8], start=1):
