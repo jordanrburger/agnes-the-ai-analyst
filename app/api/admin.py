@@ -64,6 +64,14 @@ from connectors.snowflake.settings import (
 from services.teams_bot.config import TEAMS_APP_TYPES
 from src.artifacts.transfer import MAX_HTML_BYTES_CEILING
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.disk_guard_config import (
+    CHECKS as DISK_GUARD_CHECKS,
+    DEFAULT_ALERT_REMINDER_HOURS,
+    DEFAULT_FLOOR_GIB,
+    DEFAULT_FLOOR_PCT,
+    DEFAULT_MAX_WAIT_MINUTES,
+    DEFAULT_TRANSIENT_BACKOFF_MINUTES,
+)
 from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
     LIBRARY_READ_TIMEOUT_S_DEFAULT,
@@ -1727,6 +1735,19 @@ def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=(f"materialize.lock_ttl_seconds must be between {_LOCK_TTL_MIN} and {_LOCK_TTL_MAX} (got {ttl})"),
         )
+
+
+def _validate_disk_guard_section(sections: dict[str, dict[str, Any]]) -> None:
+    disk_guard = sections.get("disk_guard")
+    if not isinstance(disk_guard, dict):
+        return
+    for key, check in DISK_GUARD_CHECKS.items():
+        if disk_guard.get(key) is None:
+            continue
+        try:
+            check(disk_guard[key])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"disk_guard.{key} must be {exc}") from None
 
 
 #: ``chat.concurrency_per_user`` is a live-resolved cap
@@ -4516,6 +4537,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "auth",
     "ai",
     "materialize",
+    "disk_guard",
     "memory",
     "marketplace",
     "connectors",
@@ -4894,6 +4916,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "mcp_edge_identity": "live",
     "query": "live",
     "upload": "live",
+    "disk_guard": "live",
     "agent_runtime": "live",
     "workflows": "live",
     "knowledge": "live",
@@ -6928,6 +6951,42 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "requested with its sandbox reference kept, and the sweep retries. Read on every "
                 "call, so a save applies without a restart."
             ),
+        },
+    },
+    "disk_guard": {
+        "floor_gib": {
+            "kind": "float",
+            "default": DEFAULT_FLOOR_GIB,
+            "hint": (
+                "Free space in GiB the data disk should keep: the disk floor, together with the percentage "
+                "below. Used by the disk guard. Read on every call."
+            ),
+        },
+        "floor_pct": {
+            "kind": "float",
+            "default": DEFAULT_FLOOR_PCT,
+            "hint": (
+                "Free space as a percentage of the data disk it must keep, above 0 and up to 100. Read on every call."
+            ),
+        },
+        "transient_backoff_minutes": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [str(minutes) for minutes in DEFAULT_TRANSIENT_BACKOFF_MINUTES],
+            "hint": (
+                "Minutes to wait before each successive retry after a disk shortage, as whole numbers above 0. "
+                "Read on every call."
+            ),
+        },
+        "max_wait_minutes": {
+            "kind": "int",
+            "default": DEFAULT_MAX_WAIT_MINUTES,
+            "hint": "Longest any wait for disk lasts, in minutes: a waiting table is checked again at least this often. Read on every call.",
+        },
+        "alert_reminder_hours": {
+            "kind": "int",
+            "default": DEFAULT_ALERT_REMINDER_HOURS,
+            "hint": "Hours between reminders to admins while a disk shortage lasts. Read on every call.",
         },
     },
     "upload": {
@@ -13536,6 +13595,7 @@ def update_server_config(
 
     # Field-level constraints for sections whose values have documented ranges.
     _validate_materialize_section(request.sections)
+    _validate_disk_guard_section(request.sections)
 
     # extraction.*: field-level constraints AND the env-lock refusal (409
     # field_locked_by_deployment) for a leaf a deploy-time env var pins.
