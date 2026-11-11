@@ -1655,6 +1655,11 @@ What moves and what does not:
   checked individually, so a Space whose members the new owner cannot open
   stays hard to curate. A personal Home pin may lose its owner-only data (a database-only check of the pin's provenance that may over-report; no warning helper reads the object store).
 
+With super admin mode on, an artifact the caller cannot read is reported by id
+only (`details_hidden: true`: no title, status, data mode, warnings, lifecycle
+counts or audience gap), counted in `hidden_count`, and left out of
+`warning_counts`; the same holds for the single transfer's error body.
+
 Every result and every list row carries `warnings`. For a reassign they are
 computed from the state read under the reach lock before anything is written
 (so the agent content grants are judged against the old owner), for every artifact the lock was taken on, whatever its outcome; a

@@ -251,8 +251,9 @@ expired token" and the report stops updating. Readers keep seeing the last versi
   latest`, without the service account's token. Changing who it is shared with
   stays with the owner (the service account's token) or an admin.
 - **Hand it over** by moving it to another owner with `agnes admin artifacts
-  transfer <id> --to <user id>` (where super admin mode is on, a super admin
-  does this). Shares stay. The old service account stops being the owner and
+  transfer <id> --to <user id>` (any admin can; where super admin mode is on, an
+  admin cannot hand an artifact to themselves, and an artifact of a protected
+  account needs a super admin). Shares stay. The old service account stops being the owner and
   keeps only the access it is otherwise shared. To keep the job running under a
   new service account, move the artifact to that account and give the job its
   token.

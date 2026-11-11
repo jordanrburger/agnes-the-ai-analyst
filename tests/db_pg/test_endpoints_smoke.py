@@ -1105,8 +1105,8 @@ class TestArtifactsHandoverSmoke:
         moved = c.post(f"{self._BASE}/reassign", json=body, headers=h)
         if pg:
             assert (listed.status_code, owned.status_code, moved.status_code) == (200, 200, 200)
-            assert set(listed.json()) >= {"owners", "total_artifacts", "next_after"}
-            assert set(owned.json()) >= {"owner", "artifacts", "warning_counts", "next_after"}
+            assert set(listed.json()) >= {"data", "has_more", "next_cursor", "total_artifacts"}
+            assert set(owned.json()) >= {"data", "has_more", "next_cursor", "owner", "warning_counts", "hidden_count"}
             assert set(moved.json()) >= {"results", "moved", "remaining_owned", "next_after"}
         else:
             assert {listed.status_code, owned.status_code, moved.status_code} == {501}

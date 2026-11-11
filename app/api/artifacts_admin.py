@@ -129,6 +129,16 @@ def transfer_ownership_locked(
             return handover_in(conn, artifact_id, new_owner, expected_workflow_owner)
 
 
+def hide_private_error(error: dict | None) -> dict | None:
+    if isinstance(error, dict) and error.get("error") == "audience_exceeded":
+        return {
+            "error": "audience_exceeded",
+            "message": "the artifact's backing account does not cover the new owner",
+            "details_hidden": True,
+        }
+    return error
+
+
 @router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
 def transfer_ownership(
     artifact_id: str,
@@ -156,7 +166,16 @@ def transfer_ownership(
     def check(pub: dict) -> None:
         guard_ownership_transfer(user, str(pub.get("owner_user_id") or ""), new_owner)
 
-    transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
+    from app.artifacts.access import at_least, effective_level
+
+    before = repo.get(artifact_id)
+    unreadable = before is not None and effective_level(user, before) is None
+    try:
+        transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
+    except HTTPException as exc:
+        if unreadable and isinstance(exc.detail, dict):
+            raise HTTPException(status_code=exc.status_code, detail=hide_private_error(exc.detail)) from exc
+        raise
     updated = repo.get(artifact_id)
     log_safe(
         user_id=human_id(user),
@@ -164,8 +183,6 @@ def transfer_ownership(
         resource=artifact_id,
         params={"new_owner_user_id": new_owner, "actor_is_admin": True},
     )
-    from app.artifacts.access import at_least, effective_level
-
     if not at_least(effective_level(user, updated), "manage"):
         return JSONResponse({"id": artifact_id, "owner_user_id": new_owner, "title": None, "title_hidden": True})
     return updated

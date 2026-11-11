@@ -1317,7 +1317,7 @@ export interface paths {
          * @description Deactivated people who still own at least one artifact, newest
          *     deactivation first, with how many. Trashed and importing artifacts are not
          *     counted. ``can_reassign`` is false for an owner only a super admin may move.
-         *     Page with ``next_after``.
+         *     Page with ``next_cursor``.
          */
         get: operations["deactivated_owners_api_admin_artifacts_deactivated_owners_get"];
         put?: never;
@@ -1373,8 +1373,10 @@ export interface paths {
          * Owned By
          * @description The artifacts one person owns (any account, active or not), ordered by
          *     id, with the warnings a handover to someone else would raise.
-         *     ``warning_counts`` covers everything the person owns, not just this page.
-         *     Artifacts the caller cannot read have their title hidden.
+         *     ``warning_counts`` covers every readable artifact the person owns, not just
+         *     this page. An artifact the caller cannot read is listed by id only
+         *     (``details_hidden``) and counted in ``hidden_count``. Page with
+         *     ``next_cursor``.
          */
         get: operations["owned_by_api_admin_artifacts_owned_by__user_id__get"];
         put?: never;
@@ -54802,10 +54804,12 @@ export interface components {
         };
         /** DeactivatedOwnersResponse */
         DeactivatedOwnersResponse: {
-            /** Next After */
-            next_after?: string | null;
-            /** Owners */
-            owners: components["schemas"]["DeactivatedOwnerOut"][];
+            /** Data */
+            data: components["schemas"]["DeactivatedOwnerOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Total Artifacts */
             total_artifacts: number;
             /** Total Owners */
@@ -69966,11 +69970,16 @@ export interface components {
         /** OwnedArtifactOut */
         OwnedArtifactOut: {
             /** Data Mode */
-            data_mode: string;
+            data_mode?: string | null;
+            /**
+             * Details Hidden
+             * @default false
+             */
+            details_hidden: boolean;
             /** Id */
             id: string;
             /** Status */
-            status: string;
+            status?: string | null;
             /** Title */
             title?: string | null;
             /**
@@ -69979,18 +69988,22 @@ export interface components {
              */
             title_hidden: boolean;
             /** Warnings */
-            warnings: components["schemas"]["WarningOut"][];
+            warnings?: components["schemas"]["WarningOut"][] | null;
         };
         /** OwnedByResponse */
         OwnedByResponse: {
             /** Artifact Count */
             artifact_count: number;
-            /** Artifacts */
-            artifacts: components["schemas"]["OwnedArtifactOut"][];
             /** Can Reassign */
             can_reassign: boolean;
-            /** Next After */
-            next_after?: string | null;
+            /** Data */
+            data: components["schemas"]["OwnedArtifactOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Hidden Count */
+            hidden_count: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
             owner: components["schemas"]["OwnerOut"];
             /** Warning Counts */
             warning_counts: {
@@ -72843,6 +72856,11 @@ export interface components {
         ReassignResultOut: {
             /** Artifact Id */
             artifact_id: string;
+            /**
+             * Details Hidden
+             * @default false
+             */
+            details_hidden: boolean;
             /** Error */
             error?: {
                 [key: string]: unknown;
@@ -90424,7 +90442,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                after?: string | null;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -90517,7 +90535,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                after?: string | null;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;

@@ -47448,7 +47448,18 @@
       },
       "DeactivatedOwnersResponse": {
         "properties": {
-          "next_after": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DeactivatedOwnerOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
             "anyOf": [
               {
                 "type": "string"
@@ -47457,14 +47468,7 @@
                 "type": "null"
               }
             ],
-            "title": "Next After"
-          },
-          "owners": {
-            "items": {
-              "$ref": "#/components/schemas/DeactivatedOwnerOut"
-            },
-            "title": "Owners",
-            "type": "array"
+            "title": "Next Cursor"
           },
           "total_artifacts": {
             "title": "Total Artifacts",
@@ -47476,7 +47480,8 @@
           }
         },
         "required": [
-          "owners",
+          "data",
+          "has_more",
           "total_owners",
           "total_artifacts"
         ],
@@ -90158,16 +90163,35 @@
       "OwnedArtifactOut": {
         "properties": {
           "data_mode": {
-            "title": "Data Mode",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
+          "details_hidden": {
+            "default": false,
+            "title": "Details Hidden",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
             "type": "string"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "title": {
             "anyOf": [
@@ -90186,18 +90210,22 @@
             "type": "boolean"
           },
           "warnings": {
-            "items": {
-              "$ref": "#/components/schemas/WarningOut"
-            },
-            "title": "Warnings",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WarningOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings"
           }
         },
         "required": [
-          "id",
-          "status",
-          "data_mode",
-          "warnings"
+          "id"
         ],
         "title": "OwnedArtifactOut",
         "type": "object"
@@ -90208,18 +90236,26 @@
             "title": "Artifact Count",
             "type": "integer"
           },
-          "artifacts": {
-            "items": {
-              "$ref": "#/components/schemas/OwnedArtifactOut"
-            },
-            "title": "Artifacts",
-            "type": "array"
-          },
           "can_reassign": {
             "title": "Can Reassign",
             "type": "boolean"
           },
-          "next_after": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OwnedArtifactOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "hidden_count": {
+            "title": "Hidden Count",
+            "type": "integer"
+          },
+          "next_cursor": {
             "anyOf": [
               {
                 "type": "string"
@@ -90228,7 +90264,7 @@
                 "type": "null"
               }
             ],
-            "title": "Next After"
+            "title": "Next Cursor"
           },
           "owner": {
             "$ref": "#/components/schemas/OwnerOut"
@@ -90242,11 +90278,13 @@
           }
         },
         "required": [
+          "data",
+          "has_more",
           "owner",
           "artifact_count",
           "can_reassign",
-          "artifacts",
-          "warning_counts"
+          "warning_counts",
+          "hidden_count"
         ],
         "title": "OwnedByResponse",
         "type": "object"
@@ -98441,6 +98479,11 @@
           "artifact_id": {
             "title": "Artifact Id",
             "type": "string"
+          },
+          "details_hidden": {
+            "default": false,
+            "title": "Details Hidden",
+            "type": "boolean"
           },
           "error": {
             "anyOf": [
@@ -147513,7 +147556,7 @@
     },
     "/api/admin/artifacts/deactivated-owners": {
       "get": {
-        "description": "Deactivated people who still own at least one artifact, newest\ndeactivation first, with how many. Trashed and importing artifacts are not\ncounted. ``can_reassign`` is false for an owner only a super admin may move.\nPage with ``next_after``.",
+        "description": "Deactivated people who still own at least one artifact, newest\ndeactivation first, with how many. Trashed and importing artifacts are not\ncounted. ``can_reassign`` is false for an owner only a super admin may move.\nPage with ``next_cursor``.",
         "operationId": "deactivated_owners_api_admin_artifacts_deactivated_owners_get",
         "parameters": [
           {
@@ -147530,7 +147573,7 @@
           },
           {
             "in": "query",
-            "name": "after",
+            "name": "cursor",
             "required": false,
             "schema": {
               "anyOf": [
@@ -147541,7 +147584,7 @@
                   "type": "null"
                 }
               ],
-              "title": "After"
+              "title": "Cursor"
             }
           },
           {
@@ -147654,7 +147697,7 @@
     },
     "/api/admin/artifacts/owned-by/{user_id}": {
       "get": {
-        "description": "The artifacts one person owns (any account, active or not), ordered by\nid, with the warnings a handover to someone else would raise.\n``warning_counts`` covers everything the person owns, not just this page.\nArtifacts the caller cannot read have their title hidden.",
+        "description": "The artifacts one person owns (any account, active or not), ordered by\nid, with the warnings a handover to someone else would raise.\n``warning_counts`` covers every readable artifact the person owns, not just\nthis page. An artifact the caller cannot read is listed by id only\n(``details_hidden``) and counted in ``hidden_count``. Page with\n``next_cursor``.",
         "operationId": "owned_by_api_admin_artifacts_owned_by__user_id__get",
         "parameters": [
           {
@@ -147680,7 +147723,7 @@
           },
           {
             "in": "query",
-            "name": "after",
+            "name": "cursor",
             "required": false,
             "schema": {
               "anyOf": [
@@ -147691,7 +147734,7 @@
                   "type": "null"
                 }
               ],
-              "title": "After"
+              "title": "Cursor"
             }
           },
           {

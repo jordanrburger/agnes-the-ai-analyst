@@ -9,8 +9,8 @@ requires: artifacts
 
 When a person is deactivated, the artifacts they own stay theirs. Nobody can
 change who an artifact is shared with until it has an active owner, and a page
-whose live data ran as that person stops showing data. An admin hands the
-artifacts to another active person.
+whose live data ran as that person stops showing data. An admin does an
+**artifact handover**: the artifacts move to another active person.
 
 ## Find the artifacts
 
@@ -21,7 +21,7 @@ agnes admin artifacts owned-by <person>
 
 `deactivated-owners` lists deactivated people who still own at least one
 artifact and how many (trashed artifacts are not counted). `owned-by` lists one
-person's artifacts with the warnings below. A person who holds the super admin
+person's artifacts with the warnings below. Artifacts you cannot read (with super admin mode on, someone else's private ones) are listed by id only, without title, status or warnings. A person who holds the super admin
 or an internal-data right is a protected account: when super admin mode is on,
 only a super admin can move their artifacts.
 

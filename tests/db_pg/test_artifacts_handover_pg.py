@@ -232,10 +232,10 @@ def test_the_lists_show_deactivated_owners_and_warning_counts(world):
     world["make"](2)
     users_repo().update(id="analyst1", active=False, deactivated_at=datetime.now(UTC))
     owners = world["c"].get(f"{BASE}/deactivated-owners", headers=world["admin"]).json()
-    assert [o["owner"]["id"] for o in owners["owners"]] == ["analyst1"]
-    assert owners["owners"][0]["artifact_count"] == 2 and owners["owners"][0]["can_reassign"] is True
+    assert [o["owner"]["id"] for o in owners["data"]] == ["analyst1"]
+    assert owners["data"][0]["artifact_count"] == 2 and owners["data"][0]["can_reassign"] is True
     owned = world["c"].get(f"{BASE}/owned-by/analyst1", headers=world["admin"]).json()
-    assert owned["artifact_count"] == 2 and len(owned["artifacts"]) == 2 and owned["warning_counts"] == {}
+    assert owned["artifact_count"] == 2 and len(owned["data"]) == 2 and owned["warning_counts"] == {}
     assert world["c"].get(f"{BASE}/owned-by/ghost", headers=world["admin"]).status_code == 404
 
 
@@ -306,7 +306,7 @@ def test_titles_of_artifacts_a_content_admin_cannot_read_are_hidden(content_admi
         "/api/artifacts", json={"markdown": "# Secret plan", "title": "Secret plan"}, headers=w["owner"]
     )
     a = created.json()["id"]
-    owned = w["c"].get(f"{BASE}/owned-by/analyst1", headers=w["admin"]).json()["artifacts"]
+    owned = w["c"].get(f"{BASE}/owned-by/analyst1", headers=w["admin"]).json()["data"]
     assert owned[0]["title_hidden"] is True and owned[0]["title"] is None
     moved = _reassign(w, [a]).json()["results"][0]
     assert moved["title_hidden"] is True and moved["title"] is None
@@ -489,3 +489,52 @@ def test_the_workflow_flag_and_the_pin_warning_need_no_object_store(world, monke
     assert "owner_only_pin" in {w["code"] for w in handover_warnings(pin, _Lookups())}
     assert "owner_only_pin" not in {w["code"] for w in handover_warnings(plain, _Lookups())}
     assert "owner_only_pin" not in {w["code"] for w in handover_warnings(elsewhere, _Lookups())}
+
+
+def test_cli_reassign_of_named_artifacts_succeeds_while_others_remain_with_the_source(world, cli_client_both):
+    a, _b = world["make"](2)
+    invoke = cli_client_both["invoke"]
+    done = invoke(["admin", "artifacts", "reassign", "--from", "analyst1", "--to", "new1", "--artifact", a])
+    assert done.exit_code == 0, done.output
+    as_json = invoke(
+        ["admin", "artifacts", "reassign", "--from", "analyst1", "--to", "new1", "--artifact", a, "--json"]
+    )
+    assert as_json.exit_code == 0, as_json.output
+    everything = invoke(["admin", "artifacts", "reassign", "--from", "analyst1", "--to", "new1"])
+    assert everything.exit_code == 0, everything.output
+
+
+def test_a_content_admin_sees_private_artifacts_by_id_only_everywhere(content_admin_mode):
+    w = content_admin_mode
+    (a,) = w["make"](1)
+    owned = w["c"].get(f"{BASE}/owned-by/analyst1", headers=w["admin"]).json()
+    assert owned["data"] == [
+        {
+            "id": a,
+            "title": None,
+            "title_hidden": True,
+            "details_hidden": True,
+            "status": None,
+            "data_mode": None,
+            "warnings": None,
+        }
+    ]
+    assert owned["warning_counts"] == {} and owned["hidden_count"] == 1
+    moved = _reassign(w, [a]).json()["results"][0]
+    assert moved["outcome"] == "moved" and moved["details_hidden"] is True
+    assert moved["warnings"] is None and moved["workflow_handover"] is None
+
+
+def test_a_content_admin_gets_no_audience_gap_for_an_artifact_they_cannot_read(content_admin_mode, monkeypatch):
+    w = content_admin_mode
+    a, b = w["make"](2)
+    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda pub, **kw: False)
+    error = _reassign(w, [a]).json()["results"][0]["error"]
+    assert error == {
+        "error": "audience_exceeded",
+        "message": "the artifact's backing account does not cover the new owner",
+        "details_hidden": True,
+    }
+    single = w["c"].post(f"{BASE}/{b}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
+    assert single.status_code >= 400 and single.json()["detail"]["details_hidden"] is True
+    assert "gap" not in single.json()["detail"]

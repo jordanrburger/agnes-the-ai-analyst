@@ -1,16 +1,3 @@
-"""Artifacts handover — find the artifacts a deactivated person still owns and
-move them to another owner in bulk (TEAG-1650).
-
-**Postgres-only**: ``artifacts_repo()`` resolves first in every route, so a
-DuckDB-backed instance answers the typed ``501`` before anything runs; that
-error is never turned into per-artifact failures.
-
-Admin-only. A bulk reassign calls ``transfer_ownership_locked`` once per
-artifact, sequentially: each call takes its own reach lock and commits its own
-write transaction, so there is no batch transaction and no lock is held while
-the next artifact is processed.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -21,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.api.artifacts_admin import transfer_ownership_locked
+from app.api.artifacts_admin import hide_private_error, transfer_ownership_locked
 from app.artifacts.access import effective_levels, human_id
 from app.auth.access import require_admin, require_admin_not_agent_token
 from app.auth.super_admin import guard_ownership_transfer, guard_protected_account
@@ -65,28 +52,32 @@ class DeactivatedOwnerOut(BaseModel):
 
 
 class DeactivatedOwnersResponse(BaseModel):
-    owners: list[DeactivatedOwnerOut]
+    data: list[DeactivatedOwnerOut]
+    has_more: bool
+    next_cursor: str | None = None
     total_owners: int
     total_artifacts: int
-    next_after: str | None = None
 
 
 class OwnedArtifactOut(BaseModel):
     id: str
     title: str | None = None
     title_hidden: bool = False
-    status: str
-    data_mode: str
-    warnings: list[WarningOut]
+    details_hidden: bool = False
+    status: str | None = None
+    data_mode: str | None = None
+    warnings: list[WarningOut] | None = None
 
 
 class OwnedByResponse(BaseModel):
+    data: list[OwnedArtifactOut]
+    has_more: bool
+    next_cursor: str | None = None
     owner: OwnerOut
     artifact_count: int
     can_reassign: bool
-    artifacts: list[OwnedArtifactOut]
     warning_counts: dict[str, int]
-    next_after: str | None = None
+    hidden_count: int
 
 
 class ReassignBody(BaseModel):
@@ -100,6 +91,7 @@ class ReassignResultOut(BaseModel):
     artifact_id: str
     title: str | None = None
     title_hidden: bool = False
+    details_hidden: bool = False
     outcome: str
     error: dict[str, Any] | None = None
     warnings: list[WarningOut] | None = None
@@ -195,20 +187,19 @@ def _decode_owner_cursor(raw: str | None) -> tuple[datetime | None, str] | None:
 @router.get("/deactivated-owners", response_model=DeactivatedOwnersResponse)
 def deactivated_owners(
     limit: int = Query(100, ge=1, le=500),
-    after: str | None = Query(None),
+    cursor: str | None = Query(None),
     user: Any = Depends(require_admin),
     repo: Any = Depends(_repo),
 ) -> DeactivatedOwnersResponse:
     """Deactivated people who still own at least one artifact, newest
     deactivation first, with how many. Trashed and importing artifacts are not
     counted. ``can_reassign`` is false for an owner only a super admin may move.
-    Page with ``next_after``."""
-    cursor = _decode_owner_cursor(after)
-    rows = repo.inactive_owner_summary(after=cursor, limit=limit + 1)
+    Page with ``next_cursor``."""
+    rows = repo.inactive_owner_summary(after=_decode_owner_cursor(cursor), limit=limit + 1)
     page = rows[:limit]
     totals = repo.inactive_owner_totals()
     return DeactivatedOwnersResponse(
-        owners=[
+        data=[
             DeactivatedOwnerOut(
                 owner=OwnerOut(
                     id=str(r["id"]),
@@ -222,22 +213,28 @@ def deactivated_owners(
             )
             for r in page
         ],
+        has_more=len(rows) > limit,
+        next_cursor=_encode_owner_cursor(page[-1]) if len(rows) > limit and page else None,
         total_owners=totals["owners"],
         total_artifacts=totals["artifacts"],
-        next_after=_encode_owner_cursor(page[-1]) if len(rows) > limit and page else None,
     )
 
 
-def _warning_counts(repo: Any, owner_id: str, lookups: Lookups) -> dict[str, int]:
+def _warning_counts(repo: Any, actor: Any, owner_id: str, lookups: Lookups) -> tuple[dict[str, int], int]:
     counts: dict[str, int] = {}
+    hidden = 0
     cursor: str | None = None
     while True:
         rows = repo.owned_artifact_rows(owner_id, after=cursor, limit=1000)
+        views = _title_view(repo, actor, [r["id"] for r in rows])
         for row in rows:
+            if views.get(row["id"], (None, False))[1]:
+                hidden += 1
+                continue
             for warning in safe_handover_warnings(row, lookups):
                 counts[warning["code"]] = counts.get(warning["code"], 0) + 1
         if len(rows) < 1000:
-            return counts
+            return counts, hidden
         cursor = rows[-1]["id"]
 
 
@@ -245,43 +242,50 @@ def _warning_counts(repo: Any, owner_id: str, lookups: Lookups) -> dict[str, int
 def owned_by(
     user_id: str,
     limit: int = Query(200, ge=1, le=500),
-    after: str | None = Query(None),
+    cursor: str | None = Query(None),
     user: Any = Depends(require_admin),
     repo: Any = Depends(_repo),
 ) -> OwnedByResponse:
     """The artifacts one person owns (any account, active or not), ordered by
     id, with the warnings a handover to someone else would raise.
-    ``warning_counts`` covers everything the person owns, not just this page.
-    Artifacts the caller cannot read have their title hidden."""
+    ``warning_counts`` covers every readable artifact the person owns, not just
+    this page. An artifact the caller cannot read is listed by id only
+    (``details_hidden``) and counted in ``hidden_count``. Page with
+    ``next_cursor``."""
     from src.repositories import users_repo
 
     owner = users_repo().get_by_id(user_id)
     if owner is None:
         raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such user"})
-    rows = repo.owned_artifact_rows(user_id, after=after, limit=limit + 1)
+    rows = repo.owned_artifact_rows(user_id, after=cursor, limit=limit + 1)
     page = rows[:limit]
     lookups = Lookups()
     titles = _title_view(repo, user, [r["id"] for r in page])
     artifacts = []
     for row in page:
         title, hidden = titles.get(row["id"], (row.get("title"), False))
+        if hidden:
+            artifacts.append(OwnedArtifactOut(id=row["id"], title_hidden=True, details_hidden=True))
+            continue
         artifacts.append(
             OwnedArtifactOut(
                 id=row["id"],
                 title=title,
-                title_hidden=hidden,
                 status=row["status"],
                 data_mode=row.get("data_mode") or "none",
                 warnings=safe_handover_warnings(row, lookups),
             )
         )
+    counts, hidden_count = _warning_counts(repo, user, user_id, lookups)
     return OwnedByResponse(
+        data=artifacts,
+        has_more=len(rows) > limit,
+        next_cursor=page[-1]["id"] if len(rows) > limit and page else None,
         owner=_owner_out(owner),
         artifact_count=repo.count_owned_live(user_id),
         can_reassign=_may_reassign_from(user, user_id),
-        artifacts=artifacts,
-        warning_counts=_warning_counts(repo, user_id, lookups),
-        next_after=page[-1]["id"] if len(rows) > limit and page else None,
+        warning_counts=counts,
+        hidden_count=hidden_count,
     )
 
 
@@ -400,9 +404,18 @@ def reassign(
 
     def add(artifact_id: str, outcome: str, error: dict[str, Any] | None = None, **extra: Any) -> None:
         title, hidden = titles.get(artifact_id, (None, False))
+        if hidden:
+            extra = {"warnings": None, "workflow_handover": None}
+            error = hide_private_error(error)
         results.append(
             ReassignResultOut(
-                artifact_id=artifact_id, title=title, title_hidden=hidden, outcome=outcome, error=error, **extra
+                artifact_id=artifact_id,
+                title=title,
+                title_hidden=hidden,
+                details_hidden=hidden,
+                outcome=outcome,
+                error=error,
+                **extra,
             )
         )
 

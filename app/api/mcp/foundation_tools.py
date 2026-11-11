@@ -18801,39 +18801,40 @@ def register_foundation_tools(
         )
 
     @tool(read_only=True, title="List Deactivated Artifact Owners")
-    async def admin_artifacts_deactivated_owners(limit: int = 100, after: str | None = None) -> dict:
+    async def admin_artifacts_deactivated_owners(limit: int = 100, cursor: str | None = None) -> dict:
         """Deactivated people who still own artifacts, with how many — admin only.
 
         Args:
             limit: Page size (1 to 500, default 100).
-            after: The ``next_after`` of the previous page.
+            cursor: The ``next_cursor`` of the previous page.
 
-        Returns ``{owners: [{owner, artifact_count, can_reassign}], total_owners,
-        total_artifacts, next_after}``. Mirrors
+        Returns ``{data: [{owner, artifact_count, can_reassign}], has_more,
+        next_cursor, total_owners, total_artifacts}``. Mirrors
         ``GET /api/admin/artifacts/deactivated-owners`` and
         ``agnes admin artifacts deactivated-owners``.
         """
         params: dict[str, Any] = {"limit": limit}
-        if after:
-            params["after"] = after
+        if cursor:
+            params["cursor"] = cursor
         return await _artifact_call("get", "/api/admin/artifacts/deactivated-owners", params=params)
 
     @tool(read_only=True, title="List Artifacts Owned By a Person")
-    async def admin_artifacts_owned_by(user_id: str, limit: int = 200, after: str | None = None) -> dict:
+    async def admin_artifacts_owned_by(user_id: str, limit: int = 200, cursor: str | None = None) -> dict:
         """The artifacts one person owns, with the warnings a handover raises — admin only.
 
         Args:
             user_id: The person's user id (active or not).
             limit:   Page size (1 to 500, default 200).
-            after:   The ``next_after`` of the previous page.
+            cursor:  The ``next_cursor`` of the previous page.
 
-        Returns ``{owner, artifact_count, can_reassign, artifacts, warning_counts,
-        next_after}``. Mirrors ``GET /api/admin/artifacts/owned-by/{user_id}`` and
+        Returns ``{data: [artifacts], has_more, next_cursor, owner, artifact_count,
+        can_reassign, warning_counts, hidden_count}``; an artifact the caller cannot
+        read has ``details_hidden: true`` and no status, data mode or warnings. Mirrors ``GET /api/admin/artifacts/owned-by/{user_id}`` and
         ``agnes admin artifacts owned-by``.
         """
         params: dict[str, Any] = {"limit": limit}
-        if after:
-            params["after"] = after
+        if cursor:
+            params["cursor"] = cursor
         return await _artifact_call("get", f"/api/admin/artifacts/owned-by/{_path_segment(user_id)}", params=params)
 
     @tool(read_only=False, idempotent=False, title="Update Owner Of A Person's Artifacts (Reassign)")

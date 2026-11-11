@@ -20,6 +20,8 @@ from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_p
 admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC, store credentials", no_args_is_help=True)
 
 _BASE = "/api/admin/artifacts"
+_PANEL_OWNERSHIP = "Ownership"
+_PANEL_OPERATIONS = "Usage, review and storage"
 REASSIGN_TIMEOUT_S = 120.0
 
 
@@ -44,7 +46,7 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
-@admin_artifacts_app.command("usage")
+@admin_artifacts_app.command("usage", rich_help_panel=_PANEL_OPERATIONS)
 def usage(as_json: bool = typer.Option(False, "--json")):
     """Stored bytes and version counts per owner and for the instance."""
     resp = api_get(f"{_BASE}/usage")
@@ -68,7 +70,7 @@ def usage(as_json: bool = typer.Option(False, "--json")):
         )
 
 
-@admin_artifacts_app.command("transfer")
+@admin_artifacts_app.command("transfer", rich_help_panel=_PANEL_OWNERSHIP)
 def transfer(
     artifact_id: str = typer.Argument(...),
     to: str = typer.Option(..., "--to", help="New owner user id"),
@@ -94,75 +96,94 @@ def resolve_user_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
-def _page_all(path: str, key: str, params: dict | None = None) -> tuple[list[dict], dict]:
-    items: list[dict] = []
-    after: str | None = None
-    last: dict = {}
-    while True:
-        query = dict(params or {})
-        if after:
-            query["after"] = after
-        resp = api_get(path, params=query)
-        if resp.status_code != 200:
-            _fail(resp)
-        last = resp.json()
-        items.extend(last.get(key) or [])
-        after = last.get("next_after")
-        if not after:
-            return items, last
-
-
 def _owner_label(owner: dict) -> str:
     return owner.get("email") or owner.get("name") or owner.get("id") or ""
 
 
-@admin_artifacts_app.command("deactivated-owners")
-def deactivated_owners(as_json: bool = typer.Option(False, "--json")):
-    """Deactivated people who still own artifacts, and how many.
-
-    Calls `GET /api/admin/artifacts/deactivated-owners`."""
-    owners, last = _page_all(f"{_BASE}/deactivated-owners", "owners")
-    if as_json:
-        typer.echo(json.dumps({"owners": owners, "total_artifacts": last.get("total_artifacts", 0)}, indent=2))
-        return
-    if not owners:
-        typer.echo("No deactivated person owns an artifact.")
-        return
-    typer.echo(f"{'PERSON':<40} {'ID':<38} {'ARTIFACTS':<10}REASSIGN")
-    for row in owners:
-        owner = row["owner"]
-        typer.echo(
-            f"{_owner_label(owner):<40} {owner['id']:<38} {row['artifact_count']:<10}"
-            f"{'yes' if row.get('can_reassign') else 'super admin only'}"
-        )
-    typer.echo(f"{last.get('total_artifacts', 0)} artifact(s) in total.")
+def _get_page(path: str, limit: int, cursor: str | None) -> dict:
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(path, params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
 
 
-@admin_artifacts_app.command("owned-by")
-def owned_by(
-    user: str = typer.Argument(..., help="User id or email"),
+def _more_hint(body: dict) -> None:
+    if body.get("has_more"):
+        typer.echo(f"More results: repeat with --cursor {body.get('next_cursor')}")
+
+
+@admin_artifacts_app.command("deactivated-owners", rich_help_panel=_PANEL_OWNERSHIP)
+def deactivated_owners(
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Most people to list"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """The artifacts one person owns, with what a handover would change.
+    """List deactivated people who still own artifacts.
+
+    Shows how many each owns and whether you may hand them over. This is
+    server-only: owners and artifacts live on the server, there is no local
+    copy to search. Output ends with `source: server`.
+
+    Calls `GET /api/admin/artifacts/deactivated-owners`."""
+    body = _get_page(f"{_BASE}/deactivated-owners", limit, cursor)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    owners = body.get("data") or []
+    if not owners:
+        typer.echo("No deactivated person owns an artifact.")
+    else:
+        typer.echo(f"{'PERSON':<40} {'ID':<38} {'ARTIFACTS':<10}HAND OVER")
+        for row in owners:
+            owner = row["owner"]
+            typer.echo(
+                f"{_owner_label(owner):<40} {owner['id']:<38} {row['artifact_count']:<10}"
+                f"{'yes' if row.get('can_reassign') else 'super admin only'}"
+            )
+        typer.echo(f"{body.get('total_artifacts', 0)} artifact(s) in total.")
+    _more_hint(body)
+    typer.echo("source: server")
+
+
+@admin_artifacts_app.command("owned-by", rich_help_panel=_PANEL_OWNERSHIP)
+def owned_by(
+    user: str = typer.Argument(..., help="User id or email"),
+    limit: int = typer.Option(200, "--limit", min=1, max=500, help="Most artifacts to list"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the artifacts one person owns.
+
+    Shows what an artifact handover would change for each. This is
+    server-only: ownership lives on the server, there is no local copy to
+    search. Output ends with `source: server`. Artifacts you cannot read are
+    listed by id only.
 
     Calls `GET /api/admin/artifacts/owned-by/{user_id}`."""
-    uid = resolve_user_id(user)
-    artifacts, last = _page_all(f"{_BASE}/owned-by/{uid}", "artifacts", {"limit": 500})
+    body = _get_page(f"{_BASE}/owned-by/{resolve_user_id(user)}", limit, cursor)
     if as_json:
-        typer.echo(json.dumps({**last, "artifacts": artifacts, "next_after": None}, indent=2, default=str))
+        typer.echo(json.dumps(body, indent=2, default=str))
         return
-    owner = last.get("owner") or {}
-    typer.echo(f"{_owner_label(owner)}: {last.get('artifact_count', 0)} artifact(s)")
+    typer.echo(f"{_owner_label(body.get('owner') or {})}: {body.get('artifact_count', 0)} artifact(s)")
     typer.echo(f"{'ID':<40} {'STATUS':<8} {'DATA':<8} TITLE / WARNINGS")
-    for row in artifacts:
-        title = row.get("title") if not row.get("title_hidden") else "(title hidden)"
+    for row in body.get("data") or []:
+        if row.get("details_hidden"):
+            typer.echo(f"{row['id']:<40} {'-':<8} {'-':<8} (details hidden)")
+            continue
         codes = ", ".join(w["code"] for w in row.get("warnings") or [])
         typer.echo(
-            f"{row['id']:<40} {row['status']:<8} {row['data_mode']:<8} {title or ''}"
+            f"{row['id']:<40} {row['status']:<8} {row['data_mode']:<8} {row.get('title') or ''}"
             + (f"  [{codes}]" if codes else "")
         )
-    for code, count in sorted((last.get("warning_counts") or {}).items()):
+    for code, count in sorted((body.get("warning_counts") or {}).items()):
         typer.echo(f"warning {code}: {count} artifact(s)")
+    if body.get("hidden_count"):
+        typer.echo(f"{body['hidden_count']} artifact(s) you cannot read are not counted in the warnings.")
+    _more_hint(body)
+    typer.echo("source: server")
 
 
 def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None) -> dict:
@@ -209,7 +230,13 @@ def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None)
     return {"results": results, **totals, "remaining_owned": remaining, "not_attempted": unattempted}
 
 
-def print_reassign_summary(summary: dict) -> bool:
+def reassign_succeeded(summary: dict, explicit: bool) -> bool:
+    if summary["failed"] or summary["skipped"] or summary["not_attempted"]:
+        return False
+    return explicit or not summary["remaining_owned"]
+
+
+def print_reassign_summary(summary: dict, explicit: bool = False) -> bool:
     typer.echo(f"{'ARTIFACT':<40} {'OUTCOME':<18} DETAIL")
     for row in summary["results"]:
         error = row.get("error") or {}
@@ -220,30 +247,36 @@ def print_reassign_summary(summary: dict) -> bool:
         f"moved {summary['moved']}, already owned {summary['already_owned']}, skipped {summary['skipped']}, "
         f"failed {summary['failed']}, still owned by the source {summary['remaining_owned']}"
     )
-    return not (summary["failed"] or summary["skipped"] or summary["remaining_owned"] or summary["not_attempted"])
+    return reassign_succeeded(summary, explicit)
 
 
-@admin_artifacts_app.command("reassign")
+@admin_artifacts_app.command("reassign", rich_help_panel=_PANEL_OWNERSHIP)
 def reassign(
     from_user: str = typer.Option(..., "--from", help="User id or email the artifacts come from"),
     to: str = typer.Option(..., "--to", help="User id or email of the new owner (must be active)"),
     artifact: list[str] = typer.Option(None, "--artifact", help="Move only this artifact (repeatable); default: all"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Move one person's artifacts to another owner. Exits 1 when any artifact failed or remains.
+    """Move one person's artifacts to another owner.
+
+    This is an artifact handover: sharing stays, live data is not switched, and
+    some automation needs setting up again. Without --artifact it moves
+    everything the person still owns and exits 1 when anything failed or
+    remains; with --artifact it exits 1 only when a named artifact was not moved.
 
     Calls `POST /api/admin/artifacts/reassign` in batches of up to 100."""
+    explicit = bool(artifact)
     summary = reassign_artifacts(resolve_user_id(from_user), resolve_user_id(to), list(artifact) if artifact else None)
     if as_json:
         typer.echo(json.dumps(summary, indent=2, default=str))
-        ok = not (summary["failed"] or summary["skipped"] or summary["remaining_owned"] or summary["not_attempted"])
+        ok = reassign_succeeded(summary, explicit)
     else:
-        ok = print_reassign_summary(summary)
+        ok = print_reassign_summary(summary, explicit)
     if not ok:
         raise typer.Exit(1)
 
 
-@admin_artifacts_app.command("code-review")
+@admin_artifacts_app.command("code-review", rich_help_panel=_PANEL_OPERATIONS)
 def code_review_decide(
     artifact_id: str = typer.Argument(...),
     approve: bool = typer.Option(False, "--approve", help="Release the version's viewer data despite the check"),
@@ -272,7 +305,7 @@ def code_review_decide(
     )
 
 
-@admin_artifacts_app.command("audience")
+@admin_artifacts_app.command("audience", rich_help_panel=_PANEL_OPERATIONS)
 def audience(
     service_account_id: str = typer.Argument(...),
     groups: str | None = typer.Option(None, "--groups", help="Comma-separated group ids this account may serve"),
@@ -302,7 +335,7 @@ def audience(
     typer.echo(f"service_account_id={row.get('service_account_id')} group_ids={row.get('group_ids')}")
 
 
-@admin_artifacts_app.command("gc")
+@admin_artifacts_app.command("gc", rich_help_panel=_PANEL_OPERATIONS)
 def gc():
     """Run the artifacts garbage-collection sweep now.
 
@@ -340,7 +373,7 @@ def _read_headers_value() -> str:
     return sys.stdin.readline().rstrip("\n")
 
 
-@admin_artifacts_app.command("telemetry-headers")
+@admin_artifacts_app.command("telemetry-headers", rich_help_panel=_PANEL_OPERATIONS)
 def telemetry_headers(
     action: str = typer.Argument(..., help="set | clear | status"),
 ):
@@ -400,7 +433,7 @@ def _echo_store_credentials(body: dict, as_json: bool) -> None:
     )
 
 
-@admin_artifacts_app.command("store-credentials")
+@admin_artifacts_app.command("store-credentials", rich_help_panel=_PANEL_OPERATIONS)
 def store_credentials(
     action: str = typer.Argument(..., help="set | clear | status"),
     as_json: bool = typer.Option(False, "--json"),
@@ -438,7 +471,7 @@ def store_credentials(
         raise typer.Exit(2)
 
 
-@admin_artifacts_app.command("store-probe")
+@admin_artifacts_app.command("store-probe", rich_help_panel=_PANEL_OPERATIONS)
 def store_probe(as_json: bool = typer.Option(False, "--json")):
     """Test the artifact object store now, write access included.
 
@@ -460,7 +493,7 @@ def store_probe(as_json: bool = typer.Option(False, "--json")):
         raise typer.Exit(1)
 
 
-@admin_artifacts_app.command("telemetry-test")
+@admin_artifacts_app.command("telemetry-test", rich_help_panel=_PANEL_OPERATIONS)
 def telemetry_test(as_json: bool = typer.Option(False, "--json")):
     """Send one synthetic OTLP record to the configured endpoint now.
 
@@ -478,7 +511,7 @@ def telemetry_test(as_json: bool = typer.Option(False, "--json")):
     )
 
 
-@admin_artifacts_app.command("telemetry-status")
+@admin_artifacts_app.command("telemetry-status", rich_help_panel=_PANEL_OPERATIONS)
 def telemetry_status(as_json: bool = typer.Option(False, "--json")):
     """Show the delivery health of workspace usage telemetry.
 
