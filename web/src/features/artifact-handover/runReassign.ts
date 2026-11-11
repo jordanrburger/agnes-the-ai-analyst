@@ -5,7 +5,7 @@ import type { ReassignRequest, ReassignResponse, ReassignResult, ReassignRun } f
 const BATCH = 100
 
 function empty(): ReassignRun {
-  return { moved: 0, alreadyOwned: 0, skipped: 0, failed: 0, remaining: null, results: [] }
+  return { moved: 0, alreadyOwned: 0, skipped: 0, failed: 0, remaining: null, results: [], unresolved: [] }
 }
 
 function add(run: ReassignRun, page: ReassignResponse, results: ReassignResult[], retried = 0) {
@@ -17,9 +17,15 @@ function add(run: ReassignRun, page: ReassignResponse, results: ReassignResult[]
   run.results.push(...results)
 }
 
-async function drain(client: HandoverApi, request: ReassignRequest, run: ReassignRun) {
+async function drain(
+  client: HandoverApi,
+  request: ReassignRequest,
+  run: ReassignRun,
+  stopped: () => boolean,
+) {
   let after: string | undefined
   for (;;) {
+    if (stopped()) return
     const page = await client.reassign({
       from_user_id: request.from,
       new_owner_user_id: request.to,
@@ -37,9 +43,12 @@ async function explicit(
   request: ReassignRequest,
   ids: string[],
   run: ReassignRun,
+  stopped: () => boolean,
 ) {
   let pending = ids
   while (pending.length > 0) {
+    run.unresolved = pending
+    if (stopped()) return
     const chunk = pending.slice(0, BATCH)
     const page = await client.reassign({
       from_user_id: request.from,
@@ -54,25 +63,45 @@ async function explicit(
       page.results.filter((result) => result.outcome !== 'not_attempted'),
       stalled ? 0 : waiting.length,
     )
+    pending = [...waiting.map((result) => result.artifact_id), ...pending.slice(BATCH)]
     if (stalled) {
       run.results.push(...waiting)
+      run.unresolved = pending
       run.error = 'The server stopped before it started on the rest. Run the reassign again.'
       return
     }
-    pending = [...waiting.map((result) => result.artifact_id), ...pending.slice(BATCH)]
   }
+  run.unresolved = []
 }
 
 export async function runReassign(
   client: HandoverApi,
   request: ReassignRequest,
+  stopped: () => boolean = () => false,
 ): Promise<ReassignRun> {
   const run = empty()
   try {
-    if (request.ids === null) await drain(client, request, run)
-    else await explicit(client, request, request.ids, run)
+    if (request.ids === null) await drain(client, request, run, stopped)
+    else await explicit(client, request, request.ids, run, stopped)
   } catch (error) {
     run.error = humanError(error)
   }
   return run
+}
+
+export function mergeRuns(previous: ReassignRun, next: ReassignRun): ReassignRun {
+  const replaced = new Set(next.results.map((result) => result.artifact_id))
+  return {
+    moved: previous.moved + next.moved,
+    alreadyOwned: previous.alreadyOwned + next.alreadyOwned,
+    skipped: next.skipped,
+    failed: next.failed + previous.results.filter((r) => r.outcome === 'failed' && !replaced.has(r.artifact_id)).length,
+    remaining: next.remaining,
+    results: [
+      ...previous.results.filter((result) => !replaced.has(result.artifact_id)),
+      ...next.results,
+    ],
+    unresolved: next.unresolved,
+    error: next.error,
+  }
 }

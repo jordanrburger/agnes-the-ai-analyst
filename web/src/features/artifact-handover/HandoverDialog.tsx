@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { DialogShell, IndexBody, LoadMore, Note, type Column } from '../../patterns'
 import type { PersonOption } from '../../patterns/PersonPicker'
@@ -9,8 +9,14 @@ import { toast } from '../../patterns/toast'
 import { handoverApi } from './api'
 import { AdminPersonPicker } from './AdminPersonPicker'
 import { artifactTitle, countWarnings, outcomeText, personName, warningLines } from './copy'
-import { runReassign } from './runReassign'
-import type { HandoverPerson, OwnedArtifact, ReassignResult, ReassignRun } from './types'
+import { mergeRuns, runReassign } from './runReassign'
+import type {
+  HandoverPerson,
+  OwnedArtifact,
+  ReassignRequest,
+  ReassignResult,
+  ReassignRun,
+} from './types'
 
 export const OWNED_KEY = ['artifact-handover', 'owned'] as const
 
@@ -76,6 +82,9 @@ function RunSummary({ run }: { run: ReassignRun }) {
         : remaining === 0
           ? 'Nothing is left with the previous owner.'
           : `${pluralize(remaining, 'artifact is', 'artifacts are')} still owned by the previous owner.`}
+      {run.unresolved.length > 0
+        ? ` ${pluralize(run.unresolved.length, 'artifact has', 'artifacts have')} no confirmed result yet; trying again is safe.`
+        : ''}
       {run.error ? ` ${run.error}` : ''}
     </Note>
   )
@@ -102,6 +111,14 @@ export function HandoverDialog({
   const [scope, setScope] = useState<'all' | 'selected'>('all')
   const [run, setRun] = useState<ReassignRun | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
+  const [lastRequest, setLastRequest] = useState<ReassignRequest | null>(null)
+  const unmounted = useRef(false)
+  useEffect(() => {
+    unmounted.current = false
+    return () => {
+      unmounted.current = true
+    }
+  }, [])
 
   const owned = useInfiniteQuery({
     queryKey: [...OWNED_KEY, person.id],
@@ -116,13 +133,15 @@ export function HandoverDialog({
   const canReassign = head?.can_reassign === true
 
   const reassign = useMutation({
-    mutationFn: () =>
-      runReassign(client, {
-        from: person.id,
-        to: newOwner?.id ?? '',
-        ids: scope === 'all' ? null : [...selected],
-      }),
-    onSuccess: (result) => {
+    mutationFn: ({ request }: { request: ReassignRequest; previous: ReassignRun | null }) =>
+      runReassign(client, request, () => unmounted.current),
+    onMutate: ({ request }) => setLastRequest(request),
+    onSuccess: (next, { previous }) => {
+      void queryClient.invalidateQueries({ queryKey: OWNED_KEY })
+      void queryClient.invalidateQueries({ queryKey: ['artifact-handover', 'owners'] })
+      onChanged?.()
+      if (unmounted.current) return
+      const result = previous ? mergeRuns(previous, next) : next
       setRun(result)
       setPhase('done')
       toast.success(
@@ -131,9 +150,6 @@ export function HandoverDialog({
           : `${pluralize(result.moved, 'artifact')} moved`,
       )
       setSelected(new Set())
-      void queryClient.invalidateQueries({ queryKey: OWNED_KEY })
-      void queryClient.invalidateQueries({ queryKey: ['artifact-handover', 'owners'] })
-      onChanged?.()
     },
   })
 
@@ -200,7 +216,22 @@ export function HandoverDialog({
             Back to the artifacts
           </Button>
         )}
-        <Button type="button" variant="primary" onClick={onClose}>
+        {lastRequest && (run.unresolved.length > 0 || (lastRequest.ids === null && run.error)) && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={reassign.isPending}
+            onClick={() =>
+              reassign.mutate({
+                request: { ...lastRequest, ids: lastRequest.ids === null ? null : run.unresolved },
+                previous: run,
+              })
+            }
+          >
+            {reassign.isPending ? 'Trying again…' : 'Try again'}
+          </Button>
+        )}
+        <Button type="button" variant="primary" disabled={reassign.isPending} onClick={onClose}>
           Close
         </Button>
       </>
@@ -244,7 +275,16 @@ export function HandoverDialog({
           type="button"
           variant="primary"
           disabled={reassign.isPending}
-          onClick={() => reassign.mutate()}
+          onClick={() =>
+            reassign.mutate({
+              request: {
+                from: person.id,
+                to: newOwner?.id ?? '',
+                ids: scope === 'all' ? null : [...selected],
+              },
+              previous: null,
+            })
+          }
         >
           {reassign.isPending ? 'Handing over…' : `Hand over ${pluralize(count, 'artifact')}`}
         </Button>

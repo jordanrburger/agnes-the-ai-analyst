@@ -27,5 +27,6 @@ export interface ReassignRun {
   failed: number
   remaining: number | null
   results: ReassignResult[]
+  unresolved: string[]
   error?: string
 }
