@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
@@ -16,6 +16,7 @@ import { useUrlSearchTerm } from '../../patterns/listState'
 import {
   adminDirectoryApi,
   correctionsKey,
+  nextCorrectionsOffset,
   orphansKey,
   sourcesKey,
 } from '../../features/admin-directory/api'
@@ -71,9 +72,11 @@ function AdminDirectoryRoute() {
 
   const sources = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
   const peopleOn = bootstrap.flags?.guards.people === true
-  const corrections = useQuery({
+  const corrections = useInfiniteQuery({
     queryKey: correctionsKey,
-    queryFn: client.corrections,
+    queryFn: ({ pageParam }) => client.corrections(pageParam),
+    initialPageParam: 0,
+    getNextPageParam: nextCorrectionsOffset,
     enabled: peopleOn,
   })
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans, enabled: peopleOn })
@@ -88,7 +91,8 @@ function AdminDirectoryRoute() {
   )
   const sourceRows = { ...sources, data: rows }
 
-  const openReports = corrections.data?.open_count ?? 0
+  const openReports = corrections.data?.pages[0]?.open_count ?? 0
+  const correctionItems = corrections.data?.pages.flatMap((page) => page.items) ?? []
   const orphanRows = orphans.data?.items ?? []
   const items: NoteItem[] = []
   if (openReports > 0)
@@ -96,7 +100,7 @@ function AdminDirectoryRoute() {
       id: 'adm-dir-corrections',
       tone: 'warn',
       title: pluralize(openReports, 'correction report'),
-      detail: correctionNames(corrections.data?.items ?? []),
+      detail: correctionNames(correctionItems),
       action: { label: 'Review', onClick: () => setReviewing(true) },
     })
   if (corrections.isError)

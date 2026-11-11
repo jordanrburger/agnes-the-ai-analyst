@@ -1,8 +1,14 @@
 import { Button, ButtonGroup } from '@keboola/design'
-import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQueryClient,
+  type InfiniteData,
+  type UseInfiniteQueryResult,
+} from '@tanstack/react-query'
 import {
   AppLink,
   FactList,
+  LoadMore,
   Note,
   SidePanelSection,
   StateView,
@@ -76,17 +82,22 @@ function outcome({ row, decision }: Decision): string {
 
 export interface CorrectionsPanelProps {
   client: AdminDirectoryApi
-  query: UseQueryResult<CorrectionList>
+  query: UseInfiniteQueryResult<InfiniteData<CorrectionList>>
 }
 
 export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
   const queryClient = useQueryClient()
   const drop = (id: string) =>
-    queryClient.setQueryData<CorrectionList>(correctionsKey, (current) =>
+    queryClient.setQueryData<InfiniteData<CorrectionList>>(correctionsKey, (current) =>
       current
         ? {
-            items: current.items.filter((item) => item.id !== id),
-            open_count: Math.max(0, current.open_count - 1),
+            ...current,
+            pages: current.pages.map((page) => ({
+              ...page,
+              items: page.items.filter((item) => item.id !== id),
+              open_count: Math.max(0, page.open_count - 1),
+              total: Math.max(0, page.total - 1),
+            })),
           }
         : current,
     )
@@ -116,7 +127,10 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
         The correction reports did not load.
       </Note>
     )
-  const items = query.data.items.filter((item) => item.state === 'open')
+  const items = query.data.pages
+    .flatMap((page) => page.items)
+    .filter((item) => item.state === 'open')
+  const total = query.data.pages[0]?.total ?? items.length
   if (items.length === 0)
     return <StateView state="empty" message="No correction reports wait for a decision." />
   const busy = decide.isPending ? decide.variables?.row.id : undefined
@@ -152,6 +166,14 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
           </ButtonGroup>
         </SidePanelSection>
       ))}
+      <LoadMore
+        hasMore={query.hasNextPage}
+        busy={query.isFetchingNextPage}
+        onLoad={() => void query.fetchNextPage()}
+        label="Show more reports"
+        busyLabel="Loading more reports…"
+        shown={{ count: items.length, noun: `of ${String(total)} reports` }}
+      />
     </>
   )
 }

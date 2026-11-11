@@ -4976,7 +4976,7 @@ transfer each one with `POST /api/admin/agents/{agent_id}/transfer-ownership`. O
 orphaned agents are Needs-you items in the admin queue. An import named `admin` answers
 `422 directory_source_reserved`. Audited as `directory.corrections_read`,
 `directory.correction_decide` and `directory.orphans_read`. CLI: `agnes admin directory corrections
-[--all]`, `agnes admin directory decide CORRECTION_ID apply|decline`, `agnes admin directory orphans`
+[--all] [--limit N] [--offset N]` (it says which reports of how many it shows), `agnes admin directory decide CORRECTION_ID apply|decline`, `agnes admin directory orphans`
 (it prints the `agnes admin agents transfer` command for each candidate). No MCP tool: the directory's
 admin queue stays admin-only.
 

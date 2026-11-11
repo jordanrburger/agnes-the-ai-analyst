@@ -238,6 +238,9 @@ export interface CorrectionOut {
 export interface CorrectionList {
   items: CorrectionOut[]
   open_count: number
+  total: number
+  limit: number
+  offset: number
 }
 
 export interface CorrectionDecision {

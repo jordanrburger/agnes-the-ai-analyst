@@ -268,7 +268,8 @@ them, **Settings** shows who is left out of People and whether help counts show
 on cards, with **Change** to Admin → Settings → Privacy. At the top it shows the
 two things that need an admin:
 
-- **N correction reports · Review.** Review shows each report with the current
+- **N correction reports · Review.** Review shows the reports a hundred at a
+  time, with how many of all of them are shown and **Show more reports**, each with the current
   value and where it came from ("from the hr import", "an admin edit"), the
   proposed value, the reporter and their note. **Apply** writes the value as an
   admin edit of that one field for that one person, which a later import or

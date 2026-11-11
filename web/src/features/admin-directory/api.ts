@@ -14,6 +14,12 @@ export const ADMIN_DIRECTORY_KEY = ['admin-directory'] as const
 export const sourcesKey = [...ADMIN_DIRECTORY_KEY, 'sources'] as const
 export const correctionsKey = [...ADMIN_DIRECTORY_KEY, 'corrections'] as const
 export const orphansKey = [...ADMIN_DIRECTORY_KEY, 'orphans'] as const
+export const CORRECTIONS_PAGE = 100
+
+export function nextCorrectionsOffset(page: CorrectionList): number | undefined {
+  const next = page.offset + page.items.length
+  return page.items.length > 0 && next < page.total ? next : undefined
+}
 
 async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
   const res = await sessionFetch(path, {
@@ -48,7 +54,11 @@ export function adminDirectoryApi(api: ApiClient) {
   return {
     sources: async (): Promise<DirectorySource[]> =>
       (await unwrap(api.GET('/api/admin/directory/sources'))).sources,
-    corrections: (): Promise<CorrectionList> => call('GET', '/api/admin/directory/corrections'),
+    corrections: (offset = 0): Promise<CorrectionList> =>
+      call(
+        'GET',
+        `/api/admin/directory/corrections?limit=${CORRECTIONS_PAGE}&offset=${String(offset)}`,
+      ),
     decide: (id: string, decision: 'apply' | 'decline'): Promise<CorrectionOut> =>
       call('POST', `/api/admin/directory/corrections/${encodeURIComponent(id)}/decide`, {
         decision,

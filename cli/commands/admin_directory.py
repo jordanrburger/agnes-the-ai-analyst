@@ -158,10 +158,15 @@ def _who(ref: dict | None) -> str:
 @admin_directory_app.command("corrections")
 def corrections(
     show_all: bool = typer.Option(False, "--all", help="Also show applied and declined reports"),
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many reports to show, at most 200"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Reports to skip (the next page)"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """List the reports people made about a wrong manager, unit or title."""
-    resp = api_get(f"{BASE}/corrections", params={"state": "all" if show_all else "open"})
+    resp = api_get(
+        f"{BASE}/corrections",
+        params={"state": "all" if show_all else "open", "limit": limit, "offset": offset},
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -169,9 +174,14 @@ def corrections(
         typer.echo(json.dumps(body, indent=2))
         return
     if not body["items"]:
+        if body["total"] > 0:
+            typer.echo(f"No reports after the first {body['total']}; lower --offset.")
+            return
         typer.echo("No correction reports yet." if show_all else "No correction reports wait for a decision.")
         return
-    typer.echo(f"{body['open_count']} open")
+    shown = len(body["items"])
+    first = body["offset"] + 1
+    typer.echo(f"{body['open_count']} open; reports {first}-{first + shown - 1} of {body['total']} shown")
     for item in body["items"]:
         current = item.get("current") or "nothing"
         source = f" from {item['current_source']}" if item.get("current_source") else ""
@@ -181,6 +191,8 @@ def corrections(
         )
         if item.get("note"):
             typer.echo(f"  note: {item['note']}")
+    if body["offset"] + shown < body["total"]:
+        typer.echo(f"More reports: add --offset {body['offset'] + shown}")
     typer.echo("Decide with: agnes admin directory decide CORRECTION_ID apply|decline")
 
 

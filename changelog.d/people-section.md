@@ -44,7 +44,8 @@
   deactivated are listed with their backup and the owner's manager as candidates
   for the existing transfer. Both are Needs-you items in the admin queue and on
   the new Admin → Directory page (`/admin/directory`), which lists the directory
-  sources, lets an admin Review and apply or decline each report, and Transfer
+  sources, lets an admin Review and apply or decline each report (a hundred at a
+  time, with Show more; `agnes admin directory corrections --limit --offset`), and Transfer
   each orphaned agent to its backup or the former owner's manager on its own.
 - **For agents and scripts.** `GET /api/directory/people` and `/units`,
   `agnes directory search|units`, MCP `directory_search` and `directory_units`;
