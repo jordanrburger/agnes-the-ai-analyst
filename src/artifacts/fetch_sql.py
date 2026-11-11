@@ -360,9 +360,13 @@ def run_child(
     workdir = tempfile.mkdtemp(prefix="agnes-fetch-sql-")
     proc: subprocess.Popen | None = None
     try:
+        if _now() >= deadline:
+            return _all_failed(names, "sql_timeout", "the run reached its deadline before the SQL step")
         try:
             proc = start_child(argv, workdir)
         except OSError:
+            if _now() >= deadline:
+                return _all_failed(names, "sql_timeout", "the run reached its deadline before the SQL step")
             return _all_failed(names, "sql_isolation_unavailable", "the isolated SQL process could not start")
         pump = _Pump(proc, payload, output_cap)
         pump.start()

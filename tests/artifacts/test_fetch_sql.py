@@ -408,3 +408,30 @@ def test_memory_limit_is_read_back(monkeypatch):
     monkeypatch.setattr(fetch_sql_child, "DUCKDB_MEMORY_LIMIT", "512MiB")
     with pytest.raises(fetch_sql_child.ChildFailure):
         fetch_sql_child.connect()
+
+
+@pytest.mark.parametrize("expires_during", ["workdir", "spawn"])
+def test_deadline_passing_before_spawn_is_a_timeout(expires_during, monkeypatch):
+    expired = []
+    created = []
+    real_mkdtemp = fetch_sql.tempfile.mkdtemp
+
+    def mkdtemp(*args, **kwargs):
+        created.append(real_mkdtemp(*args, **kwargs))
+        if expires_during == "workdir":
+            expired.append(True)
+        return created[-1]
+
+    def start(*args, **kwargs):
+        if expires_during == "workdir":
+            pytest.fail("child must not start after the deadline")
+        expired.append(True)
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr(fetch_sql, "isolation_available", lambda: True)
+    monkeypatch.setattr(fetch_sql.tempfile, "mkdtemp", mkdtemp)
+    monkeypatch.setattr(fetch_sql, "start_child", start)
+    monkeypatch.setattr(fetch_sql, "_now", lambda: time.monotonic() + (10_000 if expired else 0))
+    out = _run([_one_col("t", "BIGINT", [1])], [{"name": "q", "sql": "SELECT 1"}])
+    assert out["q"]["error"] == "sql_timeout"
+    assert created and not Path(created[0]).exists()
