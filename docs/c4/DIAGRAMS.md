@@ -163,6 +163,9 @@ flowchart TB
     e_appsRunner["apps-runner<br/>[Container: Python]"]
     e_egressProxy["egress-proxy<br/>[Container: Python]"]
     e_dataAppsEgressProxy["dataapps-egress-proxy<br/>[Container: Python]"]
+    e_computersRunner["computers-runner<br/>[Container: Python]"]
+    e_computersHost["Computers host setup<br/>[Container: bash, Incus CLI]"]
+    e_computer["Computer<br/>[Container: Incus]"]
     e_telegramBot["Telegram bot<br/>[Container: Python]"]
     e_sandbox["Chat sandbox<br/>[Container: Docker]"]
     e_sandboxMetadataGuard["Sandbox metadata guard<br/>[Container: Python]"]
@@ -200,6 +203,7 @@ flowchart TB
   e_caddy -->|"Serves whole-table parquet downloads straight from the extracts tree after…"| e_extracts
   e_api -->|"RBAC-checked proxy to /apps/#lt;slug#gt; [HTTP / WebSocket]"| e_dataApp
   e_api -->|"Data-app container control [HTTP]"| e_appsRunner
+  e_api -->|"Computer lifecycle, files, services and the screen relay [HTTP]"| e_computersRunner
   e_api -->|"Reads and writes app state through the repository factory [SQL]"| e_appState
   e_api -->|"Answers read-only queries; some requests rebuild one source [DuckDB]"| e_analytics
   e_api -->|"Serves the parquet downloads Caddy does not; writes Jira, collection…"| e_extracts
@@ -207,6 +211,7 @@ flowchart TB
   e_api -->|"Config overlay, uploads, clones, collection files and queued backend-switch…"| e_stateDisk
   e_api -->|"Queues jobs [job queue]"| e_worker
   e_gateway -->|"Creates the docker sandbox; stdin and frame stream [HTTP]"| e_appsRunner
+  e_gateway -->|"Starts the computer; runs the session; stdin and frame stream [HTTP]"| e_computersRunner
   e_gateway -->|"Runs a turn on the kai-agent engine [HTTP + SSE]"| e_kaiAgent
   e_gateway -->|"Chat sessions, messages, agent runs and usage [SQL]"| e_appState
   e_gateway -->|"Routing leases, replay streams, notification pub/sub [Redis]"| e_coordination
@@ -238,6 +243,10 @@ flowchart TB
   e_appsRunner -->|"Reverse-proxies the kai-agent engine's envd file and command calls to local…"| e_sandbox
   e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_api
   e_appsRunner -->|"Creates, wakes and sleeps the container [Docker socket]"| e_dataApp
+  e_computersRunner -->|"Creates, starts, hibernates, resets; exec, files, screen relay [Incus socket]"| e_computer
+  e_computersHost -->|"Starts the sidecar; reads the running version and the image build files from…"| e_computersRunner
+  e_computersHost -->|"Builds and replaces the agnes-computer image computers start from [Incus CLI]"| e_computer
+  e_computersHost -->|"Reads the features and computers blocks of the instance.yaml overlay [File]"| e_stateDisk
   e_sandbox -->|"Docker provider: Agnes API and MCP calls over the internal network; model…"| e_api
   e_sandbox -->|"kai-agent provider: model, git, OTLP and MCP broker calls through the public…"| e_caddy
   e_sandbox -->|"Docker provider: the session directory and the user's workspace, bind-mounted…"| e_stateDisk
@@ -249,6 +258,10 @@ flowchart TB
   e_kaiAgent -->|"E2B-compatible sandbox gateway when sandboxes run locally [HTTP]"| e_appsRunner
   e_telegramBot -->|"telegram-poll leader lease; publishes notify:{user} [Redis]"| e_coordination
   e_telegramBot -->|"Resolves users and writes audit rows [SQL]"| e_appState
+  e_computer -->|"The saved-logins filler in the agent's browser waits for a fill request and…"| e_api
+  e_computer -->|"The recorder in the agent's browser sends the steps of a taught task and…"| e_api
+  e_computer -->|"The helper in the owner's browser sends the sites the owner signed in to after…"| e_api
+  e_computer -->|"The agent's browser checks whether its owner holds the screen; the agent asks…"| e_api
   e_telegramBot -->|"Linked chat ids and pending verification codes as JSON [File]"| e_stateDisk
   e_scheduler -->|"Last-run timestamps; reads the instance.yaml overlay [File]"| e_stateDisk
   e_appsRunner -->|"Data-app config.json, kai-sandbox state records, live memory reserve and…"| e_stateDisk
@@ -268,8 +281,8 @@ flowchart TB
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
-  class e_sandbox,e_sandboxMetadataGuard,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
+  class e_computer,e_sandbox,e_sandboxMetadataGuard,e_dataApp ephemeral
+  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
 
@@ -1532,6 +1545,7 @@ flowchart LR
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMemoryCapture["Corporate memory capture<br/>[Component in role: worker: Python, LLM]"]
   e_wkMemoryChecks["Corporate memory checks<br/>[Component in role: worker: Python, LLM]"]
+  e_computer["Computer<br/>[Container in Agnes: Incus]"]
   e_sandbox["Chat sandbox<br/>[Container in Agnes: Docker]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: Redis #124; in-process]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
@@ -1559,6 +1573,7 @@ flowchart LR
   e_mcpClients -->|"MCP tools [Streamable HTTP + OAuth 2.1]"| e_apiMcp
   e_edgeIdentityProxy -->|"MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]"| e_apiMcp
   e_apiMcp -->|"Fetches the public signing keys [HTTPS (JWKS)]"| e_edgeIdentityProxy
+  e_computer -->|"Every model call, ticket-gated [HTTP]"| e_apiBroker
   e_sandbox -->|"Every model call, ticket-gated [HTTP]"| e_apiBroker
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiSourceConnections -->|"Introspects a derived MCP source's tools; PKCE for per-user source OAuth…"| e_apiMcpConnector
@@ -1653,7 +1668,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAudit,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiConversationalAgents,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwAgentExchanges,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
-  class e_sandbox ephemeral
+  class e_computer,e_sandbox ephemeral
   class e_keboola,e_anthropic,e_vertex,e_openaiApi,e_openaiCompat,e_llmDispatcher,e_llmGateway,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
   class e_coordination infra
 ```
