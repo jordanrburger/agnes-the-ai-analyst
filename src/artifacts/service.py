@@ -1594,8 +1594,7 @@ class ArtifactsService:
                 },
                 patch=data_patch,
                 manifest=manifest,
-                groups=[],
-                users=[],
+                grants=lambda: ([], []),
             )
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
         try:
@@ -2535,8 +2534,7 @@ class ArtifactsService:
         artifact: dict,
         patch: dict[str, Any],
         manifest: Manifest | None,
-        groups: list[str],
-        users: list[str],
+        grants: Callable[[], tuple[list[str], list[str]]],
     ) -> None:
         artifact_id = artifact["id"]
         effective_mode = patch.get("data_mode", artifact.get("data_mode") or "none")
@@ -2555,6 +2553,7 @@ class ArtifactsService:
                     "shared data needs a backing account",
                     hint="pick a service account with an artifact audience, or use the viewer mode",
                 )
+            groups, users = grants()
             self._require_audience_covers(artifact, groups, users, identity, actor)
             if "data_mode" in patch or "data_identity_user_id" in patch:
                 self._require_identity_reads(identity, manifest)
@@ -2581,8 +2580,7 @@ class ArtifactsService:
                 artifact=artifact,
                 patch=patch,
                 manifest=manifest_of(artifact),
-                groups=self.share_group_ids(artifact_id),
-                users=self.share_user_ids(artifact_id),
+                grants=lambda: (self.share_group_ids(artifact_id), self.share_user_ids(artifact_id)),
             )
             self.repo.set_data_settings(artifact_id, **patch)
         return artifact
