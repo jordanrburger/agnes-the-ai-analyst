@@ -59,6 +59,28 @@ def move_email_paths(old_email: str, new_email: str) -> dict[str, str]:
     return {_label(source, root): _move(source, target) for source, target in pairs}
 
 
+def plan_email_paths(old_email: str, new_email: str) -> dict[str, str]:
+    from app.chat.workdir import _safe_email_dir
+    from app.utils import get_data_dir, local_md_filename, uploaded_local_md_dir
+
+    root = get_data_dir()
+    users = root / "users"
+    local_md = uploaded_local_md_dir()
+    pairs = (
+        (users / _safe_email_dir(old_email), users / _safe_email_dir(new_email)),
+        (local_md / local_md_filename(old_email), local_md / local_md_filename(new_email)),
+    )
+    plan: dict[str, str] = {}
+    for source, target in pairs:
+        if not _exists(source):
+            plan[_label(source, root)] = "absent"
+        elif source == target:
+            plan[_label(source, root)] = "unchanged"
+        else:
+            plan[_label(source, root)] = "would_move_over_existing" if _exists(target) else "would_move"
+    return plan
+
+
 def _aside(container: Path, name: str, merged_id: str) -> Path:
     folder = container / f"merged-{merged_id}"
     if _exists(folder / name):

@@ -3,6 +3,10 @@ from __future__ import annotations
 import os
 from typing import Any
 
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import IntegrityError
+
 from src.accounts.errors import AccountChangeRefused
 from src.user_identity import normalize_email
 
@@ -33,3 +37,51 @@ def require_person(user: dict[str, Any] | None) -> dict[str, Any]:
     if account_merges_repo().merged_into(user["id"]):
         raise AccountChangeRefused("account_merged", "this account was merged into another account")
     return user
+
+
+MAX_EMAIL_LENGTH = 320
+_UNIQUE_VIOLATION = "23505"
+USERS_EMAIL_CONSTRAINT = "users_email_key"
+
+
+def valid_address(email: str) -> str:
+    refusal = AccountChangeRefused("invalid_email", "the new address is not a valid email address", 422)
+    if not isinstance(email, str) or any(character.isspace() or not character.isprintable() for character in email):
+        raise refusal
+    address = normalize_email(email)
+    local, at, domain = address.partition("@")
+    if (
+        not at
+        or not local
+        or "@" in domain
+        or "." not in domain
+        or domain.startswith(".")
+        or domain.endswith(".")
+        or len(address) > MAX_EMAIL_LENGTH
+    ):
+        raise refusal
+    return address
+
+
+def refuse_workdir_collision(conn: Connection, address: str, own_ids: tuple[str, ...]) -> None:
+    from app.chat.workdir import _safe_email_dir
+
+    folder = _safe_email_dir(address)
+    rows = conn.execute(sa.text("SELECT id, email FROM users WHERE id <> ALL(:ids)"), {"ids": list(own_ids)}).all()
+    if any(_safe_email_dir(normalize_email(row.email)) == folder for row in rows):
+        raise AccountChangeRefused(
+            "workdir_collision",
+            "another account's address maps to the same chat workspace folder as the new address; "
+            "moving it would displace that account's workspace",
+        )
+
+
+def raise_if_address_taken(error: IntegrityError) -> None:
+    diag = getattr(error.orig, "diag", None)
+    if (
+        getattr(error.orig, "sqlstate", None) == _UNIQUE_VIOLATION
+        and getattr(diag, "constraint_name", None) == USERS_EMAIL_CONSTRAINT
+    ):
+        raise AccountChangeRefused(
+            "email_taken", "another account took this address at the same moment; nothing was changed"
+        ) from None

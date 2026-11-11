@@ -9,12 +9,13 @@ from typing import Any, Literal
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import IntegrityError
 
 from src.accounts.catalog import json_columns
 from src.accounts.email_change import account_row, pg_engine, rewrite_email_keys
 from src.accounts.errors import AccountChangeRefused
 from src.accounts.files import merge_user_paths
-from src.accounts.guards import privileged_addresses, require_person
+from src.accounts.guards import privileged_addresses, raise_if_address_taken, require_person
 from src.accounts.moves import ColumnResult, move_all, quote, remaining, scan_unhandled_json
 from src.accounts.references import IDENTITY_TABLES, REFS, WORKFLOW_BINDINGS, Ref, email_live_refs, id_refs
 from src.user_identity import normalize_email
@@ -404,22 +405,26 @@ def merge_accounts(
         survivor, merged = _refuse_pair(conn, survivor_id, merged_id, actor_id, lock=False)
     final = survivor["email"] if keep_email == "survivor" else merged["email"]
     unhandled = _unhandled_json(survivor, merged, final)
-    with engine.connect() as conn, conn.begin() as transaction:
-        for user_id in sorted((survivor_id, merged_id)):
-            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:id))"), {"id": user_id})
-        survivor, merged = _refuse_pair(conn, survivor_id, merged_id, actor_id, lock=True)
-        report = _merge_rows(
-            conn,
-            survivor,
-            merged,
-            keep_email=keep_email,
-            actor_id=actor_id,
-            unhandled=unhandled,
-            dry_run=dry_run,
-            started=started,
-        )
-        if dry_run:
-            transaction.rollback()
+    try:
+        with engine.connect() as conn, conn.begin() as transaction:
+            for user_id in sorted((survivor_id, merged_id)):
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:id))"), {"id": user_id})
+            survivor, merged = _refuse_pair(conn, survivor_id, merged_id, actor_id, lock=True)
+            report = _merge_rows(
+                conn,
+                survivor,
+                merged,
+                keep_email=keep_email,
+                actor_id=actor_id,
+                unhandled=unhandled,
+                dry_run=dry_run,
+                started=started,
+            )
+            if dry_run:
+                transaction.rollback()
+    except IntegrityError as error:
+        raise_if_address_taken(error)
+        raise
     if dry_run:
         return replace(report, files_status="not_run")
     linked_changed = report.identity_swaps.get("user_external_identities") in ("moved", "swapped")

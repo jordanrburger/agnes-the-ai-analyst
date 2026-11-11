@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 import yaml
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
@@ -19,7 +20,9 @@ def env(tmp_path, monkeypatch, pg_engine):
     from app.chat.persistence import ChatRepository
 
     client.app.state.chat_repo = ChatRepository(None)
-    return SimpleNamespace(client=client, admin={"Authorization": f"Bearer {admin_token}"}, data_dir=tmp_path)
+    return SimpleNamespace(
+        client=client, admin={"Authorization": f"Bearer {admin_token}"}, data_dir=tmp_path, engine=pg_engine
+    )
 
 
 def _switch_on(env) -> None:
@@ -126,4 +129,76 @@ def test_change_email_404_when_switch_off(env):
 
     assert refused.status_code == 404, refused.text
     assert refused.json()["detail"]["code"] == "feature_disabled"
+    assert _email_of("analyst1") == OLD
+
+
+def test_relink_removes_sign_in_links_and_reports_whether_any_existed(env):
+    from src.repositories import group_sync_state_repo, user_external_identities_repo
+
+    _switch_on(env)
+    user_external_identities_repo().link(
+        user_id="analyst1", provider_type="entra_oidc", tenant_id="t1", subject="sub-1", email_at_link=OLD
+    )
+    group_sync_state_repo().record("analyst1", "entra", "ok", applied=True)
+
+    first = _change(env, relink=True)
+    again = _change(env, "newer@example.com", relink=True)
+
+    assert first.status_code == 200, first.text
+    assert first.json()["relinked"] is True
+    with env.engine.connect() as conn:
+        for table in ("user_external_identities", "group_sync_state"):
+            assert conn.execute(sa.text(f"SELECT count(*) FROM {table} WHERE user_id = 'analyst1'")).scalar() == 0
+    assert again.status_code == 200, again.text
+    assert again.json()["relinked"] is False
+
+
+def test_rename_losing_the_race_for_the_address_is_refused_not_a_500(env):
+    _switch_on(env)
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION race_for_address() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                "IF NEW.email = 'new@example.com' THEN "
+                "INSERT INTO users (id, email, name) VALUES ('racer', 'new@example.com', 'Racer'); END IF; "
+                "RETURN NEW; END $$"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER race_for_address BEFORE UPDATE OF email ON users "
+                "FOR EACH ROW EXECUTE FUNCTION race_for_address()"
+            )
+        )
+
+    refused = _change(env)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "email_taken"
+    assert _email_of("analyst1") == OLD
+    with env.engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM users WHERE id = 'racer'")).scalar() == 0
+
+
+@pytest.mark.parametrize("address", ["new @example.com", "new@localhost"])
+def test_change_email_refuses_malformed_address(env, address):
+    _switch_on(env)
+
+    refused = _change(env, address)
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "invalid_email"
+    assert _email_of("analyst1") == OLD
+
+
+def test_change_email_refuses_an_address_sharing_another_accounts_workspace_folder(env):
+    from src.repositories import users_repo
+
+    _switch_on(env)
+    users_repo().create(id="other1", email="a_b@example.com", name="Other")
+
+    refused = _change(env, "a+b@example.com")
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "workdir_collision"
     assert _email_of("analyst1") == OLD
