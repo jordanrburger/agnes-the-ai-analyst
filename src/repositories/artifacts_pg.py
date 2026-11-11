@@ -3131,7 +3131,7 @@ class ArtifactsPgRepository:
                         "SELECT u.id, u.email, u.name, u.deactivated_at, c.artifact_count FROM users u JOIN ("
                         "SELECT owner_user_id, COUNT(*) AS artifact_count FROM artifacts "
                         "WHERE status <> 'trashed' AND import_state IS NULL GROUP BY owner_user_id"
-                        ") c ON c.owner_user_id = u.id AND (u.active = false OR u.deactivated_at IS NOT NULL) "
+                        ") c ON c.owner_user_id = u.id AND u.active = false "
                         f"{cursor} ORDER BY {key} DESC, u.id LIMIT :limit"
                     ),
                     params,
@@ -3147,7 +3147,7 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT COUNT(DISTINCT a.owner_user_id) AS owners, COUNT(*) AS artifacts FROM artifacts a "
-                        "JOIN users u ON u.id = a.owner_user_id AND (u.active = false OR u.deactivated_at IS NOT NULL) "
+                        "JOIN users u ON u.id = a.owner_user_id AND u.active = false "
                         "WHERE a.status <> 'trashed' AND a.import_state IS NULL"
                     )
                 )

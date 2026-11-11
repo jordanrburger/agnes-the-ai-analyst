@@ -129,14 +129,17 @@ def transfer_ownership_locked(
             return handover_in(conn, artifact_id, new_owner, expected_workflow_owner)
 
 
-def handover_details_visible(actor: Any, pub: dict) -> bool:
-    from app.artifacts.access import effective_level
+def owner_is_leaver(pub: dict) -> bool:
     from app.auth.super_admin import is_protected_account, owner_is_deactivated
 
-    if effective_level(actor, pub) is not None:
-        return True
     owner = str(pub.get("owner_user_id") or "")
     return owner_is_deactivated(owner) and not is_protected_account(owner)
+
+
+def handover_details_visible(actor: Any, pub: dict) -> bool:
+    from app.artifacts.access import effective_level
+
+    return effective_level(actor, pub) is not None or owner_is_leaver(pub)
 
 
 def hide_private_error(error: dict | None) -> dict | None:
@@ -175,13 +178,13 @@ def transfer_ownership(
 
     from app.artifacts.access import at_least, effective_level
 
-    locked: dict[str, bool] = {}
+    locked: dict[str, Any] = {}
 
     def check(pub: dict) -> None:
-        visible = handover_details_visible(user, pub)
-        locked["unreadable"] = not visible
-        locked["leaver"] = visible and effective_level(user, pub) is None
         guard_ownership_transfer(user, str(pub.get("owner_user_id") or ""))
+        locked["unreadable"] = not handover_details_visible(user, pub)
+        locked["leaver"] = owner_is_leaver(pub)
+        locked["row"] = dict(pub)
 
     try:
         transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
@@ -189,14 +192,22 @@ def transfer_ownership(
         if locked.get("unreadable", True) and isinstance(exc.detail, dict):
             raise HTTPException(status_code=exc.status_code, detail=hide_private_error(exc.detail)) from exc
         raise
-    updated = repo.get(artifact_id)
     log_safe(
         user_id=human_id(user),
         action="artifact.ownership.transfer",
         resource=artifact_id,
         params={"new_owner_user_id": new_owner, "actor_is_admin": True},
     )
-    if not (at_least(effective_level(user, updated), "manage") or locked.get("leaver")):
+    if locked.get("leaver"):
+        row = locked["row"]
+        return {
+            **row,
+            "owner_user_id": new_owner,
+            "expiry_reminder_agent_id": None,
+            "share_generation": int(row.get("share_generation") or 0) + 1,
+        }
+    updated = repo.get(artifact_id)
+    if not at_least(effective_level(user, updated), "manage"):
         return JSONResponse({"id": artifact_id, "owner_user_id": new_owner, "title": None, "title_hidden": True})
     return updated
 

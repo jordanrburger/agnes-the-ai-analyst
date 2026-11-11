@@ -1662,6 +1662,10 @@ only (`details_hidden: true`: no title, status, data mode, warnings, lifecycle
 counts or audience gap), counted in `hidden_count`, and left out of
 `warning_counts`; the same holds for the single transfer's error body.
 
+An owner reactivated in the very instant an artifact is written is not caught:
+user updates take no reach lock, so an admin allowed a moment earlier completes
+that one move; the next artifact's locked check refuses.
+
 Every result and every list row carries `warnings`. For a reassign they are
 computed from the state read under the reach lock before anything is written
 (so the agent content grants are judged against the old owner), for every artifact the lock was taken on, whatever its outcome; a

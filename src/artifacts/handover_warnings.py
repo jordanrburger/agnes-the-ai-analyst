@@ -43,7 +43,7 @@ class Lookups:
             from src.repositories import users_repo
 
             user = users_repo().get_by_id(key)
-            self._active[key] = bool(user and user.get("active", True) and not user.get("deactivated_at"))
+            self._active[key] = bool(user and user.get("active", True))
         return self._active[key]
 
     def author_approved(self, user_id: str | None) -> bool:

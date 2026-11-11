@@ -552,3 +552,57 @@ def test_read_access_revoked_before_the_locked_step_hides_a_forbidden_result(con
     monkeypatch.setattr(mod, "transfer_ownership_locked", revoke_first)
     result = _reassign(w, [a]).json()["results"][0]
     assert result["outcome"] == "forbidden" and result["details_hidden"] is True and result["title"] is None
+
+
+def test_a_stale_deactivated_at_on_an_active_account_does_not_make_it_a_leaver(content_admin_mode):
+    from src.repositories import users_repo
+
+    w = content_admin_mode
+    (a,) = w["make"](1)
+    users_repo().update(id="analyst1", active=True, deactivated_at=datetime.now(UTC))
+    single = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
+    assert single.status_code == 403
+    assert w["c"].get(f"{BASE}/deactivated-owners", headers=w["admin"]).json()["data"] == []
+
+
+def test_a_read_only_grant_on_a_leavers_artifact_still_gets_the_full_single_transfer_body(content_admin_mode):
+    from src.repositories import artifacts_repo
+
+    w = content_admin_mode
+    (a,) = w["make"](1)
+    with artifacts_repo().engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, a, {"admin1": "read"}, actor_id="analyst1")
+    before = artifacts_repo().get(a)
+    _deactivate("analyst1")
+    response = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
+    body = response.json()
+    assert response.status_code == 200 and body["title"] and "title_hidden" not in body
+    assert body["owner_user_id"] == "new1" and body["expiry_reminder_agent_id"] is None
+    assert body["share_generation"] == artifacts_repo().get(a)["share_generation"] == before["share_generation"] + 1
+
+
+def test_unreached_results_stay_hidden_when_a_leaver_visibility_ends_mid_batch(content_admin_mode, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts_handover as mod
+    from src.repositories import users_repo
+
+    w = content_admin_mode
+    ids = sorted(w["make"](3))
+    _deactivate("analyst1")
+    real = mod.transfer_ownership_locked
+    clock = [0.0]
+
+    def reactivate_and_spend_the_budget(*args, **kwargs):
+        out = real(*args, **kwargs)
+        users_repo().update(id="analyst1", active=True, deactivated_at=None)
+        clock[0] += 1.0
+        return out
+
+    monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(mod, "_budget_s", lambda: 0.1)
+    monkeypatch.setattr(mod, "transfer_ownership_locked", reactivate_and_spend_the_budget)
+    results = _reassign(w, ids, to="admin1").json()["results"]
+    assert results[0]["outcome"] == "moved" and results[0]["title"] and results[0]["details_hidden"] is False
+    for row in results[1:]:
+        assert row["outcome"] == "not_attempted" and row["details_hidden"] is True and row["title"] is None

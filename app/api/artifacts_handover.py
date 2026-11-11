@@ -123,7 +123,7 @@ def _error_dict(exc: HTTPException) -> dict[str, Any]:
 
 
 def _is_active(user: dict | None) -> bool:
-    return bool(user and user.get("active", True) and not user.get("deactivated_at"))
+    return bool(user and user.get("active", True))
 
 
 def _may_reassign_from(actor: Any, owner_id: str) -> bool:
@@ -154,7 +154,9 @@ def _budget_s() -> float:
     return min(value, _MAX_BUDGET_S) if value > 0 else _DEFAULT_BUDGET_S
 
 
-def _title_view(repo: Any, actor: Any, artifact_ids: list[str]) -> dict[str, tuple[str | None, bool]]:
+def _title_view(
+    repo: Any, actor: Any, artifact_ids: list[str], *, leavers: bool = True
+) -> dict[str, tuple[str | None, bool]]:
     from app.auth.super_admin import is_protected_account, owner_is_deactivated
 
     pubs = repo.get_many(artifact_ids)
@@ -169,7 +171,7 @@ def _title_view(repo: Any, actor: Any, artifact_ids: list[str]) -> dict[str, tup
     return {
         aid: (
             (pub.get("title"), False)
-            if levels.get(aid) is not None or of_a_leaver(str(pub.get("owner_user_id") or ""))
+            if levels.get(aid) is not None or (leavers and of_a_leaver(str(pub.get("owner_user_id") or "")))
             else (None, True)
         )
         for aid, pub in pubs.items()
@@ -408,7 +410,7 @@ def reassign(
     else:
         ids = list(dict.fromkeys(body.artifact_ids or []))
 
-    titles = _title_view(repo, user, ids)
+    titles = _title_view(repo, user, ids, leavers=False)
     deadline = time.monotonic() + _budget_s()
     lookups = Lookups()
     results: list[ReassignResultOut] = []
@@ -464,7 +466,15 @@ def reassign(
         warnings = safe_handover_warnings(seen.get("context"), lookups) if "pub" in seen else None
         if outcome == "moved":
             counts["moved"] += 1
-            add(artifact_id, "moved", None, seen.get("unreadable"), warnings=warnings, workflow_handover=handover)
+            add(
+                artifact_id,
+                "moved",
+                None,
+                seen.get("unreadable"),
+                (seen.get("pub") or {}).get("title"),
+                warnings=warnings,
+                workflow_handover=handover,
+            )
             log_safe(
                 user_id=human_id(user),
                 action="artifact.ownership.transfer",
@@ -477,7 +487,9 @@ def reassign(
                 },
             )
             continue
-        add(artifact_id, outcome, error, seen.get("unreadable"), warnings=warnings)
+        add(
+            artifact_id, outcome, error, seen.get("unreadable"), (seen.get("pub") or {}).get("title"), warnings=warnings
+        )
         if outcome == "already_owned":
             counts["already_owned"] += 1
         elif outcome in ("owner_changed", "trashed"):

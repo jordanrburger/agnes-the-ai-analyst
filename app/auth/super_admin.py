@@ -303,7 +303,7 @@ def owner_is_deactivated(user_id: str) -> bool:
     from src.repositories import users_repo
 
     row = users_repo().get_by_id(str(user_id)) if user_id else None
-    return bool(row) and (not bool(row.get("active", True)) or bool(row.get("deactivated_at")))
+    return bool(row) and row.get("active") is False
 
 
 def guard_ownership_transfer(actor: dict, locked_owner_id: str, conn: Any = None) -> None:
