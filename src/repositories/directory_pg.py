@@ -286,6 +286,14 @@ class DirectoryPgRepository:
         paths = {tuple(path) for unit, value in rows if (path := unit_path_of(unit, value))}
         return sorted(list(path) for path in paths)
 
+    def branch_paths(self) -> list[list[str]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT DISTINCT unit_path FROM user_org_attributes WHERE unit_path IS NOT NULL")
+            ).all()
+        paths = {tuple(path) for (value,) in rows if (path := unit_path_of(None, value))}
+        return sorted(list(path) for path in paths)
+
     def unit_path_exists(self, path: list[str]) -> bool:
         if not path:
             return False

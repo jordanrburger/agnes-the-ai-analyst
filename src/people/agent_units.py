@@ -5,7 +5,7 @@ import uuid
 from typing import Any
 
 from src.directory import resolve
-from src.directory.units import attributes_unit_path
+from src.directory.units import placed_units
 from src.people.place import (
     _MAX_ROUNDS,
     _place_error,
@@ -71,8 +71,9 @@ def unit_records() -> list[dict[str, Any]]:
     owner_attrs = resolve.attributes_for_users(
         [{"id": oid, "email": info.get("email")} for oid, info in owners.items()]
     )
+    owner_paths = placed_units(owner_attrs, owner_ids)
     owner_units: dict[str, list[str] | None] = {
-        r["lead_agent_id"]: attributes_unit_path(owner_attrs.get(r.get("owner_user_id") or "") or {}) for r in rows
+        r["lead_agent_id"]: owner_paths.get(r.get("owner_user_id") or "") for r in rows
     }
     members = _members(lead_ids)
     out: list[dict[str, Any]] = []

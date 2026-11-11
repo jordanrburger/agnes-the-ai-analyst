@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.directory.units import attributes_unit_path, placed_unit, unit_branches
+from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people.hidden import hidden_people
 from src.people.place import accountability_for, effective_unit, nameable_agent_ids, person_ref, visible_agent_ids
 from src.people.switch import capabilities_enabled
@@ -326,13 +326,12 @@ def _all_effective_units(hidden_ids: set[str]) -> list[list[str]]:
         return []
     places = agent_place_repo().places([a["id"] for a in every])
     owners = users_repo().get_info_by_ids(sorted({a["owner_user_id"] for a in every if a.get("owner_user_id")}))
+    emails = sorted({normalize_email(o.get("email")) for o in owners.values() if o.get("email")})
+    placed = placed_units(directory_repo().attributes_by_email(emails), emails)
     owner_paths: dict[str, list[str] | None] = {}
-    attributes = directory_repo().attributes_by_email(
-        sorted({normalize_email(o.get("email")) for o in owners.values() if o.get("email")})
-    )
     for a in every:
         info = owners.get(a.get("owner_user_id") or "") or {}
-        owner_paths[a["id"]] = attributes_unit_path(attributes.get(normalize_email(info.get("email"))))
+        owner_paths[a["id"]] = placed.get(normalize_email(info.get("email")))
     from src.people.agent_units import led_names
 
     led = led_names()

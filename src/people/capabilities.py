@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.directory.units import attributes_unit_path
+from src.directory.units import placed_units
 from src.people.hidden import hidden_people, is_hidden
 from src.people.place import person_ref, visible_agent_ids
 from src.people.text import fold, terms
@@ -285,12 +285,12 @@ def find(
     found = [o for o in outputs(seen, caller_id) if matches(o, wanted)]
     candidates = [o["holder"]["accountable"].get("email") for o in found] + [caller.get("email")]
     emails = sorted({e for e in (normalize_email(c) for c in candidates) if e})
-    attributes = directory_repo().attributes_by_email(emails) if emails else {}
-    own = attributes_unit_path(attributes.get(normalize_email(caller.get("email"))))
+    paths = placed_units(directory_repo().attributes_by_email(emails), emails) if emails else {}
+    own = paths.get(normalize_email(caller.get("email")) or "")
 
     def order(out: dict[str, Any]) -> tuple[Any, ...]:
         key = rank_key(out)
-        path = attributes_unit_path(attributes.get(normalize_email(out["holder"]["accountable"].get("email"))))
+        path = paths.get(normalize_email(out["holder"]["accountable"].get("email")) or "")
         return (*key[:3], _distance(path, own), *key[3:])
 
     found.sort(key=order)

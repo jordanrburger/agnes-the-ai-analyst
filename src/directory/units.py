@@ -49,3 +49,17 @@ def placed_unit(attrs: dict[str, Any] | None, branches: Branches) -> tuple[list[
             break
         common.append(parts[0])
     return common or None, found
+
+
+def placed_units(
+    attributes: dict[str, dict[str, Any]], keys: Iterable[str] | None = None
+) -> dict[str, list[str] | None]:
+    from src.repositories import directory_repo
+
+    wanted = list(attributes) if keys is None else list(keys)
+    if not any(
+        (attributes.get(k) or {}).get("unit") and not (attributes.get(k) or {}).get("unit_path") for k in wanted
+    ):
+        return {k: attributes_unit_path(attributes.get(k)) for k in wanted}
+    branches = unit_branches(directory_repo().branch_paths())
+    return {k: placed_unit(attributes.get(k), branches)[0] for k in wanted}

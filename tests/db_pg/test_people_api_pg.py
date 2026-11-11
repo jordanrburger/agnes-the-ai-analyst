@@ -397,6 +397,23 @@ class TestAgentPlace:
         assert lead_seen_by(world.admin) == {"id": ids["A"], "name": "Agent A"}
         assert lead_seen_by(create_access_token("petra1", "petra@test.com")) is None
 
+        flat = world.client.put(
+            "/api/admin/directory/sources/hr",
+            json={
+                "generated_at": "2026-11-08T08:00:00Z",
+                "rows": [
+                    {"email": "analyst@test.com", "unit": "Controlling"},
+                    {"email": "petra@test.com", "unit_path": ["Finance", "Controlling", "Audit"]},
+                ],
+            },
+            headers=_auth(world.admin),
+        )
+        assert flat.status_code == 200, flat.text
+        placed = world.client.put(agent_c, json={"unit_path": ["Finance", "Controlling"]}, headers=_auth(world.owner))
+        assert placed.status_code == 200, placed.text
+        owners = world.client.put(agent_c, json={"unit_path": None}, headers=_auth(world.owner))
+        assert owners.json()["accountability"]["unit_path"] == ["Finance", "Controlling"]
+
     def test_place_keys_are_refused_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         world = self._world(tmp_path, monkeypatch, pg_engine)
         _set_people_switch(tmp_path, False)

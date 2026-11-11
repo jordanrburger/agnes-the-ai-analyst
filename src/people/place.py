@@ -4,7 +4,7 @@ from typing import Any
 
 from src.agent_chat_setup.check_before import check_before_of
 from src.directory import resolve
-from src.directory.units import attributes_unit_path
+from src.directory.units import placed_units
 from src.people.hidden import hidden_people, is_hidden
 from src.people.trust import trust_words
 from src.repositories import (
@@ -150,8 +150,8 @@ def owner_unit(owner_id: str) -> list[str] | None:
     owner = users_repo().get_info_by_ids([owner_id]).get(owner_id) if owner_id else None
     if not owner:
         return None
-    attrs = resolve.attributes_for_users([{"id": owner_id, "email": owner.get("email")}]).get(owner_id) or {}
-    return attributes_unit_path(attrs)
+    attributes = resolve.attributes_for_users([{"id": owner_id, "email": owner.get("email")}])
+    return placed_units(attributes, [owner_id])[owner_id]
 
 
 def projected_unit(agent: dict[str, Any], parent_agent_id: str | None, unit_path: list[str] | None) -> list[str]:
@@ -202,10 +202,10 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str
                 else person_ref(email, account.get("id") if account else None, account.get("name") if account else None)
             )
     hidden = hidden_people()
+    owner_paths = placed_units(owner_attrs, owner_ids)
     owner_units: dict[str, list[str] | None] = {}
     for a in rows:
-        attrs = owner_attrs.get(a.get("owner_user_id") or "") or {}
-        owner_units[a["id"]] = attributes_unit_path(attrs)
+        owner_units[a["id"]] = owner_paths.get(a.get("owner_user_id") or "")
     for a in rows:
         current = (places.get(a["id"]) or {}).get("parent_agent_id")
         for _ in range(len(places) + 1):
