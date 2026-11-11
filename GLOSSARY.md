@@ -474,6 +474,10 @@ _Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not c
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
+**Ownership offer**:
+An Artifact owner's proposal to hand the Artifact to another person, which changes hands only when that person accepts. Until then nothing changes and the owner can cancel; on acceptance the previous owner stays an Editor. Distinct from the Admin's direct transfer, which needs no acceptance.
+_Avoid_: Transfer request, ownership request (that would be the other person asking), gift
+
 **Artifact audience**:
 Who can open an Artifact beyond its owner, read from the Artifact's own settings and reported next to its sharing state. `everyone` means every signed-in person (instance-wide access) and makes the sharing visibility `workspace` whether or not groups are also granted. `public_link` means anyone holding the link, behind its password and external-access gates; it is never workspace-wide access. With neither, the visibility comes from grants alone: `private` (none) or `shared` (groups or people). A trashed Artifact claims no audience, because only its owner and Admins can open it.
 _Avoid_: Visibility (for the audience; visibility is the grant-derived private/shared/workspace answer)

@@ -755,6 +755,9 @@ person can already open it, the request closes by itself. Admins see and can
 answer the requests of artifacts whose owner has been deactivated.
 From a terminal, use `agnes artifact access-requests`.
 
+To hand an artifact you own to someone else, offer it to them; it changes hands only when they accept
+and you stay an Editor. See [Handing an artifact to someone else](/documentation/artifact-ownership-offers).
+
 Two more switches control comments: whether anyone who can open the
 artifact may comment, and whether everyone sees all comments or each person
 sees only their own.

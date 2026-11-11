@@ -893,6 +893,89 @@ def _access_request_decide(ctx: _Ctx) -> None:
         ctx.note("They are told the request was declined, without your name.")
 
 
+def _transfer_offer_row(ctx: _Ctx, transfer_id: Any, party: str) -> dict | None:
+    """The offer as its party sees it, when the session is that party — else None."""
+    if not isinstance(transfer_id, str) or not transfer_id.strip() or not _user_id(ctx.user):
+        return None
+    try:
+        from src.artifacts import ownership_offers
+
+        row = ownership_offers._transfers().get(transfer_id.strip())
+        if not row or str(row[party]) != _user_id(ctx.user):
+            return None
+        return ownership_offers.present(row)
+    except Exception:
+        logger.debug("action approval preview: ownership offer lookup failed", exc_info=True)
+        return None
+
+
+def _person_label(person: dict | None) -> str | None:
+    if not person:
+        return None
+    name, email = person.get("name"), person.get("email")
+    label = f"{name} ({email})" if name and email else (name or email)
+    return _str(label)
+
+
+def _transfer_offer(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("offer ownership")
+    ctx.text(" of ")
+    ctx.target()
+    ctx.text(" to ")
+    ctx.strong(_str(ctx.get("to")) or "someone")
+    ctx.fact("Message", _str(ctx.get("message")))
+    ctx.note(
+        "Nothing changes until they accept, and you can cancel until then. You stay an Editor. "
+        "They are sent the title, your name and this message by email and chat."
+    )
+
+
+def _transfer_title(ctx: _Ctx, offer: dict | None) -> None:
+    title = _str((offer or {}).get("artifact_title"))
+    if title:
+        ctx.quoted(title)
+    else:
+        ctx.text("an artifact")
+
+
+def _transfer_accept(ctx: _Ctx) -> None:
+    offer = _transfer_offer_row(ctx, ctx.get("transfer_id"), "to_user_id")
+    ctx.strong("accept ownership")
+    ctx.text(" of ")
+    _transfer_title(ctx, offer)
+    sender = _person_label((offer or {}).get("from_user"))
+    if sender:
+        ctx.text(" from ")
+        ctx.strong(sender)
+    ctx.fact("Their message", _str((offer or {}).get("message")))
+    ctx.note("You become the owner of it as it is now. The previous owner becomes an Editor and is told.")
+
+
+def _transfer_decline(ctx: _Ctx) -> None:
+    offer = _transfer_offer_row(ctx, ctx.get("transfer_id"), "to_user_id")
+    ctx.strong("decline ownership")
+    ctx.text(" of ")
+    _transfer_title(ctx, offer)
+    sender = _person_label((offer or {}).get("from_user"))
+    if sender:
+        ctx.text(" from ")
+        ctx.strong(sender)
+    ctx.note("The owner is told and stays the owner.")
+
+
+def _transfer_cancel(ctx: _Ctx) -> None:
+    offer = _transfer_offer_row(ctx, ctx.get("transfer_id"), "from_user_id")
+    ctx.strong("withdraw the offer")
+    ctx.text(" of ")
+    _transfer_title(ctx, offer)
+    receiver = _person_label((offer or {}).get("to_user"))
+    if receiver:
+        ctx.text(" to ")
+        ctx.strong(receiver)
+    ctx.note("You stay the owner.")
+
+
 def _code_review(ctx: _Ctx) -> None:
     _resolve(ctx)
     rerun = ctx.get("rerun") is True
@@ -1713,6 +1796,10 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_decision_delete": ("Delete a decision", _decision_delete),
     "artifact_decision_suggest": ("Draft decisions", _decision_suggest),
     "artifact_access_request_decide": ("Answer a request for access", _access_request_decide),
+    "artifact_transfer_offer": ("Offer an artifact to another person", _transfer_offer),
+    "artifact_transfer_accept": ("Accept an artifact offered to you", _transfer_accept),
+    "artifact_transfer_decline": ("Decline an artifact offered to you", _transfer_decline),
+    "artifact_transfer_cancel": ("Withdraw an ownership offer", _transfer_cancel),
     "artifact_code_review": ("Check live-data code for risks", _code_review),
     "artifact_follow_add": ("Follow an artifact", _follow_add),
     "personal_agent_settings_update": ("Change your personal agent settings", _personal_agent_settings_update),

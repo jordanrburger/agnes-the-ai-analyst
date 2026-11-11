@@ -569,6 +569,7 @@ async def update_user(
                 attrs={"by_admin": True},
             )
             _reconcile_requester_notices(user_id)
+            _cancel_ownership_offers(user_id)
             revoke_account_credentials(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
@@ -584,6 +585,15 @@ def _sync_owned_agent_declines(user_id: str) -> None:
             sync_owner_declines(str(agent["id"]))
     except Exception:
         logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
+
+
+def _cancel_ownership_offers(user_id: str) -> None:
+    try:
+        from src.artifacts.ownership_offers import cancel_for_user
+
+        cancel_for_user(user_id, "deactivated")
+    except Exception:
+        logger.warning("users: could not cancel ownership offers for %s", user_id, exc_info=True)
 
 
 def _reconcile_requester_notices(user_id: str) -> None:

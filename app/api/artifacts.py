@@ -939,7 +939,19 @@ def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
     out.update(svc.cover_view(out))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
+    _add_ownership_transfer(out, pub, _user)
     return out
+
+
+def _add_ownership_transfer(out: dict, pub: dict, user: Any) -> None:
+    from src.artifacts import ownership_offers
+
+    try:
+        transfer = ownership_offers.detail_for(pub, user)
+    except RequiresPostgresBackend:
+        return
+    if transfer is not None:
+        out["ownership_transfer"] = transfer
 
 
 @router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)

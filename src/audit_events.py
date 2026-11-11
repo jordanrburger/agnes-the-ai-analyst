@@ -4643,6 +4643,40 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An artifact's owner or an Admin listed access requests, which carry requesters' names, emails and messages.",
     ),
+    "artifact.ownership.offer": AuditEvent(
+        "artifact.ownership.offer",
+        "mutation",
+        "An artifact's owner offered it to another person, who becomes the owner only by accepting (the message "
+        "is never recorded, only its length).",
+    ),
+    "artifact.ownership.offer_accept": AuditEvent(
+        "artifact.ownership.offer_accept",
+        "mutation",
+        "The person an artifact was offered to accepted, or an attempt to accept was refused or repeated.",
+    ),
+    "artifact.ownership.offer_decline": AuditEvent(
+        "artifact.ownership.offer_decline",
+        "mutation",
+        "The person an artifact was offered to declined the ownership offer.",
+    ),
+    "artifact.ownership.offer_cancel": AuditEvent(
+        "artifact.ownership.offer_cancel",
+        "mutation",
+        "The owner withdrew a pending ownership offer.",
+    ),
+    "artifact.ownership.offer_close": AuditEvent(
+        "artifact.ownership.offer_close",
+        "system",
+        "A pending ownership offer was closed by something other than its two people: the artifact was binned or "
+        "deleted, a person was deactivated, the artifact became a workflow, or ownership changed another way "
+        "(params carry close_reason).",
+    ),
+    "artifact.ownership.offer_view": AuditEvent(
+        "artifact.ownership.offer_view",
+        "read",
+        "The owner or the offered person read an ownership offer, which carries the artifact's title, both "
+        "people's names and emails and the owner's message.",
+    ),
     "artifact.gc": AuditEvent(
         "artifact.gc",
         "system",

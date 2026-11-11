@@ -2309,7 +2309,9 @@ class ArtifactsService:
         """
         if "status" in patch or "expires_at" in patch or "expiry_reminder_days" in patch:
             from app.switches import switch_value
+            from src.artifacts import ownership_offers
 
+            closed_offers: list[str] = []
             with self.repo.engine.begin() as conn:
                 current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
                 resulting_status = patch.get("status", current.get("status"))
@@ -2338,6 +2340,8 @@ class ArtifactsService:
                     )
                 )
                 self.repo.update_settings_in(conn, artifact_id, **patch)
+                if resulting_status == "trashed" and current.get("status") != "trashed":
+                    closed_offers = ownership_offers.cancel_pending_in(conn, artifact_id, "trashed")
                 if in_txn is not None:
                     in_txn(conn)
                 if revision_bump:
@@ -2379,6 +2383,8 @@ class ArtifactsService:
             if resulting_status == "trashed":
                 _resolve_code_review_notices(artifact_id, "Moved to the bin")
                 _resolve_access_request_notices(artifact_id, ARTIFACT_BINNED)
+            if closed_offers:
+                ownership_offers.settle_closed(closed_offers, "trashed", artifact_id=artifact_id)
             return self._require(artifact_id)
         if not bump:
             return self.repo.update_settings(artifact_id, **patch)
@@ -2843,6 +2849,9 @@ class ArtifactsService:
         from src.artifacts.access_requests import pending_request_ids
 
         request_ids = pending_request_ids(artifact_id)
+        from src.artifacts import ownership_offers
+
+        offer_ids = ownership_offers.pending_ids(artifact_id)
         derived = self._derived_cover_keys(artifact_id)
         listed_assets = self._listed_asset_keys(artifact_id)
         with self.repo.engine.begin() as conn:
@@ -2858,6 +2867,7 @@ class ArtifactsService:
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
         _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
+        ownership_offers.settle_closed(offer_ids, "purged", artifact_id=artifact_id)
         from src.record_route import forget_source_record
 
         forget_source_record("artifact", artifact_id)
