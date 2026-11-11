@@ -125,6 +125,16 @@ class TestPeopleSearchAndJobDescription:
         assert [(u["name"], u["member_count"]) for u in units] == [("Finance", 3)]
         assert [c["name"] for c in units[0]["children"]] == ["Controlling", "Treasury"]
 
+        flat = [
+            {"email": "flat@test.com", "unit": "Controlling"},
+            {"email": "ops@test.com", "unit_path": ["Finance", "Ops", "Controlling"]},
+        ]
+        assert _import(client, admin_token, flat, source="it").status_code == 200
+        mine = client.get("/api/directory/people", params={"view": "my_unit"}, headers=_auth(analyst)).json()
+        assert {row["key"] for row in mine["items"]} == {"analyst@test.com", "flat@test.com"}
+        units = client.get("/api/directory/units", headers=_auth(analyst)).json()["units"]
+        assert [(u["name"], u["member_count"]) for u in units] == [("Finance", 5)]
+
         card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(admin_token))
         assert card.json()["job_description"] == "I close the books."
         assert card.json()["is_self"] is False

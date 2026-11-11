@@ -40,6 +40,39 @@ def _starts_with(path: list[str] | None, prefix: list[str]) -> bool:
     return path is not None and len(path) >= len(prefix) and path[: len(prefix)] == prefix
 
 
+def unit_branches(attributes: dict[str, dict[str, Any]]) -> dict[str, set[tuple[str, ...]]]:
+    found: dict[str, set[tuple[str, ...]]] = {}
+    for attrs in attributes.values():
+        path = attrs.get("unit_path")
+        if path:
+            for depth in range(1, len(path) + 1):
+                found.setdefault(path[depth - 1], set()).add(tuple(path[:depth]))
+    return found
+
+
+def placed_unit(
+    attrs: dict[str, Any] | None, branches: dict[str, set[tuple[str, ...]]]
+) -> tuple[list[str] | None, list[tuple[str, ...]]]:
+    path = attributes_unit_path(attrs)
+    if not path or (attrs or {}).get("unit_path"):
+        return path, []
+    found = sorted(branches.get(path[0]) or ())
+    if len(found) == 1:
+        return list(found[0]), []
+    if not found:
+        return path, []
+    common: list[str] = []
+    for parts in zip(*found, strict=False):
+        if len(set(parts)) > 1:
+            break
+        common.append(parts[0])
+    return common or path, found
+
+
+def _in_scope(row: dict[str, Any], scopes: list[list[str]]) -> bool:
+    return any(_starts_with(row["_path"], scope) or tuple(scope) in row["_candidates"] for scope in scopes)
+
+
 def _ref(email: str | None, accounts: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     normalized = normalize_email(email)
     if not normalized:
@@ -109,11 +142,13 @@ def search(
         "directory_empty": not directory.has_any_source(),
         "view_unavailable": None,
     }
-    caller_path = attributes_unit_path(attributes.get(caller_email))
-    own_path: list[str] | None = None
+    branches = unit_branches(attributes)
+    caller_path, caller_candidates = placed_unit(attributes.get(caller_email), branches)
+    caller_scopes = [list(c) for c in caller_candidates] or ([caller_path] if caller_path else [])
+    own_scopes: list[list[str]] = []
     if view == "my_unit":
-        own_path = caller_path
-        if not own_path:
+        own_scopes = caller_scopes
+        if not own_scopes:
             response["view_unavailable"] = "not_in_directory"
 
     agents = _visible_agents(caller_id) if agents_visible else []
@@ -133,7 +168,7 @@ def search(
         user_id = account.get("id") if account else None
         name = account.get("name") if account else None
         responsibilities = list((descriptions.get(user_id or "") or {}).get("responsibilities") or [])
-        path = attributes_unit_path(attrs)
+        path, candidates = placed_unit(attrs, branches)
         haystack = " ".join(
             [
                 name or "",
@@ -164,6 +199,7 @@ def search(
                 "agent": None,
                 "_haystack": fold(haystack),
                 "_path": path,
+                "_candidates": candidates,
                 "_lead": email in leads,
             }
         )
@@ -212,6 +248,7 @@ def search(
                         )
                     ),
                     "_path": place.get("unit_path"),
+                    "_candidates": [],
                     "_lead": False,
                     "_owner_id": a.get("owner_user_id"),
                 }
@@ -226,7 +263,7 @@ def search(
     agent_rows = [r for r in found if r["kind"] == "agent"]
     response["view_counts"] = {
         "everyone": len(people),
-        "my_unit": sum(1 for r in people if _starts_with(r["_path"], caller_path)) if caller_path else None,
+        "my_unit": sum(1 for r in people if _in_scope(r, caller_scopes)) if caller_scopes else None,
         "leads": sum(1 for r in people if r["_lead"]),
         "agents": len(agent_rows),
     }
@@ -234,12 +271,12 @@ def search(
         matched = agent_rows
     elif view == "leads":
         matched = [r for r in people if r["_lead"]]
-    elif view == "my_unit" and not own_path:
+    elif view == "my_unit" and not own_scopes:
         matched = []
     else:
         matched = people + agent_rows if include_agents else people
-        if own_path:
-            matched = [r for r in matched if _starts_with(r["_path"], own_path)]
+        if own_scopes:
+            matched = [r for r in matched if _in_scope(r, own_scopes)]
     matched.sort(key=lambda r: (_tier(r), fold(r["name"] or r["email"] or r["key"]), r["key"]))
     page = matched[offset : offset + limit]
     _needs(page, caller_id)
@@ -366,21 +403,12 @@ def unit_tree(caller_id: str, *, admin: bool) -> dict[str, Any]:
             level = node["_children"]
         return chain
 
-    unplaced: list[str] = []
+    branches = unit_branches(attributes)
     for attrs in attributes.values():
-        path = attrs.get("unit_path")
+        path = placed_unit(attrs, branches)[0]
         if path:
-            for node in ensure(list(path)):
+            for node in ensure(path):
                 node["member_count"] += 1
-        elif attrs.get("unit"):
-            unplaced.append(attrs["unit"])
-    for leaf in unplaced:
-        branches = [p for p in by_path if p[-1] == leaf]
-        if len(branches) > 1:
-            continue
-        target = list(branches[0]) if branches else [leaf]
-        for node in ensure(target):
-            node["member_count"] += 1
     _add_agent_led(roots, by_path, set(hidden.values()), caller_id, admin)
     for path in _all_effective_units(set(hidden.values())):
         for depth in range(1, len(path) + 1):
