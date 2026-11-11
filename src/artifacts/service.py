@@ -261,6 +261,7 @@ _SETTINGS_FIELDS = frozenset(
         # Suggested questions for the companion chat (migration 0176,
         # issue #2983): a short list an Editor writes for readers.
         "chat_suggested_questions",
+        "live_cursors",
     }
 )
 
@@ -2074,6 +2075,9 @@ class ArtifactsService:
                 patch[name] = bool(value)
             elif name == "readership_enabled":
                 patch["readership_enabled"] = bool(value)
+            elif name == "live_cursors":
+                self._require_live_cursors_switch()
+                patch["live_cursors"] = bool(value)
             elif name == "presentation":
                 if value not in _PRESENTATION_MODES:
                     raise ArtifactError(
@@ -4556,6 +4560,12 @@ class ArtifactsService:
         # switch (read per call, never cached) AND the artifact's own opt-in.
         # One flag, so a reader-side surface (the reader menu, the detail
         # page's Ask button) never has to know about the switch.
+        from app.switches import switch_value
+
+        if switch_value("artifact_live_cursors"):
+            row["live_cursors"] = bool(row.get("live_cursors", True))
+        else:
+            row.pop("live_cursors", None)
         row["chat_enabled"] = bool(row.get("chat_enabled"))
         row["chat_available"] = row["chat_enabled"] and artifact_chat_enabled()
         # The Editor's suggested questions, for EVERY reader (they are what
@@ -4631,6 +4641,18 @@ class ArtifactsService:
                 hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
             )
         return str(agent["id"])
+
+    @staticmethod
+    def _require_live_cursors_switch() -> None:
+        from app.switches import switch_value
+
+        if not switch_value("artifact_live_cursors"):
+            raise ArtifactError(
+                "live_cursors_disabled",
+                409,
+                "live cursors are off for this instance",
+                hint="an admin turns them on with features.artifact_live_cursors in /admin/server-config",
+            )
 
     @staticmethod
     def _require_chat_switch() -> None:

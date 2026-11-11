@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, WebSocket, WebSocketException
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -57,6 +57,7 @@ from fastapi.responses import (
 )
 from fastapi.routing import APIRoute
 from starlette.datastructures import QueryParams
+from starlette.requests import HTTPConnection
 
 from app.artifacts import embed_support, pages
 from app.artifacts.access import artifacts_enabled
@@ -159,6 +160,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "space-reader.js": ("artifacts/space-reader.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "engagement.js": ("artifacts/engagement.js", "application/javascript; charset=utf-8"),
+    "presence.js": ("artifacts/presence.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
     "embeds.js": ("artifacts/embeds.js", "application/javascript; charset=utf-8"),
@@ -392,12 +394,14 @@ def _content_route(func):
     return func
 
 
-def _require_host_scope(request: Request) -> None:
+def _require_host_scope(request: HTTPConnection) -> None:
     """404 unless the artifacts-host middleware tagged this request.
 
     The whole reachability story of ``/_pub`` rests on this one dependency.
     """
     if not request.scope.get("agnes_artifacts_host"):
+        if request.scope.get("type") == "websocket":
+            raise WebSocketException(code=1008)
         raise HTTPException(status_code=404, detail={"error": "not_found"})
 
 
@@ -2487,6 +2491,17 @@ def _engagement_tail(
     return ("\n" + tag).encode("utf-8")
 
 
+def _presence_tail(ctx: ReaderContext, version_number: int | None, *, page_id: str | None = None) -> bytes:
+    from app.artifacts import presence
+
+    try:
+        tag = presence.script_tag(ctx, version_number, page_id)
+    except Exception:
+        log.warning("live cursors tag failed for artifact=%s", ctx.artifact_id, exc_info=True)
+        return b""
+    return ("\n" + tag).encode("utf-8") if tag else b""
+
+
 def _map_tail(ctx: ReaderContext, request: Request, *, page_id: str | None = None, version: int | None = None) -> bytes:
     from app.artifacts.space_map_reader import script
 
@@ -2543,7 +2558,8 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         stream,
         request=request,
         tail=(_tail(ctx, request, pub["head_version"], head=True) or b"")
-        + _engagement_tail(ctx, request, pub["head_version"]),
+        + _engagement_tail(ctx, request, pub["head_version"])
+        + _presence_tail(ctx, pub["head_version"]),
         head=_preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
         embeds=_embed_plan(request, pub),
     )
@@ -2781,6 +2797,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         + (_present_tail(ctx, head=False) or b"")
         + _map_tail(ctx, request, page_id=page_id, version=number)
         + _engagement_tail(ctx, request, int(row["number"]), page_id=ref.canonical_id)
+        + _presence_tail(ctx, int(row["number"]), page_id=ref.canonical_id)
     )
     return _document_response(
         stream, request=request, tail=tail, head=snippet, embeds=_embed_plan(request, ctx.artifact)
@@ -3095,7 +3112,9 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     return _document_response(
         _delivered(_linked(stream, ctx.artifact, _version_source(ctx, number)), ctx, number),
         request=request,
-        tail=(_tail(ctx, request, number) or b"") + _engagement_tail(ctx, request, number),
+        tail=(_tail(ctx, request, number) or b"")
+        + _engagement_tail(ctx, request, number)
+        + _presence_tail(ctx, number),
         head=_ai_snippet(ctx, number),
         embeds=_embed_plan(request, ctx.artifact),
     )
@@ -4963,6 +4982,135 @@ async def engagement_report(request: Request, share_id: str) -> Response:
     response = Response(status_code=204)
     apply_chrome_headers(response)
     return response
+
+
+def _presence_json(payload: dict, status_code: int = 200) -> Response:
+    response = JSONResponse(payload, status_code=status_code)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+def _presence_reader(request: Request, share_id: str):
+    from app.artifacts import presence
+
+    return presence.verify(request.headers.get("authorization") or "", share_id)
+
+
+@router.post("/p/{share_id}/presence/ticket", dependencies=[Depends(_require_host_scope)])
+def presence_ticket(request: Request, share_id: str) -> Response:
+    """Trade a live-cursor token for a one-shot socket ticket and a fresh token.
+
+    Authority is the purpose-only presence token in ``Authorization`` and
+    nothing else; no cookie is read. Every access rule is re-taken here.
+    """
+    from app.artifacts import presence
+
+    try:
+        reader = _presence_reader(request, share_id)
+        if not _under_limit(presence.TICKET_RATE_LIMIT, "artifact-presence-ticket", reader.user_id):
+            return _presence_json({"error": "rate_limited"}, 429)
+        return _presence_json(presence.issue_ticket(reader))
+    except presence.PresenceRefused as refused:
+        return _presence_json({"error": refused.error}, refused.status)
+
+
+@router.post("/p/{share_id}/presence/visibility", dependencies=[Depends(_require_host_scope)])
+async def presence_visibility(request: Request, share_id: str) -> Response:
+    """Store whether this reader's cursor and name are shown to other readers."""
+    from app.artifacts import presence
+
+    try:
+        reader = await asyncio.to_thread(_presence_reader, request, share_id)
+    except presence.PresenceRefused as refused:
+        return _presence_json({"error": refused.error}, refused.status)
+    body = await _json_body(request)
+    value = body.get("visibility")
+    if value == "visible":
+        return _presence_json({"error": "consent_required", "choice": presence.choice_path(share_id)}, 403)
+    if value not in presence.TOKEN_VISIBILITIES:
+        return _presence_json({"error": "invalid_visibility"}, 422)
+    stored = await asyncio.to_thread(presence.set_visibility, reader.user_id, value)
+    log_safe(
+        user_id=reader.user_id,
+        action="user.artifact_live_cursors.update",
+        resource=f"user:{reader.user_id}",
+        params={"visibility": stored},
+    )
+    return _presence_json({"visibility": stored})
+
+
+def _choice_response(request: Request, ctx: ReaderContext, *, done: bool = False) -> Response:
+    from app.artifacts import presence
+
+    token = "" if done else mint_csrf(request)
+    current = presence.visibility_of(str(ctx.actor["id"])) if ctx.actor else "unset"
+    response = HTMLResponse(
+        pages.presence_choice_page(
+            ctx.share_id,
+            question=presence.CHOICE_QUESTION,
+            csrf_token=token,
+            current=current,
+            done=done,
+        )
+    )
+    if token:
+        set_csrf_cookie(response, request, token)
+    apply_chrome_headers(response)
+    response.headers["content-security-policy"] = GATE_CSP
+    response.headers["cross-origin-opener-policy"] = "same-origin"
+    response.headers["cache-control"] = "private, no-store"
+    _allow_own_form_origin(response)
+    return response
+
+
+@router.get("/p/{share_id}/presence/choice", dependencies=[Depends(_require_host_scope)])
+def presence_choice(request: Request, ctx: ReaderContext = _READ) -> Response:
+    """The trusted page where a reader chooses whether others see their cursor.
+
+    Rendered by Agnes outside the author's sandbox; the only way to become
+    visible. A GET changes nothing.
+    """
+    from app.artifacts import presence
+
+    if not presence.may_choose(ctx):
+        raise NotFound("no such page")
+    return _choice_response(request, ctx)
+
+
+@router.post("/p/{share_id}/presence/choice", dependencies=[Depends(_require_host_scope)])
+def presence_choose(
+    request: Request, csrf_token: str = Form(""), visibility: str = Form(""), ctx: ReaderContext = _READ
+) -> Response:
+    """Store the reader's choice from the trusted page and tell their open sockets."""
+    from app.artifacts import presence
+
+    if not presence.may_choose(ctx):
+        raise NotFound("no such page")
+    if not csrf_ok(request, csrf_token):
+        return reader_error_response(request, 403, "This form expired. Open it again.")
+    if visibility not in presence.SETTABLE_VISIBILITIES:
+        return reader_error_response(request, 422, "Choose Show my cursor or Hide my cursor.")
+    user_id = str(ctx.actor["id"]) if ctx.actor else ""
+    stored = presence.set_visibility(user_id, visibility)
+    log_safe(
+        user_id=user_id,
+        action="user.artifact_live_cursors.update",
+        resource=f"user:{user_id}",
+        params={"visibility": stored, "surface": "choice_page"},
+    )
+    return _choice_response(request, ctx, done=True)
+
+
+@router.websocket("/p/{share_id}/presence/ws", dependencies=[Depends(_require_host_scope)])
+async def presence_socket(ws: WebSocket, share_id: str) -> None:
+    from app.artifacts import presence, presence_hub
+
+    if not artifacts_enabled() or not presence.switch_on():
+        await ws.accept()
+        await ws.close(code=presence_hub.CLOSE_GONE, reason="off")
+        return
+    await presence_hub.serve(ws, share_id)
 
 
 # ---------------------------------------------------------------------------

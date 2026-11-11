@@ -987,6 +987,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A user chose which artifact comments email them: all, mentions only or none.",
     ),
+    "user.artifact_live_cursors.update": AuditEvent(
+        "user.artifact_live_cursors.update",
+        "mutation",
+        "A reader chose whether other readers of an artifact see their cursor and name: visible or hidden.",
+    ),
     "user.approval_level.update": AuditEvent(
         "user.approval_level.update",
         "mutation",

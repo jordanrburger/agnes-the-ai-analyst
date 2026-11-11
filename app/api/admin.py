@@ -2421,6 +2421,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "reports",
         "follows",
         "engagement",
+        "live_cursors",
     }
 )
 
@@ -2440,6 +2441,12 @@ _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS: dict[str, tuple[int, int]] = {
     "close_minutes": (1, 1440),
     "min_active_seconds": (1, 3600),
     "max_new_visits_per_hour": (1, 1000000),
+}
+
+_ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS: dict[str, tuple[int, int]] = {
+    "max_sockets_per_user": (1, 50),
+    "max_sockets_per_room": (1, 5000),
+    "max_sockets_total": (1, 1000000),
 }
 
 _ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
@@ -2474,7 +2481,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.editor_assistant.*, artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
-                "artifacts.external_access, artifacts.reports.*, artifacts.engagement.* "
+                "artifacts.external_access, artifacts.reports.*, artifacts.engagement.*, artifacts.live_cursors.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -2704,6 +2711,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             )
     if "engagement" in patch:
         _validate_artifacts_engagement(patch["engagement"])
+    if "live_cursors" in patch:
+        _validate_artifacts_live_cursors(patch["live_cursors"])
     if "reports" in patch:
         _validate_artifacts_reports(patch["reports"])
     if "follows" in patch:
@@ -2773,6 +2782,25 @@ def _validate_artifacts_engagement(engagement: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.engagement.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_live_cursors(live_cursors: Any) -> None:
+    if not isinstance(live_cursors, dict):
+        raise HTTPException(status_code=422, detail="artifacts.live_cursors must be an object")
+    for key, value in live_cursors.items():
+        if key not in _ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.live_cursors.{key} cannot be changed here; only "
+                    f"{', '.join(_ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS)} are."
+                ),
+            )
+        low, high = _ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.live_cursors.{key} must be an integer from {low} to {high}"
             )
 
 
@@ -4731,6 +4759,9 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("engagement", "close_minutes"),
         ("engagement", "min_active_seconds"),
         ("engagement", "max_new_visits_per_hour"),
+        ("live_cursors", "max_sockets_per_user"),
+        ("live_cursors", "max_sockets_per_room"),
+        ("live_cursors", "max_sockets_total"),
     ),
     "observability": (("otlp", "endpoint"),),
     "agents": (
@@ -7488,6 +7519,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 500,
                     "hint": "New visits accepted per artifact per hour; above it measuring is skipped.",
+                },
+            },
+        },
+        "live_cursors": {
+            "kind": "object",
+            "hint": (
+                "Limits for live cursors on artifact documents (switch features.artifact_live_cursors). "
+                "Read per connection, so a save applies to the next socket."
+            ),
+            "fields": {
+                "max_sockets_per_user": {
+                    "kind": "int",
+                    "default": 5,
+                    "hint": "Open cursor connections one person may hold on one document version.",
+                },
+                "max_sockets_per_room": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": "Open cursor connections per document version on one app process.",
+                },
+                "max_sockets_total": {
+                    "kind": "int",
+                    "default": 5000,
+                    "hint": "Open cursor connections across the deployment, counted every 10 seconds.",
                 },
             },
         },
@@ -10806,6 +10861,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "half-written comment on its passage when other text is selected (computer only). "
                 "Cmd/Ctrl+Enter sends and Esc closes an empty comment box. The reader menu of every document "
                 "shows the Open comments count. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "artifact_live_cursors": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_live_cursors", False),
+            "hint": (
+                "Signed-in readers of the same artifact document see each other's cursor and name, and the reader "
+                "menu shows who is reading now. Each reader chooses whether they are shown. OFF by default. "
+                "Takes effect on the next page load; open cursors close within 30 seconds."
             ),
         },
         "artifact_embeds": {

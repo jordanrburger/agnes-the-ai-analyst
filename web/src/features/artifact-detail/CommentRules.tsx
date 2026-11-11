@@ -58,10 +58,10 @@ export function CommentRules({
         assistant, often a complete suggested text. The author folds comments into a new version and
         marks them addressed.
       </p>
-      {RULES.map((rule) => (
+      {RULES.filter((rule) => rule.key in rules).map((rule) => (
         <Checkbox
           key={rule.key}
-          checked={rules[rule.key]}
+          checked={Boolean(rules[rule.key])}
           description={rule.hint}
           onCheckedChange={(checked: boolean) =>
             setRules((current) => ({ ...current, [rule.key]: checked }))

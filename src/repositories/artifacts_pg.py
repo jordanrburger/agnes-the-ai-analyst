@@ -46,7 +46,7 @@ _PUB_COLS = (
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
-    "chat_enabled, chat_agent_id, chat_suggested_questions, cover_key, cover_sha256, cover_updated_at, "
+    "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, created_at, updated_at"
 )
 
@@ -131,6 +131,7 @@ _SETTINGS_WHITELIST = frozenset(
         # Suggested questions (migration 0176): a JSON list the service has
         # already normalised (bounded, trimmed, deduped) or ``None`` to clear.
         "chat_suggested_questions",
+        "live_cursors",
     }
 )
 

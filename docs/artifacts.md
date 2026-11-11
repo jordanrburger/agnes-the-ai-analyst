@@ -3747,6 +3747,86 @@ the menu off, "Reads, time and scroll depth are recorded" is still disclosed by 
 There is no sign-out entry: a reader-host session ends on its own (a view-as
 session with its ticket), and `/_signout` stays available by URL.
 
+## Live cursors
+
+Behind the rollout switch `artifact_live_cursors` (issue #7230). Signed-in
+readers of the same document see each other's pointer and name, and the reader
+menu shows who is reading now. A room is one artifact, one rendered version
+number and one page (the head document, a `/v/{n}` version, or a page and its
+versions); readers of different versions never share a room. The review page,
+the editor and embeds carry nothing.
+
+**Who takes part.** Only a signed-in reader whose page was opened with the
+reader-host session (not a personal access token, not a view-as session), on an
+artifact with the reader menu on and its `live_cursors` setting on (default on;
+an Editor turns it off with `PATCH /api/artifacts/{id}`, `agnes artifact
+settings --no-live-cursors`, the MCP `artifact_settings(live_cursors=False)` or
+the *Readers see each other's cursors* box under Collaboration permissions).
+The reader menu is required because it holds the roster, the one-time notice
+and the Show/Hide control; without it a reader would be shown with no sign and
+no way out, so with the menu off no tag is added and the ticket is refused. An
+anonymous public-link visitor gets no tag and every presence endpoint refuses.
+
+**Being shown is the reader's choice.** A per-person preference, the same for
+every artifact (`user_preferences.artifact_live_cursors`, migration
+`0525_artifact_live_cursors`): unset, `visible` or `hidden`. Unset and hidden
+readers connect receive-only: they see others, are not in anyone's roster and
+their cursor frames are dropped. An unset reader sees a one-time notice "Show
+your cursor and name to others reading the same page? This applies to every
+artifact you open." with *Show my cursor* and *Hide my cursor*; the choice can
+be changed later from the reader menu. *Hide my cursor* calls
+`POST /p/{s}/presence/visibility` with the presence token, which accepts only
+`hidden`. *Show my cursor* opens `GET /p/{s}/presence/choice` in a new tab: a
+page Agnes renders outside the author's sandbox, signed in by the reader-host
+session (signed-in readers with read access only; 404 while the switch, the
+setting or the reader menu is off), with the question, the current state and
+the two buttons. The GET changes nothing; the buttons POST to the same path
+with the reader-host CSRF token and an own-origin check (the sign-out form's
+protection), store the choice, push a `vis` frame to every open socket of that
+person through the coordination backend and answer "You can close this tab."
+The page carries `frame-ancestors 'none'` and `Cross-Origin-Opener-Policy:
+same-origin`, so the opening document keeps no handle on it. Author code can
+therefore hide a reader but never show one.
+
+**Credentials.** The document is an opaque origin and presence never uses
+cookies. The tag `<script src="/_static/presence.js" data-share data-token>`
+carries a presence token (`typ="artpresence"`, 15 minutes, bound to artifact,
+share, version, page, user, share generation, password epoch and the reader
+session). `POST /p/{s}/presence/ticket` re-checks the switch, the setting, the
+reader menu, the reader's access (account active, session still live, level at
+least read, audience, password epoch) and the version or page, then answers a
+one-shot ticket (30 seconds, consumed atomically in the coordination store) and
+a fresh token. Access loss therefore ends renewal. Both POSTs answer
+`Origin: null` without credentials, like the `/data` routes
+(`app/artifacts/data_cors.py`).
+
+**The socket** (`/p/{s}/presence/ws`). The first frame must be the ticket
+within 5 seconds (else close `4401`). Frames are JSON text of at most 1024
+bytes; three malformed frames in a row close it (`4400`); more than 40 frames a
+second are dropped. The server closes `4408` after 10 minutes (the client
+renews), `4403` when access, the switch, the setting or the reader menu is gone
+(re-checked for every socket every 30 seconds), `4429` on limits and `4512` on
+drain. Names and colours are stamped by the server from the account (colour
+derived from the user id); `u` is an HMAC of the room and the user, so the
+roster can group one person's tabs without exposing the id. `count` is the
+number of distinct visible people, including the recipient when visible; at
+most 50 peers are listed to one socket.
+
+**Fan-out** (`app/artifacts/presence_hub.py`). Each app process holds only its
+own sockets. Per room and per tick (about 66 ms) a process with changes
+publishes one batch `{origin, seq, full, up, gone}` on the coordination channel
+of the room; others merge it and never republish. Every 10 seconds each process
+publishes its full roster, remote peers not refreshed for 30 seconds are
+dropped, and a process that opens a room asks the others for their roster. A
+slow socket gets the latest state, not a backlog. Without the coordination
+backend presence works within one process. Nothing is stored apart from the
+preference; logs carry no positions.
+
+**Limits** (`instance.yaml`, read per connection): `artifacts.live_cursors.
+max_sockets_per_user` (5, per person per room), `max_sockets_per_room` (300,
+per room per process) and `max_sockets_total` (5000, across the deployment,
+counted every 10 seconds from a per-bucket counter in the coordination store).
+
 ## Status bars
 
 Every reader-host document page (`/p/{share}`, `/v/{n}`, `/review/frame`;
@@ -6531,7 +6611,9 @@ in `src/artifacts/viewer_authors.py`.
   Every reader response carrying author content is sandboxed (opaque origin,
   no `allow-same-origin`) and its `connect-src` names at most the artifact's
   own reader host, for its `/data` routes and, on a measured load, its
-  `/engagement` route. The one framable document,
+  `/engagement` route; while the switch `artifact_live_cursors` is on, the
+  top-level document also names the same host's `wss://` (`ws://` for an http
+  origin) source for its live-cursor socket. The one framable document,
   `/p/{s}/v/{n}/embed`, has two modes: the compare modal's plain embed
   carries no data token and gets `connect-src 'none'`; the docked pane's
   ask embed (a code minted with `purpose=ask`, opened with `ask=1`) carries
@@ -6555,8 +6637,14 @@ in `src/artifacts/viewer_authors.py`.
   nothing else, no content and no other row, on a purpose-only token with no
   reader identity: the identity of a signed-in reader is held server-side on
   the visit row and the token carries none. The exception was accepted for the `rnd` build and has to be
-  re-confirmed before `main`. *Check:* `tests/db_pg/test_artifact_visits_pg.py`,
-  `tests/test_artifacts_engagement.py`.
+  re-confirmed before `main`. Live cursors (switch `artifact_live_cursors`) add
+  no write that can expose a reader: the document's presence token can send
+  cursor positions only for a reader who already chose to be shown (kept in
+  memory, never stored) and can set that reader's choice to `hidden` only;
+  `visible` with the token is `403 consent_required`. Only the trusted page
+  `/p/{s}/presence/choice`, rendered by Agnes outside the sandbox under the
+  reader-host session and CSRF token, can make a reader visible. *Check:* `tests/db_pg/test_artifact_visits_pg.py`,
+  `tests/test_artifacts_engagement.py`, `tests/test_artifacts_presence.py`.
 - **ART-5 — Every artifact owns exactly one home page row, derived from its id.**
   `artifact_pages` holds the home page of each artifact as a `kind = 'home'` row
   whose id is `'ap_' || md5('home:' || artifact_id)`; `artifacts.home_page_id`

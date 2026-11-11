@@ -197,6 +197,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `form_responses` | `--form-responses` / `--no-form-responses` | bool, default off | On: the document's form can hand a reader's answer to a confirmation window (`Agnes.respond`); saved as a comment with `origin=form`. Independent of `comments_open` and `comments_visible`. |
 | `reader_menu` | `--reader-menu` / `--no-reader-menu` | bool | The reader page's corner menu. Default set by the instance. |
 | `readership_enabled` | `--readership` / `--no-readership` | bool | Record who opens it (`artifact_reads`); readers see a notice. |
+| `live_cursors` | `--live-cursors` / `--no-live-cursors` | bool | Signed-in readers see each other's cursor and name (default on); `409 live_cursors_disabled` while the instance switch `artifact_live_cursors` is off. |
 | `presentation` | `--presentation` | `off` \| `available` (default) \| `start` | `start` opens the link in presentation mode; `off` hides the Present menu item. |
 | `expires_at` | `--expires` | `YYYY-MM-DD`, ISO datetime, or `none` | "Valid until" date. Only on a final artifact (or with `status="final"` in the same call). |
 | `expiry_reminder_days` | `--remind-days` | 0-365, `off`, `default` | Reminder lead time; refused (409) while an admin enforces one for all. |

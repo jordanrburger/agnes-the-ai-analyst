@@ -147,6 +147,7 @@ class ArtifactOut(ArtifactReaderUrls):
     refresh_min_interval_s: int | None = None
     remote_allowed: bool | None = None
     readership_enabled: bool | None = None
+    live_cursors: bool | None = None
     share_generation: int | None = None
     data_generation: int | None = None
     public_snapshot_allowed: bool | None = None
