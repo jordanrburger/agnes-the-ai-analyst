@@ -45485,6 +45485,18 @@ export interface components {
             artifact_id?: string | null;
             /** Columns */
             columns: unknown[];
+            /**
+             * Complete
+             * @description Queries over MCP tool fetches: false when the fetched data may be incomplete.
+             */
+            complete?: boolean | null;
+            /**
+             * Completeness
+             * @description Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}.
+             */
+            completeness?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Error */
@@ -45497,12 +45509,29 @@ export interface components {
             name: string;
             /** Refreshed At */
             refreshed_at?: string | null;
+            /**
+             * Refusal
+             * @description Queries over fetches: why no numbers are shown (kind, source).
+             */
+            refusal?: {
+                [key: string]: unknown;
+            } | null;
             /** Row Count */
             row_count: number;
             /** Rows */
             rows: unknown[];
+            /**
+             * Run Date
+             * @description Queries over fetches: the UTC date the run resolved.
+             */
+            run_date?: string | null;
             /** Share Id */
             share_id?: string | null;
+            /**
+             * Stale
+             * @description Queries over fetches: an earlier result after a failed run.
+             */
+            stale?: boolean | null;
             /** Stale Seconds */
             stale_seconds?: number | null;
             /**

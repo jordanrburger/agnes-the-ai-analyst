@@ -596,8 +596,6 @@ html.agnes-presenting .pubchip { display: none; }
   freshLine.hidden = true;
   var freshNote = el("p", null, "");
   freshNote.hidden = true;
-  var connectLink = el("a", "pubmenu-copy", "");
-  connectLink.hidden = true;
   var refreshBtn = el("button", "pubmenu-copy", "Refresh data");
   refreshBtn.type = "button";
   refreshBtn.hidden = true;
@@ -606,16 +604,11 @@ html.agnes-presenting .pubchip { display: none; }
   refreshHint.hidden = true;
   status.appendChild(freshLine);
   status.appendChild(freshNote);
-  status.appendChild(connectLink);
   status.appendChild(refreshBtn);
   status.appendChild(refreshHint);
 
   function state() {
     return (window.Agnes && typeof window.Agnes.freshness === "function") ? window.Agnes.freshness() : null;
-  }
-
-  function safeHref(url) {
-    return typeof url === "string" && /^https?:\/\//.test(url);
   }
 
   function ago(seconds) {
@@ -654,7 +647,6 @@ html.agnes-presenting .pubchip { display: none; }
 
   function renderFreshness() {
     var info = state();
-    connectLink.hidden = true;
     if (info && info.disconnected) {
       /* The data token could not be renewed: nothing more will load. The
          status bar (always present, unlike this menu) carries the "reload"
@@ -693,14 +685,12 @@ html.agnes-presenting .pubchip { display: none; }
       (shownAt ? " (" + shownAt + ")" : "") +
       (info.mode === "viewer" ? " — computed for you" : "");
     var notes = [];
-    var connect = null;
     var refusals = info.refusals || [];
     for (var r = 0; r < refusals.length; r++) {
       var refusal = refusals[r];
       var source = refusal.source || "the source";
       if (refusal.kind === "needs_connection") {
         notes.push("Connect " + source + " to see these numbers.");
-        if (!connect && safeHref(refusal.connect_url)) { connect = refusal; }
       } else if (refusal.kind === "budget_exhausted") {
         notes.push("Daily limit reached" + (refusal.refreshed_at ? "; showing numbers from " + refusal.refreshed_at : "") + ".");
       } else if (refusal.kind === "forbidden" || refusal.kind === "unavailable") {
@@ -711,14 +701,6 @@ html.agnes-presenting .pubchip { display: none; }
     if (info.stale) { notes.push("Some numbers are from an earlier refresh."); }
     if (info.last_error && !refusals.length) { notes.push("Last refresh reported: " + info.last_error); }
     if (info.truncated) { notes.push("A result hit its row limit and is truncated."); }
-    connectLink.hidden = !connect;
-    if (connect) {
-      connectLink.href = connect.connect_url;
-      connectLink.textContent = "Connect " + (connect.source || "source");
-    } else {
-      connectLink.removeAttribute("href");
-      connectLink.textContent = "";
-    }
     freshNote.hidden = notes.length === 0;
     freshNote.textContent = notes.join(" ");
     var waitUntil = !info.can_refresh ? info.next_allowed_at : null;

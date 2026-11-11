@@ -259,6 +259,18 @@ class LiveDataService:
         cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
         if cached is not None and viewer:
             cached = {**cached, "results": self._entitled(manifest, viewer, cached.get("results") or {})}
+        missing = [
+            q.name
+            for q in manifest.queries
+            if getattr(q, "over_fetches", False) and q.name not in ((cached or {}).get("results") or {})
+        ]
+        if mode == "viewer" and viewer and missing:
+            from src.artifacts import fetch_live
+
+            refused = fetch_live.refused_entry(manifest, viewer, artifact)
+            if refused is not None:
+                cached = cached or {"refreshed_at": None}
+                cached = {**cached, "results": {**(cached.get("results") or {}), **{n: refused for n in missing}}}
         now = datetime.now(UTC)
         due = self._auto_refresh_due(artifact, manifest, rows, now) if mode == "shared" and not withheld else set()
         if not get_metric_governance_enabled():
@@ -349,10 +361,13 @@ class LiveDataService:
             self.refuse_view_as_passthrough(artifact, viewer)
         if mode == "viewer":
             cached = self._viewer_cached(artifact, viewer) if viewer else None
-            if cached is None or viewer is None:
-                return None
-            result = (cached.get("results") or {}).get(name)
-            if result is None:
+            result = ((cached or {}).get("results") or {}).get(name)
+            if result is None and viewer is not None and getattr(manifest.get(name), "over_fetches", False):
+                from src.artifacts import fetch_live
+
+                result = fetch_live.refused_entry(manifest, viewer, artifact)
+                cached = cached or {}
+            if cached is None or viewer is None or result is None:
                 return None
             # Re-checked on every serve: rows cached while the viewer could
             # read the table must not outlive their access to it.
@@ -783,7 +798,9 @@ class LiveDataService:
         }
 
     @read_fresh
-    def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
+    def refresh_viewer(
+        self, artifact: dict, *, viewer: dict, http_request: Any = None, include_fetches: bool = True
+    ) -> dict:
         run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
         self.refuse_view_as_passthrough(artifact, viewer)
@@ -792,7 +809,8 @@ class LiveDataService:
             raise _no_queries()
         pid = artifact["id"]
         manifest = self.manifest(artifact)
-        if manifest.fetches and not (isinstance(viewer, dict) and viewer.get("id")):
+        fetching = include_fetches and bool(manifest.fetches)
+        if fetching and not (isinstance(viewer, dict) and viewer.get("id")):
             raise ArtifactError(
                 "principal_not_supported",
                 403,
@@ -814,12 +832,13 @@ class LiveDataService:
         # run of the SAME query set -- the only kind that may be carried
         # over a failure (same rule as shared mode's ``_current_rows``).
         fetch_plan = None
-        if manifest.fetches:
+        prior_fetches: dict = {}
+        if fetching:
             from src.artifacts import fetch_live
 
             fetch_plan = fetch_live.plan(self, artifact, manifest, viewer)
-        fetch_part = fetch_plan.key_part if fetch_plan is not None else None
-        prior_cache = self._cached_run(artifact, viewer, fetch_part) or {}
+            prior_fetches = fetch_live.cached_payload(self, artifact, manifest, viewer, fetch_plan.key_part) or {}
+        prior_cache = self._viewer_cached(artifact, viewer) or {}
         previous = prior_cache.get("results") or {}
         started = datetime.now(UTC)
         attempt = started.isoformat()
@@ -855,15 +874,15 @@ class LiveDataService:
                 manifest,
                 viewer,
                 fetch_plan,
-                previous=previous,
-                prior_refreshed_at=prior_cache.get("refreshed_at"),
+                previous=prior_fetches.get("results") or {},
+                prior_refreshed_at=prior_fetches.get("refreshed_at"),
                 attempt=attempt,
                 expires_at=expires_at,
+                ttl_s=ttl_s,
             )
-            ran.update(batch.entries)
         try:
             return self._commit_viewer_refresh(
-                artifact, manifest, viewer, ran, batch, fetch_part, attempt, enforcement_mode, ttl_s, run_started
+                artifact, manifest, viewer, ran, batch, attempt, enforcement_mode, ttl_s, run_started
             )
         finally:
             if batch is not None:
@@ -876,15 +895,14 @@ class LiveDataService:
         viewer: dict,
         ran: dict[str, Any],
         batch: Any,
-        fetch_part: str | None,
         attempt: str,
         enforcement_mode: str,
         ttl_s: int,
         run_started: float,
     ) -> dict:
-        results = {query.name: ran[query.name] for query in manifest.queries}
+        results = {query.name: ran[query.name] for query in manifest.queries if query.name in ran}
         payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": results}
-        key = self._viewer_cache_key(artifact, viewer, fetch_part)
+        key = self._viewer_cache_key(artifact, viewer)
         # A slower run that started earlier must not replace a newer one that
         # finished first: keep whichever run STARTED later (ISO-8601 UTC
         # stamps compare correctly as strings). The comparison and the write
@@ -895,8 +913,9 @@ class LiveDataService:
         # by a timer, so a stalled holder cannot lose it mid-write.
         with self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
-            latest = self._cached_run(artifact, viewer, fetch_part) or {}
-            if str(latest.get("refreshed_at") or "") > attempt:
+            latest = self._viewer_cached(artifact, viewer) or {}
+            catalog_newer = str(latest.get("refreshed_at") or "") > attempt
+            if catalog_newer and batch is None:
                 return {
                     "generation": 0,
                     "results": self._entitled(manifest, viewer, latest.get("results") or {}),
@@ -911,10 +930,21 @@ class LiveDataService:
             # failure then would have no last-good rows to carry forward.
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
-            if batch is not None:
-                results.update(batch.finish())
-            self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
-            self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
+            if catalog_newer:
+                results = {
+                    name: entry
+                    for name, entry in (latest.get("results") or {}).items()
+                    if not getattr(manifest.get(name), "over_fetches", False)
+                }
+            else:
+                self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
+                self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
+            fetched = batch.commit(conn) if batch is not None else {}
+        results = {
+            query.name: fetched[query.name] if query.name in fetched else results[query.name]
+            for query in manifest.queries
+            if query.name in fetched or query.name in results
+        }
         _emit_refresh(
             artifact,
             "viewer",
@@ -927,9 +957,9 @@ class LiveDataService:
             # Carried-forward rows pass the same serve-time check as cached
             # ones: a failed refresh is not a way around it.
             "results": self._entitled(manifest, viewer, results),
-            "refreshed_at": payload["refreshed_at"],
+            "refreshed_at": latest.get("refreshed_at") if catalog_newer else payload["refreshed_at"],
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
-            "refreshed": True,
+            "refreshed": not catalog_newer,
         }
 
     def _viewer_entry(
@@ -1993,7 +2023,7 @@ class LiveDataService:
             return None
         return viewer.get("id") or viewer.get("email")
 
-    def _viewer_cache_key(self, artifact: dict, viewer: dict, fetch_part: str | None = None) -> str:
+    def _viewer_cache_key(self, artifact: dict, viewer: dict) -> str:
         # ``share_generation`` and the mode are part of the key because a
         # data-settings write bumps the generation to retire every data
         # token minted before it; a cache keyed on the manifest alone would
@@ -2002,25 +2032,25 @@ class LiveDataService:
         manifest = self.manifest(artifact)
         generation = int(artifact.get("share_generation") or 0)
         mode = artifact.get("data_mode") or "none"
-        if getattr(manifest, "fetches", None):
-            from src.artifacts import fetch_live
-
-            part = fetch_part or fetch_live.current_key_part(self, artifact, manifest, viewer)
-            reader = viewer.get("id") if isinstance(viewer, dict) else None
-            return f"artdata:{artifact['id']}:{reader}:g{generation}:{mode}:{manifest.hash}:f{part}"
         return f"artdata:{artifact['id']}:{self._viewer_id(viewer)}:g{generation}:{mode}:{manifest.hash}"
 
-    def _cached_run(self, artifact: dict, viewer: dict, fetch_part: str | None) -> dict | None:
-        if fetch_part is None:
-            return self._viewer_cached(artifact, viewer)
-        return self._viewer_cached(artifact, viewer, fetch_part)
+    def _viewer_cached(self, artifact: dict, viewer: dict | None) -> dict | None:
+        cached = self._viewer_cached_catalog(artifact, viewer)
+        manifest = self.manifest(artifact)
+        if not viewer or not getattr(manifest, "fetches", None):
+            return cached
+        from src.artifacts import fetch_live
 
-    def _viewer_cached(self, artifact: dict, viewer: dict | None, fetch_part: str | None = None) -> dict | None:
+        fetched = fetch_live.cached_payload(self, artifact, manifest, viewer)
+        if fetched is None:
+            return cached
+        base = cached or {"refreshed_at": None}
+        return {**base, "results": {**(base.get("results") or {}), **fetched["results"]}}
+
+    def _viewer_cached_catalog(self, artifact: dict, viewer: dict | None) -> dict | None:
         if not viewer:
             return None
-        if getattr(self.manifest(artifact), "fetches", None) and not (isinstance(viewer, dict) and viewer.get("id")):
-            return None
-        raw = self.cache.kv_get(self._viewer_cache_key(artifact, viewer, fetch_part))
+        raw = self.cache.kv_get(self._viewer_cache_key(artifact, viewer))
         if not raw:
             return None
         try:

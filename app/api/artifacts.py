@@ -1939,7 +1939,11 @@ def set_data_settings(
 
 @router.get("/{artifact_id}/data", response_model=ArtifactDataResponse, response_model_exclude_unset=True)
 @read_once_per_request
-def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def get_data(
+    request: Request = None,  # type: ignore[assignment]
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
@@ -1959,12 +1963,14 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
-    parsed = live.manifest(pub) if pub.get("data_mode") in ("shared", "viewer") else None
     from src.artifacts.mcp_fetch_admission import enabled as fetches_enabled
 
-    has_fetches = bool(getattr(parsed, "fetches", None)) and fetches_enabled()
+    parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" and fetches_enabled() else None
+    has_fetches = bool(getattr(parsed, "fetches", None))
     reader = user if has_fetches and pub.get("data_mode") == "viewer" and _plain_person(user) else None
-    manifest = live.manifest_for(pub, viewer=reader)
+    if reader is not None and not _may_see_own_viewer_data(live, pub, reader, request):
+        reader = None
+    manifest = live.manifest_for(pub, viewer=reader) if reader is not None else live.manifest_for(pub)
     if has_fetches:
         from src.artifacts.fetch_live import manifest_fetches
 
@@ -1989,6 +1995,19 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
                 (snapshot.get("verification") or {}).get("result_id"),
             )
     return {**manifest, "snapshots": snapshots}
+
+
+def _may_see_own_viewer_data(live: Any, pub: dict, reader: dict, request: Request | None) -> bool:
+    from src.artifacts.code_review import viewer_hold
+    from src.source_access.refusals import SourceAccessRefusal
+
+    try:
+        if viewer_hold(pub, pub.get("head_version"), schedule=False) is not None:
+            return False
+        live.require_person_session(pub, reader, request)
+    except (ArtifactError, SourceAccessRefusal):
+        return False
+    return True
 
 
 def _plain_person(user: Any) -> bool:

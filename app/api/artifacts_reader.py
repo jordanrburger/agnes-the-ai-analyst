@@ -2408,6 +2408,7 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
         support_url=support_url,
         expiry_warning_days=status_bars_cfg.get("status_bars_expiry_warning_days", 14),
         draft_mode=status_bars_cfg.get("status_bars_draft_mode", "badge"),
+        connect_base=origin_for_detail + "/settings/connections?source=" if origin_for_detail else None,
     )
     return ("\n" + tag).encode("utf-8")
 
