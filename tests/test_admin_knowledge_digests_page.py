@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests._page_refusal import closed_guard
+
 
 @pytest.fixture(autouse=True)
 def digests_page_on(monkeypatch):
@@ -38,11 +40,8 @@ class TestKnowledgeDigestsPageAuth:
 
     def test_page_is_hidden_when_the_feature_is_off(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_KNOWLEDGE_DIGESTS_ENABLED", "0")
-        resp = seeded_app["client"].get(
-            "/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]), follow_redirects=False
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/"
+        guard = closed_guard(seeded_app["client"], "/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]))
+        assert guard == "knowledge_digests"
 
 
 class TestKnowledgeDigestsNav:

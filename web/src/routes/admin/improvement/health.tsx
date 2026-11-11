@@ -12,6 +12,7 @@ import {
   COUNT_COLUMNS,
   counts,
   JUDGEMENT_COLUMNS,
+  REVIEWER_JUDGEMENT_COLUMNS,
   signalCounts,
   slice,
   STAGE_COLUMNS,
@@ -37,7 +38,7 @@ const SUBTITLE =
   'Whether the improvement loop is running and what it costs. Numbers cover the last 7, 14 or 30 days unless they say otherwise.'
 
 const MERGED_SUBTITLE =
-  'Is it running: the jobs, signals and cost of the improvement loop. Is it helping: proposals approved, checks passed, items delivered, and how conversations that used an item went. Numbers cover the last 7, 14 or 30 days unless they say otherwise.'
+  'Is it running: the jobs, signals and cost of the improvement loop. Is it helping: proposals approved, checks passed, items delivered, and how conversations an item reached went. Numbers cover the last 7, 14 or 30 days unless they say otherwise.'
 
 function termSearch(raw: Record<string, unknown>): { q?: string } {
   return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
@@ -218,7 +219,7 @@ function HealthRoute() {
             title="Reviewer judgement"
             query={slice(pipeline, (d) => d.judgement)}
             body={{
-              columns: JUDGEMENT_COLUMNS,
+              columns: data?.honest_numbers ? REVIEWER_JUDGEMENT_COLUMNS : JUDGEMENT_COLUMNS,
               rowKey: (row) => row.signal_kind,
               messages: {
                 loading: 'Loading reviewer judgement',

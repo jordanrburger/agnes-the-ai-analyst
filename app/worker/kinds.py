@@ -1517,6 +1517,12 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"artifact-webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _run_data_app_alert_deliver(payload: dict) -> None:
+    from src.data_apps.alerts import run_deliver
+
+    run_deliver(payload)
+
+
 def _run_artifact_watch_deliver(payload: dict) -> None:
     """``artifact-watch-deliver`` — see ``app.artifacts.watch_delivery.deliver_digest``."""
     from app.artifacts.watch_delivery import deliver_digest
@@ -2376,7 +2382,7 @@ def _run_session_topics_assign(payload: dict) -> dict:
 def _run_corpus_chunks_embed(payload: dict) -> dict:
     from src.ingest.embedding_backfill import backfill_missing_embeddings
 
-    return backfill_missing_embeddings()
+    return backfill_missing_embeddings(after_id=(payload or {}).get("after_id") or None)
 
 
 def _run_graph_record_reconcile(payload: dict) -> dict:
@@ -2406,6 +2412,12 @@ def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
 
     return run()
+
+
+def _run_session_failure_signatures_backfill(payload: dict) -> dict:
+    from app.worker.kinds_session_failure_signatures import run
+
+    return run(payload)
 
 
 def _run_issue_triage(payload: dict) -> dict:
@@ -2653,6 +2665,12 @@ def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
 
     return run_sharepoint_crawl_watch(payload)
+
+
+def _run_service_account_token_expiry(payload: dict) -> dict:
+    from app.services.service_account_token_expiry import run_service_account_token_expiry
+
+    return run_service_account_token_expiry(payload)
 
 
 def _run_agent_job_deliveries(payload: dict) -> dict:
@@ -2959,6 +2977,15 @@ def register_all_kinds() -> None:
             # Same short, bounded backoff — `artifact_webhooks.failures` (not
             # this job's attempts) is what ultimately disables a
             # permanently-dead endpoint.
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="data-app-alert-deliver",
+            handler=_run_data_app_alert_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
         )
     )
@@ -3441,6 +3468,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="service-account-token-expiry",
+            handler=_run_service_account_token_expiry,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="agent-job-deliveries",
             handler=_run_agent_job_deliveries,
             lane=LIGHT_LANE,
@@ -3862,6 +3898,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-failure-signatures-backfill",
+            handler=_run_session_failure_signatures_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

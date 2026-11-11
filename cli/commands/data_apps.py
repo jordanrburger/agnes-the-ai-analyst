@@ -114,6 +114,7 @@ from urllib.parse import quote
 
 import httpx
 import typer
+from typer.core import TyperGroup
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
@@ -171,6 +172,10 @@ _ERROR_MESSAGES = {
     "forbidden": "You don't have access to this data app.",
     "data_app_not_found": "Data app not found.",
     "data_app_labels_disabled": "My labels on apps are not enabled on this instance.",
+    "data_app_owner_alerts_disabled": "Alerts for apps are not enabled on this instance.",
+    "alerts_not_supported": "Alerts are not available for drafts or linked apps.",
+    "slack_channel_not_found": "That Slack channel is not set as an alert destination of this app.",
+    "webhook_not_found": "That webhook is not set up for this app.",
     "owner_not_found": "The app's owner account no longer exists on the server.",
     # Wave 3B draft-iteration model (Task 8).
     "parent_is_draft": "This app is itself a draft — drafts can't have their own drafts. Create the draft from the prod app instead.",
@@ -342,6 +347,17 @@ def _joined(values: object) -> str:
     return ", ".join(str(value) for value in values) if isinstance(values, list) else ""
 
 
+_ALERT_MESSAGE_CODES = frozenset(
+    {
+        "telegram_not_linked",
+        "invalid_slack_channel",
+        "webhook_url_not_allowed",
+        "webhook_limit_reached",
+        "alerts_test_rate_limited",
+    }
+)
+
+
 def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] = ()) -> str:
     info = detail or {}
     if code in _RESERVED_NAME_CODES:
@@ -355,6 +371,8 @@ def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] 
             return plain_sentence(info["message"])
         return f"Use 1 to {info.get('max_length', 100)} characters for the name."
     if code == "invalid_label" and isinstance(info.get("message"), str):
+        return plain_sentence(info["message"])
+    if code in _ALERT_MESSAGE_CODES and isinstance(info.get("message"), str):
         return plain_sentence(info["message"])
     if code == "invalid_description":
         return f"Keep the description to {info.get('max_length', 500)} characters or fewer."
@@ -677,6 +695,8 @@ def show_app(
     # answers `403 no_grant` if you don't have one).
     if a.get("data_package_ids"):
         typer.echo(f"Packages:    {', '.join(a['data_package_ids'])}")
+    if a.get("service_account"):
+        typer.echo(f"Runs as:     {_identity_label(a)}")
 
 
 # ---------------------------------------------------------------------------
@@ -1082,6 +1102,13 @@ def usage_app(
     for entry in body["daily"]:
         if entry["opens"]:
             typer.echo(f"{entry['day']:12s} {entry['opens']:>6d} {entry['unique_viewers']:>8d}")
+    if body.get("paths"):
+        typer.echo(f"\n{'PAGE':40s} {'OPENS':>6s} {'VIEWERS':>8s} {'SHARE':>6s} LAST OPENED")
+        for entry in body["paths"]:
+            typer.echo(
+                f"{entry['path']:40s} {entry['opens']:>6d} {entry['unique_viewers']:>8d} "
+                f"{entry['share']:>6.0%} {entry.get('last_opened_at') or '-'}"
+            )
     if not body["viewers"]:
         return
     typer.echo(f"\n{'VIEWER':40s} {'OPENS':>6s} LAST OPENED")
@@ -1285,6 +1312,8 @@ def _print_settings_result(body: dict) -> None:
     typer.echo(f"Sleep mode:   {body.get('sleep_mode')}")
     typer.echo(f"Files cache TTL: {body.get('files_cache_ttl_s') or 0}s")
     typer.echo(f"Usage tracking: {'on' if body.get('usage_tracking') else 'off'}")
+    if body.get("criticality"):
+        typer.echo(f"Criticality:  {body['criticality']}")
     size_line = _size_summary(body)
     if size_line:
         typer.echo(f"Size:         {size_line}")
@@ -1312,6 +1341,13 @@ def set_settings(
         None,
         "--files-cache-ttl-s",
         help="Seconds browsers may cache the app's served files (0-86400; 0 disables caching). Postgres app-state only.",
+    ),
+    criticality: int | None = typer.Option(
+        None,
+        "--criticality",
+        min=1,
+        max=3,
+        help="How critical the app is: 1 (most) to 3 (default). The autoscaling agent grows a more critical app sooner.",
     ),
     size: SizeChoice | None = typer.Option(
         None, "--size", help="Size class: xsmall, small, medium or large (Admin only; needs a redeploy)"
@@ -1343,6 +1379,8 @@ def set_settings(
         body["sleep_mode"] = sleep_mode
     if files_cache_ttl_s is not None:
         body["files_cache_ttl_s"] = files_cache_ttl_s
+    if criticality is not None:
+        body["criticality"] = criticality
     if size is not None:
         body["size"] = size.value
     if env:
@@ -1357,7 +1395,7 @@ def set_settings(
         body["usage_tracking"] = usage_tracking
     if not body:
         typer.echo(
-            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --files-cache-ttl-s, --size, --env, --unset-env, --description, --usage-tracking.",
+            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --files-cache-ttl-s, --criticality, --size, --env, --unset-env, --description, --usage-tracking.",
             err=True,
         )
         raise typer.Exit(1)
@@ -1773,7 +1811,7 @@ def _print_redeploy(redeploy: dict | None) -> None:
 @data_apps_app.command("set-identity", rich_help_panel=_SECTION_ACCESS)
 def set_identity(
     slug: str = typer.Argument(..., help="App slug"),
-    data_identity: str = typer.Argument(..., help="'owner' or 'viewer'"),
+    data_identity: str = typer.Argument(..., help="'owner', 'viewer' or 'service_account:<id or slug>' (admin only)"),
     confirm_broad_share: bool = typer.Option(
         False,
         "--confirm-broad-share",
@@ -1789,14 +1827,17 @@ def set_identity(
     creator — the app sees everything its owner can. ``viewer`` narrows that
     to the caller currently loading the app, so a shared app's data access
     follows whoever is looking at it rather than always its creator.
+    ``service_account:<id or slug>`` (an admin only, while service apps are
+    switched on) binds the app to that service account: the app reads with
+    the account's grants, and its owner's tokens for it are revoked.
     Redeploys the app when it's already running (see the ``Redeploy:`` line).
 
     Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
     instance answers a friendly "requires the Postgres app-state backend"
     error instead.
     """
-    if data_identity not in ("owner", "viewer"):
-        typer.echo("data_identity must be 'owner' or 'viewer'.", err=True)
+    if data_identity not in ("owner", "viewer") and not data_identity.startswith("service_account:"):
+        typer.echo("data_identity must be 'owner', 'viewer' or 'service_account:<id or slug>'.", err=True)
         raise typer.Exit(1)
 
     resp = api_patch(
@@ -1812,8 +1853,16 @@ def set_identity(
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    typer.echo(f"Data identity: {body.get('data_identity', data_identity)}")
+    typer.echo(f"Data identity: {_identity_label(body) or data_identity}")
     _print_redeploy(body.get("redeploy"))
+
+
+def _identity_label(app: dict) -> str | None:
+    account = app.get("service_account")
+    if not account:
+        return app.get("data_identity")
+    state = "" if account.get("active") else ", deactivated"
+    return f"service account {account.get('name') or account['id']} ({account['id']}{state})"
 
 
 # ---------------------------------------------------------------------------
@@ -2557,3 +2606,262 @@ def deployments_rollback(
     typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
     _print_deploy_check(body.get("deploy_check"))
     _print_tables_result(body.get("tables"))
+
+
+class _AlertsGroup(TyperGroup):
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        if args and args[0] not in self.commands and args[0] not in self.get_help_option_names(ctx):
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
+alerts_app = typer.Typer(
+    cls=_AlertsGroup,
+    help=(
+        "Choose where the owner of an app is told about deploys and errors.\n\n"
+        "`agnes app alerts <slug>` is short for `agnes app alerts show <slug>`. Only the owner or an admin can "
+        "read or change alerts. Server-only: alert settings are kept on the server, so there is no --scope."
+    ),
+)
+data_apps_app.add_typer(alerts_app, name="alerts", rich_help_panel=_SECTION_ACCESS)
+alerts_slack_app = typer.Typer(help="Add or remove a Slack channel that gets an app's alerts.")
+alerts_app.add_typer(alerts_slack_app, name="slack")
+alerts_webhook_app = typer.Typer(help="Add or remove a signed webhook that gets an app's alerts.")
+alerts_app.add_typer(alerts_webhook_app, name="webhook")
+
+_ALERT_EVENT_NAMES = ("deploy_succeeded", "deploy_failed", "app_error")
+
+
+def _alerts_path(slug: str, tail: str = "") -> str:
+    return f"/api/data-apps/{quote(slug, safe='')}/alerts{tail}"
+
+
+def _alert_events(raw: str) -> list[str]:
+    if raw.strip().lower() == "none":
+        return []
+    names = [part.strip() for part in raw.split(",") if part.strip()]
+    unknown = [name for name in names if name not in _ALERT_EVENT_NAMES]
+    if unknown or not names:
+        typer.echo(
+            f"Error: --events takes any of {', '.join(_ALERT_EVENT_NAMES)}, separated by commas, or none", err=True
+        )
+        raise typer.Exit(2)
+    return names
+
+
+def _last_delivery_word(last: dict | None) -> str:
+    if not last:
+        return "no delivery yet"
+    note = f" ({last['error']})" if last.get("error") else ""
+    return f"last: {last.get('status')}{note}"
+
+
+def _print_alerts(body: dict) -> None:
+    settings = body.get("settings") or {}
+    typer.echo(f"Alerts for {body.get('slug')}")
+    typer.echo(f"  Events: {', '.join(settings.get('events') or []) or '(none)'}")
+    typer.echo(f"  Send to: bell {'on' if settings.get('bell') else 'off'}")
+    telegram = "on" if settings.get("telegram") else "off"
+    status = settings.get("telegram_status")
+    note = "" if status == "ready" else f" (Telegram is {str(status).replace('_', ' ')})"
+    typer.echo(f"  Send to: Telegram {telegram}{note}")
+    channels = body.get("slack_channels") or []
+    typer.echo(f"  Slack channels: {len(channels) or 'none'}")
+    for channel in channels:
+        typer.echo(f"    {channel.get('channel_id')}  {_last_delivery_word(channel.get('last_delivery'))}")
+    hooks = body.get("webhooks") or []
+    typer.echo(f"  Webhooks: {len(hooks) or 'none'}")
+    for hook in hooks:
+        state = "on" if hook.get("active") else f"off ({hook.get('disabled_reason') or 'switched off'})"
+        typer.echo(
+            f"    {hook.get('id')}  {hook.get('url')}  {state}  {_last_delivery_word(hook.get('last_delivery'))}"
+        )
+    typer.echo("source: server")
+
+
+@alerts_app.command("show")
+def alerts_show(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show where an app's alerts go.
+
+    Server-only: alert settings are kept on the server, so there is no --scope.
+    """
+    resp = api_get(_alerts_path(slug))
+    if resp.status_code != 200:
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps(resp.json(), indent=2, default=str))
+        return
+    _print_alerts(resp.json())
+
+
+@alerts_app.command("set")
+def alerts_set(
+    slug: str = typer.Argument(..., help="App slug"),
+    events: str = typer.Option("", "--events", help="Comma-separated: deploy_succeeded, deploy_failed, app_error; none turns every event off"),
+    bell: bool | None = typer.Option(None, "--bell/--no-bell", help="Send to the Agnes bell"),
+    telegram: bool | None = typer.Option(None, "--telegram/--no-telegram", help="Send to the owner's Telegram chat"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Choose which events alert the owner and whether the bell and Telegram are used."""
+    payload: dict = {}
+    if events:
+        payload["events"] = _alert_events(events)
+    if bell is not None:
+        payload["bell"] = bell
+    if telegram is not None:
+        payload["telegram"] = telegram
+    if not payload:
+        typer.echo("Error: pass --events, --bell/--no-bell or --telegram/--no-telegram", err=True)
+        raise typer.Exit(2)
+    resp = api_put(_alerts_path(slug), json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps(resp.json(), indent=2, default=str))
+        return
+    _print_alerts(resp.json())
+
+
+@alerts_slack_app.command("add")
+def alerts_slack_add(
+    slug: str = typer.Argument(..., help="App slug"),
+    channel: str = typer.Argument(..., help="Slack channel ID or a link to the channel"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Add a Slack channel to an app's alerts.
+
+    Nothing is posted when you add it. Use `agnes app alerts test` to check it, and invite the Agnes bot to the
+    channel first.
+    """
+    resp = api_post(_alerts_path(slug, "/slack-channels"), json={"channel": channel})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    verb = "Added" if body.get("created") else "Already added"
+    typer.echo(f"{verb} Slack channel {body.get('channel_id')}. Nothing was posted; run a test to check it.")
+
+
+@alerts_slack_app.command("remove")
+def alerts_slack_remove(
+    slug: str = typer.Argument(..., help="App slug"),
+    channel: str = typer.Argument(..., help="Slack channel ID or a link to the channel"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Remove a Slack channel from an app's alerts."""
+    from src.data_apps.alerts import InvalidSlackChannel, parse_slack_channel
+
+    try:
+        channel_id = parse_slack_channel(channel)
+    except InvalidSlackChannel as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    resp = api_delete(_alerts_path(slug, f"/slack-channels/{quote(channel_id, safe='')}"))
+    if resp.status_code != 204:
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps({"removed": True}, indent=2))
+        return
+    typer.echo(f"Removed Slack channel {channel_id}")
+
+
+@alerts_webhook_app.command("add")
+def alerts_webhook_add(
+    slug: str = typer.Argument(..., help="App slug"),
+    url: str = typer.Argument(..., help="HTTPS address that receives the alerts"),
+    events: str = typer.Option("", "--events", help="Comma-separated: deploy_succeeded, deploy_failed, app_error"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Add a signed webhook to an app's alerts.
+
+    The signing secret is shown once and never again. Each request carries an x-agnes-signature header:
+    sha256= and the HMAC-SHA256 of the raw body with that secret. A webhook carries no email address and no
+    error text.
+    """
+    payload: dict = {"url": url}
+    if events:
+        payload["events"] = _alert_events(events)
+    resp = api_post(_alerts_path(slug, "/webhooks"), json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Added webhook {body.get('id')} -> {body.get('url')}")
+    typer.echo(f"Signing secret (shown once): {body.get('secret')}")
+
+
+@alerts_webhook_app.command("remove")
+def alerts_webhook_remove(
+    slug: str = typer.Argument(..., help="App slug"),
+    webhook_id: str = typer.Argument(..., help="Webhook id from `agnes app alerts`"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Remove a webhook from an app's alerts."""
+    resp = api_delete(_alerts_path(slug, f"/webhooks/{quote(webhook_id, safe='')}"))
+    if resp.status_code != 204:
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps({"removed": True}, indent=2))
+        return
+    typer.echo(f"Removed webhook {webhook_id}")
+
+
+@alerts_app.command("test")
+def alerts_test(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Send one test alert to every place the app's alerts go."""
+    resp = api_post(_alerts_path(slug, "/test"))
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    results = body.get("results") or []
+    if not results:
+        typer.echo("Nothing to send to: turn on the bell or add a destination first.")
+        return
+    for item in results:
+        target = f" {item['target']}" if item.get("target") else ""
+        note = f" - {item['error']}" if item.get("error") else ""
+        typer.echo(f"{item.get('channel')}{target}: {item.get('status')}{note}")
+
+
+@alerts_app.command("log")
+def alerts_log(
+    slug: str = typer.Argument(..., help="App slug"),
+    limit: int = typer.Option(50, "--limit", min=1, max=50, help="Max rows (the server keeps the last 50)"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show the delivery log: the last alerts sent for an app and how each went.
+
+    Server-only: the log is kept on the server, so there is no --scope.
+    """
+    resp = api_get(_alerts_path(slug, "/deliveries"))
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    rows = (body.get("data") or [])[:limit]
+    if json:
+        typer.echo(json_lib.dumps({**body, "data": rows}, indent=2, default=str))
+        return
+    if not rows:
+        typer.echo("No alerts have been sent for this app yet.")
+        typer.echo("source: server")
+        return
+    for row in rows:
+        target = f" {row['target']}" if row.get("target") else ""
+        note = f" - {row['error']}" if row.get("error") else ""
+        typer.echo(
+            f"{row.get('created_at')}  {row.get('event')}  {row.get('channel')}{target}  {row.get('status')}{note}"
+        )
+    typer.echo("source: server")

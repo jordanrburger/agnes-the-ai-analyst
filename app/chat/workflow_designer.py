@@ -20,11 +20,11 @@ class _DesignerContext:
 
 
 def require_designer_access(artifact_id: str, user: dict[str, Any]) -> dict[str, Any]:
-    from app import instance_config
     from app.artifacts import access
     from src.repositories import artifacts_repo, workflows_repo
+    from src.workflows import exposure
 
-    if not instance_config.get_agent_workflows_enabled() or not access.artifacts_enabled():
+    if not exposure.visible() or not access.artifacts_enabled():
         raise CompanionRefused("feature_disabled", 404)
     pub = artifacts_repo().get(artifact_id)
     level = access.effective_level(user, pub) if pub else None

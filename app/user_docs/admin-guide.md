@@ -379,7 +379,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   show|approve|revoke <source>`. Needs Postgres.
   From the command line, `agnes admin mcp source add <name>` takes a name of
   letters, digits and underscores that does not start with a digit, at most
-  64 characters (`crm_internal`, not `crm-internal`). To register one tool
+  64 characters (`crm_internal`, not `crm-internal`). With **Display names
+  for MCP sources** turned on in [Instance settings](/admin/server-config), a
+  source also has a **display name** people see, such as `Keboola CRM`:
+  adding a source asks only for that name and makes the technical name from it
+  (`keboola_crm`, or `keboola_crm_2` when taken), and `agnes admin mcp source
+  add --display-name "Keboola CRM"` does the same. The technical name names the
+  source's tables and tools and stays as it is when you rename the source
+  under **Advanced settings**. To register one tool
   by hand, `agnes admin mcp tool register` takes the tool's argument schema
   with `--input-schema`, as JSON or `@file.json`; without it the tool is
   offered with no arguments. The schema must be a JSON object whose
@@ -782,7 +789,19 @@ ignored:
   removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
-  until it is, the save is refused.
+  until it is, the save is refused. When **Copilot on named providers** is on,
+  an agent on the Copilot chat engine can also run on a model from an OpenAI
+  or OpenAI-compatible named provider, or on a model that is not Claude from a
+  Google Cloud (Vertex) one, which needs no key: set that model as the agent's
+  model. The
+  provider's optional `reasoning_effort` setting (`low`, `medium` or `high`)
+  is sent with those calls; leave it out for a model that takes none. To run
+  every conversation that has no model of its own on such a model, enter it as
+  **Copilot conversation model** (chats with people) and **Copilot work
+  model** (agent runs without a person) in the **Chat** group. Those
+  conversations then use that one model: {{ brand }} does not switch models
+  during a reply, and quick first replies and background runs are off for
+  them. With both set, chat needs no Claude provider.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade or fallbacks without a route, a cascade or fallback onto a model
@@ -857,6 +876,11 @@ different things into one entity. With **Knowledge Graph merge tools** on in
 **Server configuration**, you can repair both by hand. A merge keeps every name,
 quote and relationship, and each person still sees only what their collections
 allow.
+
+The `agnes admin graph` commands for merging need a full admin credential, because
+they work on entities whatever collection they came from. The token `agnes login`
+creates isn't one, so these commands answer `403` with it. Run `agnes init --as-admin`
+or use a full-surface personal access token.
 
 1. Build a list to review on the server (technical):
    `scripts/facts_merge_plan.py --out plan.json --csv plan.csv`. It only reads,
@@ -1137,7 +1161,29 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   into one question**. A row marked **similar** has look-alike questions that
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
-  merged until you choose to. With super admin mode on, all of this needs
+  merged until you choose to. When your organization has turned on **Route open
+  questions and source gaps to curators**, a question with no domain shows a
+  **Suggested** domain, taken from the source gaps found in the same
+  conversations or from the domain whose description and knowledge match its
+  wording. Only admins see a suggestion: the domain's curators see the question
+  once you confirm it, by picking it in the panel or by selecting rows and
+  choosing **Confirm suggested domains**. Questions then sort by how many people asked, then how
+  many conversations, then how long they have waited; a row marked **similar**
+  lists every question in the same cluster of look-alikes, so **Merge all**
+  takes the whole cluster; the panel lists the source gaps that would answer
+  the question; and entries that only state that something is missing ("no
+  definition exists for …") move to a **Not questions** view, out of the open
+  count and the curators' list. On the Source gaps tab, the **Status** filter
+  shows Open, Resolved or Dismissed gaps, most people first. A gap that needs a
+  fix at the source has **Resolve**, a knowledge gap keeps **Promote**, and
+  every open gap can be dismissed, given a domain (**Set domain…**, or
+  **Confirm suggested domains** for the selected gaps) or merged
+  with the look-alike gaps it is marked **similar** to; a merge keeps one gap
+  with the people and conversations of all of them. The **Answers** column
+  names the open questions the gap would answer. From the CLI: `agnes admin
+  memory gaps list --status open|resolved|dismissed`, `domain <id> <domain>`,
+  `confirm-domains <id>…` (also under `questions`),
+  `merge <id> <id>…`, `resolve <id>` and `dismiss <id>`. With super admin mode on, all of this needs
   Transcript access: an admin without it sees the Open questions tab only when
   they curate a memory domain, and then reads that domain's questions without
   their conversations and without these actions, as a curator does. An open
@@ -1163,53 +1209,111 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"
-  and an "Is it helping" section under one 7, 14 or 30 day window. Memory domains are shared with groups on
+  and an "Is it helping" section under one 7, 14 or 30 day window. With **Honest numbers on Health & impact**
+  on under Corporate memory in [Instance settings](/admin/server-config), "Is it helping" counts the items
+  behind the conversations an item reached, so the two numbers agree; a Theme, Category or Topic shows its
+  success rates only when both sides have at least 10 conversations, and counts otherwise. Where
+  conversations an item reached succeeded at least 15 points less often than ones it didn't, a warning names
+  the place, links its open Topic Finding and the items that reached it. On a Category or Theme the gap
+  must also hold inside its Topics, weighted by the conversations an item reached, so a place isn't flagged
+  only because items reach its harder Topics more often. This is not a measure of effect,
+  since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
+  The reviewer table and the Approved number count what a person decided apart from what was approved or
+  closed automatically. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 - [Session analysis](/admin/session-analysis): what people use {{ brand }}
-  for and how it went. Conversations are grouped into Conversation Themes and
+  for and how it went. The Overview tab opens with **Needs attention**: up to three open Topic Findings, then the
+  worst problems in the window, source and Started by, Person and Agent filters
+  you chose (a Category that succeeds far less often than the rest, the most
+  common failure, and frustrated or unhappy people), each linking to the
+  conversations behind it. **Run now** starts a paid run, so it asks first and gives
+  an estimate of the analysis cost. The page header shows how many sessions are waiting
+  to be analyzed. Beside the success rate, **model opinion only** says how many
+  verdicts rest on the model's reading alone, with no feedback, outcome or
+  recorded error behind them. A failed conversation in
+  which the assistant rightly withheld what was asked (someone's private
+  information, a credential, or something your rules forbid) is a **Correct
+  Refusal**: it leaves the success and failure rates, the Analyzed tile says how
+  many were not counted, and the Outcome filter lists them. Each analysed chat
+  conversation also records {{ brand }}'s own errors found in it (Failure
+  Signatures), with no AI call. Conversations analysed before that was recorded
+  get theirs when you start the backfill by hand: `POST /api/jobs` with
+  `{"kind": "session-failure-signatures-backfill"}` (add
+  `"payload": {"limit": 5000}` to take more than 1,000 conversations a run).
+  Each run continues where the last one stopped and reports how many
+  conversations it checked, how many had moved on since they were analysed, and
+  how many are left. A missing source or an
+  access the person should have had still counts as a failure. Each check is one
+  small AI call on the conversation's stored summary; `agnes admin session-analysis
+  correct-refusals` shows the labels and the cost without storing them, and
+  `--store` saves them. The automatic check covers only conversations analysed
+  after it first ran; older ones are checked only when you run `--store`.
+  Conversations are grouped into Conversation Themes and
   Conversation Categories that {{ brand }} discovers from your own
   conversations, shown as **Themes** and **Categories** on the page; select a
-  Category to read its conversations. Conversations that are not in a
+  Category to read its conversations. The Categories table shows what each one
+  costs in tokens, money and tool errors. Select a row under **Why conversations
+  failed** or **Sentiment** to read those conversations. Conversations that are not in a
   Category yet are counted as **Unplaced**. Until the first grouping has been
   placed in Categories, the page shows **No Conversation Categories yet** with
   the reason (for example that **Group conversations into topics** is off under
   [Instance settings](/admin/server-config)). `agnes admin sessions list
   --category` takes a Category's name or id. A chat conversation is analysed
-  once it has had no new message for 5 minutes. With **Use a longer wait after
-  the last message** on, **Wait after the last message** under Session analysis
-  in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
+  once it has had no new message for 5 minutes. Setting
+  `session_analysis.quiet_minutes` raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
   once instead of once per burst, and a fresh chat shows up in this page, and
   yields memory signals, that much later.
-  Turn off **Analyse telemetry sessions** under Session analysis in
-  [Instance settings](/admin/server-config) to stop analysing sessions received as
-  telemetry, with no restart: they cost no AI call and give no facets or memory
-  signals, and the page shows **Telemetry sessions: Not analysed**. Uploaded
-  sessions and chat conversations are still analysed, and a session with an uploaded
-  file is analysed from the file alone. This stops new analysis only and erases
-  nothing: to remove a session's analysis, mark it private or purge it. Turned back
-  on, sessions that waited are analysed.
+  To read success rates without automated runs, use **Started by**. It splits conversations into **People**,
+  **Automated** (a schedule, webhook, delegation, workflow or task started it)
+  and **API** (a call with an access token, which can be a person or a
+  script). A scheduled conversation someone then replied to counts under
+  **People**, and so does anything with no recorded run, including uploaded
+  sessions. A **Filter** beside the window chooses **Started by**, **Person**
+  and **Agent** for the whole page, and Overview gains a **Started by** table.
+  Private conversations stay out of all of it. These filters change the tiles,
+  trend, Themes, Categories, the failure, sentiment and corpus tables and the
+  list; the Conversation Taxonomy table, Topics, tools and Audit still count
+  every conversation, and say so while a filter is on.
+  A conversation's panel shows **How the run ended**, from its latest agent
+  run. **unknown** means the run recorded no reason, which is common and not a
+  problem by itself. A run recorded as stopped, for example by a time or budget
+  limit, counts as a technical failure whatever the model concluded. It costs no AI call and applies to conversations
+  analysed from then on; a thumbs up or down still decides first.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If
   the number grows from one day to the next, the schedule does not keep up:
   run it more often, or raise the number of conversations per run.
+  Corporate Memory takes a chat conversation's Memory Signals once, and again
+  only when the conversation continues. After you re-analyse a conversation
+  that has not changed, its new Memory Signals stay out of Corporate Memory.
+  An admin with Transcript access can send them with
+  `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`. It runs
+  the same capture Corporate Memory runs on its own and answers `stored`, or
+  `unchanged` when nothing was written: the capture failed or ran out of time,
+  or a newer capture of the conversation came first. Trying again is safe; a
+  conversation that has continued since is refused. Memory Signals Corporate
+  Memory already used stay used. Each call spends a few AI calls. Improvement
+  proposals that come out of it are checked and approved under your Corporate
+  Memory settings like any others, which can mean without anyone reviewing them
+  first.
 - [Issue reports](/admin/issues): problems people reported, their
   conversation, status and who holds each one. How reports reach your teams
   or a support team, which settings to turn on and what to agree with your
   operator are in
   [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
-- [Topic Findings](/admin/improvement/findings): if you turn on **findings**
-  under session analysis in [Instance settings](/admin/server-config),
+- [Topic Findings](/admin/improvement/findings): while session analysis is on,
   {{ brand }} checks each Conversation Topic and Category once a day and
   lists the ones that need attention on the **Topic Findings** tab of
   Improvement: work there succeeds much less often than elsewhere, people
   keep running into knowledge nobody wrote down, or people keep teaching or
   correcting the assistant. A finding closes itself once the problem has
   stayed away for the whole check window (30 days by default), and
-  **Dismiss** takes one off the list. A finding never changes anything on
-  its own. While it is on, **Open questions** shows each question's
+  **Dismiss** takes one off the list. A Category isn't listed when one of its
+  Topics already holds the same finding with the same count. A finding never
+  changes anything on its own. While it is on, **Open questions** shows each question's
   Conversation Topic and lists questions from a flagged Topic first, and a
   memory proposal shows its Topic and, when people there keep teaching the
   assistant, says so for the reviewer. `agnes admin session-analysis
@@ -1269,24 +1373,38 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   **Unplaced** for those conversations. Probe and test conversations are
   counted under **Analyzed** and never placed.
 - **Conversation Taxonomy** groups every Category under its Theme. Open a Category to see
-  its Topics. Each row shows conversations, share, success, how success moved
-  over the last four weeks, the share of failures where the assistant
-  answered badly rather than something breaking, and memory signals per
-  conversation. Type in the search box to find a Category or Topic by name.
+  its Topics. Each row covers the window you chose: conversations, share of
+  the placed conversations, success, the share of failures where the assistant answered badly rather
+  than something breaking, and memory signals per conversation. It also shows
+  how success moved over the last four weeks. A rate shows its count, such as
+  "62% · 8 of 13". Below 10 conversations you see only the count, "3 of 8", and
+  a trend counts only weeks with at least 10, otherwise it reads **Too few**.
+  A Topic with no Category sits under **Not in a Category yet**, and its
+  conversations count under **Unplaced**.
+  Type in the search box to find a Category or Topic by name.
   The ⋯ menu rebuilds the Categories and Themes, or regroups the
   conversations into Topics from scratch. Above the table, the counts of
   placed, Unplaced and probe and test conversations cover every analyzed
   conversation, not just the chosen window.
+- **Topic names** stay as they are while a Topic still fits. With **Recheck Conversation Topic names against their
+  conversations** on in server settings (off by default), a Topic whose conversations no longer match its name is
+  asked about after each refit, at most five per refit, and renamed if the name no longer fits. A name you set yourself
+  never changes, and each automatic rename is recorded in the Topic's history. The same setting lets routine refits add
+  new Topics that last, each of which costs one naming call.
 - **What changed** lists Topics that appeared, split, merged, went quiet or
   were retired, and every admin edit, since the date you pick (a week ago by
   default).
 - Selecting a Theme, Category or Topic opens its detail: health, failure
-  types, memory signals and, with corporate memory on, its Impact, what it contains, the conversations nearest its
-  centre with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
+  types, memory signals and, with corporate memory on, success with and without a memory item (with counts; not a measure of effect, because who an item reaches isn't random and an item reaching a conversation doesn't mean it was used), all for the chosen window, then what it
+  contains, its conversations count all time, its most typical
+  conversations from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
   moves, merges or retires it. Each asks you to confirm and is recorded with
   your name.
-- On **Conversations**, filter by Theme, Category or Topic, and search the
-  labels and summaries. Every word you type must appear.
+- In that detail, each failure type, memory signal and **Reached by a memory
+  item** count opens the conversations behind it.
+- On **Conversations**, filter by Theme, Category or Topic, by memory signal or
+  by whether a memory item reached the conversation, and search the labels and
+  summaries. Every word you type must appear.
 
 ### Curating the Conversation Taxonomy (technical)
 

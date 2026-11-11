@@ -95,6 +95,7 @@ from src.models.chat_channels import (
     ChatChannelTurn,
 )
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turn_outputs import ChatTurnOutput
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
@@ -114,6 +115,7 @@ from src.models.data_app_collaborators import DataAppCollaborator
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
+from src.models.data_app_path_usage_days import DataAppPathUsageDay
 from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
 from src.models.knowledge_repositories import (
@@ -149,6 +151,7 @@ from src.models.source_access import (
     SourceUserCredential,
 )
 from src.models.group_sync_state import GroupSyncState
+from src.models.powerbi_sync import PowerBiSyncModel, SyncWriterWatermark
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
@@ -243,7 +246,7 @@ from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccur
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
-from src.models.session_failure_issues import SessionFailureIssue
+from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
@@ -284,7 +287,7 @@ from src.models.telemetry import (
     UsageTurn,
     UserObservabilityView,
 )
-from src.models.teams import TeamsBindingCode, TeamsIdentity
+from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
@@ -468,6 +471,7 @@ __all__ = [
     "ChatChannelThread",
     "ChatChannelToolCall",
     "ChatChannelTurn",
+    "ChatTurnOutput",
     "ChatUpload",
     "ChatUploadConversion",
     "Claim",
@@ -493,6 +497,7 @@ __all__ = [
     "DataAppDeployment",
     "DataAppFile",
     "DataAppTable",
+    "DataAppPathUsageDay",
     "DataAppUsageDay",
     "DataPackage",
     "DataPackageSemanticModel",
@@ -525,6 +530,8 @@ __all__ = [
     "SourceOAuthFlow",
     "SourceUserCredential",
     "GroupSyncState",
+    "PowerBiSyncModel",
+    "SyncWriterWatermark",
     "IdempotencyKey",
     "ImprovementProposal",
     "ImprovementProposalEvidence",
@@ -623,6 +630,7 @@ __all__ = [
     "SessionAnnotation",
     "SessionFacet",
     "SessionFailureIssue",
+    "SessionFailureIssueConversation",
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
@@ -700,4 +708,5 @@ __all__ = [
     "VoiceOutboundCall",
     "TeamsIdentity",
     "TeamsBindingCode",
+    "TeamsThread",
 ]

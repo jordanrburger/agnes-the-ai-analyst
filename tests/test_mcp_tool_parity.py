@@ -315,6 +315,14 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_collaborator_add",
         "data_app_collaborator_remove",
         "data_app_label",
+        "data_app_alerts",
+        "data_app_alerts_set",
+        "data_app_alert_slack_channel_add",
+        "data_app_alert_slack_channel_remove",
+        "data_app_alert_webhook_add",
+        "data_app_alert_webhook_remove",
+        "data_app_alerts_test",
+        "data_app_alerts_deliveries",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
         # App-owned tables (data-apps write-back path, task C).
@@ -473,6 +481,25 @@ def test_a_read_only_tool_is_never_marked_destructive():
         ann = tools[name].annotations
         if ann.read_only_hint:
             assert ann.destructive_hint is False, f"{name} is read-only but flagged destructive"
+
+
+_REMOVAL_VERBS = ("delete", "remove", "revoke", "purge", "trash", "unshare", "unlink", "unsubscribe", "cancel", "stop")
+
+
+def test_a_removal_tool_is_declared_destructive():
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    tools = _tools_by_name(mcp_http.mcp)
+    offenders = [
+        name
+        for name in FOUNDATION_TOOL_NAMES
+        if any(verb in name for verb in _REMOVAL_VERBS)
+        and tools[name].annotations.read_only_hint is False
+        and not tools[name].annotations.destructive_hint
+    ]
+    assert not offenders, "removal tools must declare destructive=True: " + ", ".join(sorted(offenders))
 
 
 """Verbs a tool title may open with — the action the caller is authorizing."""

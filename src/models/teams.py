@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, PrimaryKeyConstraint, String, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, PrimaryKeyConstraint, String, UniqueConstraint
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,3 +40,14 @@ class TeamsBindingCode(Base):
         PrimaryKeyConstraint("tenant_id", "aad_object_id", name="pk_teams_binding_codes"),
         UniqueConstraint("code_hash", name="uq_teams_binding_codes_code_hash"),
     )
+
+
+class TeamsThread(Base):
+    __tablename__ = "teams_threads"
+
+    chat_id: Mapped[str] = mapped_column(String, ForeignKey("chat_sessions.id", ondelete="CASCADE"), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String, nullable=False)
+    user_email: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = _ts()
+
+    __table_args__ = (Index("ix_teams_threads_conversation", "conversation_id"),)

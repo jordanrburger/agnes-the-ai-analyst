@@ -217,11 +217,11 @@ def test_views_split_mine_from_shared(repos, pg_engine):
     _grant(pg_engine, everyone_grant["id"], "g2", scope="everyone")
 
     groups = ["g1", "g2"]
-    assert _ids(pubs.list_view("u1", group_ids=groups, view="mine")) == {mine["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=groups, view="mine", include_everyone=True)) == {mine["id"]}
     shared = {via_group["id"], via_level["id"], instance_wide["id"], everyone_grant["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=groups, view="shared")) == shared
-    assert _ids(pubs.list_view("u1", group_ids=groups, view="all")) == shared | {mine["id"]}
-    assert hidden["id"] in _ids(pubs.list_view("u1", group_ids=groups, view="instance"))
+    assert _ids(pubs.list_view("u1", group_ids=groups, view="shared", include_everyone=True)) == shared
+    assert _ids(pubs.list_view("u1", group_ids=groups, view="all", include_everyone=True)) == shared | {mine["id"]}
+    assert hidden["id"] in _ids(pubs.list_view("u1", group_ids=groups, view="instance", include_everyone=True))
 
 
 def test_restricted_principal_sees_only_its_intersection_and_its_own_creations(repos, pg_engine):
@@ -236,16 +236,25 @@ def test_restricted_principal_sees_only_its_intersection_and_its_own_creations(r
     instance_wide = _mk(pubs, owner_user_id="u3", title="everyone", instance_audience="everyone")
     _grant(pg_engine, granted["id"], "g1")
 
-    everything = _ids(pubs.list_view("u1", group_ids=["g1"], view="all"))
+    everything = _ids(pubs.list_view("u1", group_ids=["g1"], view="all", include_everyone=True))
     assert {owned_private["id"], by_agent["id"], granted["id"], instance_wide["id"]} <= everything
 
     agent_view = _ids(
-        pubs.list_view("u1", group_ids=["g1"], view="all", principal_ids=[granted["id"]], principal_agent_id="agent-1")
+        pubs.list_view(
+            "u1",
+            group_ids=["g1"],
+            view="all",
+            principal_ids=[granted["id"]],
+            principal_agent_id="agent-1",
+            include_everyone=True,
+        )
     )
     assert agent_view == {granted["id"], by_agent["id"]}
     assert by_other_agent["id"] not in agent_view
 
-    empty = pubs.list_view("u1", group_ids=["g1"], view="all", principal_ids=[], principal_agent_id=None)
+    empty = pubs.list_view(
+        "u1", group_ids=["g1"], view="all", principal_ids=[], principal_agent_id=None, include_everyone=True
+    )
     assert empty == ([], 0)
 
 
@@ -259,16 +268,21 @@ def test_restricted_principal_cannot_probe_the_humans_private_tags(repos, pg_eng
     narrowed = {"principal_ids": [target["id"]], "principal_agent_id": "agent-1"}
 
     # The person still filters and searches by their own labels.
-    assert _ids(pubs.list_view("u1", group_ids=[], tag="secret-merger-target-orion")) == {target["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], q="merger-target-ori")) == {target["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], tag="secret-merger-target-orion", include_everyone=True)) == {
+        target["id"]
+    }
+    assert _ids(pubs.list_view("u1", group_ids=[], q="merger-target-ori", include_everyone=True)) == {target["id"]}
 
     # The principal can read the row, yet no personal-tag probe matches it.
-    assert _ids(pubs.list_view("u1", group_ids=[], **narrowed)) == {target["id"]}
-    assert pubs.list_view("u1", group_ids=[], tag="secret-merger-target-orion", **narrowed) == ([], 0)
-    assert pubs.list_view("u1", group_ids=[], tag="wrong-guess", **narrowed) == ([], 0)
-    assert pubs.list_view("u1", group_ids=[], q="merger-target-ori", **narrowed) == ([], 0)
+    assert _ids(pubs.list_view("u1", group_ids=[], **narrowed, include_everyone=True)) == {target["id"]}
+    assert pubs.list_view("u1", group_ids=[], tag="secret-merger-target-orion", **narrowed, include_everyone=True) == (
+        [],
+        0,
+    )
+    assert pubs.list_view("u1", group_ids=[], tag="wrong-guess", **narrowed, include_everyone=True) == ([], 0)
+    assert pubs.list_view("u1", group_ids=[], q="merger-target-ori", **narrowed, include_everyone=True) == ([], 0)
     # Title search still works for the principal, and the row carries no tags.
-    rows, total = pubs.list_view("u1", group_ids=[], q="readable", **narrowed)
+    rows, total = pubs.list_view("u1", group_ids=[], q="readable", **narrowed, include_everyone=True)
     assert total == 1 and rows[0]["my_tags"] == []
 
 
@@ -278,7 +292,7 @@ def test_via_group_ids_name_each_route_in(repos, pg_engine):
     _grant(pg_engine, pub["id"], "g1")
     pubs.set_grant(pub["id"], "g2", "contribute")
 
-    rows, _ = pubs.list_view("u1", group_ids=["g1", "g2"], view="shared")
+    rows, _ = pubs.list_view("u1", group_ids=["g1", "g2"], view="shared", include_everyone=True)
     assert rows[0]["via_group_ids"] == ["everyone", "g1", "g2"]
     assert rows[0]["owner_name"] == "Bob Builder" and rows[0]["owner_email"] == "bob@example.com"
 
@@ -291,15 +305,15 @@ def test_search_matches_title_owner_and_my_tags_literally(repos, pg_engine):
     tags.update_tags("u1", by_tag["id"], replace=["board-pack"])
     tags.update_tags("u2", by_title["id"], replace=["bob-only"])
 
-    assert _ids(pubs.list_view("u1", group_ids=[], q="REVENUE")) == {by_title["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], q="bob builder")) == {by_owner["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], q="bob@example")) == {by_owner["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], q="board")) == {by_tag["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], q="REVENUE", include_everyone=True)) == {by_title["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], q="bob builder", include_everyone=True)) == {by_owner["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], q="bob@example", include_everyone=True)) == {by_owner["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], q="board", include_everyone=True)) == {by_tag["id"]}
     # `%` is a literal, not a wildcard: "0% r" is in one title only.
-    assert _ids(pubs.list_view("u1", group_ids=[], q="0% r")) == {by_title["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], q="%")) == {by_title["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], q="0% r", include_everyone=True)) == {by_title["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], q="%", include_everyone=True)) == {by_title["id"]}
     # Someone else's tag is not searchable.
-    assert _ids(pubs.list_view("u1", group_ids=[], q="bob-only")) == set()
+    assert _ids(pubs.list_view("u1", group_ids=[], q="bob-only", include_everyone=True)) == set()
 
 
 def test_owner_filter_is_exact_unlike_q_substring_search(repos):
@@ -313,9 +327,9 @@ def test_owner_filter_is_exact_unlike_q_substring_search(repos):
     # `q="bob"` would catch it too, but `owner=` must not.
     carol_pub = _mk(pubs, owner_user_id="u3", title="Mentions bob in passing", instance_audience="everyone")
 
-    assert _ids(pubs.list_view("u1", group_ids=[], q="bob")) == {bob_pub["id"], carol_pub["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2")) == {bob_pub["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], owner="u3")) == {carol_pub["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], q="bob", include_everyone=True)) == {bob_pub["id"], carol_pub["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", include_everyone=True)) == {bob_pub["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u3", include_everyone=True)) == {carol_pub["id"]}
 
 
 def test_owner_filter_combined_with_status_view_and_q(repos):
@@ -326,13 +340,13 @@ def test_owner_filter_combined_with_status_view_and_q(repos):
     other_owner_draft = _mk(pubs, owner_user_id="u3", title="Owner draft", instance_audience="everyone")
 
     # owner + status narrows to exactly that owner's draft.
-    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", status="draft")) == {draft["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", status="draft", include_everyone=True)) == {draft["id"]}
     # owner + q still requires both to match.
-    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", q="final")) == {final["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", q="nonexistent-term")) == set()
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", q="final", include_everyone=True)) == {final["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", q="nonexistent-term", include_everyone=True)) == set()
     # owner + view=mine (the caller does not own either) excludes both.
-    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", view="mine")) == set()
-    assert other_owner_draft["id"] not in _ids(pubs.list_view("u1", group_ids=[], owner="u2"))
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", view="mine", include_everyone=True)) == set()
+    assert other_owner_draft["id"] not in _ids(pubs.list_view("u1", group_ids=[], owner="u2", include_everyone=True))
 
 
 def test_owner_filter_on_invisible_owner_is_empty_like_unknown_id(repos):
@@ -342,8 +356,8 @@ def test_owner_filter_on_invisible_owner_is_empty_like_unknown_id(repos):
     pubs, _tags, _reads = repos
     _mk(pubs, owner_user_id="u3", title="Carol's private doc", instance_audience="shared")
 
-    assert pubs.list_view("u1", group_ids=[], owner="u3") == ([], 0)
-    assert pubs.list_view("u1", group_ids=[], owner="no-such-user") == ([], 0)
+    assert pubs.list_view("u1", group_ids=[], owner="u3", include_everyone=True) == ([], 0)
+    assert pubs.list_view("u1", group_ids=[], owner="no-such-user", include_everyone=True) == ([], 0)
 
 
 def test_owner_filter_narrowed_for_restricted_principal(repos, pg_engine):
@@ -354,12 +368,18 @@ def test_owner_filter_narrowed_for_restricted_principal(repos, pg_engine):
     other = _mk(pubs, owner_user_id="u2", title="not granted", instance_audience="everyone")
     _grant(pg_engine, granted["id"], "g1")
 
-    full = _ids(pubs.list_view("u1", group_ids=["g1"], view="all", owner="u2"))
+    full = _ids(pubs.list_view("u1", group_ids=["g1"], view="all", owner="u2", include_everyone=True))
     assert full == {granted["id"], other["id"]}
 
     narrowed = _ids(
         pubs.list_view(
-            "u1", group_ids=["g1"], view="all", owner="u2", principal_ids=[granted["id"]], principal_agent_id=None
+            "u1",
+            group_ids=["g1"],
+            view="all",
+            owner="u2",
+            principal_ids=[granted["id"]],
+            principal_agent_id=None,
+            include_everyone=True,
         )
     )
     assert narrowed == {granted["id"]}
@@ -370,8 +390,12 @@ def test_owner_filter_pagination_total(repos):
     ids = {_mk(pubs, owner_user_id="u2", title=f"Doc {i}", instance_audience="everyone")["id"] for i in range(3)}
     _mk(pubs, owner_user_id="u3", title="Someone else's", instance_audience="everyone")
 
-    page1, total1 = pubs.list_view("u1", group_ids=[], owner="u2", sort="title", limit=2, offset=0)
-    page2, total2 = pubs.list_view("u1", group_ids=[], owner="u2", sort="title", limit=2, offset=2)
+    page1, total1 = pubs.list_view(
+        "u1", group_ids=[], owner="u2", sort="title", limit=2, offset=0, include_everyone=True
+    )
+    page2, total2 = pubs.list_view(
+        "u1", group_ids=[], owner="u2", sort="title", limit=2, offset=2, include_everyone=True
+    )
     assert total1 == total2 == 3
     assert {r["id"] for r in page1} | {r["id"] for r in page2} == ids
     assert len(page1) == 2 and len(page2) == 1
@@ -394,7 +418,7 @@ def test_view_owners_are_the_distinct_visible_owners_ordered_by_name(repos):
     _mk(pubs, owner_user_id="u2", title="Bob", instance_audience="everyone")
     _mk(pubs, owner_user_id="u1", title="Mine")
 
-    owners, truncated = pubs.list_view_owners("u1", group_ids=[])
+    owners, truncated = pubs.list_view_owners("u1", group_ids=[], include_everyone=True)
     assert truncated is False
     # One entry per owner, ordered by name (Alice Author, Bob Builder, Carol).
     assert owners == [
@@ -413,12 +437,14 @@ def test_view_owners_never_widen_the_visible_set(repos, pg_engine):
     _grant(pg_engine, granted["id"], "g1")
     _mk(pubs, owner_user_id="u1", title="Mine")
 
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[])) == ["u1"]
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=["g1"])) == ["u1", "u2"]
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=["g1"], view="mine")) == ["u1"]
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=["g1"], view="shared")) == ["u2"]
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], include_everyone=True)) == ["u1"]
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=["g1"], include_everyone=True)) == ["u1", "u2"]
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=["g1"], view="mine", include_everyone=True)) == ["u1"]
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=["g1"], view="shared", include_everyone=True)) == ["u2"]
     # `instance` is the admin view: every owner (the caller gates it).
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], view="instance", is_admin=True)) == [
+    assert _owner_ids(
+        pubs.list_view_owners("u1", group_ids=[], view="instance", is_admin=True, include_everyone=True)
+    ) == [
         "u1",
         "u2",
         "u3",
@@ -432,14 +458,16 @@ def test_view_owners_respect_status_and_structured_filters(repos):
     final = _mk(pubs, owner_user_id="u2", title="Bob final", instance_audience="everyone")
     pubs.update_settings(final["id"], status="final")
 
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], include_trashed=False)) == ["u2"]
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], include_trashed=False, include_everyone=True)) == ["u2"]
     # Trash is visible to its owner and Admins only (PR #2969 decision 4),
     # so the typeahead never names the owner of someone else's trash.
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], status="trashed")) == []
-    assert _owner_ids(pubs.list_view_owners("u3", group_ids=[], status="trashed")) == ["u3"]
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], status="trashed", is_admin=True)) == ["u3"]
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], status="draft")) == []
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], has_live_data=True)) == []
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], status="trashed", include_everyone=True)) == []
+    assert _owner_ids(pubs.list_view_owners("u3", group_ids=[], status="trashed", include_everyone=True)) == ["u3"]
+    assert _owner_ids(
+        pubs.list_view_owners("u1", group_ids=[], status="trashed", is_admin=True, include_everyone=True)
+    ) == ["u3"]
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], status="draft", include_everyone=True)) == []
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], has_live_data=True, include_everyone=True)) == []
 
 
 def test_view_owners_restricted_principal_stays_in_its_intersection(repos, pg_engine):
@@ -448,7 +476,9 @@ def test_view_owners_restricted_principal_stays_in_its_intersection(repos, pg_en
     _mk(pubs, owner_user_id="u3", title="not granted", instance_audience="everyone")
     _grant(pg_engine, granted["id"], "g1")
 
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=["g1"], principal_ids=[granted["id"]])) == ["u2"]
+    assert _owner_ids(
+        pubs.list_view_owners("u1", group_ids=["g1"], principal_ids=[granted["id"]], include_everyone=True)
+    ) == ["u2"]
 
 
 def test_view_owners_ignore_q_and_owner_and_cap_with_a_flag(repos):
@@ -463,7 +493,7 @@ def test_view_owners_ignore_q_and_owner_and_cap_with_a_flag(repos):
 
     _mk(pubs, owner_user_id="u2", title="Bob", instance_audience="everyone")
     _mk(pubs, owner_user_id="u3", title="Carol", instance_audience="everyone")
-    owners, truncated = pubs.list_view_owners("u1", group_ids=[], limit=1)
+    owners, truncated = pubs.list_view_owners("u1", group_ids=[], limit=1, include_everyone=True)
     assert _owner_ids((owners, truncated)) == ["u2"] and truncated is True
 
 
@@ -472,10 +502,10 @@ def test_tag_filter_and_my_tags_column(repos):
     a, b = _mk(pubs, title="A"), _mk(pubs, title="B")
     tags.update_tags("u1", a["id"], replace=["board", "q3"])
 
-    rows, total = pubs.list_view("u1", group_ids=[], tag="board")
+    rows, total = pubs.list_view("u1", group_ids=[], tag="board", include_everyone=True)
     assert [r["id"] for r in rows] == [a["id"]] and total == 1
     assert rows[0]["my_tags"] == ["board", "q3"]
-    everything, _ = pubs.list_view("u1", group_ids=[])
+    everything, _ = pubs.list_view("u1", group_ids=[], include_everyone=True)
     assert {r["id"]: r["my_tags"] for r in everything} == {a["id"]: ["board", "q3"], b["id"]: []}
 
 
@@ -487,9 +517,14 @@ def test_status_trash_and_live_data_filters(repos):
     pubs.update_settings(trashed["id"], status="trashed")
     pubs.set_data_settings(live["id"], data_mode="viewer")
 
-    assert _ids(pubs.list_view("u1", group_ids=[], include_trashed=False)) == {draft["id"], live["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], status="trashed", include_trashed=False)) == {trashed["id"]}
-    assert _ids(pubs.list_view("u1", group_ids=[], has_live_data=True)) == {live["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], include_trashed=False, include_everyone=True)) == {
+        draft["id"],
+        live["id"],
+    }
+    assert _ids(pubs.list_view("u1", group_ids=[], status="trashed", include_trashed=False, include_everyone=True)) == {
+        trashed["id"]
+    }
+    assert _ids(pubs.list_view("u1", group_ids=[], has_live_data=True, include_everyone=True)) == {live["id"]}
 
 
 def test_opens_are_counted_once_and_only_shown_to_who_may_see_readership(repos, pg_engine):
@@ -511,16 +546,16 @@ def test_opens_are_counted_once_and_only_shown_to_who_may_see_readership(repos, 
         )
     reads.record(artifact_id=mine["id"], version_number=1, user_id="u2")
 
-    rows = {r["id"]: r for r in pubs.list_view("u1", group_ids=[])[0]}
+    rows = {r["id"]: r for r in pubs.list_view("u1", group_ids=[], include_everyone=True)[0]}
     assert rows[mine["id"]]["opens_total"] == 4 and rows[mine["id"]]["opens_unique"] == 2
     # Not the owner, no manage level: the counts are withheld, not zero.
     assert rows[theirs["id"]]["opens_total"] is None and rows[theirs["id"]]["opens_unique"] is None
     # An admin sees them.
-    admin_rows = {r["id"]: r for r in pubs.list_view("u1", group_ids=[], is_admin=True)[0]}
+    admin_rows = {r["id"]: r for r in pubs.list_view("u1", group_ids=[], is_admin=True, include_everyone=True)[0]}
     assert admin_rows[theirs["id"]]["opens_total"] == 3
     # Readership off -> withheld even from the owner.
     pubs.update_settings(mine["id"], readership_enabled=False)
-    assert pubs.list_view("u1", group_ids=[], view="mine")[0][0]["opens_total"] is None
+    assert pubs.list_view("u1", group_ids=[], view="mine", include_everyone=True)[0][0]["opens_total"] is None
 
 
 def test_open_comment_counts_respect_comment_visibility(repos):
@@ -539,10 +574,10 @@ def test_open_comment_counts_respect_comment_visibility(repos):
     comments.set_status(done["id"], status="dismissed", by="u3")
 
     def count(uid: str, **kw) -> int:
-        rows = {r["id"]: r for r in pubs.list_view(uid, group_ids=[], **kw)[0]}
+        rows = {r["id"]: r for r in pubs.list_view(uid, group_ids=[], **kw, include_everyone=True)[0]}
         return rows[pub["id"]]["open_comments"]
 
-    assert count("u1") == 2 and "open_proposals" not in pubs.list_view("u1", group_ids=[])[0][0]
+    assert count("u1") == 2 and "open_proposals" not in pubs.list_view("u1", group_ids=[], include_everyone=True)[0][0]
     pubs.update_settings(pub["id"], comments_visible=False)
     assert count("u1") == 1  # only their own
     assert count("u3") == 2  # the owner sees all
@@ -554,20 +589,20 @@ def test_sorting_and_pagination(repos):
     for title in ("charlie", "Alpha", "bravo"):
         _mk(pubs, title=title)
 
-    rows, total = pubs.list_view("u1", group_ids=[], sort="title", limit=2)
+    rows, total = pubs.list_view("u1", group_ids=[], sort="title", limit=2, include_everyone=True)
     assert [r["title"] for r in rows] == ["Alpha", "bravo"] and total == 3
-    rows, total = pubs.list_view("u1", group_ids=[], sort="title", limit=2, offset=2)
+    rows, total = pubs.list_view("u1", group_ids=[], sort="title", limit=2, offset=2, include_everyone=True)
     assert [r["title"] for r in rows] == ["charlie"] and total == 3
-    rows, total = pubs.list_view("u1", group_ids=[], sort="title", limit=2, offset=10)
+    rows, total = pubs.list_view("u1", group_ids=[], sort="title", limit=2, offset=10, include_everyone=True)
     assert rows == [] and total == 3
 
 
 def test_unknown_view_or_sort_is_refused(repos):
     pubs, _tags, _reads = repos
     with pytest.raises(ValueError):
-        pubs.list_view("u1", group_ids=[], view="everything")
+        pubs.list_view("u1", group_ids=[], view="everything", include_everyone=True)
     with pytest.raises(ValueError):
-        pubs.list_view("u1", group_ids=[], sort="random")
+        pubs.list_view("u1", group_ids=[], sort="random", include_everyone=True)
 
 
 # ---------------------------------------------------------------------------
@@ -587,5 +622,7 @@ def test_a_title_match_outranks_a_body_match_in_relevance_order(repos):
     in_body = _mk(pubs, title="Quarterly numbers")
     in_title = _mk(pubs, title="Ask sample: Proposal for the monthly review")
     pubs.upsert_search_index(in_body["id"], 1, title="Quarterly numbers", meta="", body="proposal " * 200)
-    rows, _total = pubs.list_view("u1", group_ids=[], view="mine", q="proposal", sort="relevance")
+    rows, _total = pubs.list_view(
+        "u1", group_ids=[], view="mine", q="proposal", sort="relevance", include_everyone=True
+    )
     assert rows[0]["id"] == in_title["id"]

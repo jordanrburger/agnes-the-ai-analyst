@@ -428,3 +428,70 @@ class TestExcludedExtensions:
         asyncio.run(cpl.compute_completeness(connection, min_modified=None, token="tok"))
         assert "fileextension:mp4" in captured["query"]
         assert "NOT (" in captured["query"]
+
+
+class TestUncoveredFolders:
+    def test_lists_sibling_folders_no_scope_covers(self, monkeypatch):
+        items = {
+            "item-a": ("A", "par-1", "/drives/drv1/root:/00_Customers"),
+            "item-b": ("B", "par-1", "/drives/drv1/root:/00_Customers"),
+            "item-x": ("X", "par-2", "/drives/drv1/root:/Other"),
+        }
+        listed: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            for item_id, (name, parent_id, parent_path) in items.items():
+                if path == f"/v1.0/drives/drv1/items/{item_id}":
+                    return httpx.Response(
+                        200,
+                        json={
+                            "id": item_id,
+                            "name": name,
+                            "webUrl": f"https://example.sharepoint.com/{name}",
+                            "parentReference": {"id": parent_id, "path": parent_path, "siteId": "host,s1,w1"},
+                        },
+                    )
+            if path.endswith("/children"):
+                listed.append(path)
+                return httpx.Response(
+                    200,
+                    json={
+                        "value": [
+                            {"id": "item-a", "name": "A", "folder": {}},
+                            {"id": "item-b", "name": "B", "folder": {}},
+                            {"id": "item-c", "name": "Cadence", "folder": {}},
+                            {"id": "file-1", "name": "readme.docx", "file": {}},
+                        ]
+                    },
+                )
+            if path == "/v1.0/search/query":
+                return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 1}]}]})
+            raise AssertionError(f"unexpected path {path}")
+
+        _install_transport(monkeypatch, handler)
+        _install_repo(monkeypatch, _FakeFilesRepo({}))
+        _install_state(monkeypatch, {})
+
+        connection = _connection(
+            [
+                _folder_scope(source_scope_id="item-a", collection_id="col-a", display_path="00_Customers/A"),
+                _folder_scope(source_scope_id="item-b", collection_id="col-b", display_path="00_Customers/B"),
+                _folder_scope(source_scope_id="item-x", collection_id="col-x", display_path="Other/X"),
+            ]
+        )
+        report = asyncio.run(cpl.compute_completeness(connection, min_modified=None, token="tok"))
+
+        assert listed == ["/v1.0/drives/drv1/items/par-1/children"]
+        assert report["uncovered_folders"] == [
+            {
+                "drive_id": "drv1",
+                "parent_id": "par-1",
+                "parent_path": "00_Customers",
+                "item_id": "item-c",
+                "name": "Cadence",
+                "path": "00_Customers/Cadence",
+                "scoped_siblings": 2,
+                "nested_scopes": 0,
+            }
+        ]

@@ -1,6 +1,13 @@
 # Google Workspace Group Sync
 
-This page covers Google Workspace; for Okta see [`auth-group-sources.md`](auth-group-sources.md).
+This page covers how Google Workspace groups are stored and refreshed, and
+the environment-variable setup. An admin can instead manage the Google source
+live, with a service-account key held in the vault so the instance need not
+run on Google Cloud: see [Google Workspace](auth-group-sources.md#google-workspace)
+in [`auth-group-sources.md`](auth-group-sources.md), which also covers Okta and
+Entra. That path is behind the `google_group_source` rollout switch, off by
+default; with it off, everything on this page applies as written. With the
+managed source turned on, the environment variables named below are ignored.
 
 How Agnes pulls a user's Workspace group memberships at Google sign-in and
 where they end up in the database.
@@ -24,10 +31,12 @@ Browser → /auth/google/callback
   → set session cookie, redirect to /dashboard
 ```
 
-The fetch is **fail-soft**: any error (missing config, API 4xx/5xx, network
-outage) returns `[]`, the membership snapshot from the previous login stays
-intact, and the user is signed in regardless. A transient outage does not
-empty a user's groups.
+A failed fetch (missing config, API 4xx/5xx, network outage) is told apart
+from an empty answer and never changes the stored membership snapshot, so a
+transient outage does not empty a user's groups. Whether the user is then
+signed in is the [login gate](#filtering-and-storage)'s call: without
+`AGNES_GOOGLE_GROUP_PREFIX` they are; with it, only an existing account whose
+snapshot still holds a group under the prefix is.
 
 ## How `fetch_user_groups` authenticates to Google
 
@@ -72,14 +81,28 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
    set. `Admin` keeps its mapping because it is a capability, not an
    audience: narrowing it to a Workspace group takes nothing away from
    anybody.
-3. **Login gate.** If `AGNES_GOOGLE_GROUP_PREFIX` is set AND the fetch
-   returned a non-empty list AND none of those groups match the prefix →
-   the callback redirects to `/login?error=not_in_allowed_group`. The
-   prefix gate fires only on a real, prefix-mismatched answer; if the
-   Admin SDK returned an empty list (transient failure or genuine
-   no-membership), the previous cached snapshot is preserved (fail-soft)
-   and the login proceeds — locking returning users out on a flaky API
-   call would be worse than the alternative.
+3. **Login gate.** If `AGNES_GOOGLE_GROUP_PREFIX` is set, signing in needs
+   a group under the prefix, and the check runs before an account is
+   created — a refused first sign-in leaves no account behind:
+   - Google answers with at least one group under the prefix → the user
+     signs in.
+   - Google answers with groups but none under the prefix, or with no
+     groups at all → `/login?error=not_in_allowed_group`.
+   - Google cannot be asked (an Admin SDK error, `GOOGLE_ADMIN_SDK_SUBJECT`
+     unset, the service account not resolvable, the database clock
+     unreadable) → an existing account that holds a `google_sync` membership
+     in a group under the current prefix (or the `Admin` row, when
+     `AGNES_GROUP_ADMIN_EMAIL` is under the prefix) and whose last applied
+     sync is at most **7 days** old signs in on that snapshot, so an outage
+     does not lock out confirmed members. A snapshot taken under an earlier
+     prefix does not count. Anyone
+     else gets `/login?error=group_check_unavailable`. On the DuckDB
+     backend, which keeps no sync clock, the membership alone admits.
+
+   While the prefix is set, the email magic link creates no new accounts
+   (an existing account still signs in by link): the link cannot check
+   group membership, and the prefix makes membership the condition for an
+   account.
 4. **Storage.** Surviving groups land in `user_group_members` with
    `source='google_sync'`. The underlying `user_groups` row's `name` is
    the **full Workspace email** (no separate `external_id` column — the
@@ -119,8 +142,9 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
      user left every allowed group — this path **drops** the user's
      `google_sync` memberships (sign-in would refuse the same user; a live
      session or PAT must not keep the last removed group's grants). An empty
-     or failed fetch never does: it is indistinguishable from an outage, so
-     the snapshot is kept;
+     or failed fetch never does, so one bad answer from Google cannot strip
+     every active session; the snapshot is kept, and a sign-in in the same
+     state is decided by the login gate above;
    - on an access **denial** (`require_resource_access` and friends), which
      resyncs synchronously and re-checks — at most once a minute per user,
      and not at all when the background path *successfully* synced the user
@@ -195,6 +219,20 @@ memberships, used by:
 - Marketplace filtering (`src/marketplace_filter.py`) — plugin access
   based on group grants
 
+## Managed source and deleted users
+
+With the `google_group_source` switch on and the managed source turned on,
+settings come from `group_sources.google` in `instance.yaml` instead of the
+variables below, and a person Google reports as deleted (`404` on the group
+listing) loses their `google_sync` memberships at the next refresh instead of
+keeping them. The login gate above is the same in both modes: it reads
+`group_sources.google.group_prefix` and `admin_group` instead of
+`AGNES_GOOGLE_GROUP_PREFIX` and `AGNES_GROUP_ADMIN_EMAIL`, refuses an empty
+answer and an unreachable Google exactly as described, and a `404` counts as
+no groups. Turning the managed source off removes every `google_sync`
+membership, and the prefix sign-in gate no longer applies. See
+[`auth-group-sources.md`](auth-group-sources.md#google-workspace).
+
 ## GCP setup (one-off, per deployment)
 
 1. **Enable Admin SDK API** on the project:
@@ -249,7 +287,8 @@ GOOGLE_ADMIN_SDK_SA_EMAIL=explicit-sa@project.iam.gserviceaccount.com
 - `GOOGLE_ADMIN_SDK_SA_EMAIL` — when unset, the SA email is auto-detected
   from the GCE metadata server. Set this only when running off-VM (CI /
   local dev with explicit ADC) or when impersonating a different SA than
-  the one the VM is attached to.
+  the one the VM is attached to. The environment path is keyless only; to
+  run off Google Cloud with a key, use the managed source.
 
 ## Local dev / CI mock
 

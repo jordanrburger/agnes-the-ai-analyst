@@ -44,7 +44,6 @@ from src.query_deadline import arm_query_deadline, interrupted_reason, query_can
 from src.request_memo import without_request_memo
 from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
-from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
 from src.sql_ident import quote_ident
 from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
@@ -514,8 +513,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "Own rows only — a reporter sees the issues they filed, and, with participants on, the issues they take part "
             "in as a participant (except the restricted ones below); an admin sees all from the browser or "
             "`agnes init --as-admin`, "
-            "except the issues session analysis files automatically and reports filed from a transcript or "
-            "audit log page, which need the transcript access right. "
+            "except the issues session analysis filed with conversation links (source_surface session_analysis) and "
+            "reports filed from a transcript or audit log page, which need the transcript access right. "
             "Inside a chat sandbox this table is empty by design — an agent's "
             "restricted identity matches no reporter; use the report_issue / "
             "list_my_issues tools there instead. "
@@ -578,15 +577,17 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         filter_kind="user_id",
         participant_rows=f"issue_id IN {_PARTICIPANT_ISSUES}",
         transcript_derived_rows=(
-            f"issue_owner_id = '{SESSION_ANALYSIS_REPORTER_ID}' "
-            f"OR issue_id IN (SELECT id FROM issue_reports WHERE {_RESTRICTED_ISSUE_PAGES})"
+            f"issue_id IN (SELECT id FROM issue_reports WHERE source_surface = '{SESSION_ANALYSIS_SURFACE}' "
+            f"OR {_RESTRICTED_ISSUE_PAGES})"
         ),
         display_name="Comments on my issue reports",
         description=(
             "Public replies on issue reports — by the reporter, a participant, a responder or an admin. Own rows only: "
             "a reporter sees every comment on the issues they filed, and a participant every comment on the issues they "
             "take part in; an admin sees all from the browser or `agnes init --as-admin`, "
-            "except the comments on issues session analysis files automatically, which need the transcript access right. "
+            "except the comments on issues session analysis filed with conversation links (source_surface "
+            "session_analysis) and on issues filed from a transcript or audit log page, which need the transcript access "
+            "right. "
             "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
             "Server-side only (Postgres backend); not synced by agnes pull."
         ),
@@ -1579,6 +1580,7 @@ def find_internal_refs(sql: str) -> list[str]:
 # raises rather than risking an OOM — the one accepted behavioural divergence
 # from DuckDB, and only at extreme scale.
 _PG_MATERIALIZE_ROW_CAP = 1_000_000
+_PG_QUERY_CANCELED_SQLSTATE = "57014"
 _PG_COPY_FETCH_ROWS = 200
 _PG_COPY_BATCH_ROWS = 20_000
 _PG_COPY_BATCH_BYTES = 64 * 1024 * 1024
@@ -1745,14 +1747,21 @@ _DUCKDB_TYPE_BY_PG_OID = {
     1114: "TIMESTAMP",
     1184: "TIMESTAMP WITH TIME ZONE",
 }
+_DUCKDB_TYPE_OF_EMPTY_PG_COLUMN = {**_DUCKDB_TYPE_BY_PG_OID, 1009: "VARCHAR[]", 1700: "DOUBLE"}
 
 
-def _pg_materialisation_cap_error(table: InternalTable) -> InternalAccessError:
+def _materialisation_cap_error(table: InternalTable) -> InternalAccessError:
     return InternalAccessError(
-        f"internal query over {table.source_table!r} exceeds the "
-        f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap on Postgres; "
-        f"add a more selective WHERE clause"
+        f"{table.registry_id!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows readable by this caller, "
+        f"which is too many to query this way"
     )
+
+
+def _internal_copy_error(exc: Exception) -> Exception:
+    if getattr(getattr(exc, "orig", None), "sqlstate", None) == _PG_QUERY_CANCELED_SQLSTATE:
+        return duckdb.InterruptException(interrupted_reason())
+    logger.warning("copy of built-in tables failed", exc_info=exc)
+    return InternalAccessError("the built-in table copy failed; retry the query")
 
 
 def _duckdb_type_of_copied_column(pg_oid: int, non_null: int, rows: int) -> str | None:
@@ -1779,7 +1788,7 @@ def _create_empty_copy_from_pg(
         f"SELECT count(*), {counts} FROM (SELECT * FROM {source} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}) AS capped"
     ).one()
     if rows > _PG_MATERIALIZE_ROW_CAP:
-        raise _pg_materialisation_cap_error(table)
+        raise _materialisation_cap_error(table)
     if not rows:
         return False
     described = pg.exec_driver_sql(f"SELECT {select_list} FROM {source} LIMIT 0")
@@ -1813,12 +1822,24 @@ def _raise_if_copy_stopped(give_up_at: float | None) -> None:
         raise duckdb.InterruptException(interrupted_reason())
 
 
+def _seconds_until(give_up_at: float | None) -> float | None:
+    if give_up_at is None:
+        return None
+    remaining = give_up_at - time.monotonic()
+    if remaining <= 0:
+        raise duckdb.InterruptException(interrupted_reason())
+    return remaining
+
+
+def _bound_pg_statements(pg, give_up_at: float | None) -> None:
+    remaining = _seconds_until(give_up_at)
+    if remaining is not None:
+        pg.exec_driver_sql(f"SET LOCAL statement_timeout = {max(1, int(remaining * 1000))}")
+
+
 def _execute_copy_statement(conn, statement: str, give_up_at: float | None) -> None:
     _raise_if_query_cancelled()
-    remaining = None if give_up_at is None else give_up_at - time.monotonic()
-    if remaining is not None and remaining <= 0:
-        raise duckdb.InterruptException(interrupted_reason())
-    deadline = arm_query_deadline(conn, remaining)
+    deadline = arm_query_deadline(conn, _seconds_until(give_up_at))
     try:
         conn.execute(statement)
     finally:
@@ -1845,14 +1866,15 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
         query, execution_options={"stream_results": True, "max_row_buffer": _PG_COPY_FETCH_ROWS}
     ) as result:
         col_names = list(result.keys())
-        integer_cols = {column[0] for column in result.cursor.description if column[1] in _PG_INTEGER_OIDS}
+        description = result.cursor.description
+        integer_cols = {column[0] for column in description if column[1] in _PG_INTEGER_OIDS}
         pending: list = []
         pending_bytes = 0
         for row in result.mappings():
             _raise_if_copy_stopped(give_up_at)
             copied += 1
             if copied > _PG_MATERIALIZE_ROW_CAP:
-                raise _pg_materialisation_cap_error(table)
+                raise _materialisation_cap_error(table)
             pending.append(row)
             pending_bytes += sum(_held_bytes(value) for value in row.values())
             if len(pending) >= _PG_COPY_BATCH_ROWS or pending_bytes >= _PG_COPY_BATCH_BYTES:
@@ -1863,9 +1885,11 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
             stage(pending)
     _raise_if_copy_stopped(give_up_at)
     if not batches:
-        conn.register("_pg_src_df", pd.DataFrame(columns=col_names))
-        conn.execute(f"CREATE TABLE {target} AS SELECT * FROM _pg_src_df")
-        conn.unregister("_pg_src_df")
+        definitions = ", ".join(
+            f"{quote_ident(column[0])} {_DUCKDB_TYPE_OF_EMPTY_PG_COLUMN.get(column[1], 'VARCHAR')}"
+            for column in description
+        )
+        conn.execute(f"CREATE TABLE {target} ({definitions})")
         return
     always_null = set.intersection(*(nulls for _, nulls in batches))
 
@@ -1889,7 +1913,7 @@ def _materialized_internal_duckdb(
     column_masks: Mapping[str, Mapping[str, str]] | None = None,
     *,
     empty_copy: bool = False,
-    timeout_s: float | None = None,
+    give_up_at: float | None = None,
 ):
     """Build a fresh in-memory DuckDB holding ONLY the referenced internal
     source tables, each populated with the caller's RBAC-filtered rows read
@@ -1903,9 +1927,12 @@ def _materialized_internal_duckdb(
     because the filter is applied during materialisation, a user CTE that
     shadows an ``agnes_*`` alias still reads only the caller's rows.
     """
+    from sqlalchemy.exc import SQLAlchemyError
+
     from src.db_pg import get_engine
 
     def source_of(pg, table_id: str):
+        _bound_pg_statements(pg, give_up_at)
         table = INTERNAL_TABLES_BY_ID[table_id]
         phys_cols = [
             r[0]
@@ -1945,9 +1972,8 @@ def _materialized_internal_duckdb(
                     ):
                         to_copy.append(table_id)
         if to_copy:
-            _internal_copy_slots.acquire(timeout_s)
+            _internal_copy_slots.acquire(_seconds_until(give_up_at))
             holds_slot = True
-            give_up_at = _copy_give_up_at(timeout_s)
             with engine.connect() as pg:
                 for table_id in to_copy:
                     table, _, _, select_list = source_of(pg, table_id)
@@ -1959,6 +1985,9 @@ def _materialized_internal_duckdb(
                         f"{where_clauses[table_id]} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}",
                         give_up_at,
                     )
+    except (SQLAlchemyError, ValueError) as exc:
+        release()
+        raise _internal_copy_error(exc) from exc
     except BaseException:
         release()
         raise
@@ -1969,7 +1998,7 @@ def _materialized_internal_duckdb_from_duckdb(
     refs,
     where_clauses: Mapping[str, str],
     column_masks: Mapping[str, Mapping[str, str]] | None = None,
-    timeout_s: float | None = None,
+    give_up_at: float | None = None,
 ):
     """DuckDB-backend analog of :func:`_materialized_internal_duckdb`.
 
@@ -1994,7 +2023,7 @@ def _materialized_internal_duckdb_from_duckdb(
     """
     from src.db import get_system_db
 
-    _internal_copy_slots.acquire(timeout_s)
+    _internal_copy_slots.acquire(_seconds_until(give_up_at))
     mem = None
     try:
         src = get_system_db()
@@ -2015,15 +2044,24 @@ def _materialized_internal_duckdb_from_duckdb(
                     table.source_table, _visible_columns(table, phys_cols), masks
                 )
                 q = f"SELECT {select_list} FROM {table.source_table} {where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
-                src_df = src.execute(q).fetch_df()
+                deadline = arm_query_deadline(src, _seconds_until(give_up_at))
+                try:
+                    fetched = src.execute(q)
+                    column_types = [(column[0], str(column[1])) for column in fetched.description]
+                    src_df = fetched.fetch_df()
+                finally:
+                    if deadline is not None:
+                        deadline.cancel()
                 if len(src_df) > _PG_MATERIALIZE_ROW_CAP:
-                    raise InternalAccessError(
-                        f"internal query over {table.source_table!r} exceeds the "
-                        f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap; "
-                        f"add a more selective WHERE clause"
-                    )
+                    raise _materialisation_cap_error(table)
+                if src_df.empty:
+                    definitions = ", ".join(f"{quote_ident(name)} {column_type}" for name, column_type in column_types)
+                    mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+                    continue
                 mem.register("_src_df", src_df)
-                mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df")
+                _execute_copy_statement(
+                    mem, f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df", give_up_at
+                )
                 mem.unregister("_src_df")
         finally:
             src.close()
@@ -2189,9 +2227,10 @@ def execute_internal_query(
     body = terminate_subquery_body(sql)
     wrapped = f"{wrapper_prefix}{body}) AS _agnes_user_query"
 
+    give_up_at = _copy_give_up_at(timeout_s)
     if pg:
         conn, _close = _materialized_internal_duckdb(
-            refs, where_clauses, column_masks, empty_copy=plan_only, timeout_s=timeout_s
+            refs, where_clauses, column_masks, empty_copy=plan_only, give_up_at=give_up_at
         )
     elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY
@@ -2200,13 +2239,12 @@ def execute_internal_query(
         # PRIMARY defense against the SQL-lexer desync class (dollar-quoted / E''
         # escape strings smuggling a base-table reference past the regex
         # denylist above, which is kept only as defense-in-depth).
-        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, where_clauses, column_masks, timeout_s)
+        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, where_clauses, column_masks, give_up_at)
     else:
         # DuckDB backend, admin: read directly against the shared system.duckdb
         # singleton (authorised to read raw rows; no row-cap materialisation).
-        # _close stays None so _cleanup never closes the shared connection.
         conn = get_system_db()
-        _close = None
+        _close = conn.close
     try:
         cursor = conn.cursor()
     except BaseException:
@@ -2225,7 +2263,7 @@ def execute_internal_query(
 
     deadline = None
     try:
-        deadline = arm_query_deadline(cursor, timeout_s)
+        deadline = arm_query_deadline(cursor, _seconds_until(give_up_at))
         if plan_only:
             explain(cursor, wrapped)
             return [], [], False

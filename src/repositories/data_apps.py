@@ -273,7 +273,7 @@ class DataAppsRepository:
         slug: str,
         name: str,
         external_url: str,
-        source_ref: Optional[str],
+        source_ref: str | None,
         description: str = "",
         owner_user_id: str = "system",
         managed: bool = True,
@@ -418,6 +418,16 @@ class DataAppsRepository:
         from src.repository_errors import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("data_app.data_identity")
+
+    def list_for_service_account(self, account_id: str) -> builtins.list[dict[str, Any]]:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.data_identity")
+
+    def set_criticality(self, slug: str, value: int) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.criticality")
 
     def set_files_cache_ttl_s(self, slug: str, value: int) -> bool:
         """``files_cache_ttl_s`` is a Postgres-only column (A3 ratchet —

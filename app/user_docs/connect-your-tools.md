@@ -37,8 +37,8 @@ If you get a list back, the connection works.
 
 | Tool | How you add {{ brand }} | How you sign in |
 |---|---|---|
-| Claude Desktop | Settings → Connectors → **Add custom connector**, paste the URL | A browser window opens; sign in and click **Allow** |
-| Claude.ai | Settings → Connectors → **Add custom connector**, paste the URL | Browser sign-in, then turn the connector on in a chat |
+| Claude Desktop | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | A browser window opens; sign in and click **Allow** |
+| Claude.ai | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | Browser sign-in, then turn the connector on in a chat |
 | Claude Code | Run one `claude mcp add` command (copy it from the guide) | Restart Claude Code, run `/mcp`, choose **agnes** → **Authenticate** |
 | Cursor | Add the URL to `.cursor/mcp.json` or `~/.cursor/mcp.json` | Settings → MCP, then the sign-in action next to the server |
 | VS Code (Copilot) | **MCP: Add Server** from the Command Palette, or `.vscode/mcp.json` | Browser sign-in; then enable the tools in Copilot Agent mode |
@@ -86,7 +86,10 @@ turned on. The main groups:
   [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)).
 - **Knowledge:** search corporate memory and the files in your Library.
 - **Skills:** the skills and plugins available to you, including the full
-  instructions for each one.
+  instructions for each one. When skill reading is turned on, your assistant
+  can read one skill's full instructions, in parts, and is told to load the
+  matching skill before it starts a task. Only a skill's instructions come
+  through, not its other files.
 - **Your stack:** browse and add items to your stack, the same as in the
   [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant
@@ -100,7 +103,8 @@ tools show up as extra tools, but only if you've been granted access. If an outs
 A cloud agent that your admin connects through an identity-aware edge proxy
 (for example Cloudflare Access) works as you, but with a smaller toolset: only
 the read-only tools your admin allows for that connection, and none of the
-outside services' tools.
+outside services' tools. For Grok Bot, see
+[Connect Grok Bot with your company sign-in](/documentation/grok-bot-company-sign-in).
 
 To see exactly what your account can reach, ask your assistant to list its
 {{ brand }} tools once it is connected. The skills you have are in your

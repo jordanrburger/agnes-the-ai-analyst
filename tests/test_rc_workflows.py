@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,8 +16,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 NAME = "rc-regression.yml"
 NAMES = (NAME,)
 UPLOAD = "actions/upload-artifact@"
-TEST_JOBS = ("suite", "suite-exclusive", "rerun")
-CANDIDATE_CHECKOUT_JOBS = ("readiness", "align", "suite", "suite-exclusive", "rerun")
+TEST_JOBS = ("suite", "suite-exclusive", "rerun", "rerun-exclusive")
+CANDIDATE_CHECKOUT_JOBS = ("readiness", "align", "suite", "suite-exclusive", "rerun", "rerun-exclusive")
 
 
 @functools.cache
@@ -77,6 +80,7 @@ def test_the_stages_are_ordered():
     assert set(jobs["suite"]["needs"]) == {"readiness", "align"}
     assert "suite" in jobs["suite-exclusive"]["needs"]
     assert {"suite", "suite-exclusive"} <= set(jobs["rerun"]["needs"])
+    assert "rerun" in jobs["rerun-exclusive"]["needs"]
 
 
 def test_every_test_runs_the_candidates_code():
@@ -117,20 +121,55 @@ def test_every_shard_has_its_own_run_id_with_role_and_shard():
         assert "'cand'" in run_id
         assert "'base'" in run_id
         assert "matrix.shard.shard" in run_id
-    assert _jobs()["rerun"]["env"]["AGNES_RC_RUN_ID"].endswith("-rerun")
+    for job in ("rerun", "rerun-exclusive"):
+        assert _jobs()[job]["env"]["AGNES_RC_RUN_ID"].endswith("-rerun${{ matrix.shard.shard }}")
 
 
-def test_each_rerun_pass_seeds_under_its_own_run_id_and_the_purge_clears_both():
-    steps = {step.get("id"): step for step in _steps("rerun")}
+@pytest.mark.parametrize("job", ["suite", "suite-exclusive", "rerun", "rerun-exclusive"])
+@pytest.mark.parametrize("instance", ["candidate", "baseline"])
+def test_every_run_id_the_jobs_seed_under_is_one_the_purge_accepts(job, instance):
+    from tests.remote._config import RUN_PREFIX_RE
+
+    role = "cand" if instance == "candidate" else "base"
+    template = _jobs()[job]["env"]["AGNES_RC_RUN_ID"]
+    run_id = (
+        template.replace("${{ github.run_id }}", "42408133883")
+        .replace("${{ github.run_attempt }}", "1")
+        .replace("${{ matrix.instance == 'candidate' && 'cand' || 'base' }}", role)
+        .replace("${{ matrix.shard.shard }}", "content")
+    )
+    passes = ("1", "2") if job.startswith("rerun") else ("",)
+    for suffix in passes:
+        assert RUN_PREFIX_RE.match(f"rcqa-{run_id}{suffix}-"), run_id + suffix
+
+
+def test_the_reruns_follow_the_shards_and_the_exclusive_ones_run_alone_after_them():
+    jobs = _jobs()
+    assert jobs["rerun"]["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.readiness.outputs.shards) }}"
+    assert jobs["rerun-exclusive"]["strategy"]["matrix"]["shard"] == (
+        "${{ fromJSON(needs.readiness.outputs.exclusive) }}"
+    )
+    for job in ("rerun", "rerun-exclusive"):
+        assert jobs[job]["env"]["RESULT_DIR"] == "rc-out/s4/rerun/${{ matrix.instance }}/${{ matrix.shard.shard }}"
+        download = next(step for step in _steps(job) if step.get("name") == "Download the candidate's shard results")
+        names = [step.get("name") for step in _steps(job)]
+        assert names.index("Install PyYAML") < names.index("List the failures of the candidate in this shard")
+        assert download["with"]["pattern"] == "rc-regression-s3-candidate-${{ matrix.shard.shard }}"
+
+
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+def test_each_rerun_pass_seeds_under_its_own_run_id_and_the_purge_clears_both(job):
+    steps = {step.get("id"): step for step in _steps(job)}
     assert steps["pass1"]["env"]["AGNES_RC_RUN_ID"] == "${{ env.AGNES_RC_RUN_ID }}1"
     assert steps["pass2"]["env"]["AGNES_RC_RUN_ID"] == "${{ env.AGNES_RC_RUN_ID }}2"
-    purge = next(step for step in _steps("rerun") if step.get("name") == "Remove what the re-run left on the instance")
+    purge = next(step for step in _steps(job) if step.get("name") == "Remove what the re-run left on the instance")
     assert "for pass in 1 2" in purge["run"]
     assert 'AGNES_RC_RUN_ID="${AGNES_RC_RUN_ID}${pass}"' in purge["run"]
 
 
-def test_the_second_rerun_pass_needs_a_first_pass_that_finished():
-    pass2 = next(step for step in _steps("rerun") if step.get("id") == "pass2")
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+def test_the_second_rerun_pass_needs_a_first_pass_that_finished(job):
+    pass2 = next(step for step in _steps(job) if step.get("id") == "pass2")
     assert pass2["if"].startswith("steps.pass1.outcome == 'success' && ")
 
 
@@ -221,7 +260,8 @@ def test_the_stage_artifacts_carry_the_layout_the_semaphore_reads():
     assert _uploads("suite-exclusive")[0]["with"]["name"] == (
         "rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}"
     )
-    assert _uploads("rerun")[0]["with"]["name"] == "rc-regression-s4-${{ matrix.instance }}"
+    for job in ("rerun", "rerun-exclusive"):
+        assert _uploads(job)[0]["with"]["name"] == "rc-regression-s4-${{ matrix.instance }}-${{ matrix.shard.shard }}"
     download = next(step for step in _steps("semaphore") if step.get("id") == "stages_artifact")
     assert download["with"]["pattern"] == "rc-regression-*"
     assert download["with"]["merge-multiple"] is True
@@ -378,3 +418,75 @@ def test_the_baseline_must_not_run_the_candidate_and_its_tests_come_from_its_bui
     assert "gh run view" in prev["run"]
     previous = next(step for step in steps if step.get("id") == "previous_checkout")
     assert previous["with"]["ref"] == "${{ steps.prev.outputs.ref }}"
+
+
+def _rerun_junit(path: Path, outcomes: dict[str, str]) -> None:
+    bodies = {"passed": "", "failed": '<failure message="boom">x</failure>'}
+    cases = "".join(
+        f'<testcase classname="tests.remote.test_x" name="{name}">{bodies[outcome]}</testcase>'
+        for name, outcome in outcomes.items()
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'<testsuites><testsuite name="s">{cases}</testsuite></testsuites>')
+
+
+def _run_step(job: str, step_id: str, cwd: Path, instance: str) -> str:
+    script = next(step for step in _steps(job) if step.get("id") == step_id)["run"]
+    bin_dir = cwd / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name in ("python", "python3"):
+        (bin_dir / name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        (bin_dir / name).chmod(0o755)
+    pytest_stub = bin_dir / "pytest"
+    pytest_stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "${GITHUB_WORKSPACE}/pytest-args.txt"\n')
+    pytest_stub.chmod(0o755)
+    output = cwd / "github-output.txt"
+    output.write_text("")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_WORKSPACE": str(cwd),
+        "GITHUB_OUTPUT": str(output),
+        "INSTANCE": instance,
+        "SHARD": "api",
+    }
+    subprocess.run(["bash", "-e", "-c", script], cwd=cwd, env=env, check=True)
+    return output.read_text()
+
+
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+@pytest.mark.parametrize(
+    ("instance", "first_pass", "second_pass"),
+    [
+        ("candidate", ["test_a", "test_b", "test_c"], ["test_b", "test_c"]),
+        ("baseline", ["test_a", "test_c"], ["test_a"]),
+    ],
+)
+def test_reruns_skip_the_nodes_whose_outcome_is_already_settled(tmp_path, job, instance, first_pass, second_pass):
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    shard = tmp_path / "shard-results" / "s3"
+    _rerun_junit(
+        shard / "candidate" / "api" / "junit.xml", {"test_a": "failed", "test_b": "failed", "test_c": "failed"}
+    )
+    _rerun_junit(shard / "baseline" / "api" / "junit.xml", {"test_a": "passed", "test_b": "failed", "test_c": "passed"})
+    listed = _run_step(job, "failed", tmp_path, instance)
+    nodes = (tmp_path / "failed-nodes.txt").read_text().split()
+    assert nodes == [f"tests/remote/test_x.py::{name}" for name in first_pass]
+    assert f"count={len(first_pass)}" in listed
+    _rerun_junit(tmp_path / "passes" / "pass-1.xml", {"test_a": "passed", "test_b": "failed", "test_c": "failed"})
+    assert "exit=0" in _run_step(job, "pass2", tmp_path, instance)
+    assert (tmp_path / "pytest-args.txt").read_text().split()[: len(second_pass)] == [
+        f"tests/remote/test_x.py::{name}" for name in second_pass
+    ]
+
+
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+@pytest.mark.parametrize(("instance", "settled"), [("candidate", "passed"), ("baseline", "failed")])
+def test_a_first_pass_that_settles_everything_skips_the_second_and_still_finishes(tmp_path, job, instance, settled):
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    _rerun_junit(tmp_path / "shard-results" / "s3" / "candidate" / "api" / "junit.xml", {"test_a": "failed"})
+    _run_step(job, "failed", tmp_path, instance)
+    _rerun_junit(tmp_path / "passes" / "pass-1.xml", {"test_a": settled})
+    assert "exit=0" in _run_step(job, "pass2", tmp_path, instance)
+    assert not (tmp_path / "pytest-args.txt").exists()
+    assert not (tmp_path / "passes" / "pass-2.xml").exists()

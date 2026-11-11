@@ -293,6 +293,7 @@ def store_signals(
     rows: list[dict[str, Any]],
     knowledge_signals: list[dict[str, Any]] | None = None,
     agent_rows: Sequence[dict[str, Any]] = (),
+    recapture: bool = False,
 ) -> bool:
     superseded: list[dict[str, Any]] = []
 
@@ -322,6 +323,7 @@ def store_signals(
         on_superseded=reconcile,
         knowledge_signals=knowledge_signals,
         agent_rows=agent_rows,
+        **({"same_end_recapture": True} if recapture else {}),
     )
     for result in superseded:
         outcome = finish_superseded(result)
@@ -361,6 +363,7 @@ def capture_signals(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
+    recapture: bool = False,
 ) -> CaptureStatus:
     repo = _repo(repo_factory)
     if repo is None:
@@ -390,6 +393,7 @@ def capture_signals(
                     {**draft.to_row(record, model=row_model), "content_hash": content_hash(draft.statement)}
                     for draft in dispatch.lessons
                 ],
+                recapture=recapture,
             )
     except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)
@@ -596,6 +600,7 @@ def retry_capture(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
+    recapture: bool = False,
 ) -> CaptureStatus:
     return capture_signals(
         record,
@@ -606,4 +611,5 @@ def retry_capture(
         arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
+        recapture=recapture,
     )

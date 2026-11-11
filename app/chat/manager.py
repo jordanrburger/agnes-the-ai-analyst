@@ -678,7 +678,7 @@ def vertex_background_env(llm_provider: str) -> dict[str, str]:
 def copilot_runner_policy(
     agent_id: str | None, *, surface: str = "web", session_id: str | None = None, config: Any = None
 ) -> dict[str, Any]:
-    from app.chat.copilot_policy import current_model_policy, current_routing_policy
+    from app.chat.copilot_policy import ANTHROPIC_WIRE, current_model_policy, current_routing_policy, purpose_for
     from src.repositories import agents_repo
 
     if session_id is not None and surface == Surface.API.value:
@@ -690,9 +690,9 @@ def copilot_runner_policy(
     repo = agents_repo()
     agent = repo.get_by_id(agent_id, include_managed=True) if agent_id else None
     pinned = agent.get("model") if agent and agent.get("deleted_at") is None else None
-    purpose = "work" if surface == Surface.API.value else "conversation"
-    policy: dict[str, Any] = current_model_policy(purpose=purpose, pinned_model=pinned, config=config).as_dict()
-    automatic = current_routing_policy(config) if not pinned else None
+    selected = current_model_policy(purpose=purpose_for(surface), pinned_model=pinned, config=config)
+    policy: dict[str, Any] = selected.as_dict()
+    automatic = current_routing_policy(config) if not pinned and selected.wire == ANTHROPIC_WIRE else None
     if automatic is not None:
         policy.update(automatic.tiers["light"].as_dict())
         policy["copilot_routing"] = {"max_changes": automatic.max_changes}
@@ -914,7 +914,11 @@ _MAX_DELEGATION_DEPTH = 1
 def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | None:
     if surface == Surface.SLACK_THREAD:
         return "slack_routed" if agent_id else "slack_thread"
-    return "slack_dm" if surface == Surface.SLACK_DM else None
+    if surface == Surface.SLACK_DM:
+        return "slack_dm"
+    if surface == Surface.TEAMS_THREAD:
+        return "teams_thread"
+    return "teams_dm" if surface == Surface.TEAMS_DM else None
 
 
 #: Frame types that carry the turn's id to the client (spec 3.2). Only the
@@ -1064,6 +1068,7 @@ class LiveSession:
     prompt_free_approvals: set = field(default_factory=set)
     critical_approvals: set = field(default_factory=set)
     critical_consents: set = field(default_factory=set)
+    sharing_approvals: set = field(default_factory=set)
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
@@ -1676,6 +1681,7 @@ class ChatManager:
         self._prewarm_started_at: dict[str, float] = {}
         self._prewarm_inflight: set[str] = set()
         self._prewarm_tasks: set[asyncio.Task] = set()
+        self._background_tasks: set[asyncio.Task] = set()
         self._prewarm_fast_ids: set[str] = set()
         self._audit_writes: set[asyncio.Task] = set()
         self._runner_installs: set[asyncio.Task] = set()
@@ -3298,6 +3304,10 @@ class ChatManager:
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
         if surface == Surface.SLACK_DM and slack_channel_id:
             existing = self._repo.get_slack_dm_session(slack_channel_id)
+            if existing is not None:
+                return existing
+        if surface == Surface.TEAMS_DM:
+            existing = self._repo.get_teams_dm_session(user_email)
             if existing is not None:
                 return existing
         if surface == Surface.SLACK_THREAD and slack_channel_id and slack_thread_ts:
@@ -5779,10 +5789,15 @@ class ChatManager:
             live.linger_task.cancel()
         live.linger_task = None
 
+    def _spawn_background(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
     def _on_all_sinks_gone(self, live: LiveSession) -> None:
         if self._config.on_detach == "kill":
             if not self._agent_job_turns.holds_chat(live.chat_id):
-                asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+                self._spawn_background(self.kill(live.chat_id, reason="ws_disconnect"))
                 return
             self._cancel_linger(live)
             live.linger_task = asyncio.create_task(self._kill_after_bound_turns(live))
@@ -5938,6 +5953,7 @@ class ChatManager:
             current_routing_policy,
             fast_conversation_allowed,
         )
+        from app.chat.copilot_providers import default_model
         from app.chat.copilot_routing import current_ready
         from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
 
@@ -5968,7 +5984,7 @@ class ChatManager:
             and current_routing_policy(self._config) is not None
         ):
             agent = agents_repo().get_by_id(session.agent_id, include_managed=True) if session.agent_id else None
-            if agent is not None and agent.get("model"):
+            if (agent is not None and agent.get("model")) or default_model(session.surface) is not None:
                 return (session.relay_protocol_version or 0) >= RELAY_PROTOCOL_VERSION
             if session.relay_protocol_version != COPILOT_ROUTING_PROTOCOL_VERSION:
                 return False
@@ -6902,7 +6918,7 @@ class ChatManager:
         if live.linger_task is not None and not live.linger_task.done():
             live.linger_task.cancel()
         for entry in list(live.sinks):
-            asyncio.create_task(self._safe_close(entry.sink))
+            self._spawn_background(self._safe_close(entry.sink))
         live.sinks = []
 
     async def add_sink(
@@ -8350,6 +8366,7 @@ class ChatManager:
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
                 live.critical_consents.discard(frame.get("request_id"))
+                live.sharing_approvals.discard(frame.get("request_id"))
                 if frame.get("request_id") in live.critical_approvals:
                     live.critical_approvals.discard(frame.get("request_id"))
                     if frame.get("decision") not in ("allow", "allow_session"):
@@ -8966,6 +8983,7 @@ class ChatManager:
                     "artifact harvest: object store not configured — skipping session %s",
                     session_id,
                 )
+                await self._record_turn_outputs(session_id, turn_id)
                 return _skip("no_object_store")
 
             session = self._repo.get_session(session_id)
@@ -9025,6 +9043,17 @@ class ChatManager:
         except Exception:
             logger.exception("artifact harvest failed for %s — the caller is unaffected", session_id)
             return _skip("error")
+
+    async def _record_turn_outputs(self, session_id: str, turn_id: str | None) -> None:
+        live = self._live.get(session_id)
+        if turn_id is None or live is None:
+            return
+        handle = await self._artifact_files_handle(live)
+        if handle is None:
+            return
+        from app.chat.turn_outputs import record_turn_outputs
+
+        await record_turn_outputs(session_id, turn_id, handle)
 
     async def _harvest_turn_artifacts(self, live: LiveSession, turn_id: str | None = None) -> None:
         """Turn-end hook: harvest this session's ``outputs/`` (#2268).
@@ -9165,7 +9194,7 @@ class ChatManager:
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
-            asyncio.create_task(self._safe_close(entry.sink))
+            self._spawn_background(self._safe_close(entry.sink))
         # A dead-sink sweep can be the moment the LAST sink disappears (e.g.
         # a co-drive joiner's socket died without a clean detach_sink). Fire
         # the same on-detach policy detach_sink would have, or the session
@@ -9502,6 +9531,19 @@ class ChatManager:
             await self._respawn_native_runner_for_profile_change(live)
             live.native_exec_fingerprint = current
 
+    async def _leave_fast_conversation_for_fixed_model(self, live: LiveSession) -> None:
+        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+        from app.chat.copilot_providers import default_model
+
+        if live.expected_runner_protocol != FAST_CONVERSATION_PROTOCOL_VERSION or not live.agent_id:
+            return
+        agent = await asyncio.to_thread(agents_repo().get_by_id, live.agent_id, include_managed=True)
+        if not (agent and agent.get("model")) and await asyncio.to_thread(default_model, live.surface) is None:
+            return
+        logger.info("%s now runs on one fixed model; replacing its fast executor before this turn", live.chat_id)
+        async with live.native_profile_lock:
+            await self._respawn_native_runner_for_profile_change(live)
+
     async def _sync_native_uploads(self, live: LiveSession) -> None:
         if getattr(self._provider, "provides_own_credentials", False) is True or live.session_dir is None:
             return
@@ -9804,6 +9846,7 @@ class ChatManager:
         # runner (a pin edit, B7) — likewise outside `_stdin_lock` below.
         await self._require_current_session_plugins(live)
         await self._enforce_companion_turn(live, sender_email)
+        await self._leave_fast_conversation_for_fixed_model(live)
         await self._refresh_native_exec_profile(live)
         await self._sync_native_uploads(live)
         await self._refuse_cancelled_delivery(live, turn_id)
@@ -10999,12 +11042,17 @@ class ChatManager:
             critical = await asyncio.to_thread(
                 approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")
             )
+            sharing = critical and await asyncio.to_thread(
+                approval_level.opens_sharing, frame.get("tool"), arguments, frame.get("command")
+            )
         except Exception:
             logger.warning("approval level classification failed for session %s", live.chat_id, exc_info=True)
-            critical = True
+            critical, sharing = True, False
         if critical:
             live.critical_approvals.add(request_id)
             frame["allow_session"] = False
+        if sharing:
+            live.sharing_approvals.add(request_id)
 
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
@@ -11020,6 +11068,7 @@ class ChatManager:
                 by_person
                 and decision == "allow"
                 and request_id in live.critical_approvals
+                and request_id in live.sharing_approvals
                 and request_id not in live.critical_consents
             )
             if consents:
@@ -11780,6 +11829,34 @@ class ChatManager:
         await self._replay_pending_approvals_to(live, sink, include_confirmation=False)
         return sink
 
+    async def _ensure_reply_origin_sink(self, live: LiveSession, reply_origin: dict) -> object | None:
+        from app.chat.reply_origins import build_sink, origin_kind
+
+        if origin_kind(reply_origin) is None:
+            logger.warning("inbound consumer: reply origin of an unknown kind ignored for %s", live.chat_id)
+            return None
+        for entry in live.sinks:
+            existing = getattr(entry.sink, "reply_origin", None)
+            if existing is not None and existing == reply_origin:
+                return None
+        sink = build_sink(reply_origin, chat_id=live.chat_id, owner_email=live.user_email)
+        if sink is None:
+            return None
+        live.sinks.append(SinkEntry(participant_email=live.user_email, sink=sink))
+        stale = [
+            entry.sink
+            for entry in live.sinks
+            if origin_kind(getattr(entry.sink, "reply_origin", None)) == reply_origin["kind"]
+            and getattr(entry.sink, "reply_origin", None) != reply_origin
+        ]
+        for old in stale:
+            await self.detach_sink(live.chat_id, old)
+            with contextlib.suppress(Exception):
+                await old.close()
+        logger.info("re-established %s reply sink for %s on forwarded message", reply_origin["kind"], live.chat_id)
+        await self._replay_pending_approvals_to(live, sink, include_confirmation=False)
+        return sink
+
     async def _forward_inbound_message(
         self,
         chat_id: str,
@@ -11789,6 +11866,7 @@ class ChatManager:
         slack_origin: dict | None = None,
         client_msg_id: str | None = None,
         response_format: dict | None = None,
+        reply_origin: dict | None = None,
     ) -> None:
         """Hand a user message to whichever gateway actually owns
         ``chat_id`` (wave-2F task 4) instead of delivering it locally.
@@ -11825,6 +11903,7 @@ class ChatManager:
             sender_email=sender_email,
             slack_origin=slack_origin,
             client_msg_id=client_msg_id,
+            reply_origin=reply_origin,
             **({"response_format": response_format} if response_format is not None else {}),
         )
 
@@ -12087,6 +12166,9 @@ class ChatManager:
                         # LiveSession with sinks=[], and the non-owning
                         # webhook handler never attaches one).
                         rebuilt_slack_sink = await self._ensure_slack_sink(live, slack_origin)
+                    reply_origin = entry.get("reply_origin")
+                    if reply_origin and not slack_origin:
+                        rebuilt_slack_sink = await self._ensure_reply_origin_sink(live, reply_origin)
                     try:
                         # entry["turn_id"] (present since
                         # produce_inbound_user_message started minting it
@@ -12413,6 +12495,7 @@ class ChatManager:
         client_msg_id: str | None = None,
         turn_id: str | None = None,
         response_format: dict | None = None,
+        reply_origin: dict | None = None,
     ) -> None:
         """Deliver ``text`` to ``chat_id``'s runner, forwarding to the owning
         gateway if this process doesn't host the session (wave-2F task 4).
@@ -12512,6 +12595,10 @@ class ChatManager:
         channel_seat = await self._guard_channel_delivery(chat_id, turn_id, sender_email)
         if turn_id is None and not channel_seat and is_clear_command(text):
             return await self.clear_context(chat_id, sender_email=sender_email, client_msg_id=client_msg_id)
+        if content_refusal(text) is not None:
+            resident = self._live.get(chat_id)
+            sender = sender_email or (resident.user_email if resident is not None else "")
+            await self._enforce_sender_limits(sender, chat_id, resident, text=text)
         await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
         if live is not None:
@@ -12558,6 +12645,7 @@ class ChatManager:
                             sender_email=sender_email,
                             slack_origin=slack_origin,
                             client_msg_id=client_msg_id,
+                            reply_origin=reply_origin,
                             **({"response_format": response_format} if response_format is not None else {}),
                         )
                         # The same-process dedup fallback the claim fails
@@ -14033,10 +14121,19 @@ class ChatManager:
             except Exception:
                 logger.debug("orphan sandbox sweep: row lookup failed for %s", chat_id, exc_info=True)
                 continue
-            if session is not None and session.sandbox_id == name:
+            referenced = session is not None and session.sandbox_id == name
+            if referenced and row.get("metadata_guarded") is not False:
+                continue
+            destroy_exact = getattr(self._provider, "destroy_exact", None)
+            container_id = str(row.get("container_id") or "")
+            exact = inspect.iscoroutinefunction(destroy_exact) and bool(container_id)
+            if referenced and not exact:
                 continue
             try:
-                await self._provider.destroy(sandbox_id=name)
+                if exact and destroy_exact is not None:
+                    await destroy_exact(sandbox_id=name, container_id=container_id)
+                else:
+                    await self._provider.destroy(sandbox_id=name)
             except Exception:
                 logger.debug("orphan sandbox sweep: destroy failed for %s", name, exc_info=True)
                 continue
@@ -14668,6 +14765,22 @@ def is_blank_message(text: str) -> bool:
     return not text.replace("\ufeff", "").strip()
 
 
+def content_refusal(text: str) -> dict[str, Any] | None:
+    from app.instance_config import chat_message_max_chars
+
+    if is_blank_message(text):
+        return {"type": "error", "kind": "message_empty", "message": "Type a message to send."}
+    max_chars = chat_message_max_chars()
+    if len(text) > max_chars:
+        return {
+            "type": "error",
+            "kind": "message_too_long",
+            "message": f"Message exceeds {max_chars:,} characters. Upload longer documents as files.",
+            "max_chars": max_chars,
+        }
+    return None
+
+
 class CompanionTurnRefused(RuntimeError):
     """``enforce_profile_access`` refused a companion turn. A ``RuntimeError``
     whose text is ``companion_access_revoked`` (a ``SENDER_LIMIT_REASONS``
@@ -14856,24 +14969,11 @@ async def enforce_sender_limits(
     api-role thin producer passes nothing (no local socket to put it on).
     The raised ``RuntimeError`` reasons are unchanged either way.
     """
-    from app.instance_config import chat_message_max_chars
-
-    if text is not None and is_blank_message(text):
+    refusal = content_refusal(text) if text is not None else None
+    if refusal is not None:
         if on_limit is not None:
-            await on_limit({"type": "error", "kind": "message_empty", "message": "Type a message to send."})
-        raise RuntimeError("message_empty")
-    max_chars = chat_message_max_chars()
-    if text is not None and len(text) > max_chars:
-        if on_limit is not None:
-            await on_limit(
-                {
-                    "type": "error",
-                    "kind": "message_too_long",
-                    "message": f"Message exceeds {max_chars:,} characters. Upload longer documents as files.",
-                    "max_chars": max_chars,
-                }
-            )
-        raise RuntimeError("message_too_long")
+            await on_limit(refusal)
+        raise RuntimeError(refusal["kind"])
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
@@ -15212,6 +15312,7 @@ async def produce_inbound_user_message(
     slack_origin: dict | None = None,
     client_msg_id: str | None = None,
     response_format: dict | None = None,
+    reply_origin: dict | None = None,
 ) -> None:
     """Thin-producer forward: enforce limits, persist the user message, emit
     telemetry, and publish to the ``chat-in:{chat_id}`` stream — the
@@ -15339,6 +15440,7 @@ async def produce_inbound_user_message(
             chat_id,
             text,
             slack=slack_origin,
+            reply_origin=reply_origin,
             turn_id=turn_id,
             message_id=message_id,
             **({"client_msg_id": client_msg_id} if client_msg_id is not None else {}),

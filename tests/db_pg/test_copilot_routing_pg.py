@@ -4266,6 +4266,175 @@ def test_broker_enforces_routing_transitions_and_rejects_ungoverned_batches(rout
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    ("fixed_by", "unattended_model", "kind"),
+    [
+        pytest.param("agent_pin", "qwen-3", "openai_compat", id="agent-pin"),
+        pytest.param("conversation_default", "claude-haiku-5-5", "openai_compat", id="TEAG-1747-conversation-default"),
+        pytest.param("agent_pin", "qwen-3", "openai", id="TEAG-1758-openai-responses"),
+        pytest.param("agent_pin", "qwen-3", "vertex", id="TEAG-1771-vertex-keyless"),
+    ],
+)
+def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
+    routing_app, monkeypatch, fixed_by, unattended_model, kind
+):
+    from cryptography.fernet import Fernet
+
+    from app.chat.manager import copilot_runner_policy
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+    from connectors.llm.providers import provider_key_secret
+    from src.repositories import system_secrets_repo
+
+    app, session, settings, engine = routing_app
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    settings["features"].update(
+        copilot_model_providers=True, llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True
+    )
+    messages = [{"role": "user", "content": "ping"}]
+    completions = "/api/broker/openai/chat/completions"
+    responses = "/api/broker/openai/responses"
+    bearer, upstream_model = "Bearer provider-key-1", "qwen-3"
+    if kind == "vertex":
+        from app.auth import vertex_gcp
+
+        monkeypatch.setattr(vertex_gcp, "get_vertex_access_token", lambda: "google-token-1")
+        bearer, upstream_model = "Bearer google-token-1", "google/qwen-3"
+        endpoint = {"vertex": {"project_id": "proj-1", "region": "europe-west1"}}
+        path, other_path = completions, responses
+        upstream_url = (
+            "https://europe-west1-aiplatform.googleapis.com/v1/projects/proj-1/locations/europe-west1"
+            "/endpoints/openapi/chat/completions"
+        )
+        wire, stop_reason = "openai_completions", "stop"
+        call = {"id": "call-1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}
+        tool_result = {"role": "tool", "tool_call_id": "call-1", "content": "ok"}
+        body = {
+            "model": "qwen-3",
+            "stream": True,
+            "messages": [*messages, {"role": "assistant", "tool_calls": [call]}, tool_result],
+        }
+        signed = {**call, "extra_content": {"google": {"thought_signature": "skip_thought_signature_validator"}}}
+        forwarded = {
+            "model": upstream_model,
+            "stream": True,
+            "messages": [*messages, {"role": "assistant", "tool_calls": [signed]}, tool_result],
+            "stream_options": {"include_usage": True},
+        }
+        stream = (
+            'data: {"model":"google/qwen-3","choices":[{"delta":{"content":"pong"},"finish_reason":"stop"}]}\n\n'
+            'data: {"model":"google/qwen-3","choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":7,'
+            '"prompt_tokens_details":{"cached_tokens":1000}}}\n\n'
+            "data: [DONE]\n\n"
+        )
+    elif kind == "openai":
+        endpoint = {}
+        path, other_path, upstream_url = responses, completions, "https://api.openai.com/v1/responses"
+        wire, stop_reason = "openai_responses", "completed"
+        body = {"model": "qwen-3", "stream": True, "input": messages}
+        forwarded = {**body, "store": False}
+        stream = (
+            'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"pong"}\n\n'
+            'event: response.completed\ndata: {"type":"response.completed","response":{"model":"qwen-3",'
+            '"status":"completed","usage":{"input_tokens":1200,"output_tokens":7,'
+            '"input_tokens_details":{"cached_tokens":1000}}}}\n\n'
+        )
+    else:
+        endpoint = {"base_url": "http://llm.internal:8000/v1"}
+        path, other_path, upstream_url = completions, responses, "http://llm.internal:8000/v1/chat/completions"
+        wire, stop_reason = "openai_completions", "stop"
+        body = {"model": "qwen-3", "stream": True, "messages": messages}
+        forwarded = {**body, "stream_options": {"include_usage": True}}
+        stream = (
+            'data: {"model":"qwen-3","choices":[{"delta":{"content":"pong"},"finish_reason":null}]}\n\n'
+            'data: {"model":"qwen-3","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            'data: {"model":"qwen-3","choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":7,'
+            '"prompt_tokens_details":{"cached_tokens":1000}}}\n\n'
+            "data: [DONE]\n\n"
+        )
+    settings["ai"] = {
+        "providers": {
+            "local": {"provider": kind, **endpoint, "models": ["qwen-3", "qwen@3"], "reasoning_effort": "low"}
+        }
+    }
+    if kind != "vertex":
+        system_secrets_repo().upsert(provider_key_secret("local"), "provider-key-1")
+    if fixed_by == "agent_pin":
+        agents_repo().update("route-agent", model="qwen-3")
+    else:
+        settings["chat"]["copilot"] = {"conversation": {"model": "qwen-3"}}
+    seen = []
+
+    async def provider(request):
+        seen.append((str(request.url), request.headers.get("authorization"), json.loads(request.content)))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=stream.encode())
+
+    async def run():
+        await _ready(session)
+        policy = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="web", session_id=session.id)
+        assert {key: policy.get(key) for key in ("model", "reasoning_effort", "copilot_wire", "copilot_routing")} == {
+            "model": "qwen-3",
+            "reasoning_effort": "low",
+            "copilot_wire": wire,
+            "copilot_routing": None,
+        }
+        unattended = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="api")
+        assert unattended["model"] == unattended_model
+        headers = {"authorization": "Bearer " + ticket_repo().mint(session.id, "main")}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                served = await client.post(path, json=body, headers=headers)
+                assert served.status_code == 200 and "pong" in served.text
+                assert seen == [(upstream_url, bearer, forwarded)]
+                foreign = await client.post(path, json={**body, "model": "qwen@3"}, headers=headers)
+                assert (foreign.status_code, foreign.json()["detail"]["code"]) == (403, "model_not_allowed")
+                other_wire = await client.post(other_path, json=body, headers=headers)
+                assert (other_wire.status_code, other_wire.json()["detail"]["code"]) == (403, "model_not_allowed")
+                claude = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json={"model": "claude-haiku-5-5", "max_tokens": 8, "messages": messages},
+                    headers=headers,
+                )
+                assert (claude.status_code, claude.json()["detail"]["code"]) == (403, "model_not_allowed")
+                settings["features"]["copilot_model_providers"] = False
+                switched_off = await client.post(path, json=body, headers=headers)
+                assert (switched_off.status_code, switched_off.json()["detail"]["code"]) == (
+                    503,
+                    "copilot_model_providers_disabled",
+                )
+                assert len(seen) == 1
+        usage_accumulator.flush()
+        with engine.connect() as conn:
+            call = (
+                conn.execute(
+                    sa.text(
+                        "SELECT provider, upstream, model_response, input_tokens, cache_read_tokens, output_tokens, "
+                        "status, stop_reason FROM llm_calls WHERE session_id = :id"
+                    ),
+                    {"id": session.id},
+                )
+                .mappings()
+                .one()
+            )
+        assert dict(call) == {
+            "provider": kind,
+            "upstream": "local",
+            "model_response": "qwen-3",
+            "input_tokens": 200,
+            "cache_read_tokens": 1000,
+            "output_tokens": 7,
+            "status": "ok",
+            "stop_reason": stop_reason,
+        }
+
+    try:
+        asyncio.run(run())
+    finally:
+        _reset_ephemeral_key_for_tests()
+
+
 def test_account_session_deletion_preserves_the_case_variant_accounts_background_binding(fixed_app):
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface

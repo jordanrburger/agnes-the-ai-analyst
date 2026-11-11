@@ -364,3 +364,107 @@ def test_a_chat_stores_its_owner_and_the_agent_profile_that_drove_it(pg_engine_w
     )
     assert [r["thread_id"] for r in filtered] == [agent_chat]
     assert repo.count_facets(source="chat", category=None, succeeded=None, agent_id="agent-unknown") == 0
+
+
+def _seed_run(engine, session_id: str, status: str, error_code: str | None = None) -> None:
+    import sqlalchemy as sa
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, prompt, session_id, status, "
+                "error_code, started_at) VALUES (:id, 'agent-sales', 'alice-1', 'chat', 'p', :session, :status, "
+                ":error_code, now())"
+            ),
+            {"id": f"run-{session_id}", "session": session_id, "status": status, "error_code": error_code},
+        )
+
+
+def test_a_recorded_stop_decides_the_verdict_and_unknown_leaves_it(pg_engine_with_schema, tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+
+    from app.chat.types import Surface
+    from src.repositories import session_facets_repo, users_repo
+
+    users_repo().create(id="alice-1", email="alice@test.com", name="Alice")
+    stopped = _seed_settled_chat(pg_engine_with_schema, "alice@test.com", Surface.WEB)
+    unknown = _seed_settled_chat(pg_engine_with_schema, "alice@test.com", Surface.WEB)
+    _seed_run(pg_engine_with_schema, stopped, "failed", "wait_exhausted")
+    _seed_run(pg_engine_with_schema, unknown, "succeeded")
+
+    result, _extractor = _run_chat_driver(monkeypatch)
+    assert result["processed"] == 2, result
+
+    rows = {
+        r["thread_id"]: r
+        for r in session_facets_repo().list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    }
+    assert rows[stopped]["task_succeeded"] is False
+    assert rows[stopped]["success_signal_source"] == "run_end"
+    assert rows[stopped]["failure_type"] == "abrupt_termination"
+    assert rows[unknown]["task_succeeded"] is True
+    assert rows[unknown]["success_signal_source"] == "llm_verdict"
+
+
+def _seed_replyless_chat(engine, email: str, kind: str) -> str:
+    import sqlalchemy as sa
+
+    from app.chat.types import Surface
+    from src.repositories import chat_message_repo
+
+    session_id = _seed_settled_chat(engine, email, Surface.WEB)
+    an_hour_ago = datetime.now(UTC) - timedelta(hours=1)
+    message = chat_message_repo().append_message(
+        session_id=session_id,
+        role="assistant",
+        content="",
+        turn_id="last-turn",
+        parts=[{"type": "tool", "tool": "query", "args": {}, "result": "ok", "is_error": False}],
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_messages SET created_at = :ts WHERE id = :id"),
+            {"ts": an_hour_ago + timedelta(minutes=1), "id": message.id},
+        )
+        conn.execute(
+            sa.text("UPDATE chat_sessions SET last_message_at = :ts WHERE id = :id"),
+            {"ts": an_hour_ago + timedelta(minutes=1), "id": session_id},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, prompt, session_id, status, "
+                "started_at) VALUES (:id, 'agent-sales', 'alice-1', :kind, 'p', :session, 'succeeded', now())"
+            ),
+            {"id": f"run-{session_id}", "kind": kind, "session": session_id},
+        )
+    return session_id
+
+
+def test_a_replyless_chat_is_an_abrupt_ending_unless_nobody_was_asking(pg_engine_with_schema, tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+
+    from src.repositories import session_facets_repo, users_repo
+
+    users_repo().create(id="alice-1", email="alice@test.com", name="Alice")
+    asked = _seed_replyless_chat(pg_engine_with_schema, "alice@test.com", "chat")
+    scheduled = _seed_replyless_chat(pg_engine_with_schema, "alice@test.com", "schedule")
+
+    result, _extractor = _run_chat_driver(monkeypatch)
+    assert result["processed"] == 2, result
+
+    rows = {
+        r["thread_id"]: r
+        for r in session_facets_repo().list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    }
+    assert rows[asked]["task_succeeded"] is False
+    assert rows[asked]["success_signal_source"] == "abrupt_termination"
+    assert rows[scheduled]["task_succeeded"] is True
+    assert rows[scheduled]["success_signal_source"] == "llm_verdict"

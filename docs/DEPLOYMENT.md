@@ -1153,11 +1153,23 @@ that first embeds loads the model and holds about 600 MB more memory: the
 worker for topic clustering, and the API process for Collections search.
 
 Chunks indexed before an instance had the extra have no vector. The
-`corpus-chunks-embed` job fills them in every 15 minutes, for up to a minute
-per run. That is about 10–20 chunks a second on two CPUs, or roughly 2,400–4,800
-chunks an hour, so 10,000 chunks take two to four hours and 100,000 take one
-to two days, with no re-ingest. Each run holds one of the two LIGHT-lane
-slots for at most about a minute.
+`corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
+starts it every 15 minutes, and each run lasts up to a minute. While chunks
+are still missing a vector, a run queues the next one as soon as it ends,
+carrying on from the last chunk it reached. When a pass that began partway
+through the table reaches its end, it goes back to the beginning once, so a
+chunk added behind it in the meantime is not missed. The follow-up run has a lower
+priority than other queued jobs, so the backfill runs back to back until
+it is done and other LIGHT-lane jobs still go first. Each run holds one of
+the two LIGHT-lane slots for at most about a minute.
+
+The model encodes on half the CPUs of the container it runs in, at most
+four threads: one thread on the default two-CPU app container, four on a
+container with eight or more. One thread embeds about 10–20 chunks a second,
+or roughly 36,000–72,000 an hour. So 10,000 chunks take about 10–20 minutes,
+100,000 take two to three hours and a million take about a day. Four
+threads are roughly twice as fast. While a backlog drains, those threads
+stay busy.
 
 One capability stays an optional extra, because it adds layout models on
 top of torch:
@@ -2090,7 +2102,10 @@ the chat surfaces to gateway-role upstreams:
   into the gateway role in wave-2F);
 - `/api/slack/*` — **when Slack runs in webhook mode** (Socket Mode opens
   an outbound connection from the gateway leader and needs no inbound
-  route); and
+  route);
+- `/api/teams/messages` — the Microsoft Teams bot's messaging endpoint,
+  which the Bot Framework Connector calls from the internet (only with the
+  `teams_bot` switch on); and
 - `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
   thread, which starts the agent's turn and so needs a `ChatManager` (on an
   api replica the post is stored and answered `503 chat_disabled`);

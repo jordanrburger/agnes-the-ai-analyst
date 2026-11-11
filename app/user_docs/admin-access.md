@@ -64,14 +64,25 @@ labels each member with its source:
   [Instance settings](/admin/server-config); then a change in Entra
   reaches {{ brand }} within about 15 minutes whichever way the person
   signs in.
+- **Google groups managed by an admin**: when your instance has this turned
+  on, an admin sets up Google Workspace group sync on
+  [Instance settings](/admin/server-config), with a service-account key
+  instead of relying on the server running on Google Cloud, and tests it before
+  turning it on. Its group-name prefix limits who can sign in the same way:
+  someone in no matching group, or whose groups Google cannot confirm at that
+  moment, is refused. A person deleted from Workspace loses their Google groups
+  at the next refresh. Turning the source off removes every Google group
+  membership from people, and the group-name prefix no longer limits who can
+  sign in. Groups and their grants stay. Until an admin turns it on, Google
+  sync works as your operator configured it.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
 To make someone an admin, add them to the **Admin** group. With super admin
 mode on, only a super admin can do that.
 
-An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
-as the admin group on [Instance settings](/admin/server-config). Everyone in
+An admin can also name one Okta or Microsoft Entra ID group, by its group ID
+(for Google Workspace, by the group's email), as the admin group on [Instance settings](/admin/server-config). Everyone in
 that group is then in **Admin** too, labelled as synced from that directory,
 and leaves it when they leave the group, within about 15 minutes. Access will
 not remove that membership; change the group in the directory instead. Keep at
@@ -169,6 +180,46 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
+- **Power BI sync groups.** With `synced_row_rules` on, a Power BI sync job
+  keeps groups named `pbi:<model ID>` (everyone in any role of the model),
+  `pbi:<model ID>::all` (people who see all rows) and `pbi:<model ID>:<role>`
+  (one per role), labelled **Synced from Power BI**. Grant a model's tables
+  to its `pbi:<model ID>` group once, and new people get them after the next
+  run. These groups are read-only here: change the role in Power BI. Nobody
+  can create a group whose name starts with `pbi:`. Deleting the service
+  account the job runs as deletes its groups too, with their members and the
+  table grants on them, after you confirm it.
+- **Require a linked identity.** A policy can also refuse everyone whose
+  {{ brand }} account was never signed in with SSO for your Entra tenant:
+  `agnes admin update-table <table> --require-identity entra_oidc:<tenant
+  ID>`. Such a person gets an error telling them to sign in with SSO once,
+  instead of rows. Admins are not affected. Needs the `synced_row_rules`
+  switch to set; one already set stays in force when the switch is off.
+- **Rules with a time limit.** With `synced_row_rules` on in [Instance
+  settings](/admin/server-config), a rule may compare `CURRENT_TIMESTAMP`
+  with a fixed instant that has a zone offset, for example
+  `CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'`. After that
+  instant the condition is false, so the rule grants nothing through it.
+  Cached previews, data-app answers and artifact results computed before the
+  instant are not served after it. Copies people already downloaded with
+  `agnes pull` keep their rows until they expire or are refreshed.
+- **Mapping tables on a live BigQuery table.** A policy can filter through
+  another table, such as a list of which person may see which accounts.
+  Mark that table as a mapping table first. On a live (`remote`) BigQuery
+  table the whole policy runs as one BigQuery query, so the mapping table
+  must also be a live BigQuery table using the same Enforcement Mode
+  (Service Identity or Passthrough). People reading the policied table
+  don't need access to the mapping table. Saving a policy whose mapping
+  table is copied to the server (`local` or `materialized`), comes from
+  another source or uses the other Enforcement Mode fails with
+  `policy_mapping_unreadable`, naming the table. Register the mapping table
+  as a live BigQuery table, or make the policied table server-only. Don't
+  name a `WITH` block after a mapping table; that is refused too.
+- **Mapping tables on a live Databricks table.** The mapping table must
+  also be a live (`remote`) Databricks table. Saving a policy whose mapping
+  table is copied to the server or comes from another source fails with
+  `policy_mapping_unreadable`. A `WITH` block named after a mapping table,
+  or a table written with a schema such as `main.orders`, is refused too.
 - **Preview before you trust it.** The editor previews the result as a
   specific person or as a set of groups. Try more than one person,
   including someone who should see nothing. For a live BigQuery table,
@@ -209,7 +260,8 @@ access tokens across the whole instance, open [Tokens](/admin/tokens).
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access or Audit log access, can be reset, deleted, deactivated or
-have their tokens revoked only by a super admin.
+have their tokens revoked only by a super admin. The accounts your automations
+run as are covered in [Admin guide: service accounts](/documentation/service-accounts).
 
 ## Super admins, Content admins and the two rights
 

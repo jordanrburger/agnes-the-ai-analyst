@@ -110,7 +110,7 @@ class _Gate:
 
 
 def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
     from src.repositories import (
         workflow_activations_repo,
         workflow_authority_repo,
@@ -118,7 +118,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
         workflows_repo,
     )
 
-    if not get_agent_workflows_enabled():
+    if not get_agent_workflows_works():
         return deny("feature_disabled", "workflows are turned off")
     run = workflow_runs_repo().get(op.run_id)
     if run is None:

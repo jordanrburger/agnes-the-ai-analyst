@@ -337,7 +337,7 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
     row = _library_row_base(
         item_id=source["id"],
         kind="mcp_source",
-        title=source["name"],
+        title=source.get("display_name") or source["name"],
         description=f"{count} · {'You sign in yourself' if per_user else 'Shared connection'}",
         href=f"/connections/{quote(str(source['id']), safe='')}",
         glyph="connection",

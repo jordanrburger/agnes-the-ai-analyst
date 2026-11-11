@@ -18,9 +18,9 @@ def _enabled() -> bool:
     try:
         if not otel.is_enabled():
             return False
-        from app.instance_config import get_agent_workflows_enabled
+        from app.instance_config import get_agent_workflows_works
 
-        return bool(get_agent_workflows_enabled())
+        return bool(get_agent_workflows_works())
     except Exception:
         logger.debug("workflow telemetry: could not tell whether export is on", exc_info=True)
         return False

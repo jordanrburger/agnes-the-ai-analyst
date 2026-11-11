@@ -33,6 +33,7 @@ SAMPLE = "sample"
 COVERAGE = "coverage"
 SAMPLE_TIME_SHARE = 0.30
 SAMPLE_MIN_SHARE = 0.15
+TESTS_ARG_MAX_BYTES = 100_000
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
@@ -414,6 +415,17 @@ def queue_selected(value: str) -> bool:
     return value == "selected"
 
 
+def _fits(tests: list[str], limit: int) -> bool:
+    return len(" ".join(tests).encode()) <= limit
+
+
+def fit_argument_limit(tests: list[str], limit: int) -> list[str] | None:
+    if _fits(tests, limit):
+        return tests
+    widened = list(dict.fromkeys(entry.split(ID_SEPARATOR, 1)[0] for entry in tests))
+    return widened if _fits(widened, limit) else None
+
+
 def coverage_scope(
     repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None, sample_hot_scopes: bool = False
 ) -> tuple[str, list[str], str]:
@@ -675,6 +687,14 @@ def plan(
     if extra and scope in (IMPACTED, DOCS, SAMPLE):
         scope, tests = (SAMPLE if scope == SAMPLE else IMPACTED), sorted({*tests, *extra})
         reason = f"{reason}; plus {len(extra)} test files the merge queue left failed or unfinished"
+    if scope in (IMPACTED, SAMPLE):
+        fitted = fit_argument_limit(tests, TESTS_ARG_MAX_BYTES)
+        if fitted is None:
+            scope, tests = FULL, []
+            reason = f"{reason}; the selection is too long to hand to the test jobs, so the full suite runs"
+        elif fitted is not tests:
+            tests = fitted
+            reason = f"{reason}; test ids widened to their files to fit the argument limit"
     if scope == FULL:
         try:
             web = touches_web(changed_paths(repo_dir, base_sha, head_sha))

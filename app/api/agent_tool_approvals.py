@@ -155,10 +155,12 @@ def _read_only_foundation_names() -> frozenset[str] | None:
 
 
 def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
+    from src.mcp_catalog import own_display_name
     from src.wallet.access_classify import without_purchased
 
     source_names = {
-        s["id"]: s.get("name") or s["id"] for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))
+        s["id"]: own_display_name(s) or s.get("name") or s["id"]
+        for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))
     }
     out: list[dict[str, Any]] = []
     for tool in _reachable_passthrough_tools(agent):

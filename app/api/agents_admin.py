@@ -17,6 +17,7 @@ agent) — token issuance requires all four scope modes to be `'selected'`.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -1161,6 +1162,14 @@ def _open_setup_conversation(created: dict[str, Any], user: dict[str, Any]) -> N
     seed_opening(agent, conversation.id)
 
 
+def _agent_write_transaction() -> contextlib.AbstractContextManager[None]:
+    if not use_pg():
+        return contextlib.nullcontext()
+    from src.db_pg import bound_transaction
+
+    return bound_transaction()
+
+
 def create_agent_profile(
     payload: CreateAgentRequest,
     user: dict[str, Any],
@@ -1169,6 +1178,26 @@ def create_agent_profile(
     validate_scope: Callable[[list[str], list[str], list[str]], None] | None = None,
     apply_template_presets: bool = True,
     operation_agent_id: str | None = None,
+):
+    with _agent_write_transaction():
+        return _create_agent_profile(
+            payload,
+            user,
+            conn,
+            validate_scope=validate_scope,
+            apply_template_presets=apply_template_presets,
+            operation_agent_id=operation_agent_id,
+        )
+
+
+def _create_agent_profile(
+    payload: CreateAgentRequest,
+    user: dict[str, Any],
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    validate_scope: Callable[[list[str], list[str], list[str]], None] | None,
+    apply_template_presets: bool,
+    operation_agent_id: str | None,
 ):
     prefill: dict[str, Any] = {}
     presets: dict[str, Any] = {}
@@ -2052,6 +2081,7 @@ class ActionToolsResponse(BaseModel):
 def action_tools_of(agent: dict[str, Any]) -> list[dict[str, Any]]:
     from app.api.agent_tool_approvals import _reachable_passthrough_tools
     from app.api.mcp_policy import uses_personal_login
+    from src.mcp_catalog import own_display_name
     from src.wallet.access_classify import without_purchased
 
     sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
@@ -2060,7 +2090,7 @@ def action_tools_of(agent: dict[str, Any]) -> list[dict[str, Any]]:
         source = sources.get(tool.get("source_id"))
         if source is None:
             continue
-        source_name = source.get("name") or source["id"]
+        source_name = own_display_name(source) or source.get("name") or source["id"]
         schema = tool.get("input_schema")
         tools.append(
             {
@@ -2560,33 +2590,37 @@ async def duplicate_agent(
         kept_plugins = [p for p in (str(x) for x in plugins) if admin or _plugin_visible(p, user, conn)]
         _leave_out("skill", len(plugins) - len(kept_plugins))
     dropped = sum(left_out.values())
-    created = await run_in_threadpool(
-        create_agent_profile,
-        CreateAgentRequest(
-            name=f"{_plain_agent_name(row['name'] or '', AGENT_NAME_MAX - len(' (copy)'))} (copy)",
-            description=(row.get("description") or "")[:DESCRIPTION_MAX] or None,
-            instructions=row.get("system_prompt"),
-            model=row.get("model"),
-            role=row.get("role"),
-            tone=row.get("tone"),
-            greeting=row.get("greeting"),
-            graph_mode=row.get("graph_mode"),
-            runtime=effective_runtime(row),
-            run_review=effective_run_review(row),
-            knowledge=kept_knowledge,
-            plugins=kept_plugins,
-            connections=kept_connections,
-            status=status,
-        ),
-        user,
-        conn,
+    request = CreateAgentRequest(
+        name=f"{_plain_agent_name(row['name'] or '', AGENT_NAME_MAX - len(' (copy)'))} (copy)",
+        description=(row.get("description") or "")[:DESCRIPTION_MAX] or None,
+        instructions=row.get("system_prompt"),
+        model=row.get("model"),
+        role=row.get("role"),
+        tone=row.get("tone"),
+        greeting=row.get("greeting"),
+        graph_mode=row.get("graph_mode"),
+        runtime=effective_runtime(row),
+        run_review=effective_run_review(row),
+        knowledge=kept_knowledge,
+        plugins=kept_plugins,
+        connections=kept_connections,
+        status=status,
     )
-    if stored_run_review(row) != created.get("run_review"):
-        agents_repo().update(created["id"], run_review=stored_run_review(row))
-    if kept_tables:
-        copy_scope = [(r["item_type"], r["item_id"]) for r in agents_repo().get_scope(created["id"])]
-        agents_repo().set_scope(created["id"], copy_scope + [("table", t) for t in kept_tables], granted_by=user["id"])
-    _audit(user["id"], "agent.duplicate", created["id"], {"source_agent_id": agent_id, "dropped": dropped})
+
+    def _write_copy() -> dict[str, Any]:
+        with _agent_write_transaction():
+            created = create_agent_profile(request, user, conn)
+            if stored_run_review(row) != created.get("run_review"):
+                agents_repo().update(created["id"], run_review=stored_run_review(row))
+            if kept_tables:
+                copy_scope = [(r["item_type"], r["item_id"]) for r in agents_repo().get_scope(created["id"])]
+                agents_repo().set_scope(
+                    created["id"], copy_scope + [("table", t) for t in kept_tables], granted_by=user["id"]
+                )
+            _audit(user["id"], "agent.duplicate", created["id"], {"source_agent_id": agent_id, "dropped": dropped})
+        return created
+
+    created = await run_in_threadpool(_write_copy)
     return DuplicatedAgentOut(
         id=created["id"],
         slug=created["slug"],

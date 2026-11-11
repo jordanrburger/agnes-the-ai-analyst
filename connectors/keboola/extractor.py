@@ -649,7 +649,7 @@ def materialize_query(
     # storage_api.get_temp_root for the rationale.
     import tempfile
 
-    from connectors.keboola.storage_api import get_temp_root, warn_if_scratch_survived
+    from connectors.keboola.storage_api import get_temp_root, hold_scratch_owner_lock, warn_if_scratch_survived
 
     _tmp_ctx = tempfile.TemporaryDirectory(
         prefix=f"kbc-export-{table_id}-",
@@ -657,7 +657,7 @@ def materialize_query(
         ignore_cleanup_errors=True,
     )
     try:
-        with _tmp_ctx as tmpdir:
+        with _tmp_ctx as tmpdir, hold_scratch_owner_lock(tmpdir):
             full_table_id = f"{bucket}.{source_table}"
 
             # The parquet probe. It has to happen here rather than as a
@@ -1394,8 +1394,8 @@ def _run_locked(
     # which may hold a read lock on the existing extract.duckdb
     db_path = output_path / "extract.duckdb"
     tmp_db_path = output_path / "extract.duckdb.tmp"
-    if tmp_db_path.exists():
-        tmp_db_path.unlink()
+    tmp_db_path.unlink(missing_ok=True)
+    Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
     if merge and db_path.exists():
         # Seed the temp build with the extract as it stands (a previous
         # credential group's output in the same sync pass) so the swap
@@ -1965,6 +1965,7 @@ def _extract_via_legacy(
         ExportFilter,
         KeboolaStorageClient,
         get_temp_root,
+        hold_scratch_owner_lock,
         normalize_source_table,
         warn_if_scratch_survived,
     )
@@ -2012,7 +2013,7 @@ def _extract_via_legacy(
         ignore_cleanup_errors=True,
     )
     try:
-        with _tmp_ctx as tmpdir:
+        with _tmp_ctx as tmpdir, hold_scratch_owner_lock(tmpdir):
             csv_path = Path(tmpdir) / f"{tc['name']}.csv"
             client = KeboolaStorageClient(url=keboola_url, token=keboola_token)
             client.export_table_to_csv(table_id, csv_path, export_filter=export_filter)

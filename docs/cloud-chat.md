@@ -179,6 +179,59 @@ settings:
   socket_mode_enabled: true
 ```
 
+## Teams chat
+
+With the `teams_bot` switch on and the bot set up (`/documentation/admin-teams`),
+a linked Teams user writes to the bot in their personal chat and `/api/teams/messages`
+runs it like a Slack DM: the same chat access check, message limits and audit
+(`teams.message`). A person has one active `teams_dm` session; sending `new` kills
+and archives it so the next message starts a new one. `TeamsSinkBridge`
+(`services/teams_bot/sink.py`) posts an answer that has a table, a chart or
+suggested questions as an Adaptive Card (schema 1.5, built by
+`services/teams_bot/cards.py`): a native `Table` (at most 30 rows and 8 columns,
+numeric columns right-aligned, signed change columns coloured, a note for what
+was cut), each chart as an inline PNG (`app/chat/chart_image.py` at zoom 1,
+quantised to 32 colours, sent as a `data:` URL of at most 18,000 bytes, else
+the chart's text rendering), code in a `CodeBlock` with a monospace fallback for
+mobile, the suggested questions as `messageBack` buttons that send the question
+back as an ordinary message, and an "Open in web chat" button. One card stays
+under 26,000 bytes of UTF-8 JSON including the image and 38,000 bytes of UTF-16
+without it, below the 28 KB webhook limit and the 40 KB bot figure Microsoft
+gives; a longer answer is split across several cards by element, and the
+buttons go on the last one. If a card cannot be built or Teams refuses it, the
+rest of the answer goes as text. Any other answer is posted in markdown chunks
+of at most 4000 characters. The sink keeps the typing indicator alive during a turn; Teams draws no typing in a
+channel, so a mention in a channel is acknowledged the way the Slack bot's :eyes: reaction does it
+(a Teams bot cannot add reactions): once every gate has passed, before the session starts,
+`events.py` posts one "working on it" note, the sink takes it over and replaces it with the first
+message of the answer, and the note is deleted if no answer follows. A redelivered activity posts no
+second note (a `teams:ack:` lease on its ID). When the session is owned by another gateway, the
+message is forwarded and the note deleted, so that answer arrives without one. A message that waits for its
+session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) before the bot asks for a resend.
+It sends one
+nudge with a link to the chat on the web when a tool approval, a question or the
+tool-call budget needs an answer (the sink takes no part in approvals). When the
+webhook lands on a gateway that does not own the session, the message is
+forwarded with a `reply_origin` (`{"kind": "teams", "service_url", "conversation_id"}`);
+the owner builds the sink through `app/chat/reply_origins.py`, which maps a
+registered origin kind to a sink factory. An api-role replica has no chat manager and
+answers that chat is unavailable.
+
+In a channel or a group chat (manifest scopes `team` and `groupChat`) the bot sees only
+messages that @mention it, strips the mention, and answers only where the Everyone
+group holds a `teams_channel` grant on the place's ID (the channel ID from
+`channelData.channel.id`, or the group chat's conversation ID; default-deny, like
+`slack_channel`). The session is a `teams_thread` one (origin `teams_thread`): a public
+audience, so it reads with its starter's chat access but is refused reads under a
+person's own source identity, keeps no personal memory and gets the public standing
+instructions, as a Slack channel thread does. The Postgres-only `teams_threads` table maps
+a Teams conversation ID to its sessions: a channel thread's ID carries `;messageid=` and
+belongs to the first person who mentioned the bot (another person is told privately to
+start their own post); a group chat holds one session per person, and `new` restarts it.
+Notices for one person (the link code, no access, not enabled, limits) go to a 1:1 chat
+the bot opens with `POST /v3/conversations`; when Teams refuses that, the code is
+replaced in the thread by a request to message the bot directly.
+
 ## Cost & limits
 
 Per-user defaults (the three per-sender limits are editable under
@@ -780,8 +833,11 @@ engine's own remote execution sandbox, governed by the engine's policy.
 provider that is `chat.docker_egress_mode`: `none` joins the sandbox to
 an internal Docker network with no route off the host, and `allowlist`
 adds the egress-proxy sidecar so only `chat.docker_egress_allow_hosts`
-are reachable (see [Egress](#egress) below). On kai-agent, egress policy
-belongs to the engine's own sandbox. The bundled PreToolUse hook in the
+are reachable (see [Egress](#egress) below). In every mode, `open`
+included, a docker sandbox cannot reach the cloud metadata server: each
+sandbox gets blackhole routes for the metadata addresses that it cannot
+remove, and the host firewall drops the traffic as a second layer. On kai-agent, egress policy belongs to the engine's own
+sandbox. The bundled PreToolUse hook in the
 workspace template (`.claude/hooks/pre_tool_use.py`) additionally refuses
 workspace-destructive bash, and marks high-blast-radius commands as
 needing user confirmation (`ask`) — those surface as a real approve/deny
@@ -1292,6 +1348,74 @@ had exited stayed exited and unnoticed (#1250). So:
   `chat.docker_egress_allow_hosts`; a proxy that starts with an empty list is
   reachable but denies every request (`allowlist: <empty — deny all>` in its
   startup log), which is `none` with extra steps.
+
+**No mode reaches the cloud metadata server.** Under `open` the sandbox sits
+on a plain bridge, so without a firewall rule it could reach the metadata
+server (`169.254.169.254`, and `fd00:ec2::254` / `fd20:ce::254` over IPv6) and
+read the VM's service-account token. Two layers close that on every
+deployment; the second does not depend on the first:
+
+- **The host blocks it.** `scripts/ops/agnes-metadata-harden.sh` installs a
+  `DOCKER-USER` DROP from the sandbox network's subnets to the metadata
+  addresses, IPv4 through `iptables` and IPv6 through `ip6tables`, for
+  `agnes-apps` and for the configured `chat.docker_network` when it differs
+  (read from `instance.yaml` by `agnes_chat_docker_network` in
+  `scripts/ops/agnes-compose-file.sh`, which needs host `python3-yaml` and
+  warns and falls back to `agnes-apps` alone when it cannot read the setting).
+  The `customer-instance` boot script
+  has long blocked `agnes-apps` this way when data apps are on; it now runs
+  the helper for the chat sandbox network whatever `data_apps_enabled` is, and
+  every `agnes-auto-upgrade` tick extracts the current helper from the image
+  and runs it again, so a recreated network is covered within one tick on any
+  host that runs the tick. The rule is source-scoped: the Agnes app keeps its
+  own metadata access (BigQuery GCE-metadata auth) because its gateway network
+  is pinned to `default`. On a host without the tick, run it yourself after
+  `compose up`:
+
+  ```bash
+  sudo scripts/ops/agnes-metadata-harden.sh <chat.docker_network> "chat sandbox"
+  ```
+
+- **Every sandbox blackholes it before its runner starts.** apps-runner
+  starts the sandbox behind a gate: its entrypoint is
+  `python3 -I -S -c <services/apps_runner/metadata_guard.py> gate`, followed by
+  the runner argv, with the image's healthcheck disabled. The gate
+  reads nothing from `/work` or site-packages and waits on an abstract
+  Unix socket in the sandbox's network namespace. A short-lived guard
+  container from the sandbox image then joins that namespace
+  (`network_mode: container:<id>`, root, only `NET_ADMIN`,
+  `no-new-privileges`), adds a blackhole route for each metadata address over
+  netlink, checks that a TCP connection to each one fails, and only then
+  releases the gate, which `exec`s the runner. No agent-written file is read
+  before the routes exist. The sandbox has no `NET_ADMIN`, so agent code cannot
+  remove the routes, and a firewall reload on the host does not touch them. If
+  the guard cannot install the routes, a metadata address still connects, or
+  the gate is not released, apps-runner removes the sandbox and the create
+  fails with `503 sandbox_metadata_guard_failed` or
+  `503 sandbox_metadata_reachable`. For every guarded sandbox apps-runner
+  records its container id and start time under
+  `${STATE_DIR}/chat-sandbox-guards/`. A sandbox without a matching record
+  (created before this guard existed), or one that was started again after its
+  first start (a manual `docker restart` or `docker start` gives it a fresh
+  network namespace without the routes and a new start time), is reported as
+  `metadata_guarded: false`. apps-runner refuses to resume it, attach to it
+  or write to its stdin (`409 sandbox_metadata_unguarded`), the gateway respawns it fresh
+  with restore-context, and the orphan sweep removes such a sandbox (by its
+  exact container id) even while a session still points at it. The sweep
+  skips sandboxes younger than two minutes and chats the gateway is serving
+  right now, so a sandbox left running from before the upgrade goes at the
+  first reaper tick after both no longer apply. The gateway also refuses to
+  start docker chat against an apps-runner that does not report
+  `metadata_guard_protocol: 1`. Agnes itself never restarts a sandbox. A
+  manually restarted guarded sandbox starts its gate again, which never
+  releases without a guard and exits; but the gate is launched through the
+  container's own `python3`, which agent code inside that container could
+  have replaced, so after a manual restart only the host layer above is a
+  guarantee. Do not restart sandbox containers by hand. The guard needs
+  `python3` in the sandbox image, which every supported image has because the
+  runner is Python. This holds in every egress mode and whatever the
+  deployment's own infrastructure does. On a host without a metadata server
+  (on-prem) the routes are harmless and nothing is refused.
 
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).
@@ -1960,7 +2084,9 @@ of its own, so the setting does not shorten it. Three other clocks still apply t
 are not changed by it: the runner's per-turn idle limit
 (`AGNES_TURN_IDLE_SECONDS`, 300 s without any agent activity, so a long step
 should print progress), the per-turn tool-call budget
-(`chat.tool_calls_per_turn_budget`, 50), and the session's active-time cap
+(`chat.tool_calls_per_turn_budget`, 50; it counts the agent's own tool calls,
+not those of the subagents it starts, and reaching it interrupts the turn, so the
+user's next message starts a new one), and the session's active-time cap
 (`chat.max_session_seconds`, four hours).
 
 ### Sandbox templates
@@ -2025,7 +2151,7 @@ A refusal the engine answers on `POST /api/chat` is passed to the chat by name w
 |---|---|
 | `429` with `type: rate_limit` (the per-person burst limit) | `{kind: "rate_limited", message, retry_after_seconds}` — the delay is the `Retry-After` header, else the largest number of seconds the body's top-level `message` names (a range such as "18-20 seconds" counts as its upper bound); the field is absent when the engine gave none. The web chat renders it as a wait ("Wait 18 seconds and try again"), not a failure |
 | `429` naming `run_budget_exhausted` or `budget_exhausted` | `{kind: "run_budget_exhausted" \| "budget_exhausted", message}` |
-| anything else | `{kind: "engine_error", message}` |
+| anything else | `{kind: "engine_error", message}` — one fixed sentence naming the HTTP status; the engine's response body goes to the server log only, never to the reader |
 
 Before it sends a turn to the engine, the provider checks the session's agent against the same two budgets the broker enforces (`app/api/broker_agent_policy.py::session_budget_refusal`): an agent past its `token_budget_monthly` or a session past its `run_budget_usd` fails the turn at once with `budget_exhausted` or `run_budget_exhausted`, and the engine never receives the message. Without this the engine kept retrying the broker's refusal for about two minutes and then reported a generic failure. A failed check is logged and the turn goes ahead, because the broker still refuses every completion.
 
@@ -2309,6 +2435,154 @@ chat:
 
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
+
+## LLM provider: a named provider's model (Copilot engine)
+
+On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) a
+conversation can run on a model that is not Claude, with no translating
+gateway: an agent that pins such a model, or every conversation with no pinned
+model once the instance names one. It is behind the `copilot_model_providers`
+rollout switch and needs `llm_model_routing`, which manages named providers:
+
+```yaml
+features:
+  llm_model_routing_enabled: true
+  copilot_model_providers: true
+ai:
+  providers:
+    local:
+      provider: openai_compat
+      base_url: https://llm.example.internal/v1
+      models: [qwen-3-coder]
+      reasoning_effort: low    # optional
+    openai:
+      provider: openai         # needs features.inprocess_llm_runtime_enabled
+      models: [gpt-5-mini]
+    gcp:
+      provider: vertex         # no key: the server's Google credentials
+      vertex:
+        project_id: my-project
+        region: global
+      models: [gemini-3-flash-preview]
+chat:
+  copilot:
+    conversation:
+      model: qwen-3-coder      # optional: interactive conversations with no pinned model
+    work:
+      model: qwen-3-coder      # optional: unattended and delegated runs with no pinned model
+```
+
+- **Which conversations.** An agent whose pinned model (`agents.model`) a
+  named provider of kind `openai_compat`, `openai` or `vertex` lists. The
+  agent's conversations and its agent API runs then go to that provider. A
+  `vertex` provider serves chat its models that are not Claude; Claude stays
+  on `chat.llm.provider`.
+- **A model for every conversation with no pinned model.** Set
+  `chat.copilot.conversation.model` to such a model and every interactive
+  conversation whose agent pins no model runs on it; `chat.copilot.work.model`
+  does the same for agent API runs and delegated work. Set both and chat needs
+  no Claude provider. Such a conversation runs as one fixed model, exactly
+  like an agent that pins it: no automatic model tiers, no fast replies and no
+  background runs. An agent's pinned model still wins. Left on a Claude model
+  (the default), the two settings change nothing and automatic model tiers
+  choose the model. Both are read at each turn, with no restart: a
+  conversation that is already open moves to the model with its next message,
+  and back to automatic model tiers once the setting names a Claude model
+  again.
+- **What stays on Claude.** Everything else on the Copilot engine, through
+  `chat.llm.provider`: automatic model tiers, fast replies and background
+  runs. So does a pinned Claude model the engine serves itself, even when a
+  named provider lists the same id, and a model two providers list is served
+  by neither.
+- **The wire.** It follows the provider's kind; an admin does not choose it.
+  An `openai_compat` provider is spoken to with the OpenAI Chat Completions
+  API: the in-sandbox Copilot runtime sends `POST /chat/completions` to the
+  loopback relay's `/openai` prefix, the relay adds the session's `main`
+  ticket and the broker route `POST /api/broker/openai/chat/completions`
+  forwards the call to the provider's `base_url` + `/chat/completions`. An
+  `openai` provider is spoken to with the OpenAI Responses API: the runtime
+  sends `POST /responses` to the same prefix and the broker route
+  `POST /api/broker/openai/responses` forwards the call to OpenAI's own
+  address, `https://api.openai.com/v1/responses`; such a provider has no
+  `base_url`. A `vertex` provider is spoken to with Chat Completions as well,
+  at Vertex AI's OpenAI-compatible endpoint of the provider's project and
+  region
+  (`/v1/projects/<project_id>/locations/<region>/endpoints/openapi/chat/completions`
+  on the region's Vertex host). That endpoint wants `<publisher>/<model>`, so
+  the broker sends a listed id with no publisher as `google/<id>` and leaves
+  an id that names one (`meta/...`) as it is; the conversation and the ledger
+  keep the listed id. Each route serves only the models of its own wire
+  (`403 model_not_allowed` for the other's), and no other path exists under
+  that prefix.
+- **The key.** The provider's own vault row, `ai/providers/<name>/api_key`
+  (`agnes admin ai-key set --provider <name>` or the provider's card), read by
+  the broker on every call and sent as a bearer token. The sandbox holds a
+  placeholder key only. Only `Content-Type`, `Accept` and the key go upstream.
+  A `vertex` provider has no key: the broker signs each call with a Google
+  access token from the server's Application Default Credentials, the ones
+  `chat.llm.provider: vertex` uses, so they need access to Vertex AI in the
+  provider's project.
+- **What the broker checks.** The ticket is the session's `main` ticket of a
+  Copilot session; the request's model is exactly the agent's pinned model or,
+  for an agent with no pinned model, the model the instance names for that
+  kind of conversation, anything else is `403 model_not_allowed`; the agent's
+  monthly token budget and run budget, as on the Claude path. A conversation
+  held to a named provider's model is also refused on the Claude path
+  (`403 model_not_allowed`), so it cannot reach another provider. The broker
+  turns on `stream_options.include_usage` for a streamed Chat Completions
+  call, so the tokens are always reported. On the Responses route it sets
+  `store: false` on every call, so OpenAI keeps no copy of the response for
+  later retrieval; the Copilot runtime sends the whole conversation with each
+  call and needs none. For a Gemini model on a `vertex` provider it adds a
+  placeholder thought signature to a tool call in the history that carries
+  none, as in a conversation that moved there from another model; Vertex AI
+  refuses such a call otherwise (`400`).
+- **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
+  `high`) is sent with every call for its models. Leave it out for a model
+  that takes no reasoning effort; the call then carries a temperature instead.
+  A model that requires one of the two refuses the other, and the provider's
+  refusal reaches the chat as the turn's error. For a model id it knows, the
+  Copilot runtime asks for reasoning even with the setting left out: a
+  reasoning summary on the Responses API, a default effort on Chat
+  Completions. OpenAI refuses that (`400`) for its models without reasoning,
+  such as the GPT-4.1 family, on either kind of provider, so list OpenAI's
+  reasoning models.
+- **No fallback.** With either switch off, no key, a `base_url` whose host is
+  not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, `verify_ssl: false` on the
+  provider, an `openai` provider while `inprocess_llm_runtime` is off, or a
+  `vertex` provider while the server has no usable Google credentials, the
+  broker answers `503` with a code naming the cause
+  (`copilot_model_providers_disabled`, `chat_provider_key_missing`,
+  `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`,
+  `chat_provider_runtime_off`, `chat_provider_credentials_unavailable`) and
+  nothing goes to another provider. What Vertex AI itself refuses comes back
+  with its own status: `403` when the credentials may not use Vertex AI in
+  that project, `404` for a model the project or region does not serve.
+- **What is recorded.** One `llm_calls` row per call with the provider's kind
+  in `provider` (`openai_compat`, `openai` or `vertex`) and the provider's
+  name in `upstream`, priced with `ai.prices` or the bundled price snapshot; a
+  model neither knows is priced at the most expensive tier. Cached input the
+  provider reports is recorded as cache reads, and reasoning tokens a provider
+  reports apart from its completion tokens, as Vertex AI does, are counted as
+  output. The call counts in the turn's usage and the agent's budgets.
+- **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
+  model it does not know and compacts the conversation before that.
+- **Rollout.** The sandbox image must be of the same release as the server: an
+  older image refuses the turn. With the switch off, a turn of an agent that
+  pins a model that is not Claude fails to start (the agent API answers
+  `502 outcome_unknown`), and chat still starts after a restart. Removing a model from a provider while a sandbox agent still pins it
+  is refused on save (`ai_provider_model_still_pinned`).
+- **Saving the model for conversations with no pinned model.** A save is
+  refused when it would leave `chat.copilot.conversation.model` or
+  `chat.copilot.work.model` on a named provider's model that chat cannot use:
+  with `copilot_model_providers` or `llm_model_routing` off
+  (`copilot_model_providers_required`), with `inprocess_llm_runtime` off
+  while the model comes from an `openai` provider (the same code), on a model
+  no provider lists
+  (`copilot_policy_invalid`), or by removing the model from its provider
+  (`ai_provider_model_still_default`). An instance file edited by hand into
+  that state still starts chat, and every turn with no pinned model then fails
+  to start until the setting or the switch is corrected.
 
 ## Operator setup details
 
@@ -2894,6 +3168,11 @@ The selected Docker/Copilot lightweight policy covers genuinely fresh ordinary
 chats and main agent conversations, alongside topics. Existing adaptive sessions
 are not converted into a fixed role. Ownership, privacy, model-pin,
 audience, profile and durable-turn checks still apply on every turn.
+A conversation on this policy leaves it when it gets one fixed model: its
+agent is given a pinned model, or `chat.copilot.conversation.model` names a
+[named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
+Its executor is then retired and replaced before the next turn, and the
+conversation continues on that model.
 
 Eligible selected Copilot conversations can create one owned empty
 conversation on deliberate opening and prepare its Docker executor

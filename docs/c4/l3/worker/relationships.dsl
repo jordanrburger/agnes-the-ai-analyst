@@ -36,7 +36,7 @@ wkRuntime -> apiCollectionsApi "collections-purge runs the derived-table purge" 
 wkRuntime -> apiDataAppTables "data-app-tables-rebuild runs the owed view rebuild" "in-process"
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
 wkRuntime -> apiJiraConnector "jira-refresh updates _meta; jira-org-refresh rebuilds organizations" "in-process"
-wkRuntime -> apiNotify "admin-queue-notifications and sharepoint-crawl-watch" "in-process"
+wkRuntime -> apiNotify "admin-queue-notifications, sharepoint-crawl-watch and service-account-token-expiry" "in-process"
 
 wkProductJobs -> gwChatManager "Runs the agent turn on the live ChatManager" "in-process"
 wkProductJobs -> gwAgentExchanges "Posts exchange status notes, wakes waiting tasks and delivers finished handoffs in agent-task-sweep" "in-process"
@@ -85,7 +85,7 @@ wkProductEventsJobs -> appState "Claims, sends and prunes the outbox" "SQL"
 wkProductEventsJobs -> apiConfig "The switch, the settings and the receiver's vault secrets" "in-process"
 
 wkOpsExport -> keboola "Table description, row deletes and gzipped CSV uploads of the operating aggregates" "Storage API and import service, HTTPS"
-wkOpsExport -> appState "Reads the ops_* views; run state and per-table watermarks" "SQL"
+wkOpsExport -> appState "Reads the ops_* views; run state and per-table watermarks; claims and marks the product-events outbox" "SQL"
 wkOpsExport -> apiConfig "The switch, the settings and the Storage token in the vault" "in-process"
 wkOpsExport -> apiEgressSafety "Pinned public address and no redirects on every Storage request" "in-process"
 

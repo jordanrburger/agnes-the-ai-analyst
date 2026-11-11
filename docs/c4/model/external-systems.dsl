@@ -114,6 +114,10 @@ gravatar = softwareSystem "Gravatar" "secure.gravatar.com: avatar images the bro
     tags "Vendor"
 }
 
+embedProviders = softwareSystem "Embed providers" "YouTube (www.youtube-nocookie.com), Vimeo (player.vimeo.com), Loom (www.loom.com), Figma (embed.figma.com, www.figma.com) and Google Sheets and Docs (docs.google.com): players and documents the reader's browser frames for links an author marks as embeds, only with the artifact_embeds switch on." {
+    tags "Vendor"
+}
+
 huggingFaceHub = softwareSystem "Hugging Face Hub" "Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image." {
     tags "Vendor" "AI"
 }
@@ -127,6 +131,10 @@ externalMcpServers = softwareSystem "Upstream MCP servers" "Admin-registered rem
 }
 
 slack = softwareSystem "Slack" "Events over HTTP or Socket Mode, threaded replies and artifact watch digests." {
+    tags "Vendor" "Messaging"
+}
+
+msTeams = softwareSystem "Microsoft Teams" "Bot Framework Connector: signed activities from 1:1 chats with the Teams bot, and the bot's replies." {
     tags "Vendor" "Messaging"
 }
 

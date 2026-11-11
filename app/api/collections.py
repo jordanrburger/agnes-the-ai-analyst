@@ -756,7 +756,10 @@ def _purge_derived_tabular_rows(corpus_id: str) -> None:
     + parquet) are already gone.
     """
 
-    deleted_ids = table_registry_repo().delete_for_corpus(corpus_id)
+    from src.orchestrator import rebuild_mutex
+
+    with rebuild_mutex():
+        deleted_ids = table_registry_repo().delete_for_corpus(corpus_id)
     if not deleted_ids:
         return
     _remove_derived_tables(f"collection_{corpus_id}", deleted_ids)
@@ -3271,7 +3274,11 @@ def publish_collection_file(
     max_bytes = artifacts_limits()["max_html_bytes"]
     if path.stat().st_size > max_bytes:
         raise HTTPException(
-            status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+            status_code=413,
+            detail=(
+                f"File exceeds the {max_bytes / 1048576:g} MiB artifacts limit; split the document, "
+                "or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config."
+            ),
         )
     text = path.read_bytes().decode("utf-8", errors="replace")
     content = {"html": text} if ext in ("html", "htm") else {"markdown": text}

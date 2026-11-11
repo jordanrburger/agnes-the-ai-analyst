@@ -22,7 +22,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -76,6 +88,7 @@ class DataApp(Base):
     size: Mapped[str | None] = mapped_column(String, nullable=True)
     usage_tracking: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     files_cache_ttl_s: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    criticality: Mapped[int] = mapped_column(Integer, server_default=text("3"), nullable=False)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL
     # (both rely on the default) — mirror that exactly so autogenerate
     # doesn't see a constraint the applied migration never creates.
@@ -84,6 +97,7 @@ class DataApp(Base):
 
     __table_args__ = (
         CheckConstraint("size IS NULL OR size IN ('xsmall', 'small', 'medium', 'large')", name="ck_data_apps_size"),
+        CheckConstraint("criticality IN (1, 2, 3)", name="ck_data_apps_criticality"),
     )
 
 
@@ -98,3 +112,120 @@ class DataAppUserTag(Base):
     )
 
     __table_args__ = (Index("ix_data_app_user_tags_user_tag", "user_id", "tag"),)
+
+
+_ALERT_EVENTS_DEFAULT = text("""'["deploy_succeeded","deploy_failed","app_error"]'::jsonb""")
+
+
+class DataAppAlertSettings(Base):
+    __tablename__ = "data_app_alert_settings"
+
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), primary_key=True)
+    events: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=_ALERT_EVENTS_DEFAULT)
+    bell: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    telegram: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
+class DataAppAlertSlackChannel(Base):
+    __tablename__ = "data_app_alert_slack_channels"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), nullable=False)
+    channel_id: Mapped[str] = mapped_column(String, nullable=False)
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (UniqueConstraint("app_id", "channel_id", name="uq_data_app_alert_slack_channels_app_channel"),)
+
+
+class DataAppAlertWebhook(Base):
+    __tablename__ = "data_app_alert_webhooks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    signing_key_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    events: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=_ALERT_EVENTS_DEFAULT)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    disabled_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (Index("ix_data_app_alert_webhooks_app", "app_id"),)
+
+
+class DataAppAlertEvent(Base):
+    __tablename__ = "data_app_alert_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), nullable=False)
+    event: Mapped[str] = mapped_column(String, nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    reason_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    deploy_trigger: Mapped[str | None] = mapped_column(String, nullable=True)
+    deployment_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    suppressed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (Index("ix_data_app_alert_events_cooldown", "app_id", "event", "reason_key", "created_at"),)
+
+
+class DataAppAlertDelivery(Base):
+    __tablename__ = "data_app_alert_deliveries"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    event_id: Mapped[str] = mapped_column(String, nullable=False)
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), nullable=False)
+    event: Mapped[str] = mapped_column(String, nullable=False)
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    target_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "channel IN ('bell', 'telegram', 'slack', 'webhook')", name="ck_data_app_alert_deliveries_channel"
+        ),
+        CheckConstraint(
+            "status IN ('sent', 'failed', 'skipped', 'suppressed', 'pending')",
+            name="ck_data_app_alert_deliveries_status",
+        ),
+        Index("ix_data_app_alert_deliveries_app", "app_id", "created_at"),
+    )
+
+
+class DataAppScalingDecision(Base):
+    __tablename__ = "data_app_scaling_decisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), nullable=False)
+    run_id: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    mode: Mapped[str] = mapped_column(String, nullable=False)
+    criticality: Mapped[int] = mapped_column(Integer, nullable=False)
+    classification: Mapped[str] = mapped_column(String, nullable=False)
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    reason: Mapped[str] = mapped_column(String, nullable=False)
+    from_size: Mapped[str] = mapped_column(String, nullable=False)
+    to_size: Mapped[str | None] = mapped_column(String, nullable=True)
+    applied: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    signals: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+
+    __table_args__ = (Index("ix_data_app_scaling_decisions_app_created", "app_id", "created_at"),)

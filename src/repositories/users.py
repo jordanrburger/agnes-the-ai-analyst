@@ -605,12 +605,30 @@ class UserRepository:
     # unhandled crash.
     # -----------------------------------------------------------------
 
-    def create_service_account(self, id: str, email: str, name: str) -> None:
+    def create_service_account(
+        self,
+        id: str,
+        email: str,
+        name: str,
+        owner_group_id: str | None = None,
+        purpose: str | None = None,
+        own_group_id: str | None = None,
+    ) -> None:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")
+
+    def set_service_account_profile(self, user_id: str, owner_group_id: str | None, purpose: str | None) -> None:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("service_accounts")
 
     def list_service_accounts(self) -> List[Dict[str, Any]]:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")
+
+    def get_service_account(self, user_id: str) -> dict[str, Any] | None:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("service_accounts")

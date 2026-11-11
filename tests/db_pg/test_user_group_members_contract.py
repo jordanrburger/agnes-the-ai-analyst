@@ -209,6 +209,24 @@ def test_list_groups_with_meta_ordering_system_groups_first(repos):
     assert custom_block == ["a-custom@example.com", "b-custom@example.com"]
 
 
+def test_list_groups_with_meta_for_users_matches_single_user_reads(repos):
+    from src.db import SYSTEM_ADMIN_GROUP
+
+    ug, members, users, _, _ = repos
+    _seed_user_and_two_groups(ug, members, users)
+    users.create(id="u-5", email="eve@example.com", name="Eve")
+    users.create(id="u-6", email="fay@example.com", name="Fay")
+    members.add_member("u-1", ug.ensure_system(SYSTEM_ADMIN_GROUP, "System admins")["id"], source="google_sync")
+    members.add_member("u-6", ug.ensure("z-team@example.com")["id"], source="admin")
+    members.add_member("u-6", ug.ensure("a-team@example.com")["id"], source="admin")
+
+    batched = members.list_groups_with_meta_for_users(["u-6", "u-1", "u-5", "u-1", "u-missing"])
+
+    assert batched == {uid: members.list_groups_with_meta_for_user(uid) for uid in ("u-6", "u-1", "u-5", "u-missing")}
+    assert batched["u-5"] == []
+    assert members.list_groups_with_meta_for_users([]) == {}
+
+
 def test_replace_google_sync_groups_is_idempotent(repos):
     """The OAuth callback / refresh-groups write path can run repeatedly —
     second call with the same group set must not duplicate or churn.
@@ -411,11 +429,12 @@ def test_replace_group_members_for_source_segregation(repos):
 # ---------------------------------------------------------------------------
 
 
-def test_add_member_admin_group_refuses_a_service_account_on_pg_only(repos):
-    from src.db import SYSTEM_ADMIN_GROUP
+def test_add_member_admin_and_everyone_groups_refuse_a_service_account_on_pg_only(repos):
+    from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
 
     ug, members, users, _, backend = repos
     admin = ug.ensure(SYSTEM_ADMIN_GROUP)
+    everyone = ug.ensure(SYSTEM_EVERYONE_GROUP)
 
     if backend != "pg":
         # No `kind` column exists here — a plain human row must still be
@@ -425,18 +444,23 @@ def test_add_member_admin_group_refuses_a_service_account_on_pg_only(repos):
         # accidental blanket refusal.
         users.create(id="u-human", email="human@example.com", name="Human")
         members.add_member("u-human", admin["id"], source="admin")
+        members.add_member("u-human", everyone["id"], source="admin")
         assert members.has_membership("u-human", admin["id"]) is True
+        assert members.has_membership("u-human", everyone["id"]) is True
         return
 
     from src.repositories.users_pg import UsersPgRepository
-    from src.service_accounts import ServiceAccountAdminGroupForbidden
+    from src.service_accounts import ServiceAccountAdminGroupForbidden, ServiceAccountEveryoneGroupForbidden
 
     assert isinstance(users, UsersPgRepository)
     users.create_service_account(id="svc-1", email="svc@service.local", name="Svc")
 
     with pytest.raises(ServiceAccountAdminGroupForbidden):
         members.add_member("svc-1", admin["id"], source="admin")
+    with pytest.raises(ServiceAccountEveryoneGroupForbidden):
+        members.replace_member_source("svc-1", everyone["id"], source="admin")
     assert members.has_membership("svc-1", admin["id"]) is False
+    assert members.has_membership("svc-1", everyone["id"]) is False
 
 
 def test_add_member_non_admin_group_still_works_for_a_service_account_on_pg(repos):
@@ -452,6 +476,28 @@ def test_add_member_non_admin_group_still_works_for_a_service_account_on_pg(repo
 
     members.add_member("svc-2", group["id"], source="admin")
     assert members.has_membership("svc-2", group["id"]) is True
+
+
+def test_list_service_account_member_ids_names_only_service_accounts(repos):
+    ug, members, users, _, backend = repos
+    group = ug.ensure("sync-team")
+    users.create(id="u-human", email="human@example.com", name="Human")
+    members.add_member("u-human", group["id"], source="admin")
+    if backend == "pg":
+        users.create_service_account(id="svc-3", email="svc3@service.local", name="Svc3")
+        members.add_member("svc-3", group["id"], source="admin")
+
+    assert members.list_service_account_member_ids(group["id"]) == (["svc-3"] if backend == "pg" else [])
+    if backend == "pg":
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            assert members.list_service_account_member_ids(group["id"], conn=conn) == ["svc-3"]
+    else:
+        from src.repository_errors import RequiresPostgresBackend
+
+        with pytest.raises(RequiresPostgresBackend):
+            members.list_service_account_member_ids(group["id"], conn=object())
 
 
 def test_count_members_by_group_batches_and_zero_fills(repos):

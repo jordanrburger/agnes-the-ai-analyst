@@ -34,7 +34,7 @@ router = APIRouter(tags=["claude_md"])
 # user is an authenticated user so templates that reference user.* are validated.
 _VALIDATION_STUB_CONTEXT = {
     "instance": {"name": "Example", "subtitle": "Example Org"},
-    "server": {"url": "https://example.com", "hostname": "example.com"},
+    "server": {"url": "https://example.com", "hostname": "example.com", "public_url": "https://example.com"},
     "sync_interval": "1h",
     "data_source": {"type": "keboola", "source_types": ["keboola"]},
     "tables": [{"name": "orders", "description": "Sample orders", "query_mode": "local", "source_type": "keboola"}],
@@ -46,6 +46,7 @@ _VALIDATION_STUB_CONTEXT = {
     },
     "graph": {"enabled": True},
     "cant_answer_reports": {"enabled": True},
+    "metric_governance": {"enabled": True},
     "short_answers": {"enabled": True},
     "answer_card": {"enabled": True},
     "quick_choices": {"enabled": True},

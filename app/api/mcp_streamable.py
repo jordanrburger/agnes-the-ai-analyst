@@ -56,7 +56,12 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
-from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
+from app.api.mcp.foundation_tools import (
+    MCP_MAX_REQUEST_BODY_SIZE,
+    SERVER_INSTRUCTIONS,
+    attach_server_instructions,
+    register_foundation_tools,
+)
 from app.auth.mcp_edge_identity import (
     MAX_ASSERTION_BYTES,
     EdgeAssertionError,
@@ -65,6 +70,7 @@ from app.auth.mcp_edge_identity import (
     audit_refusal,
     is_edge_client,
     mint_edge_token,
+    reported_client_ip,
     user_for_claims,
     verify_assertion,
 )
@@ -183,10 +189,11 @@ class _EdgeIdentityMiddleware:
             (v.decode("latin-1") for k, v in scope["headers"] if request_id_header and k.lower() == request_id_header),
             "",
         )[:128]
+        client_ip = reported_client_ip(scope["headers"], cfg)
 
         async def refuse(reason: str, subject: str, error: str, status_code: int) -> None:
             logger.warning("edge identity refused: %s", reason)
-            await run_in_threadpool(audit_refusal, scope, reason, subject, request_id)
+            await run_in_threadpool(audit_refusal, scope, reason, subject, request_id, client_ip)
             await JSONResponse({"error": error}, status_code=status_code)(scope, receive, send)
 
         if len(assertions) > 1 or len(assertions[0]) > MAX_ASSERTION_BYTES:
@@ -210,7 +217,11 @@ class _EdgeIdentityMiddleware:
         headers.append((b"authorization", f"Bearer {token}".encode("latin-1")))
         state = dict(scope.get("state") or {})
         state[EDGE_STATE_KEY] = EdgeIdentity(
-            subject=str(claims["sub"]), email=str(claims["email"]), user_id=user["id"], request_id=request_id
+            subject=str(claims["sub"]),
+            email=str(claims["email"]),
+            user_id=user["id"],
+            request_id=request_id,
+            client_ip=client_ip,
         )
         await self.app({**scope, "headers": headers, "state": state}, receive, send)
 
@@ -830,6 +841,7 @@ def _make_streamable_app() -> ASGIApp:
         auth=auth,
         auth_server_provider=provider,
     )
+    attach_server_instructions(mcp)
     surface_tool_failure_reasons(mcp)
 
     # ── tools ─────────────────────────────────────────────────────────────

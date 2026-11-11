@@ -192,6 +192,7 @@ export interface InboxPageProps {
   onLeave: (href: string) => void
   isAdmin?: boolean
   inboxNext?: boolean
+  agentProfiles: boolean
 }
 
 export function InboxPage({
@@ -202,6 +203,7 @@ export function InboxPage({
   onLeave,
   isAdmin = false,
   inboxNext = false,
+  agentProfiles,
 }: InboxPageProps) {
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
@@ -215,7 +217,7 @@ export function InboxPage({
     api,
     isAdmin,
     { refetchInterval: REFRESH_MS, staleTime: inboxTiming.staleMs },
-    { agents: inboxNext },
+    { agents: inboxNext, agentProfiles },
   )
   const focusOrder = useRef<string[]>([])
   const focusNext = useCallback((id: string) => {
@@ -927,6 +929,7 @@ export function InboxPage({
       loading={needsYou.isPending || updates.isPending}
       content={selected ? paneContent(selected, routes) : { kind: 'summary' }}
       fullScreen={narrow}
+      agentProfiles={agentProfiles}
       now={now}
       onClose={close}
       onOpenPage={(item, href) => openPage.mutate({ item, href })}

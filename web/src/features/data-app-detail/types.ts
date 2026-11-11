@@ -32,6 +32,13 @@ export interface DataAppUsage {
     opens: number
     last_opened_at: string | null
   }[]
+  paths?: {
+    path: string
+    opens: number
+    unique_viewers: number
+    share: number
+    last_opened_at: string | null
+  }[]
 }
 
 export type QueryCostPeriod =
@@ -46,7 +53,7 @@ export interface DataAppQueryCost {
   period: QueryCostPeriod
   since: string
   until: string
-  data_identity: 'owner' | 'viewer'
+  data_identity: 'owner' | 'viewer' | 'service_account'
   summary: {
     queries: number
     failed: number

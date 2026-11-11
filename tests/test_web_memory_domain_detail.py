@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests._page_refusal import refused_with
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -29,8 +31,7 @@ class TestMemoryDomainDetail:
     def test_unknown_slug_returns_404(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        resp = c.get("/memory/d/does-not-exist", headers=_auth(token))
-        assert resp.status_code == 404
+        assert refused_with(c, "/memory/d/does-not-exist", headers=_auth(token)) == 404
 
     def test_admin_can_view_any_domain(self, seeded_app):
         _make_domain("ops-admin", "Ops")
@@ -44,5 +45,4 @@ class TestMemoryDomainDetail:
         _make_domain("locked-dom", "Locked")
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/memory/d/locked-dom", headers=_auth(token))
-        assert resp.status_code == 403
+        assert refused_with(c, "/memory/d/locked-dom", headers=_auth(token)) == 403

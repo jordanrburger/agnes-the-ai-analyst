@@ -11,7 +11,9 @@ UNKNOWN_AGENT_API = "unknown_agent_api"
 UNKNOWN_SLACK_THREAD = "unknown_slack_thread"
 UNKNOWN_ORIGIN = "unknown"
 AGENT_EXCHANGE_ORIGIN = "agent_exchange"
-ALLOWED_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule", "slack_dm", AGENT_EXCHANGE_ORIGIN})
+ALLOWED_ORIGINS: frozenset[str] = frozenset(
+    {"session", "user_pat", "schedule", "slack_dm", "teams_dm", AGENT_EXCHANGE_ORIGIN}
+)
 ORIGINS: frozenset[str] = frozenset(
     {
         *ALLOWED_ORIGINS,
@@ -19,6 +21,7 @@ ORIGINS: frozenset[str] = frozenset(
         "service",
         "slack_thread",
         "slack_routed",
+        "teams_thread",
         "foreign_driver",
         "webhook",
         "artifact_watch",
@@ -34,7 +37,8 @@ LEGACY_SURFACE_ORIGINS: dict[str, str] = {
     "web": "session",
     "slack_dm": "slack_dm",
     "slack_thread": UNKNOWN_SLACK_THREAD,
-    "teams_dm": UNKNOWN_ORIGIN,
+    "teams_dm": "teams_dm",
+    "teams_thread": "teams_thread",
     "api": UNKNOWN_ORIGIN,
     "channel": "channel",
 }
@@ -58,6 +62,10 @@ _SLACK_THREAD_HINT = (
     "Everyone in this Slack channel reads this thread. Reads under a person's own source identity "
     "are not available in it; ask in a direct message instead."
 )
+_TEAMS_THREAD_HINT = (
+    "Everyone in this Teams channel or group chat reads this conversation. Reads under a person's own "
+    "source identity are not available in it; ask in a direct message instead."
+)
 _SHARED_HINT = (
     "This conversation has been shared with someone else. Reads under a person's own source identity "
     "are not available in it any more; start a new conversation of your own."
@@ -78,6 +86,7 @@ _HINTS = {
     "slack_routed": _SLACK_ROUTED_HINT,
     UNKNOWN_SLACK_THREAD: _SLACK_ROUTED_HINT,
     "slack_thread": _SLACK_THREAD_HINT,
+    "teams_thread": _TEAMS_THREAD_HINT,
     "shared": _SHARED_HINT,
     "foreign_driver": _FOREIGN_DRIVER_HINT,
 }

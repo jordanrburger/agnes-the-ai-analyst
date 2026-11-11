@@ -74,8 +74,9 @@ PUT validation time, so the admin is notified immediately.
 |---|---|---|
 | `instance.name` | string | `instance.name` from `instance.yaml` |
 | `instance.subtitle` | string | `instance.subtitle` from `instance.yaml` |
-| `server.url` | string | Full server URL at render time |
-| `server.hostname` | string | Host part only |
+| `server.url` | string | The address the `agnes` CLI uses to reach the server. In a Docker chat sandbox it is the internal address (`AGNES_INTERNAL_URL`, e.g. `http://app:8000`), which no browser can open, so never link a person to it |
+| `server.hostname` | string | Host part of `server.url` only |
+| `server.public_url` | string | The instance's public URL (`PUBLIC_URL`, then `server.public_url` in `instance.yaml`, then `AGNES_BASE_URL` / `SERVER_URL`). Use it for every link shown to a person. Empty in a chat sandbox when none is set; a laptop render (`agnes init`) falls back to `server.url` |
 | `sync_interval` | string | e.g. `"1h"` from `instance.yaml` |
 | `data_source.type` | string | `keboola`, `bigquery`, or `local` |
 | `data_source.source_types` | list[str] | Sorted distinct `source_type` values of the tables visible to the calling user. Use this (together with `data_source.type`) to gate engine-specific guidance — a multi-source instance can register e.g. BigQuery or Databricks rows while `type` stays `local` |
@@ -86,6 +87,7 @@ PUT validation time, so the admin is notified immediately.
 | `semantic_layer.models` | list[dict] | RBAC-filtered `{slug, name, description, instructions}` per readable model. `instructions` is the document's top-level `ai_context.instructions` (the author's own steering, truncated to ~300 chars), empty string when the model declares none |
 | `semantic_layer.cache_ttl_hours` | int | TTL `agnes pull` stamps into every rendered `semantic/<slug>/…` cache file's header |
 | `graph.enabled` | bool | `True` iff the `facts` feature switch is on for this instance. Gates the "Facts — entity and relationship questions" section that steers who/what/relationship questions to `graph_search`/`graph_neighbors`/`graph_edges`/`graph_claims` before SQL or document search and says those tools list rather than total, plus one sentence in "Documents — find the folder before you search it" pointing at the graph as the fastest route to a client's folder |
+| `metric_governance.enabled` | bool | `True` iff the `metric_governance` feature switch is on for this instance. Gates the "Which definition to use first" subsection of "Metrics Workflow": an approved metric first, then a `certified` certified query, then any other registered metric with its missing or lapsed approval stated in the answer, and the agent's own SQL only when none of them covers the question |
 | `cant_answer_reports.enabled` | bool | `True` iff the `cant_answer_reports` feature switch is on for this instance. Gates the closing paragraph of "General questions — answer first, then offer to check" that tells the agent to file a Can't-Answer Report with `report_cant_answer` when the data or a definition is missing, and to tell the person it was logged |
 | `short_answers.enabled` | bool | `True` iff the `short_answers` feature switch is on for this instance. Gates the "How to answer" section that tells the agent to lead with the answer and keep it short |
 | `answer_card.enabled` | bool | `True` iff the `answer_card` feature switch is on for this instance. Gates the "Answer card" section that tells the agent to declare an answer's one headline number as `kpi`, `period`, `compare` and `filter` lines in its `sources` block |

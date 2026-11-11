@@ -96,6 +96,7 @@ _EXEMPT: dict[str, str] = {
     "/api/slack/events": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
     "/api/slack/commands": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
     "/api/slack/interactivity": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
+    "/api/teams/messages": "Teams webhook - authenticated by the Bot Framework token (bot_framework_claims), not a session/JWT",
     "/api/voice/twilio/incoming": (
         "Twilio voice webhook — authenticated by the X-Twilio-Signature HMAC over the public URL and form "
         "params under the vault's Twilio auth token, plus an AccountSid match, verified in the handler body"

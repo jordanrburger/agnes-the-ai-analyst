@@ -36,6 +36,13 @@ class AgentPost:
 
 
 @dataclass(frozen=True)
+class MainSummary:
+    last_role: str | None
+    last_text: str | None
+    last_inbound_at: datetime | None
+
+
+@dataclass(frozen=True)
 class ThreadPostResult:
     session_id: str
     message_id: str
@@ -211,6 +218,54 @@ class AgentConversationPgRepository:
                 {"seq": max(int(seq), 0), "id": session_id},
             ).first()
         return int(row[0]) if row else 0
+
+    def mark_unread(self, session_id: str) -> int:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET thread_read_seq = "
+                    "LEAST(thread_read_seq, thread_agent_post_seq - 1) "
+                    "WHERE id = :id AND agent_thread IS NOT NULL RETURNING thread_read_seq"
+                ),
+                {"id": session_id},
+            ).first()
+        return int(row[0]) if row else 0
+
+    def main_summaries_for_user(self, user_email: str) -> dict[str, MainSummary]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT s.id, latest.role, latest.content, inbound.created_at AS inbound_at "
+                        "FROM chat_sessions s "
+                        "LEFT JOIN LATERAL (SELECT m.role, m.content FROM chat_messages m "
+                        "WHERE m.session_id = s.id AND m.role IN ('user', 'assistant') "
+                        "AND btrim(COALESCE(m.content, '')) <> '' "
+                        "ORDER BY m.created_at DESC, m.id DESC LIMIT 1) latest ON true "
+                        "LEFT JOIN LATERAL (SELECT m.created_at FROM chat_messages m "
+                        "WHERE m.session_id = s.id AND (m.role = 'user' "
+                        "OR starts_with(m.client_msg_id, :prefix_main) "
+                        "OR starts_with(m.client_msg_id, :prefix_topic)) "
+                        "ORDER BY m.created_at DESC, m.id DESC LIMIT 1) inbound ON true "
+                        "WHERE s.user_email = :user_email AND s.agent_thread = 'main'"
+                    ),
+                    {
+                        "user_email": user_email,
+                        "prefix_main": POST_KEY_PREFIXES[0],
+                        "prefix_topic": POST_KEY_PREFIXES[1],
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            r["id"]: MainSummary(
+                last_role=r["role"],
+                last_text=r["content"],
+                last_inbound_at=r["inbound_at"],
+            )
+            for r in rows
+        }
 
     def advance_agent_post_seq(self, conn: Connection, session_id: str) -> int:
         row = conn.execute(

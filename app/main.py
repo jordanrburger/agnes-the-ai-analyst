@@ -22,7 +22,10 @@ from src.repositories import (
 )
 from src.service_accounts import (
     ServiceAccountAdminGroupForbidden,
+    ServiceAccountEveryoneGroupForbidden,
     ServiceAccountInteractiveLoginError,
+    ServiceAccountRightForbidden,
+    describe_right_refusal,
 )
 
 try:
@@ -375,6 +378,7 @@ def _chat_harness_ok(chat_config) -> bool:
 
         from app.chat import agent_jobs, agent_run_cancel, durable_turns
         from app.chat.copilot_policy import copilot_enabled, current_model_policy, current_routing_policy
+        from app.chat.copilot_providers import configured_models
         from src.repositories import agent_job_protocol_repo, chat_turns_repo, copilot_background_runs_repo, use_pg
 
         if getattr(chat_config, "provider", "") != "docker":
@@ -398,12 +402,18 @@ def _chat_harness_ok(chat_config) -> bool:
         try:
             from src.repositories import agents_repo
 
-            current_model_policy(purpose="conversation", config=chat_config)
-            current_model_policy(purpose="work", config=chat_config)
+            provider_models = configured_models()
+            current_model_policy(purpose="conversation", config=chat_config, provider_models=provider_models)
+            current_model_policy(purpose="work", config=chat_config, provider_models=provider_models)
             current_routing_policy(chat_config)
             for agent in agents_repo().list(include_managed=True):
                 if agent.get("runtime", "sandbox") == "sandbox" and agent.get("model"):
-                    current_model_policy(purpose="work", pinned_model=agent["model"], config=chat_config)
+                    current_model_policy(
+                        purpose="work",
+                        pinned_model=agent["model"],
+                        config=chat_config,
+                        provider_models=provider_models,
+                    )
         except (SQLAlchemyError, RuntimeError, ValueError, TypeError):
             logging.getLogger("app.main").exception("Copilot model policies and agent pins must be compatible")
             return False
@@ -590,6 +600,12 @@ async def _chat_docker_sandbox_ok(chat_config) -> bool:
             "update apps-runner to the matching application release before adopting the gateway"
         )
         return False
+    if type(result.get("metadata_guard_protocol")) is not int or result["metadata_guard_protocol"] != 1:
+        logging.getLogger("app.main").error(
+            "Docker chat requires apps-runner metadata guard protocol 1; "
+            "update apps-runner to the matching application release before adopting the gateway"
+        )
+        return False
     if getattr(chat_config, "harness", "claude-code") == "copilot":
         contract = result.get("contract_version")
         if not isinstance(contract, int) or isinstance(contract, bool) or contract < 10:
@@ -749,6 +765,7 @@ from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
+from app.api.admin_group_sources_google import router as admin_group_sources_google_router
 from app.api.admin_issue_triage import router as admin_issue_triage_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
@@ -765,6 +782,8 @@ from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
+from app.api.sync_groups import router as sync_groups_router
+from app.api.service_problems import router as service_problems_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
 from app.api.admin_session_taxonomy_findings import router as admin_session_taxonomy_findings_router
@@ -890,6 +909,7 @@ from app.api.cowork_bundle import (
 )
 from app.api.data import router as data_router
 from app.api.data_apps import router as data_apps_router
+from app.api.data_apps_alerts import router as data_apps_alerts_router
 from app.api.data_apps_collaborators import router as data_apps_collaborators_router
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
@@ -968,6 +988,7 @@ from app.api.memory_domain_suggestions import (
 from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
+from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import admin_router as memory_review_admin_router
 from app.api.memory_review import router as memory_review_router
@@ -1074,7 +1095,7 @@ from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.server_routes import router as web_router
-from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
+from app.web.spa import install_shell_catch_all
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
     socket_mode_preflight,
@@ -3945,6 +3966,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_source_gaps_router)
     app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)
     app.include_router(decision_requests_router)
@@ -3998,6 +4020,8 @@ def create_app() -> FastAPI:
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
+    app.include_router(sync_groups_router)
+    app.include_router(service_problems_router)
     app.include_router(agents_admin_router)
     app.include_router(conversational_agents_router)
     app.include_router(agent_settings_changes_router)
@@ -4086,6 +4110,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_directory_router)
     app.include_router(directory_router)
     app.include_router(admin_group_sources_entra_router)
+    app.include_router(admin_group_sources_google_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
@@ -4337,6 +4362,7 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_secrets_router)
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)
+    app.include_router(data_apps_alerts_router)
     app.include_router(data_apps_usage_router)
     app.include_router(data_apps_query_cost_router)
 
@@ -4391,18 +4417,8 @@ def create_app() -> FastAPI:
     # absorbed every builder-shape operation (Task C1.1), so a second
     # registry over the same `agents` table no longer earns its keep.
 
-    app.include_router(spa_router)  # React shell pages — must precede web_router so a spa:true path wins
-
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)
-
-    # A parameterized SPA route (e.g. `/admin/data-packages/{package_id}`) was
-    # just mounted ahead of every literal web_router route, including a
-    # sibling like `/admin/data-packages/new` — see anchor_param_routes'
-    # docstring in app/web/spa.py for why this reorders rather than reordering
-    # the include_router calls above.
-    anchor_param_routes(app)
-    anchor_literal_routes(app)
     install_shell_catch_all(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
@@ -4547,6 +4563,12 @@ def create_app() -> FastAPI:
                 "feature": exc.feature,
             },
         )
+
+    from src.access_policy import PolicyIdentityUnresolvable
+
+    @app.exception_handler(PolicyIdentityUnresolvable)
+    async def _policy_identity_unresolvable_handler(request, exc: PolicyIdentityUnresolvable):
+        return JSONResponse(status_code=403, content={"detail": exc.detail()})
 
     from src.agents_managed import ManagedAgentError
 
@@ -4705,6 +4727,26 @@ def create_app() -> FastAPI:
             content={
                 "detail": str(exc),
                 "error": "service_account_admin_forbidden",
+            },
+        )
+
+    @app.exception_handler(ServiceAccountEveryoneGroupForbidden)
+    async def _service_account_everyone_group_forbidden_handler(request, exc: ServiceAccountEveryoneGroupForbidden):
+        return JSONResponse(
+            status_code=409,
+            content={"detail": str(exc), "error": "service_account_everyone_forbidden"},
+        )
+
+    @app.exception_handler(ServiceAccountRightForbidden)
+    def _service_account_right_forbidden_handler(request, exc: ServiceAccountRightForbidden):
+        return JSONResponse(
+            status_code=409,
+            content={
+                **describe_right_refusal(exc),
+                "error": "service_account_right_forbidden",
+                "user_id": exc.user_id,
+                "resource_type": exc.resource_type,
+                "group_id": exc.group_id,
             },
         )
 

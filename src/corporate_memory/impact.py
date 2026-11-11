@@ -2,16 +2,29 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from fractions import Fraction
 
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.usage import CHAT_SOURCE
-from src.repositories import improvement_proposals_repo, memory_items_repo, session_taxonomy_repo, session_topics_repo
+from src.repositories import (
+    improvement_proposals_repo,
+    memory_item_usage_repo,
+    memory_items_repo,
+    session_taxonomy_repo,
+    session_topic_findings_repo,
+    session_topics_repo,
+)
 from src.repositories.session_taxonomy_pg import HEALTH_LEVELS, LIVE_STATUSES
 from src.session_analysis.record import SOURCES
 
 BASIS_SAME_TOPICS = "same_topics"
 BASIS_ALL = "all_conversations"
 LEVELS = ("topic", "category", "theme")
+MIN_COMPARED = 10
+WORSE_BY_POINTS = 15
+WORSE_BY_DENOMINATOR = 100
+ITEMS_PER_NODE = 5
+LIVE_FINDINGS = ("open", "acted")
 
 
 def _rate(rows: Sequence[dict]) -> float | None:
@@ -98,7 +111,7 @@ def _impact_by_node(rows: Sequence[dict], level: str) -> dict[str, dict]:
 
 
 def node_impact(*, since: datetime, until: datetime) -> dict[str, dict]:
-    rows = session_taxonomy_repo().conversation_outcomes(since=since, until=until)
+    rows = session_taxonomy_repo().conversation_outcomes(since=since, until=until, window_on="conversation_start")
     counted = _counted(rows, _corpora(rows))
     return {node_id: entry for level in LEVELS for node_id, entry in _impact_by_node(counted, level).items()}
 
@@ -114,7 +127,83 @@ def _ranked(rows: Sequence[dict], level: str, nodes: dict[str, dict]) -> list[di
     return ranked
 
 
-def compute_impact(days: int, now: datetime) -> dict:
+def _key(row: dict) -> tuple[str, str]:
+    return (row["source"], row["thread_id"])
+
+
+def _worse(node: dict) -> bool:
+    if node["attributed"] < MIN_COMPARED or node["unattributed"] < MIN_COMPARED:
+        return False
+    gap = node["unattributed_succeeded"] * node["attributed"] - node["attributed_succeeded"] * node["unattributed"]
+    return gap * WORSE_BY_DENOMINATOR >= WORSE_BY_POINTS * node["attributed"] * node["unattributed"]
+
+
+def _holds_within_topics(node_rows: Sequence[dict]) -> bool:
+    weighted, weight = Fraction(0), 0
+    for topic in _impact_by_node(node_rows, "topic").values():
+        if topic["attributed"] and topic["unattributed"]:
+            gap = Fraction(topic["unattributed_succeeded"], topic["unattributed"]) - Fraction(
+                topic["attributed_succeeded"], topic["attributed"]
+            )
+            weighted += gap * topic["attributed"]
+            weight += topic["attributed"]
+    return bool(weight) and weighted / weight >= Fraction(WORSE_BY_POINTS, WORSE_BY_DENOMINATOR)
+
+
+def _live_findings(findings_on: bool) -> dict[str, list[dict]]:
+    if not findings_on:
+        return {}
+    by_node: dict[str, list[dict]] = {}
+    for finding in session_topic_findings_repo().findings(statuses=LIVE_FINDINGS, include_agents=False, limit=1000):
+        if finding.get("node_id"):
+            by_node.setdefault(finding["node_id"], []).append(
+                {
+                    "id": finding["id"],
+                    "node_id": finding["node_id"],
+                    "kind": finding["kind"],
+                    "metrics": dict(finding.get("metrics") or {}),
+                }
+            )
+    return by_node
+
+
+def _honest(body: dict, rows: Sequence[dict], *, findings_on: bool) -> dict:
+    attributed = [r for r in rows if r["attributed"]]
+    reached = memory_item_usage_repo().items_by_conversation(
+        [_key(r) for r in attributed], reader=MemoryReader.organisation()
+    )
+    column_rows: dict[str, list[dict]] = {}
+    for level in LEVELS:
+        for row in rows:
+            if row[HEALTH_LEVELS[level]] is not None:
+                column_rows.setdefault(row[HEALTH_LEVELS[level]], []).append(row)
+    findings = _live_findings(findings_on)
+    flagged_items: dict[str, list[str]] = {}
+    for key in ("topics", "categories", "themes"):
+        for node in body[key]:
+            node["comparable"] = node["attributed"] >= MIN_COMPARED and node["unattributed"] >= MIN_COMPARED
+            node_rows = column_rows.get(node["node_id"], [])
+            node["worse_with_items"] = _worse(node) and _holds_within_topics(node_rows)
+            if node["worse_with_items"]:
+                ids = {i for r in node_rows if r["attributed"] for i in reached.get(_key(r), set())}
+                flagged_items[node["node_id"]] = sorted(ids)
+    titles = memory_items_repo().current_titles(
+        sorted({i for ids in flagged_items.values() for i in ids}), reader=MemoryReader.organisation()
+    )
+    for key in ("topics", "categories", "themes"):
+        for node in body[key]:
+            if not node["worse_with_items"]:
+                continue
+            visible = [i for i in flagged_items[node["node_id"]] if i in titles]
+            node["findings"] = findings.get(node["node_id"], []) + findings.get(node["parent_id"] or "", [])
+            node["items_total"] = len(visible)
+            node["items"] = [{"id": i, "title": titles[i]} for i in visible[:ITEMS_PER_NODE]]
+    body["honest_numbers"] = True
+    body["items_reached"] = len(set().union(*reached.values())) if reached else 0
+    return body
+
+
+def compute_impact(days: int, now: datetime, *, honest: bool = False, findings_on: bool = False) -> dict:
     since = now - timedelta(days=days)
     counts = improvement_proposals_repo().impact_counts(since=since, until=now, reader=MemoryReader.organisation())
     has_topics = session_topics_repo().active_run() is not None
@@ -124,13 +213,15 @@ def compute_impact(days: int, now: datetime) -> dict:
     rows = _counted(every, corpora)
     attributed = [r for r in rows if r["attributed"]]
     nodes = {n["id"]: n for n in taxonomy.nodes(statuses=LIVE_STATUSES)}
-    return {
+    body = {
         "days": days,
         "corpora": corpora,
         "proposals_created": counts["created"],
         "proposals_open": counts["open"],
         "proposals_decided": counts["decided"],
         "proposals_applied": counts["applied"],
+        "proposals_applied_auto": counts["applied_auto"],
+        "proposals_rejected_auto": counts["rejected_auto"],
         "proposals_checked": counts["checked"],
         "proposals_verified": counts["verified"],
         "share_approved": _share(counts["applied"], counts["decided"]),
@@ -145,3 +236,4 @@ def compute_impact(days: int, now: datetime) -> dict:
         "categories": _ranked(rows, "category", nodes),
         "themes": _ranked(rows, "theme", nodes),
     }
+    return _honest(body, rows, findings_on=findings_on) if honest else body

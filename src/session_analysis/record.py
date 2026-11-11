@@ -8,8 +8,10 @@ so the derivation is written and tested exactly once rather than per driver.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 #: Corpus discriminator. Part of the primary key, so a chat thread and an
 #: analyst session can never collide on id.
@@ -76,6 +78,7 @@ SUCCESS_SIGNAL_SOURCES = (
     "explicit_feedback",
     "external_outcome",
     "recorded_error",
+    "run_end",
     "abrupt_termination",
     "long_engaged",
     "llm_verdict",
@@ -124,6 +127,16 @@ def already_extracted(cached: tuple | None, conversation_end, version: int = PRO
 #: recoverable hiccup. Kept narrow on purpose.
 TERMINAL_ERROR_TYPES = frozenset({"rate_limited", "context_overflow", "auth_error"})
 
+STOPPED_RUN_TO_FAILURE = {
+    "timed_out": "abrupt_termination",
+    "budget_exhausted": "rate_limit_error",
+    "max_turns": "abrupt_termination",
+    "context_exhausted": "context_overflow",
+    "error": "technical_error",
+    "interrupted": "abrupt_termination",
+    "output_truncated": "abrupt_termination",
+}
+
 _SPEAKER_ROLES = frozenset({"user", "assistant"})
 
 
@@ -135,6 +148,21 @@ class Message:
     content: str
     by_other_person: bool = False
     author_user_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    tool_name: str
+    output: str
+    input: str = ""
+
+
+def tool_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, default=str)
 
 
 @dataclass(frozen=True)
@@ -179,6 +207,11 @@ class ConversationRecord:
     user_id: str | None = None
     agent_id: str | None = None
     tool_error_count_by_name: dict[str, int] | None = None
+    unattended: bool = False
+    last_turn_tool_names: tuple[str, ...] = ()
+    run_end_reason: str | None = None
+    tool_results: tuple[ToolResult, ...] = ()
+    public_host: str | None = None
 
     @property
     def has_error(self) -> bool:
@@ -188,6 +221,10 @@ class ConversationRecord:
         see ``reconcile.py``.
         """
         return bool(self.error_types) or self.last_run_status == "error"
+
+    @property
+    def run_stopped(self) -> bool:
+        return self.run_end_reason in STOPPED_RUN_TO_FAILURE
 
     @property
     def has_conversation(self) -> bool:

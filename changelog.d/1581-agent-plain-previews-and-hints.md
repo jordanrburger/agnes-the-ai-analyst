@@ -1,2 +1,0 @@
-### Fixed
-- **Agent activity previews read as plain text, handed-back results show their sources like any answer, and an agent no longer posts its private wait note.** Run previews in the agent panel drop the markdown marks. A result another agent hands back ends in the usual Sources row instead of a raw `assumption: … | origin: …` list. The "I continue this at …" line no longer carries the agent's "Note to myself". The question card's key hints stay in view on a short window.

@@ -75,6 +75,7 @@ export const errorCode = (error: unknown): string => {
   if (isRecord(detail)) {
     if (typeof detail.kind === 'string') return detail.kind
     if (typeof detail.code === 'string') return detail.code
+    if (typeof detail.error === 'string') return detail.error
   }
   if (typeof body.error === 'string') return body.error
   return typeof detail === 'string' && !/\s/.test(detail) ? detail : ''
@@ -492,8 +493,11 @@ export const chatApi = (api: ApiClient) => {
       const parsed = AgentToolsSchema.safeParse(body)
       return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
     },
-    journeys: async (samples: JourneySample[]): Promise<number> => {
-      const { response } = await api.POST('/api/telemetry/web-journeys', { body: { samples } })
+    journeys: async (samples: JourneySample[], keepalive = false): Promise<number> => {
+      const { response } = await api.POST('/api/telemetry/web-journeys', {
+        body: { samples },
+        ...(keepalive ? { keepalive: true } : {}),
+      })
       return response.status
     },
   }

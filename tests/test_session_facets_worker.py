@@ -93,6 +93,9 @@ def _enable(monkeypatch, mod, memory=False, **cfg_overrides):
         def rows_for_threads(self, source, thread_ids):
             return {t: self.rows[t] for t in thread_ids if t in self.rows}
 
+        def pending_correct_refusal_checks(self, limit, *, extracted_since=None):
+            return []
+
         def update_reconciliation(
             self, *, source, thread_id, expected_conversation_end, expected_prompt_version, extracted_at, **verdict
         ):
@@ -135,6 +138,9 @@ def _enable(monkeypatch, mod, memory=False, **cfg_overrides):
 
         def set(self, name, watermark, cursor_id):
             self.values[name] = (watermark, cursor_id)
+
+        def set_if_absent(self, name, watermark, cursor_id):
+            self.values.setdefault(name, (watermark, cursor_id))
 
     class FakeFeedbackRepo:
         def __init__(self):

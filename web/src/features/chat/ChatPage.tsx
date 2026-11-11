@@ -146,7 +146,7 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { FILE_ACTION_MESSAGE, statusLine } from '../agent-conversation/model'
+import { FILE_ACTION_MESSAGE, statusLine, withLiveWork } from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -190,25 +190,42 @@ export interface ChatPageProps {
   onNewChat: () => void
 }
 
+const liveConversation = async (
+  client: Pick<ReturnType<typeof chatApi>, 'agentConversations'>,
+  agentRef: string,
+  profilePending: boolean,
+  profile: PickerAgent | undefined,
+): Promise<{ session_id: string } | null> => {
+  if (profilePending || profile?.is_default === true) return null
+  const listed = await client.agentConversations(agentRef)
+  return listed.live_session_id ? { session_id: listed.live_session_id } : null
+}
+
 export const usePaneMainConversation = ({
   client,
   chatId,
   agentRef,
-  enabled,
+  conversations,
+  profiles,
   profilePending,
   profile,
   onOpen,
 }: {
-  client: Pick<ReturnType<typeof chatApi>, 'rail' | 'agents' | 'ensureMainConversation'>
+  client: Pick<
+    ReturnType<typeof chatApi>,
+    'rail' | 'agents' | 'ensureMainConversation' | 'agentConversations'
+  >
   chatId: string | null
   agentRef: string | null
-  enabled: boolean
+  conversations: boolean
+  profiles: boolean
   profilePending: boolean
   profile: PickerAgent | undefined
   onOpen: (id: string) => void
 }) => {
   const [looked, setLooked] = useState<string | null>(null)
-  const looking = agentRef !== null && enabled && chatId === null && looked !== agentRef
+  const looking =
+    agentRef !== null && (conversations || profiles) && chatId === null && looked !== agentRef
   const open = useRef(onOpen)
   useEffect(() => {
     open.current = onOpen
@@ -216,33 +233,34 @@ export const usePaneMainConversation = ({
   useEffect(() => {
     if (!looking || agentRef === null) return
     let cancelled = false
-    findMainConversation(client, agentRef)
-      .then((sessionId) => {
-        if (sessionId) return { session_id: sessionId }
-        if (
-          cancelled ||
-          profilePending ||
-          profile?.is_default !== false ||
-          isAgentPaused(profile) ||
-          profile.status === 'paused'
-        )
-          return null
-        return client.ensureMainConversation(agentRef)
-      })
-      .then(
-        (main) => {
-          if (cancelled) return
-          if (main || !profilePending) setLooked(agentRef)
-          if (main) open.current(main.session_id)
-        },
-        () => {
-          if (!cancelled) setLooked(agentRef)
-        },
-      )
+    const found = conversations
+      ? findMainConversation(client, agentRef).then((sessionId) => {
+          if (sessionId) return { session_id: sessionId }
+          if (
+            cancelled ||
+            profilePending ||
+            profile?.is_default !== false ||
+            isAgentPaused(profile) ||
+            profile.status === 'paused'
+          )
+            return null
+          return client.ensureMainConversation(agentRef)
+        })
+      : liveConversation(client, agentRef, profilePending, profile)
+    found.then(
+      (main) => {
+        if (cancelled) return
+        if (main || !profilePending) setLooked(agentRef)
+        if (main) open.current(main.session_id)
+      },
+      () => {
+        if (!cancelled) setLooked(agentRef)
+      },
+    )
     return () => {
       cancelled = true
     }
-  }, [looking, agentRef, client, profilePending, profile])
+  }, [looking, conversations, agentRef, client, profilePending, profile])
   return looking
 }
 
@@ -337,9 +355,9 @@ export const ChatPage = ({
     : undefined
   const row = sessions.data?.find((s) => s.id === chatId)
   const rowThread = row?.agent_thread
-  const lookupThread = row
-    ? rowThread === 'main' || rowThread === 'topic'
-    : chatId !== null && !sessions.isPending
+  const lookupThread =
+    agentConversations &&
+    (row ? rowThread === 'main' || rowThread === 'topic' : chatId !== null && !sessions.isPending)
   const rail = useQuery({
     queryKey: ['chat', 'rail'],
     queryFn: () => client.rail(),
@@ -360,7 +378,8 @@ export const ChatPage = ({
   const isTopic = threadKind === 'topic'
   const threadKnown =
     row !== undefined ||
-    (!sessions.isPending && !rail.isPending && (railRow !== undefined || !topic.isPending))
+    (!sessions.isPending &&
+      (!lookupThread || (!rail.isPending && (railRow !== undefined || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
   const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
@@ -527,7 +546,8 @@ export const ChatPage = ({
     seed: row?.agent_id ?? railRow?.agent_id ?? embeddedIdentity?.id ?? brand,
     label: isDefault
       ? brand
-      : (row?.agent_name ??
+      : (pageAgent?.name ??
+        row?.agent_name ??
         row?.agent_label ??
         railRow?.agent_name ??
         embeddedIdentity?.name ??
@@ -575,7 +595,7 @@ export const ChatPage = ({
     artifactBound: isArtifactBound(row),
   })
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
-  const runsAgent = backgroundRuns && chatId ? agentRef : conversationAgent
+  const runsAgent = !agentProfiles ? null : backgroundRuns && chatId ? agentRef : conversationAgent
   const [detailRunId, setDetailRunId] = useState<string | null>(null)
   const runDetail = useQuery({
     queryKey: ['chat', 'run-card', runsAgent, detailRunId],
@@ -604,17 +624,8 @@ export const ChatPage = ({
   const panelInParent = embeddedAgent !== null && window.parent !== window
   const paneAgent = agentPanel ? panelAgent : null
   const openerAgent = panelInParent ? panelAgent : paneAgent
-  const pageLine =
-    pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
-  const pageLoud = pageAgent && !isRecipient(pageAgent) ? rowStatus(pageAgent) : null
-  const pageStatus = pageLine ? (
-    <>
-      {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
-      {pageLoud ? ' ' : null}
-      {pageLine}
-    </>
-  ) : null
-  const conversation = useAgentConversation(client, conversationAgent, chatId, true)
+  const panelToggleAgent = panelInParent ? (embeddedIdentity?.id ?? null) : paneAgent
+  const conversation = useAgentConversation(client, conversationAgent, chatId, agentProfiles)
   useEffect(() => {
     if (chatId !== startedHere.current) startedHere.current = null
   }, [chatId])
@@ -665,6 +676,21 @@ export const ChatPage = ({
   })
   useShowRunRequests(showRunHere)
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
+  const agentWorking =
+    session.state.turnInFlight || runCards.views.some((view) => view.entry.type === 'live')
+  const headerAgent = pageAgent ? withLiveWork(pageAgent, agentWorking) : null
+  const pageLine =
+    headerAgent && !isTopic
+      ? statusLine(headerAgent, parentPanel.schedules, new Date(), false)
+      : null
+  const pageLoud = headerAgent && !isRecipient(headerAgent) ? rowStatus(headerAgent) : null
+  const pageStatus = pageLine ? (
+    <>
+      {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
+      {pageLoud ? ' ' : null}
+      {pageLine}
+    </>
+  ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
 
   const lastAssistant = useRef<string | null>(null)
@@ -904,7 +930,8 @@ export const ChatPage = ({
     client,
     chatId,
     agentRef: embeddedAgent,
-    enabled: agentConversations,
+    conversations: agentConversations,
+    profiles: agentProfiles,
     profilePending: agentsPending,
     profile: embeddedProfile,
     onOpen: (id) => {
@@ -1494,7 +1521,7 @@ export const ChatPage = ({
                 ) : undefined
               }
               panelToggle={
-                (chatId && lookNext && !panelInParent) || openerAgent ? (
+                (chatId && lookNext && !panelInParent) || panelToggleAgent ? (
                   <>
                     {chatId && lookNext && !panelInParent && (
                       <FilesPanelButton
@@ -1503,7 +1530,7 @@ export const ChatPage = ({
                         onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
                       />
                     )}
-                    {openerAgent && (
+                    {panelToggleAgent && (
                       <AgentPanelButton
                         open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
                         onClick={
@@ -1689,6 +1716,7 @@ export const ChatPage = ({
           <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
             <AgentFirstPrompts
               agentId={firstPromptsAgent.id}
+              isDefault={firstPromptsAgent.is_default === true}
               intro={firstPromptsAgent.greeting?.trim() || firstPromptsAgent.role?.trim() || null}
               row={landing.view.starters}
               loading={landing.view.loading}

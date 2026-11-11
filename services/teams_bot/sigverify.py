@@ -27,6 +27,7 @@ from typing import Any
 
 import httpx
 import jwt
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from jwt.algorithms import RSAAlgorithm
 
 logger = logging.getLogger(__name__)
@@ -130,19 +131,25 @@ async def verify_bot_framework_token(authorization_header: str | None, app_id: s
     header, unknown key id, expired token, wrong audience, wrong issuer, or
     bad signature.
     """
+    return await bot_framework_claims(authorization_header, app_id) is not None
+
+
+async def bot_framework_claims(
+    authorization_header: str | None, app_id: str, channel_id: str | None = None
+) -> dict[str, Any] | None:
     if not authorization_header or not authorization_header.startswith("Bearer "):
-        return False
+        return None
     token = authorization_header[len("Bearer ") :].strip()
     if not token:
-        return False
+        return None
 
     try:
         unverified_header = jwt.get_unverified_header(token)
-    except Exception:
-        return False
+    except jwt.PyJWTError:
+        return None
     kid = unverified_header.get("kid")
     if not kid:
-        return False
+        return None
 
     if kid not in _JWKS_CACHE:
         async with _JWKS_REFRESH_LOCK:
@@ -158,11 +165,17 @@ async def verify_bot_framework_token(authorization_header: str | None, app_id: s
                 if (never_fetched or stale_enough) and backoff_elapsed:
                     await _refresh_jwks_cache()
         if kid not in _JWKS_CACHE:
-            return False
+            return None
 
+    jwk = _JWKS_CACHE[kid]
+    endorsements = jwk.get("endorsements")
+    if channel_id is not None and not (isinstance(endorsements, list) and channel_id in endorsements):
+        return None
     try:
-        public_key = RSAAlgorithm.from_jwk(json.dumps(_JWKS_CACHE[kid]))
-        jwt.decode(
+        public_key = RSAAlgorithm.from_jwk(json.dumps(jwk))
+        if not isinstance(public_key, RSAPublicKey):
+            return None
+        claims = jwt.decode(
             token,
             key=public_key,
             algorithms=["RS256"],  # never derive from the token's own `alg` header
@@ -180,10 +193,10 @@ async def verify_bot_framework_token(authorization_header: str | None, app_id: s
             options={"require": ["exp"]},
             leeway=300,
         )
-    except Exception as exc:
+    except (jwt.PyJWTError, ValueError, KeyError, TypeError) as exc:
         # Fail closed either way; the reason is only useful for debugging
         # (never logs the token itself — PyJWT's exceptions carry just the
         # claim/signature failure reason).
         logger.debug("Bot Framework token verification failed: %s", exc)
-        return False
-    return True
+        return None
+    return claims

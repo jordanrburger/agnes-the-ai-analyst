@@ -31,6 +31,7 @@ def tmp_config(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
     yield tmp_path
 
+
 _HTML_403 = "<html><head><title>403 Forbidden</title></head><body>nginx</body></html>"
 
 
@@ -49,6 +50,20 @@ class TestErrorDetail:
     def test_json_detail_dict_is_serialized(self):
         out = error_detail(_resp(409, json_body={"detail": {"error": "conflict", "expected": 2}}))
         assert json.loads(out) == {"error": "conflict", "expected": 2}
+
+    @pytest.mark.parametrize(
+        ("detail", "expected"),
+        [
+            (
+                {"error": "feature_off", "message": "Switched off.", "hint": "Ask an admin."},
+                "Switched off. (feature_off)\n  hint: Ask an admin.",
+            ),
+            ({"reason": "node_gone", "message": "Gone."}, "Gone. (node_gone)"),
+            ({"error": "conflict", "message": "   "}, '{"error": "conflict", "message": "   "}'),
+        ],
+    )
+    def test_json_detail_message_refusal(self, detail, expected):
+        assert error_detail(_resp(409, json_body={"detail": detail})) == expected
 
     def test_non_json_body_falls_back_to_text_and_status(self):
         out = error_detail(_resp(403, content=_HTML_403))

@@ -268,7 +268,7 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
             free()
             return
           }
-          setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}`)
+          setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}&inert=1`)
         })
         .catch(() => {
           if (!cancelled) giveUpRef.current()

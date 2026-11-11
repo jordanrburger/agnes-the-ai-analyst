@@ -361,6 +361,37 @@ def test_round4_probes_are_never_approved_without_a_model(env, monkeypatch, html
     assert cr.viewer_hold(pub, 1, repo=svc.repo) is not None
 
 
+COMPONENTS_KPI = (
+    '<!doctype html><html><head><script src="/_static/agnes-components.js"></script></head>'
+    '<body><agnes-kpi query="revenue" value="value" label="Revenue"></agnes-kpi></body></html>'
+)
+
+
+def test_a_report_built_from_agnes_components_is_approved_without_a_model(env, monkeypatch):
+    from src.artifacts.report_starter import skeleton_html
+
+    svc, _jobs, _notes = env
+    fake = _model(monkeypatch, _FakeModel({"verdict": "unknown", "findings": []}))
+    for html in (COMPONENTS_KPI, skeleton_html([{"id": "status", "title": "Status"}])):
+        pub = _viewer_artifact(svc, html)
+        assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
+        assert svc.repo.get_version(pub["id"], 1)["code_review_reviewer"] == "scan"
+        assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
+    assert fake.calls == []
+    monkeypatch.setenv("AGNES_ARTIFACTS_CODE_REVIEW_ENABLED", "0")
+    pub = _viewer_artifact(svc, COMPONENTS_KPI)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "needs_admin"
+
+
+def test_the_model_is_told_what_the_components_do_on_the_system_channel(env, monkeypatch):
+    svc, _jobs, _notes = env
+    fake = _model(monkeypatch, _FakeModel({"verdict": "approve", "findings": []}))
+    html = COMPONENTS_KPI.replace("</body>", "<script>document.title = 'Q3';</script></body>")
+    pub = _viewer_artifact(svc, html)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
+    assert "/_static/agnes-components.js" in fake.calls[0]["system"]
+
+
 def test_active_content_without_a_parsed_script_goes_to_the_model(env, monkeypatch):
     svc, _jobs, _notes = env
     fake = _model(monkeypatch, _FakeModel({"verdict": "unknown", "findings": []}))

@@ -4,6 +4,7 @@ import type { ApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
 import { createGateMemory, type GateMemory } from './routeGate'
 import { routeTree } from './routeTree.gen'
+import { parseSearch, stringifySearch } from './searchParams'
 
 export interface RouterContext {
   bootstrap: Bootstrap
@@ -17,6 +18,8 @@ export interface RouterContext {
 export function createAppRouter(bootstrap: Bootstrap, api: ApiClient, history?: RouterHistory) {
   const router = createRouter({
     routeTree,
+    parseSearch,
+    stringifySearch,
     context: { bootstrap, api, gateMemory: createGateMemory() },
     defaultPreload: false,
     scrollRestoration: true,

@@ -271,9 +271,9 @@ class Coordinator:
     def switch_on(self) -> bool:
         if self._switch is not None:
             return self._switch()
-        from app.instance_config import get_agent_workflows_enabled
+        from app.instance_config import get_agent_workflows_works
 
-        return get_agent_workflows_enabled()
+        return get_agent_workflows_works()
 
     def budget_port(self, run: dict[str, Any]) -> RunBudget:
         return RunBudget(self.budgets, run["root_run_id"], run["id"], self.fence)

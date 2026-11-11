@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import re
 
-import pytest
-
 MARK = (
     '<svg viewBox="0 0 28 28"><defs><linearGradient id="g"><stop offset="0"/></linearGradient>'
     "<filter id='soft'/></defs>"
@@ -41,18 +39,3 @@ def test_unreferenced_ids_keep_their_name():
 
     out = str(svg_scope('<svg id="root"><g id="g"/><rect fill="url(#g)"/></svg>', "x"))
     assert 'id="root"' in out and 'id="g--x"' in out
-
-
-@pytest.mark.usefixtures("server_rail")
-def test_chat_page_renders_each_copy_with_its_own_ids(seeded_app, monkeypatch):
-    from types import SimpleNamespace
-
-    monkeypatch.setenv("AGNES_INSTANCE_LOGO_SVG", '<svg viewBox="0 0 100 30"><text>Logo</text></svg>')
-    monkeypatch.setenv("AGNES_INSTANCE_LOGO_MARK_SVG", MARK)
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
-    html = seeded_app["client"].get("/chat", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).text
-    ids = re.findall(r'id="(g--[a-z-]+)"', html)
-    assert ids, "the mark did not render"
-    assert len(ids) == len(set(ids)), f"duplicate gradient ids on one page: {ids}"
-    assert 'fill="url(#g)"' not in html

@@ -72,10 +72,10 @@ structure (a type, a guard in CI) before it becomes another rule —
    origin and take `--scope` as the only override, so every command behaves
    alike — `scripts/verify_syncmap.py`, `tests/test_mcp_tool_parity.py` ·
    [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md).
-11. **A new page is React:** one archetype from `web/src/patterns/`, slots from the
+11. **Every page is React:** one archetype from `web/src/patterns/`, slots from the
    catalogue, so pages of one kind look and behave alike; read `web/src/patterns/README.md`
-   before planning. `base_page.html` / `base_ds.html` and `--ds-*` tokens only for pages
-   still on Jinja — `web/src/patterns/archetype-guard.test.ts`, `web/src/patterns/catalogue-coverage.test.ts`,
+   before planning. One catch-all serves every page; there is no Jinja page
+   to extend (D66) — `web/src/patterns/archetype-guard.test.ts`, `web/src/patterns/catalogue-coverage.test.ts`,
    `tests/test_design_system_contract.py` · [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [decisions](.claude/rules/frontend-decisions.md).
 12. **Artifact data settings and versions** go through `ArtifactsService`,
     because that is where the approved-author gate lives — `tests/test_artifacts_invariants.py` ·
@@ -125,7 +125,7 @@ Read the linked file before changing the area.
 | `app/api/**`, `app/auth/**`, a new `ResourceType` | [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md), [`docs/RBAC.md`](docs/RBAC.md) |
 | Row-level table policies | [`docs/table-access-policies.md`](docs/table-access-policies.md) |
 | A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |
-| Any page or UI (`app/web/templates/**` is for pages still on Jinja) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`ui.md`](.claude/skills/agnes-conventions/references/ui.md) (edits are gated on reading it), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
+| Any page or UI (`app/web/templates/**` holds only the SPA document) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`ui.md`](.claude/skills/agnes-conventions/references/ui.md) (edits are gated on reading it), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
 | `web/**` (React pages; a page's records are in `web/pages/`) | [`web/src/patterns/README.md`](web/src/patterns/README.md), [`frontend-patterns.md`](.claude/rules/frontend-patterns.md), [`frontend-decisions.md`](.claude/rules/frontend-decisions.md), [`docs/frontend-spa.md`](docs/frontend-spa.md) |
 | A change users can see (page, label, CLI command, default), `app/user_docs/**` | the matching page in `app/user_docs/`, same PR — [`docs/user-documentation.md`](docs/user-documentation.md) |
 | A CLI command, MCP tool or search box | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md) |

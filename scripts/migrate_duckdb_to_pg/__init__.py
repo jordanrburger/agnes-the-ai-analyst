@@ -114,7 +114,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "client_session_projections": ["session_id"],
     "telemetry_batches": ["received_on", "id"],
     "otlp_outcome_minutes": ["minute", "replica", "signal", "outcome"],
-    "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason"],
+    "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason", "scheme", "user_agent"],
     "otlp_lock_wait_minutes": ["minute", "replica"],
     "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
@@ -134,6 +134,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
     "teams_identities": ["user_id"],
     "teams_binding_codes": ["tenant_id", "aad_object_id"],
+    "teams_threads": ["chat_id"],
     "agent_instruction_artifacts": ["agent_id"],
     "ui_preview_feedback": ["preview_key", "user_id"],
     "workflows": ["artifact_id"],
@@ -155,6 +156,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],
+    "chat_turn_outputs": ["session_id", "turn_id", "path"],
     "metric_execution_policies": ["metric_id"],
     "metric_owners": ["metric_id"],
     "certified_query_checks": ["certification_id"],
@@ -173,6 +175,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "data_app_files": ["app_id", "path"],
     "data_app_collaborators": ["app_id", "principal_type", "principal_id"],
     "data_app_usage_days": ["app_id", "day", "user_id"],
+    "data_app_path_usage_days": ["app_id", "day", "user_id", "path"],
     "sync_state": ["table_id"],
     "instance_templates": ["key"],
     "view_ownership": ["view_name"],
@@ -267,6 +270,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
+    "powerbi_sync_models": ["model_id"],
+    "sync_writer_watermarks": ["owner_id"],
     "materialized_result_bases": ["table_id"],
     # artifacts (0122) — PG-only with no DuckDB source; a version is keyed
     # by (artifact, number), a grant by (artifact, group), and a quota
@@ -292,6 +297,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # artifacts personal tags (0125) — PG-only with no DuckDB source; one
     # row per (user, artifact, tag), so the triple IS the identity.
     "artifact_user_tags": ["user_id", "artifact_id", "tag"],
+    "data_app_alert_settings": ["app_id"],
+    "data_app_alert_slack_channels": ["id"],
+    "data_app_alert_webhooks": ["id"],
+    "data_app_alert_events": ["id"],
+    "data_app_alert_deliveries": ["id"],
     "data_app_user_tags": ["user_id", "app_id", "tag"],
     # session facet extraction (0122) — PG-only with no DuckDB source; keyed
     # by (source, thread_id) so a chat thread and an analyst session id
@@ -306,6 +316,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
     "session_failure_issues": ["cluster_key"],
+    "session_failure_issue_conversations": ["issue_id", "source", "thread_id"],
     "memory_signal_captures": ["source", "thread_id", "prompt_version"],
     "memory_item_domains": ["item_id", "domain_id"],
     "memory_item_dismissals": ["user_id", "item_id"],

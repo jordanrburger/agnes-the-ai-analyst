@@ -1224,7 +1224,9 @@ def test_watched_artifacts_are_flagged_and_filterable_in_the_list(env):
     a, b = _artifact(env), _artifact(env, title="Expenses")
     w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     env.create_watch(actor={"id": READER}, artifact_id=a["id"], channel="hook")
-    rows, _ = env.repo.list_view(READER, group_ids=_group_ids(READER), view="shared")
+    rows, _ = env.repo.list_view(READER, group_ids=_group_ids(READER), view="shared", include_everyone=True)
     assert {r["id"]: r["i_watch"] for r in rows} == {a["id"]: True, b["id"]: False}
-    only, total = env.repo.list_view(READER, group_ids=_group_ids(READER), view="shared", watching=True)
+    only, total = env.repo.list_view(
+        READER, group_ids=_group_ids(READER), view="shared", watching=True, include_everyone=True
+    )
     assert [r["id"] for r in only] == [a["id"]] and total == 1
