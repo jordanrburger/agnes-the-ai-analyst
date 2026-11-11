@@ -17796,7 +17796,7 @@ def register_foundation_tools(
             "post", f"/api/artifacts/{_path_segment(artifact_id)}/ownership-transfer", json=payload
         )
 
-    @tool(read_only=False, title="Cancel An Ownership Offer")
+    @tool(read_only=False, destructive=True, idempotent=True, title="Cancel An Ownership Offer")
     async def artifact_transfer_cancel(transfer_id: str) -> dict:
         """Withdraw an ownership offer you made, by its id (from ``artifact_transfers``).
 
