@@ -9338,8 +9338,17 @@ metered server-side.
   model routing off, no key, a host that is not allowed or `verify_ssl: false`
   the answer is `503` with a code naming the cause, and nothing is forwarded;
   an unreachable provider is `503 llm_upstream_unreachable`. Every call is one
-  `llm_calls` row with the provider's name in `upstream`. No other path under
-  `/api/broker/openai` exists.
+  `llm_calls` row with the provider's name in `upstream`.
+- /api/broker/openai/responses — `POST`, the same route for an `openai` named
+  provider. The body is an OpenAI Responses request from the in-sandbox Copilot
+  runtime. The broker sets `store: false`, forwards it to
+  `https://api.openai.com/v1/responses` with that provider's key from the
+  vault and streams the answer back. The same model, budget, session and body
+  checks and the same `503` codes apply, plus `503 chat_provider_runtime_off`
+  while `inprocess_llm_runtime` is off. A model an `openai_compat` provider
+  lists is `403 model_not_allowed` here, and a model an `openai` provider
+  lists is `403 model_not_allowed` on the Chat Completions route. No other
+  path under `/api/broker/openai` exists.
 
 ### `/api/knowledge` — Unified knowledge search
 

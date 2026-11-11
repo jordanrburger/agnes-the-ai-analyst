@@ -762,12 +762,13 @@ ai:
   name in `upstream`.
 - **Chat on the Copilot engine.** Behind the `copilot_model_providers` rollout
   switch, an agent on the Copilot chat engine that pins a model an
-  `openai_compat` provider lists runs its conversations on that provider,
-  through the chat broker with the provider's own key. A provider takes one
-  more setting for this, `reasoning_effort` (`low`, `medium` or `high`,
-  `openai_compat` only), sent with every chat call for its models; the
-  server-side calls above ignore it. A provider with `verify_ssl: false` is
-  refused for chat. `chat.copilot.conversation.model` and
+  `openai_compat` or `openai` provider lists runs its conversations on that
+  provider, through the chat broker with the provider's own key: Chat
+  Completions for `openai_compat`, the Responses API for `openai`. A provider
+  takes one more setting for this, `reasoning_effort` (`low`, `medium` or
+  `high`, on those two kinds only), sent with every chat call for its models;
+  the server-side calls above ignore it. A provider with `verify_ssl: false`
+  is refused for chat. `chat.copilot.conversation.model` and
   `chat.copilot.work.model` take such a model too, and every conversation
   with no pinned model then runs on it. Removing a model that a sandbox agent
   still pins (`ai_provider_model_still_pinned`) or that one of those two
