@@ -54,6 +54,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts.code_review_scan import ScanResult, raw_script_tag_count, scan_html
+from src.artifacts.code_review_trusted import system_section, verified_scripts
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -604,9 +605,17 @@ person who reads the check, saying what the code does with the live data and why
 (for an approve, where the data ends up and why it stays on the page). Keep each field under 300 characters."""
 
 
-def _prompt(chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, title: str) -> str:
+def _prompt(
+    chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, title: str, verified: frozenset[str]
+) -> str:
     notes = [f"- [{f.severity}] {f.rule} at {f.where}: {f.why}" for f in scan.findings[:40]]
-    external = ", ".join(scan.external_scripts[:20]) or "none"
+    external = (
+        ", ".join(
+            f"{src} (Agnes's own, described in your instructions)" if src in verified else src
+            for src in scan.external_scripts[:20]
+        )
+        or "none"
+    )
     what = (
         "the full HTML document"
         if mode == "html"
@@ -623,6 +632,21 @@ def _prompt(chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, t
         *(notes or ["- none"]),
     ]
     return "\n".join(head) + f"\n\n<document>\n{chunk}\n</document>"
+
+
+def _system_prompt(scan: ScanResult, verified: frozenset[str]) -> str:
+    section = system_section(scan.external_scripts, verified)
+    return f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
+
+
+def _only_trusted_scripts(html: str, scan: ScanResult, verified: frozenset[str]) -> bool:
+    return (
+        not scan.segments
+        and set(scan.active_markers) == {"script_tag"}
+        and raw_script_tag_count(html) == scan.script_tags
+        and bool(scan.external_scripts)
+        and all(src in verified for src in scan.external_scripts)
+    )
 
 
 def _chunks(html: str, scan: ScanResult, cfg: dict) -> tuple[str, list[str]] | None:
@@ -1024,6 +1048,14 @@ def run_code_review_job(payload: dict) -> dict:
         # Decided by the parser-independent text rule, never by "our parser
         # found no script" (review round 4: ``<script/>`` and legacy types).
         return finish("approved", [], reviewer="scan", note="the document has no script or other active content")
+    verified = verified_scripts()
+    if _only_trusted_scripts(html, scan, verified):
+        return finish(
+            "approved",
+            [],
+            reviewer="scan",
+            note="the document's only scripts are Agnes's own report components, which keep the data on the page",
+        )
 
     cfg = review_config()
     if not cfg["enabled"]:
@@ -1079,11 +1111,13 @@ def run_code_review_job(payload: dict) -> dict:
         try:
             with llm_context(workload="artifacts", purpose="artifact_code_review", subject_id=artifact_id):
                 result = extractor.extract_json(
-                    prompt=_prompt(chunk, part=index, parts=len(chunks), mode=mode, scan=scan, title=title),
+                    prompt=_prompt(
+                        chunk, part=index, parts=len(chunks), mode=mode, scan=scan, title=title, verified=verified
+                    ),
                     max_tokens=LLM_MAX_OUTPUT_TOKENS,
                     json_schema=REVIEW_SCHEMA,
                     schema_name="artifact_code_review",
-                    system=SYSTEM_PROMPT,
+                    system=_system_prompt(scan, verified),
                     timeout_s=remaining,
                 )
         except Exception as exc:  # noqa: BLE001 - LLMError, timeouts, transport: all fail closed

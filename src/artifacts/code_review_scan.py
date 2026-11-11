@@ -227,18 +227,20 @@ class _Collector(HTMLParser):
             self.script_tags += 1
             src = values.get("src", "").strip()
             executable = _script_executes(raw_values)
-            if src:
-                self.external.append(src)
-                if not src.startswith("/_static/"):
+            references = [ref for ref in (values.get(k, "").strip() for k in ("src", "href", "xlink:href")) if ref]
+            for ref in references:
+                self.external.append(ref)
+                if not ref.startswith("/_static/"):
                     self.static.append(
                         Finding(
                             "low",
                             "external_script",
                             self._where(f"<script src> (line {line})"),
-                            f"loads {src[:120]!r}; only Agnes's own /_static/ scripts can run under the "
+                            f"loads {ref[:120]!r}; only Agnes's own /_static/ scripts can run under the "
                             "document's CSP, so this is not reviewed code",
                         )
                     )
+            if src:
                 self._script = None
             else:
                 self._script = (executable, line)
