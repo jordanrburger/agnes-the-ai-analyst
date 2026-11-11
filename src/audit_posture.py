@@ -694,6 +694,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
     "PUT /api/chat/sessions/{chat_id}/title": "chat.session.title_update",
+    "PUT /api/chat/sessions/{chat_id}/model": "chat.session.model_set",
     # -- app.api.chat_copresence -----------------------------------------------
     "POST /api/chat/{session_id}/fork": "chat.copresence.fork",
     "POST /api/chat/{session_id}/invite": "chat.copresence.invite",
@@ -2029,6 +2030,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}": "exempt:self",
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}/conversation": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    "GET /api/chat/models": "exempt:ui_support",
     "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
     # (TEAG-28) -- ownership-gated in the handler the same way as the

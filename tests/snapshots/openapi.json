@@ -31590,6 +31590,28 @@
         "title": "ChatModel",
         "type": "object"
       },
+      "ChatModelChoices": {
+        "description": "``GET /api/chat/models``: the models a person may choose for a conversation.",
+        "properties": {
+          "cache_seconds": {
+            "title": "Cache Seconds",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "models",
+          "cache_seconds"
+        ],
+        "title": "ChatModelChoices",
+        "type": "object"
+      },
       "ChatOut": {
         "properties": {
           "generation": {
@@ -31989,6 +32011,17 @@
             "title": "Agent Label",
             "type": "string"
           },
+          "agent_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Model"
+          },
           "agent_name": {
             "anyOf": [
               {
@@ -32073,6 +32106,17 @@
               }
             ],
             "title": "Message Count"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "paused": {
             "title": "Paused",
@@ -41090,6 +41134,18 @@
             "default": false,
             "title": "Memory Off",
             "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "preview_skill": {
             "anyOf": [
@@ -114717,6 +114773,49 @@
           "created_at"
         ],
         "title": "SessionMessageOut",
+        "type": "object"
+      },
+      "SessionModelBody": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "title": "SessionModelBody",
+        "type": "object"
+      },
+      "SessionModelResponse": {
+        "description": "``PUT /api/chat/sessions/{chat_id}/model``: the conversation's chosen model, ``null`` for none.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SessionModelResponse",
         "type": "object"
       },
       "SessionOut": {
@@ -200590,6 +200689,62 @@
         ]
       }
     },
+    "/api/chat/models": {
+      "get": {
+        "description": "The models a person may choose for a conversation, and how long a provider keeps a conversation cached.",
+        "operationId": "list_model_choices_api_chat_models_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatModelChoices"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Model Choices",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/overview": {
       "get": {
         "description": "The caller's conversations as the `/chats` page lists them.\n\nOwn conversations (archived included) plus co-drive conversations shared with the\ncaller, each with its agent, surface and lifecycle state, and the tallies the\npage's filters offer.",
@@ -202033,6 +202188,81 @@
           }
         },
         "summary": "List Messages",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/model": {
+      "put": {
+        "description": "Choose the model of one of the caller's conversations, or clear the choice with ``null``.",
+        "operationId": "set_session_model_api_chat_sessions__chat_id__model_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionModelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionModelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Session Model",
         "tags": [
           "chat"
         ]
