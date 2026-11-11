@@ -4313,6 +4313,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_mcp_live_data",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-11",
+        config_keys=("features", "artifact_mcp_live_data"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An artifact's queries.json may declare `fetches`: calls to MCP tools on the admin list "
+            "`artifacts.mcp_fetch_tools` (read-only passthrough tools of sources with per-person sign-in), made as "
+            'each reader with their own sign-in, whose rows a SQL query marked `"over": "fetches"` reads. '
+            "Viewer data mode only: publishing fetches while the data mode is shared, or switching to shared while "
+            "the head declares fetches, answers `409 fetch_needs_viewer_mode`. Off: publishing a bundle with "
+            "fetches answers `422 fetches_disabled`, and a query over fetches is not run."
+        ),
+    ),
+    Switch(
         name="artifact_comment_emails",
         purpose="rollout",
         issue=2982,
