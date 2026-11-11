@@ -2,7 +2,6 @@
 columns/participants table (v70). After the main merge the co-presence schema
 landed at v70, on top of main's v68→v69 MCP-env step."""
 import duckdb
-import pytest
 
 from src.db import SCHEMA_VERSION, _ensure_schema, get_schema_version
 

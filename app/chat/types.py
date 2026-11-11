@@ -26,6 +26,7 @@ class Surface(str, Enum):
     SLACK_DM = "slack_dm"
     SLACK_THREAD = "slack_thread"
     TEAMS_DM = "teams_dm"
+    TEAMS_THREAD = "teams_thread"
     API = "api"
     CHANNEL = "channel"
 

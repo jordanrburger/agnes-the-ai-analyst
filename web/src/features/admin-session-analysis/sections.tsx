@@ -27,8 +27,11 @@ import {
   type Topic,
   type Window,
 } from './api'
+import { attentionSection, type AttentionContext } from './attention'
 import { AuditTiles, CheckTabs, FlaggedTable, useAudit } from './audit'
 import {
+  AudienceChips,
+  AudienceFilter,
   ConversationSearch,
   ConversationsBody,
   conversationsMeta,
@@ -46,6 +49,7 @@ import {
   headlineTiles,
   SentimentTable,
   SourceTable,
+  StartedByTable,
   toolErrorFooter,
   ToolsTable,
   TrendTiles,
@@ -83,6 +87,12 @@ const CORPUS_OPTIONS: TimeRangeOption<Corpus>[] = CORPORA.map((corpus) => ({
   title: corpus === 'all' ? 'Chat and analyst' : `${CORPUS_LABELS[corpus]} conversations only`,
 }))
 
+function countsEveryone(search: SaSearch): string {
+  return search.started || search.person || search.agent
+    ? ' Counts every conversation: the Started by, Person and Agent filters do not reach this section.'
+    : ''
+}
+
 const VIEW_LABELS: Record<View, string> = {
   overview: 'Overview',
   conversations: 'Conversations',
@@ -99,6 +109,7 @@ export interface PageContext {
   onRun: () => void
   onPrompt: () => void
   filters: ConversationFilters
+  audience: ConversationFilters
   conversations: ReturnType<typeof useConversations>
   audit: ReturnType<typeof useAudit>
   topics: ReturnType<typeof useTopics>
@@ -111,6 +122,10 @@ export interface PageContext {
   ordering: CategoryOrdering
   setOrdering: (ordering: CategoryOrdering) => void
   hierarchy: boolean
+  attention: Omit<
+    AttentionContext,
+    'summary' | 'status' | 'hierarchy' | 'search' | 'resolved'
+  > | null
   taxonomy: ReturnType<typeof useTaxonomy>
   index: TaxonomyIndex | null
   openNode: string | null
@@ -162,9 +177,6 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
               (status.interval_minutes ? `${status.interval_minutes} min` : '—'),
           },
           { label: 'Sources', value: status.corpora.map(sourceLabel).join(' + ') || '—' },
-          ...(status.telemetry_sessions
-            ? []
-            : [{ label: 'Telemetry sessions', value: 'Not analysed' }]),
           { label: 'Model', value: status.model || '—' },
           {
             label: 'Per run',
@@ -281,10 +293,12 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
             })
           }
         />
+        <AudienceFilter filters={ctx.audience} />
       </>
     ),
     body: (
       <>
+        <AudienceChips filters={ctx.audience} />
         <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={4} />
         <ViewTabs
           views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
@@ -423,7 +437,7 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
     {
       id: 'taxonomy',
       title: 'Conversation Taxonomy',
-      meta: `Every Theme, Category and Topic with its conversations and health over the last ${ctx.resolved.days} days, across chat and analyst. Select a row for its detail.`,
+      meta: `Every Theme, Category and Topic with its conversations and health over the last ${ctx.resolved.days} days, across chat and analyst. Select a row for its detail.${countsEveryone(ctx.search)}`,
       actions: (
         <>
           {index && taxonomyFind(index, ctx.categoryTerm, ctx.setCategoryTerm)}
@@ -471,6 +485,18 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
   const { resolved, client } = ctx
   const hierarchy = ctx.hierarchy && summary.taxonomy.available
   return [
+    ...(ctx.attention
+      ? [
+          attentionSection({
+            ...ctx.attention,
+            summary,
+            status: ctx.status,
+            hierarchy,
+            search: ctx.search,
+            resolved,
+          }),
+        ]
+      : []),
     {
       id: 'trends',
       title: 'Daily trends',
@@ -503,8 +529,15 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
     },
     { id: 'corpus', title: 'By source', body: <SourceTable rows={summary.by_source} /> },
     {
+      id: 'started-by',
+      title: 'Started by',
+      meta: 'People asked in chat or a signed-in session. Automated means a schedule, webhook, delegation, workflow or task started it. API means a call with an access token, from a person or a script.',
+      body: <StartedByTable rows={summary.by_started_by ?? []} />,
+    },
+    {
       id: 'tools',
       title: 'Most-used tools',
+      meta: countsEveryone(ctx.search).trim() || undefined,
       body: <ToolsTable client={client} days={resolved.days} corpus={resolved.corpus} />,
     },
     ...(hierarchy
@@ -513,7 +546,7 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
           {
             id: 'topics',
             title: 'Topics',
-            meta: 'Clusters over conversation embeddings — select a topic to read its conversations.',
+            meta: `Clusters over conversation embeddings — select a topic to read its conversations.${countsEveryone(ctx.search)}`,
             actions: <RefitButton client={client} topics={ctx.topics.data} />,
             body: (
               <TopicsBody query={ctx.topics} openTopic={ctx.openTopic} onOpen={ctx.onOpenTopic} />
@@ -558,7 +591,7 @@ function auditSections(ctx: PageContext): DetailSection[] {
       title: 'Extraction quality',
       frame: false,
       meta: audit.data
-        ? `${pluralize(audit.data.total, 'conversation', 'conversations')} in the last ${audit.data.days} days — can these numbers be trusted?`
+        ? `${pluralize(audit.data.total, 'conversation', 'conversations')} in the last ${audit.data.days} days — can these numbers be trusted?${countsEveryone(search)}`
         : undefined,
       body: audit.isPending ? (
         <StateView state="loading" message="Loading the audit…" />

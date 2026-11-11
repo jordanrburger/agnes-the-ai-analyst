@@ -183,6 +183,7 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/data_apps.py:_collaborator_subject": "data identity of an app the caller already edits",
     "app/api/data_apps.py:list_data_apps": "rows are filtered by can_view_data_app",
     "app/api/data_apps.py:create_data_app": "quota for the caller's own app",
+    "app/api/data_apps_identity.py:plan_identity_change": "only an admin binds an app the caller already edits to a service account; no content returned",
     "app/api/data_apps_tables.py:delete_data_app_table": "purge of an orphaned table, no content returned",
     "app/api/data_apps_tables.py:_packages_visible_to": "package names in an error",
     "app/artifacts/access.py:admin_level_narrowed": "only picks the wording of a refusal, grants nothing",

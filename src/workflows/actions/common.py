@@ -27,9 +27,9 @@ def contract_for(ctx: StepContext) -> contract_registry.ActionContract:
 
 
 def require_switch() -> None:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
 
-    if not get_agent_workflows_enabled():
+    if not get_agent_workflows_works():
         raise ActionBlocked("workflows are switched off", code="feature_disabled")
 
 

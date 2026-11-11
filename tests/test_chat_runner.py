@@ -15,7 +15,6 @@ from pydantic import TypeAdapter
 
 from app.chat.frames import ServerFrame
 from app.chat.types import RELAY_PROTOCOL_VERSION
-
 from tests.chat_fakes import _wait_until
 
 # Project root as seen from this worktree — needed so the subprocess can
@@ -648,6 +647,7 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
         content: list
         model: str = "fake-model"
         usage: dict | None = None
+        parent_tool_use_id: str | None = None
 
     @dataclasses.dataclass
     class UserMessage:
@@ -714,6 +714,8 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
 
             async def _gen():
                 for m in script:
+                    if isinstance(m, BaseException):
+                        raise m
                     yield m
 
             return _gen()
@@ -746,7 +748,7 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
     return mod
 
 
-def _run_real_agent_turn(monkeypatch, mod, script, frames_in):
+def _run_real_agent_turn(monkeypatch, mod, script, frames_in, *, tool_calls_per_turn=50):
     """Drive one _real_agent_loop pass against the fake SDK; returns
     (emitted frames, client)."""
     from app.chat import runner
@@ -759,7 +761,7 @@ def _run_real_agent_turn(monkeypatch, mod, script, frames_in):
         for f in frames_in:
             queue.put_nowait(f)
         queue.put_nowait({"type": "_eof"})
-        await runner._real_agent_loop(queue, Path("/tmp"))
+        await runner._real_agent_loop(queue, Path("/tmp"), tool_calls_per_turn=tool_calls_per_turn)
 
     mod.ClaudeSDKClient.instances.clear()
 
@@ -830,6 +832,58 @@ def test_real_agent_loop_uses_query_not_connect_for_messages(monkeypatch):
     assert ("connect", "hi") not in client.calls
     # Exactly one connect — the eager one from __aenter__, with no prompt.
     assert client.calls.count(("connect", None)) == 1
+
+
+@pytest.mark.parametrize("tail", ["result", "raises", "raises_without_text", "dead_client"])
+def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch, tail):
+    """At the tool-call budget the turn is interrupted and read to its end,
+    whether the interrupted stream closes with a result or raises; the partial
+    answer is kept, the budget notice follows it, and a subagent's calls do
+    not spend the budget. A stream that fails because the CLI died is still a
+    crash, so the runner restarts instead of reusing a dead client."""
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    mod.ProcessError = type("ProcessError", (Exception,), {})
+    ending = {
+        "result": mod.ResultMessage(),
+        "raises": RuntimeError("interrupted by user"),
+        "raises_without_text": RuntimeError("interrupted by user"),
+        "dead_client": mod.ProcessError("CLI exited"),
+    }[tail]
+
+    def _call(n, parent=None):
+        return mod.AssistantMessage(
+            content=[mod.ToolUseBlock(id=f"t{n}", name="Read", input={})], parent_tool_use_id=parent
+        )
+
+    script = [
+        _call(1),
+        _call(2, parent="t1"),
+        _call(3, parent="t1"),
+        _call(4),
+        _call(5),
+        mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t4", content="ok")]),
+        *([] if tail == "raises_without_text" else [mod.AssistantMessage(content=[mod.TextBlock(text="partial")])]),
+        ending,
+    ]
+    if tail == "dead_client":
+        with pytest.raises(mod.ProcessError):
+            _run_real_agent_turn(monkeypatch, mod, script, [{"type": "user_msg", "text": "go"}], tool_calls_per_turn=2)
+        return
+    emitted, client = _run_real_agent_turn(
+        monkeypatch, mod, script, [{"type": "user_msg", "text": "go"}], tool_calls_per_turn=2
+    )
+
+    assert ("interrupt", None) in client.calls
+    assert [f["tool_use_id"] for f in emitted if f["type"] == "tool_call"] == ["t1", "t2", "t3", "t4"]
+    assert any(f["type"] == "tool_result" and f.get("tool_use_id") == "t4" for f in emitted)
+    types = [f["type"] for f in emitted]
+    if tail == "raises_without_text":
+        assert "assistant_message" not in types
+    else:
+        assert types.index("assistant_message") < types.index("confirmation_required")
+        assert next(f for f in emitted if f["type"] == "assistant_message")["content"] == "partial"
+    assert types.index("confirmation_required") < types.index("done")
+    assert next(f for f in emitted if f["type"] == "confirmation_required")["budget"] == 2
 
 
 def test_real_agent_loop_awaits_interrupt_on_cancel(monkeypatch):

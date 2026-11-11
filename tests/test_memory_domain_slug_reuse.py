@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import pytest
 
 from tests.db_pg.conftest import (  # noqa: F401
     _pg_engine_session,

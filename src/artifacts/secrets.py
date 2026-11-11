@@ -55,6 +55,28 @@ def comment_author_key(artifact_id: str, user_id: str | None) -> str | None:
     return digest[:_AUTHOR_KEY_HEX_CHARS]
 
 
+_PAGE_ID_DOMAIN = b"agnes-artifacts:reserved-page-id:v1"
+
+
+def _page_id_mac(artifact_id: str, nonce: str) -> str:
+    message = b"\x00".join([_PAGE_ID_DOMAIN, str(artifact_id).encode(), nonce.encode()])
+    return hmac.new(get_signing_secret().encode(), message, hashlib.sha256).hexdigest()[:16]
+
+
+def reserved_page_id(artifact_id: str) -> str:
+    nonce = _secrets.token_hex(8)
+    return f"ap_{nonce}{_page_id_mac(artifact_id, nonce)}"
+
+
+def is_reserved_page_id(artifact_id: str, page_id: str) -> bool:
+    if not isinstance(page_id, str) or len(page_id) != 35 or not page_id.startswith("ap_"):
+        return False
+    body = page_id[3:]
+    if any(c not in "0123456789abcdef" for c in body):
+        return False
+    return hmac.compare_digest(body[16:], _page_id_mac(artifact_id, body[:16]))
+
+
 def password_active(artifact: dict) -> bool:
     """Whether the artifact's stored password gates anything right now.
 

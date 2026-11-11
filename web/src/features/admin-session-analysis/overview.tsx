@@ -23,6 +23,7 @@ import {
   type SentimentRow,
   type SessionAnalysisApi,
   type SourceRow,
+  type StartedByRow,
   type Summary,
   type TaxonomyAvailability,
   type ThemeRow,
@@ -42,6 +43,7 @@ import {
   rateValue,
   sentimentLabel,
   sourceLabel,
+  STARTED_BY_LABELS,
   toolLabel,
 } from './format'
 
@@ -58,14 +60,22 @@ function SuccessFootnote({ summary }: { summary: Summary }) {
   )
 }
 
+function notCountedFootnote(summary: Summary): string {
+  const parts = [
+    summary.probes ? `${fmtN(summary.probes)} probe & test` : '',
+    summary.correct_refusals
+      ? pluralize(summary.correct_refusals, 'Correct Refusal', 'Correct Refusals')
+      : '',
+  ].filter(Boolean)
+  return parts.length ? `conversations · ${parts.join(', ')} not counted` : 'conversations'
+}
+
 export function headlineTiles(summary: Summary): KpiTile[] {
   return [
     {
       label: 'Analyzed',
       value: fmtN(summary.total),
-      footnote: summary.probes
-        ? `conversations · ${fmtN(summary.probes)} probe & test not counted`
-        : 'conversations',
+      footnote: notCountedFootnote(summary),
     },
     {
       label: 'Success rate',
@@ -440,6 +450,33 @@ export function SourceTable({ rows }: { rows: SourceRow[] }) {
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
       messages={{ loading: 'Loading sources…', empty: 'No data yet.' }}
+    />
+  )
+}
+
+const STARTED_BY_COLUMNS: Column<StartedByRow>[] = [
+  {
+    id: 'started_by',
+    header: 'Started by',
+    cell: (row) => STARTED_BY_LABELS[row.started_by],
+  },
+  { id: 'total', header: 'Total', cell: (row) => fmtN(row.total) },
+  {
+    id: 'rate',
+    header: 'Success',
+    cell: (row) => <SuccessCell succeeded={row.succeeded} total={row.total} />,
+  },
+]
+
+export function StartedByTable({ rows }: { rows: StartedByRow[] }) {
+  return (
+    <IndexBody<StartedByRow>
+      columns={STARTED_BY_COLUMNS}
+      rows={rows}
+      rowKey={(row) => row.started_by}
+      state={rows.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      messages={{ loading: 'Loading…', empty: 'No data yet.' }}
     />
   )
 }

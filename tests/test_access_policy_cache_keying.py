@@ -158,24 +158,50 @@ class TestSampleCacheIsIdentityKeyed:
         assert r1.json()["rows"] == r2.json()["rows"]
         assert calls["n"] == 1, "the second identical call by the same caller must hit the cache"
 
+    def test_a_rule_with_a_future_time_bound_is_never_cached(self, policied_orders, monkeypatch):
+        from app.api import v2_sample
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+
+        bounded = POLICY_SQL + " AND CURRENT_TIMESTAMP < TIMESTAMPTZ '2999-01-01 00:00:00+00:00'"
+        conn = get_system_db()
+        try:
+            TableRegistryRepository(conn).set_access_policy("orders", sql=bounded, note="bound", updated_by="admin")
+        finally:
+            conn.close()
+        calls = {"n": 0}
+        real_open = v2_sample._open_duckdb
+
+        def counting_open(*a, **kw):
+            calls["n"] += 1
+            return real_open(*a, **kw)
+
+        monkeypatch.setattr(v2_sample, "_open_duckdb", counting_open)
+        c = policied_orders["client"]
+        for _ in range(2):
+            r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
+            assert r.status_code == 200, r.text
+            assert {row["id"] for row in r.json()["rows"]} == {"1", "2"}
+        assert calls["n"] == 2
+
 
 # ── (d): the cache-key guard -- a future edit can't silently revert to a
 # shared key without a test failing (§9). ───────────────────────────────
 
 
 class TestCacheKeyCarriesCallerIdentity:
-    def test_sample_cache_key_carries_the_callers_identity(self, policied_orders):
+    def test_sample_cache_key_comes_from_the_rule_and_identity_that_produced_the_rows(self, policied_orders):
         from app.api import v2_sample
-        from src.access_policy import policy_cache_identity
+        from src.access_policy import policied_relation
 
         c = policied_orders["client"]
         r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
         assert r.status_code == 200, r.text
 
-        identity = policy_cache_identity({"id": "u_team_a", "email": "team-a@example.com"}, table_id="orders")
-        expected_key = f"orders|10|policy:{identity!r}"
+        relation = policied_relation("orders", {"id": "u_team_a", "email": "team-a@example.com"})
+        expected_key = v2_sample._policied_sample_key("orders", 10, relation)
         assert v2_sample._sample_cache.get(expected_key) is not None, (
-            "the policied response must be cached under a key carrying the caller's identity"
+            "the policied response must be cached under a key built from the bound rule and identity"
         )
         assert v2_sample._sample_cache.get("orders|10") is None, (
             "a policied table must never be cached under the plain key a non-policied table uses"

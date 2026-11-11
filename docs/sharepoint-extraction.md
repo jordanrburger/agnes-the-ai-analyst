@@ -1364,6 +1364,20 @@ facts-extraction pass — chained or standalone — holds the connection's
 facts-pass lock, since that pass upserts the whole ledger payload on its
 own schedule.
 
+**Starting fact extraction from a date.** Fact extraction reads every
+pending document of a connection, oldest first: a document never extracted
+counts as pending as well as one that changed. So turning extraction on for
+a connection with a large indexed backlog reads that backlog before it
+reaches new documents. With the `facts_extract_since` switch on, `agnes
+admin sharepoint facts-config <connection_id> --extract-since 2026-11-10`
+keeps documents last changed in SharePoint before that date out of every
+pass, the crawl's chained pass, a streamed pass and a manual one alike.
+They are counted as `docs_skipped_before_since` in the pass report, are not
+counted as pending, and get no entry in the facts ledger. A document with
+no known change date is held back too. A trial run on named documents
+still reads them. `--clear-extract-since` removes the date, and the held-back
+documents are pending again on the next pass.
+
 **Keeping folders out of the fact graph.** Some folders hold documents
 that are not the organization's own, such as a diligence data room, whose
 customer lists and contracts would otherwise turn into clients, people and
@@ -1496,6 +1510,28 @@ type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
 in the pass report. The extraction prompt already asks for this; the check
 makes it hold when the model ignores it.
 
+## Parent folder suggestion
+
+One scope per subfolder never reaches a subfolder created later; a scope on
+the parent folder does, since a folder scope crawls its whole subtree and
+the remainder shard picks up anything created after planning. With the
+`sharepoint_parent_scope_proposal` rollout switch on, Agnes suggests the
+parent when three or more, and at least half, of its subfolders are scopes
+and neither the parent nor any folder above it is a scope:
+
+- The connect flow's Scope step adds a note per such parent, from the
+  folders the tree has loaded, with **Use … instead** (confirms the
+  parent, anonymized when any of the subfolder scopes was, then removes the
+  subfolder scopes) and **Not now**.
+- `POST …/scopes/bulk` returns `parent_scope_proposals` for the parents of
+  the paths it created or skipped, and `agnes admin sharepoint scope
+  bulk-add` prints each as a suggestion line.
+
+Nothing is confirmed automatically. Nested scopes are not deduplicated by
+the shard planner, so a parent added next to its subfolder scopes crawls
+those subfolders twice until the subfolder scopes are removed; the connect
+flow's swap removes them, and the CLI suggestion says to.
+
 ## Verifying completeness
 
 "Did we really get everything?" is a live Graph Search count compared
@@ -1529,6 +1565,15 @@ crawl is active still answers, just labeled `provisional: true` — a
 snapshot mid-crawl, not a settled number. `agnes admin sharepoint
 completeness <connection_id> [--min-modified YYYY-MM-DD] [--refresh]
 [--json]` is the same check from a terminal.
+
+**Uncovered folders.** The crawler, the delta walk and webhooks only
+see items inside a confirmed scope. A connection confirmed as many folder
+scopes under one parent (one scope per customer folder, say) never crawls a
+folder created next to them later. The report lists such folders as
+`uncovered_folders`: for each parent that holds two or more folder scopes and
+is not inside a scope itself, every child folder that is not a scope. Add the
+ones you want as scopes; exclude paths do not help, because they only apply
+to fact extraction, not to the crawl.
 
 Answers on both app-state backends (crawl state, `corpus_files` and the job
 queue are all backend-agnostic — unlike run history above, this does NOT

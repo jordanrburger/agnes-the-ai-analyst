@@ -35,9 +35,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 import httpx
 
@@ -316,7 +315,7 @@ _IW_SYNC_SCHEDULE_DEFAULT = INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
 _IW_SCHEDULE_UNSET = object()
 
 
-def _iw_sync_schedule() -> Optional[str]:
+def _iw_sync_schedule() -> str | None:
     """Resolve the Initial Workspace Template nightly auto-sync cadence
     (#622 Slice 3 PR-B).
 
@@ -369,7 +368,7 @@ def _iw_sync_schedule() -> Optional[str]:
     return _IW_SYNC_SCHEDULE_DEFAULT
 
 
-def _extraction_schedule() -> Optional[str]:
+def _extraction_schedule() -> str | None:
     """Resolve the document-extraction sweep's cadence (TCRD-226): a single
     instance-wide schedule (``extraction.schedule`` in the ``extraction:``
     config block, or ``SCHEDULER_EXTRACTION_SCHEDULE`` env override) applied
@@ -412,9 +411,8 @@ def _acl_sync_schedule() -> str:
     Deliberately NOT folded into the smallest-tick ``min()`` in
     :func:`build_jobs` — hour-grain cadence needs no minute-tick constraint.
     """
-    from src.scheduler import is_valid_schedule
-
     from app.instance_config import get_value
+    from src.scheduler import is_valid_schedule
 
     raw = os.environ.get("AGNES_ACL_SYNC_INTERVAL_HOURS") or get_value("acl_sync", "interval_hours", default=4)
     try:
@@ -463,7 +461,7 @@ def _support_sync_schedule() -> "str | None":
         return None
 
 
-def _conversation_export_schedule() -> Optional[str]:
+def _conversation_export_schedule() -> str | None:
     """``every Nm``/``every Nh`` row for the ``conversation-export`` push-sink
     job (design 2026-09-08 §3.12, Task 11), or ``None`` when
     ``observability.conversation_export.endpoint`` is unset — the row is
@@ -769,6 +767,33 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+def _data_app_jobs_due_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the backend; no data-app-jobs-due row")
+        return None
+    return "every 1m"
+
+
+_SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE = "daily 06:50"
+
+
+def _service_account_token_expiry_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no service-account-token-expiry row")
+        return None
+    return _SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE
+
+
 def _sharepoint_origin_classify_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1002,7 +1027,7 @@ def _sharepoint_webhook_feature_enabled() -> bool:
         return False
 
 
-def _subscription_renewal_schedule() -> Optional[str]:
+def _subscription_renewal_schedule() -> str | None:
     """Resolve the SharePoint Graph subscription renewal sweep's cadence.
 
     Graph expires a drive change-notification subscription (30-day ceiling;
@@ -1268,6 +1293,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "service-account-token-expiry": {
+        "kind": "service-account-token-expiry",
+        "idempotency_key": "service-account-token-expiry",
+    },
+    "data-app-jobs-due": {
+        "kind": "data-app-jobs-due",
+        "idempotency_key": "data-app-jobs-due",
     },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
@@ -1627,6 +1660,10 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # the minute, never more often than configured.
     if _agent_schedules_enabled():
         jobs.append(("agents:run-due", "every 1m", "/api/v1/agents/run-due", "POST", 600))
+
+    autoscaling_sched = _autoscaling_schedule()
+    if autoscaling_sched is not None:
+        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/passes", "POST", 600))
 
     # Document extraction sweep (TCRD-226): fires `corpus-extraction` for
     # every SharePoint connection whose cadence says it's due (see
@@ -2045,6 +2082,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    token_expiry_sched = _service_account_token_expiry_schedule()
+    if token_expiry_sched is not None:
+        jobs.append(
+            (
+                "service-account-token-expiry",
+                token_expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-account-token-expiry"],
+            )
+        )
+
+    jobs_due_sched = _data_app_jobs_due_schedule()
+    if jobs_due_sched is not None:
+        jobs.append(
+            (
+                "data-app-jobs-due",
+                jobs_due_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["data-app-jobs-due"],
+            )
+        )
+
     origin_classify_sched = _sharepoint_origin_classify_schedule()
     if origin_classify_sched is not None:
         jobs.append(
@@ -2302,7 +2365,7 @@ def _call_api(
     endpoint: str,
     method: str,
     timeout_sec: int,
-    json_body: Optional[dict] = None,
+    json_body: dict | None = None,
 ) -> bool:
     """Call the main app API. Returns True on success.
 
@@ -2461,7 +2524,7 @@ def _requested_since_start(pending: dict) -> bool:
     except ValueError:
         return False
     if requested.tzinfo is None:
-        requested = requested.replace(tzinfo=timezone.utc)
+        requested = requested.replace(tzinfo=UTC)
     return (requested - _process_started_at).total_seconds() >= -_RESTART_CLOCK_SKEW_SECONDS
 
 
@@ -2510,7 +2573,7 @@ def _exit_for_restart() -> None:
 
 def run():
     global _running, _restart_requested, _process_started_at
-    _process_started_at = datetime.now(timezone.utc)
+    _process_started_at = datetime.now(UTC)
     signal.signal(signal.SIGTERM, _signal_handler)
     signal.signal(signal.SIGINT, _signal_handler)
 
@@ -2566,7 +2629,7 @@ def run():
     if bqmeta_offset > 0 and last_run.get("bq-metadata-refresh") is None:
         from datetime import timedelta as _td
 
-        offset_ago = (datetime.now(timezone.utc) - _td(seconds=bqmeta_offset)).isoformat()
+        offset_ago = (datetime.now(UTC) - _td(seconds=bqmeta_offset)).isoformat()
         last_run["bq-metadata-refresh"] = offset_ago
 
     # Per-tick concurrency: one thread per job slot, so a 900s verification
@@ -2585,7 +2648,7 @@ def run():
 
     next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
     while _running:
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         for job in list(jobs):
             # Most rows are a 5-tuple; the four enqueue-migrated jobs
             # (see _ENQUEUE_BODIES) carry a 6th json_body element.
@@ -2645,6 +2708,14 @@ def run():
     logger.info("Scheduler stopped.")
 
 
+def _autoscaling_schedule() -> str | None:
+    from src.data_apps import autoscaling_run
+
+    if not autoscaling_run.enabled():
+        return None
+    return _seconds_to_schedule(autoscaling_run.interval_minutes() * 60)
+
+
 def _run_job(
     name: str,
     endpoint: str,
@@ -2654,7 +2725,7 @@ def _run_job(
     last_run: dict[str, "str | None"],
     in_flight: set[str],
     in_flight_lock: threading.Lock,
-    json_body: Optional[dict] = None,
+    json_body: dict | None = None,
 ) -> None:
     """Execute one scheduled job + bookkeeping. Lifted out of run() so it's
     unit-testable.

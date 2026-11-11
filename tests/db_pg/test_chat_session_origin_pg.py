@@ -242,3 +242,30 @@ def test_the_fork_routes_write_the_inherited_origin(monkeypatch):
     out = chat_copresence.fork("co_1", SimpleNamespace(), user={"id": "v1", "email": "v@x"}, conn=None)
     assert out == {"session_id": "new"}
     assert calls[0]["origin"] == "inherited:co_1"
+
+
+@pytest.mark.parametrize("spelling", ["analyst@test.com", "Analyst@Test.COM"])
+def test_inviting_yourself_is_refused_and_leaves_the_chat_unshared(state_backend, seeded_app_both, spelling):
+    if state_backend != "pg":
+        pytest.skip("chat_sessions.origin is Postgres-only (A3)")
+    from app.chat.persistence import ChatRepository
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name("Everyone")
+    user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
+    resource_grants_repo().create(everyone["id"], "chat", "chat")
+    client = seeded_app_both["client"]
+    repo = ChatRepository(_open_duckdb(":memory:"))
+    assert repo._sessions_pg is not None
+    client.app.state.chat_repo = repo
+    chat = repo.create_session(user_email="analyst@test.com", surface=Surface.WEB)
+
+    r = client.post(
+        f"/api/chat/{chat.id}/invite",
+        json={"invitee_email": spelling},
+        headers={"Authorization": f"Bearer {seeded_app_both['analyst_token']}"},
+    )
+
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invitee_is_you"
+    assert repo.get_session(chat.id).origin is None

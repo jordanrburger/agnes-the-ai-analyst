@@ -16,11 +16,14 @@ import {
   type FacetSelection,
 } from '../../patterns'
 import {
+  MEMORY_SIGNALS,
   PAGE_SIZE,
   UNPLACED,
   UNPLACED_LABEL,
   type FacetRow,
+  type MemorySignalKind,
   type SessionAnalysisApi,
+  type StartedBy,
   type Summary,
   type TaxonomyLevel,
   type TaxonomyTree,
@@ -28,10 +31,12 @@ import {
 import {
   failureLabel,
   fmtN,
+  memorySignalLabel,
   placementLabel,
   sentimentLabel,
   signalSourceLabel,
   sourceLabel,
+  STARTED_BY_LABELS,
 } from './format'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { StatusMark } from '../../patterns/StatusMark'
@@ -40,6 +45,7 @@ import {
   filterKey,
   hrefFor,
   pageOffset,
+  STARTED_BY,
   type FilterKey,
   type Outcome,
   type Quality,
@@ -54,7 +60,18 @@ export const QUALITY_LABELS: Record<Quality, string> = {
   unlabelled: 'Missing label or summary',
 }
 
-const OUTCOME_LABELS: Record<Outcome, string> = { succeeded: 'Succeeded', failed: 'Failed' }
+const MEMORY_REACHED = 'Reached by a memory item'
+
+const OUTCOME_LABELS: Record<Outcome, string> = {
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  refused: 'Correct Refusal',
+}
+
+function outcomeOf(row: FacetRow): Outcome {
+  if (row.task_succeeded) return 'succeeded'
+  return row.correct_refusal ? 'refused' : 'failed'
+}
 
 function reverse<K extends string>(labels: Record<K, string>, label: string): K | undefined {
   return (Object.keys(labels) as K[]).find((key) => labels[key] === label)
@@ -134,7 +151,7 @@ export function useConversationFilters(
       key: 'outcome',
       label: 'Outcome',
       single: true,
-      values: (row) => [row.task_succeeded ? OUTCOME_LABELS.succeeded : OUTCOME_LABELS.failed],
+      values: (row) => [OUTCOME_LABELS[outcomeOf(row)]],
       options: Object.values(OUTCOME_LABELS),
     },
     {
@@ -154,6 +171,21 @@ export function useConversationFilters(
       display: failureLabel,
     },
     {
+      key: 'signal',
+      label: 'Memory signal',
+      single: true,
+      values: () => [],
+      options: [...MEMORY_SIGNALS],
+      display: memorySignalLabel,
+    },
+    {
+      key: 'memory',
+      label: 'Memory item',
+      single: true,
+      values: () => [],
+      options: [MEMORY_REACHED],
+    },
+    {
       key: 'quality',
       label: 'Quality',
       single: true,
@@ -171,6 +203,8 @@ export function useConversationFilters(
     outcome: (value) => OUTCOME_LABELS[value as Outcome],
     sentiment: (value) => value,
     failure: (value) => value,
+    signal: (value) => value,
+    memory: () => MEMORY_REACHED,
     quality: (value) => QUALITY_LABELS[value as Quality],
   }
   const selection: Record<string, string[]> = {}
@@ -194,12 +228,98 @@ export function useConversationFilters(
       outcome: outcome ? reverse(OUTCOME_LABELS, outcome) : undefined,
       sentiment: pick('sentiment'),
       failure: pick('failure'),
+      signal: pick('signal') as MemorySignalKind | undefined,
+      memory: pick('memory') ? 'reached' : undefined,
       quality: quality ? reverse(QUALITY_LABELS, quality) : undefined,
       thread: undefined,
       source: undefined,
     })
   }
   return { facets, selection, onChange, menu }
+}
+
+export function useAudienceFilters(
+  search: SaSearch,
+  summary: Summary | undefined,
+  setSearch: (patch: SaSearch) => void,
+): ConversationFilters {
+  const menu = useFacetMenu()
+  const people = new Map((summary?.by_person ?? []).map((row) => [row.user_id, row.name] as const))
+  const agents = new Map((summary?.by_agent ?? []).map((row) => [row.agent_id, row] as const))
+  const facets: Facet<FacetRow>[] = [
+    {
+      key: 'started',
+      label: 'Started by',
+      single: true,
+      values: (row) => present([row.started_by]),
+      options: [...STARTED_BY],
+      counts: Object.fromEntries(
+        (summary?.by_started_by ?? []).map((row) => [row.started_by, row.total]),
+      ),
+      display: (value) => STARTED_BY_LABELS[value as StartedBy] ?? value,
+    },
+    {
+      key: 'person',
+      label: 'Person',
+      single: true,
+      values: (row) => present([row.user_id]),
+      options: [...people.keys()],
+      display: (id) => people.get(id) ?? id,
+    },
+    {
+      key: 'agent',
+      label: 'Agent',
+      single: true,
+      values: (row) => present([row.agent_id]),
+      options: [...agents.keys()],
+      counts: Object.fromEntries([...agents].map(([id, row]) => [id, row.total])),
+      display: (id) => agents.get(id)?.name ?? id,
+    },
+  ]
+  const selection: Record<string, string[]> = {}
+  if (search.started) selection.started = [search.started]
+  if (search.person) selection.person = [search.person]
+  if (search.agent) selection.agent = [search.agent]
+  const onChange = (next: FacetSelection) => {
+    const pick = (key: string) => {
+      const values = next[key] ?? []
+      const current = selection[key]?.[0]
+      return values.find((value) => value !== current) ?? values[0]
+    }
+    setSearch({
+      started: pick('started') as StartedBy | undefined,
+      person: pick('person'),
+      agent: pick('agent'),
+      thread: undefined,
+      source: undefined,
+    })
+  }
+  return { facets, selection, onChange, menu }
+}
+
+export function AudienceFilter({ filters }: { filters: ConversationFilters }) {
+  return (
+    <FacetFilter
+      label="Filter the whole page by who started the conversation"
+      facets={filters.facets}
+      rows={[]}
+      selection={filters.selection}
+      onChange={filters.onChange}
+      menu={filters.menu}
+      counts={false}
+    />
+  )
+}
+
+export function AudienceChips({ filters }: { filters: ConversationFilters }) {
+  return (
+    <FacetChips
+      facets={filters.facets}
+      selection={filters.selection}
+      onChange={filters.onChange}
+      onEdit={(key) => filters.menu.openAt(key)}
+    />
+  )
 }
 
 export function FilterControl({
@@ -237,6 +357,7 @@ export function OutcomeChip({ succeeded }: { succeeded: boolean | null | undefin
 
 function signalChips(row: FacetRow): ReactNode[] {
   const chips: ReactNode[] = [<OutcomeChip key="outcome" succeeded={row.task_succeeded} />]
+  if (row.correct_refusal) chips.push(<Chip key="refusal">Correct Refusal</Chip>)
   if (row.is_technical_failure)
     chips.push(
       <Chip key="technical" warn>
@@ -299,13 +420,19 @@ function conversationColumns(search: SaSearch): Column<FacetRow>[] {
   ]
 }
 
-export function useConversations(client: SessionAnalysisApi, search: SaSearch, hierarchy: boolean) {
+export function useConversations(
+  client: SessionAnalysisApi,
+  search: SaSearch,
+  hierarchy: boolean,
+  enabled = true,
+) {
   const key = JSON.stringify([filterKey(search), hierarchy])
   const offset = search.thread ? 0 : pageOffset(search, PAGE_SIZE)
   const query = useQuery({
     queryKey: ['admin-session-analysis', 'facets', key, offset],
     queryFn: () => client.facets(conversationQuery(search, offset, PAGE_SIZE, hierarchy)),
     placeholderData: keepPreviousData,
+    enabled,
   })
   return { query, page: search.page ?? 1, hierarchy }
 }
@@ -364,7 +491,10 @@ export function ConversationsBody({
     opened.current = key
     onOpen(first)
   }, [rows, settled, search.thread, search.source, onOpen])
-  const narrowed = Object.keys(filters.selection).length > 0 || Boolean(hierarchy && search.q)
+  const narrowed =
+    Object.keys(filters.selection).length > 0 ||
+    Boolean(hierarchy && search.q) ||
+    Boolean(search.started || search.person || search.agent)
   return (
     <>
       {search.thread && (
@@ -411,7 +541,12 @@ export function ConversationsBody({
             outcome: undefined,
             sentiment: undefined,
             failure: undefined,
+            signal: undefined,
+            memory: undefined,
             quality: undefined,
+            started: undefined,
+            person: undefined,
+            agent: undefined,
           })
         }
         messages={{

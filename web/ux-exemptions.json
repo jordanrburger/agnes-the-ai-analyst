@@ -493,6 +493,10 @@
     }
   },
   "exceptions-carry-marks": {
+    "features/data-app-detail/jobs.tsx": {
+      "kind": "status-board",
+      "reason": "A job's run history compares the outcome of every run, so a succeeded run keeps its mark next to the failed ones."
+    },
     "features/admin-extraction/columns.tsx": {
       "kind": "debt",
       "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
@@ -1533,6 +1537,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/admin-extraction/CompletenessPanel.tsx": {
+      "kind": "not-a-page",
+      "reason": "Filters the read-only uncovered-folders table inside the Completeness side panel; the term ends when the panel closes, and the page behind it keeps its own URL."
+    },
     "features/admin-tables/GroupByBucketDialog.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
@@ -1745,6 +1753,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/quick-search/QuickSearchDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
     "features/share-dialog/ShareDialog.tsx": {
       "kind": "not-a-page",

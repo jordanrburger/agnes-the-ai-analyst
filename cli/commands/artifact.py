@@ -169,6 +169,11 @@ def _content_body(html: Path | None, markdown: Path | None, markdown_source: Pat
     return body
 
 
+def _print_notices(row: dict) -> None:
+    for notice in row.get("notices") or []:
+        typer.echo(f"note: {notice.get('message')}", err=True)
+
+
 def _print_publish_result(row: dict, *, as_json: bool) -> None:
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -177,6 +182,7 @@ def _print_publish_result(row: dict, *, as_json: bool) -> None:
     typer.echo(f"id={row.get('id')} title={row.get('title')!r} head_version={row.get('head_version')}")
     if url:
         typer.echo(url)
+    _print_notices(row)
 
 
 _COVER_SIGNATURES = (
@@ -333,6 +339,17 @@ def create(
         dir_okay=False,
         help="actions.json — report actions: [{id, label, agent_id, task, inputs}] (needs the report_actions switch)",
     ),
+    mode: str | None = typer.Option(None, "--mode", help="Live data at creation: none | shared | viewer"),
+    identity: str | None = typer.Option(None, "--identity", help="Service account id backing shared mode"),
+    cadence: int | None = typer.Option(None, "--cadence", help="Minimum seconds between refreshes"),
+    remote: bool | None = typer.Option(
+        None, "--remote/--no-remote", help="Allow queries over query_mode=remote tables"
+    ),
+    public_snapshot: bool | None = typer.Option(
+        None,
+        "--public-snapshot/--no-public-snapshot",
+        help="Serve the shared snapshot to public-link visitors (shared mode only)",
+    ),
     summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
     summary_file: Path | None = typer.Option(
         None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
@@ -388,6 +405,19 @@ def create(
     a = _actions_body(actions)
     if a is not None:
         body["actions"] = a
+    live: dict[str, Any] = {}
+    if mode is not None:
+        live["data_mode"] = mode
+    if identity is not None:
+        live["data_identity_user_id"] = identity
+    if cadence is not None:
+        live["refresh_min_interval_s"] = cadence
+    if remote is not None:
+        live["remote_allowed"] = remote
+    if public_snapshot is not None:
+        live["public_snapshot_allowed"] = public_snapshot
+    if live:
+        body["data_settings"] = live
     _add_summary(body, summary, summary_file, keywords)
     properties = read_properties_file(properties_file)
     if properties is not None:
@@ -495,6 +525,7 @@ def _submit_version(
     if url:
         typer.echo(url)
     pinned_head_notice(row, artifact_id, row.get("number"))
+    _print_notices(row)
 
 
 @artifact_app.command("update", rich_help_panel=_SECTION_PUBLISH)

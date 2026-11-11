@@ -1,0 +1,15 @@
+{
+  "apply": [
+    "0511_facets_correct_refusal",
+    "0512_policy_required_identity",
+    "0513_service_account_owner",
+    "0514_token_scopes_expiry",
+    "0515_data_app_criticality",
+    "0516_data_app_scaling_decisions",
+    "0517_powerbi_sync_groups",
+    "0518_teams_threads",
+    "0519_session_failure_signatures",
+    "0520_sa_issue_conversations"
+  ],
+  "stamp": "0521_data_app_path_usage_days"
+}

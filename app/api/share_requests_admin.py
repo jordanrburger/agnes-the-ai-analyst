@@ -50,6 +50,7 @@ from src.repositories import (
     user_groups_repo,
     users_repo,
 )
+from src.service_accounts import refuse_service_account_right
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "share_request"
@@ -274,6 +275,11 @@ def _decide(
             reason = _stale_reason(pending)
             if reason:
                 raise HTTPException(status_code=409, detail=reason)
+            refuse_service_account_right(
+                pending["requested_group_id"],
+                resource_type=pending["resource_type"],
+                scope=EVERYONE if pending["requested_group_id"] == carrier_group_id() else None,
+            )
     row = share_requests_repo().decide(request_id, status=decision, decided_by=user["id"], note=note)
     if row is None:
         raise HTTPException(status_code=404, detail="share_request_not_found_or_already_decided")

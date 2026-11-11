@@ -13,7 +13,7 @@ A request header (default `Cf-Access-Jwt-Assertion`) carrying a JWT that is:
 - addressed to the edge application in front of the endpoint (`aud`, a string or a list);
 - carrying `exp`, `iat`, `email` and `sub`.
 
-Optionally a request id header (default `Cf-Ray`) that is recorded on every audited tool call.
+Optionally a request id header (default `Cf-Ray`) and a client IP header (default `Cf-Connecting-Ip`), both recorded on every audited call.
 
 ## Configuration
 
@@ -21,6 +21,7 @@ Optionally a request id header (default `Cf-Ray`) that is recorded on every audi
 |---|---|
 | `header` | Header carrying the assertion. Default `Cf-Access-Jwt-Assertion`. `Authorization`, `Proxy-Authorization` and `Cookie` are refused. |
 | `request_id_header` | Header carrying the edge request id. Default `Cf-Ray`. `Authorization`, `Proxy-Authorization` and `Cookie` are refused. |
+| `client_ip_header` | Header in which the edge reports the client's IP address. Default `Cf-Connecting-Ip`. A value that is not one IP address is ignored. `Authorization`, `Proxy-Authorization` and `Cookie` are refused. |
 | `jwks_url` | https URL of the edge's signing keys. Private networks are refused. |
 | `issuer` | Expected `iss`. |
 | `audience` | Expected `aud`: the edge application. Only assertions for this audience are trusted. |
@@ -40,7 +41,7 @@ The feature is inert until `jwks_url`, `issuer`, `audience` and `allowed_email_d
 
 ## Tool profile and audit
 
-The edge client is served a restricted profile: only tools that are both in `tool_allowlist` and read-only, and that the normal tool filters show to that account, are listed and callable, and admin tools are closed regardless of the account's own role. A call to any other tool is refused before it runs with the JSON-RPC error `-32602`, as for an unknown tool. Every call, allowed or refused, is audited with the edge subject and request id.
+The edge client is served a restricted profile: only tools that are both in `tool_allowlist` and read-only, and that the normal tool filters show to that account, are listed and callable, and admin tools are closed regardless of the account's own role. A call to any other tool is refused before it runs with the JSON-RPC error `-32602`, as for an unknown tool. Every call, allowed or refused, is audited with the edge subject, request id and the client IP the edge reports (`edge_client_ip`).
 
 ## Security model
 
@@ -49,6 +50,7 @@ The edge client is served a restricted profile: only tools that are both in `too
 - When an assertion is present, an incoming bearer token is ignored, so an assertion cannot be combined with a more powerful token.
 - Accounts are matched, never created; a service account is never matched.
 - The assertion is never logged or returned.
+- The client IP comes from a header the edge sets. Behind a chain of proxies the connection's own address is usually the nearest proxy, so the edge's header is the only place the real client appears. Anyone who can reach the endpoint without passing the edge can send that header too, so `edge_client_ip` is what the edge reported: it is audit metadata and never decides access.
 - Exactly one assertion header of at most 16 KiB is accepted; a repeated or longer header is refused with `401 invalid_edge_assertion`, as is an assertion whose header carries `jku`, `x5u`, `jwk` or `x5c` or any `alg` other than RS256. Keys come only from the configured `jwks_url`.
 - The key set is read over https with the SSRF guard, at most 256 KiB, and only RSA keys with a `kid` count. If a refresh fails, the last good keys keep serving for up to seven days since the last successful fetch; after that, and when nothing was ever fetched, verification fails closed.
 - Saving the section with a `jwks_url` is validated: the key URL must be an absolute https URL without credentials, query or fragment and with a host name (not an IP address), the issuer an https URL without a path, the audience a plain identifier, and the key URL must answer with at least one usable RSA key, otherwise the save is refused with `422`. Saving with an empty `jwks_url` skips the fetch and leaves the feature inert.

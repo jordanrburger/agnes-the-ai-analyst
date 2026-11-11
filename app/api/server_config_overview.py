@@ -749,9 +749,9 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     except (TypeError, ValueError):
         days_n = 0
     if days_n <= 0:
-        areas["privacy"] = AreaStatus(status="off", summary="Conversations kept forever")
+        areas["privacy"] = AreaStatus(status="off", summary="Session transcripts kept forever")
     else:
-        areas["privacy"] = AreaStatus(status="ok", summary=f"Conversations kept {_plural(days_n, 'day')}")
+        areas["privacy"] = AreaStatus(status="ok", summary=f"Session transcripts kept {_plural(days_n, 'day')}")
 
     instance_name = str(get_value("instance", "name", default="") or "").strip()
     areas["look"] = AreaStatus(status="ok" if instance_name else "off", summary=instance_name or "No company name set")
@@ -962,6 +962,7 @@ _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "card-sso-section": ("access", "Company sign-on"),
     "card-group-sources-section": ("access", "Okta group sync"),
     "card-entra-group-source-section": ("access", "Entra group sync"),
+    "card-google-group-source-section": ("access", "Google group sync"),
     "card-artifacts-store-credentials-section": ("server", "File storage"),
     "card-otlp-export-section": ("server", "Monitoring"),
 }
@@ -1033,6 +1034,17 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "group_source.state_change|group_source:entra",
         ),
         ("group_sources.entra.",),
+    ),
+    "card-google-group-source-section": (
+        (
+            "group_source.config_update|group_source:google",
+            "group_source.secret_set|group_source:google",
+            "group_source.secret_clear|group_source:google",
+            "group_source.enable|group_source:google",
+            "group_source.disable|group_source:google",
+            "group_source.state_change|group_source:google",
+        ),
+        ("group_sources.google.",),
     ),
     "card-artifacts-store-credentials-section": (
         ("artifact.store_credentials.set", "artifact.store_credentials.clear"),

@@ -264,6 +264,25 @@ def test_q_finds_conversations_by_every_word_of_their_label_or_summary(world, mo
     assert client.get(FACETS, params={"q": "late forecast"}, headers=admin).json()["total"] == 0
 
 
+def test_facets_filter_by_memory_signal_and_by_a_memory_item_reaching_the_conversation(world):
+    from src.db_pg import get_engine
+    from tests.db_pg.test_session_taxonomy_health_pg import World
+
+    client, admin = world["client"], _auth(world["admin_token"])
+    threads = [row["thread_id"] for row in client.get(FACETS, headers=admin).json()["rows"]]
+    w = World(get_engine())
+    w.signal(threads[0], "knowledge_missing")
+    w.signal(threads[1], "user_taught")
+    w.signal(threads[2], "knowledge_missing", withdrawn=True)
+    w.used_item(threads[3])
+
+    only = client.get(FACETS, params={"signal": "knowledge_missing"}, headers=admin).json()
+    assert only["total"] == 1 and only["rows"][0]["thread_id"] == threads[0]
+    reached = client.get(FACETS, params={"memory_reached": "true"}, headers=admin).json()
+    assert reached["total"] == 1 and reached["rows"][0]["thread_id"] == threads[3]
+    assert client.get(FACETS, params={"signal": "nonsense"}, headers=admin).status_code == 422
+
+
 def test_q_reads_like_wildcards_as_plain_text(world):
     client, admin = world["client"], _auth(world["admin_token"])
     assert client.get(FACETS, params={"q": "%"}, headers=admin).json()["total"] == 0

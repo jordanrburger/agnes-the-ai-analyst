@@ -28,6 +28,7 @@ import logging
 import os
 import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from itertools import pairwise
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -697,6 +698,43 @@ def is_valid_schedule(schedule: str | None) -> bool:
     return False
 
 
+def shortest_gap_minutes(schedule: str | None) -> int | None:
+    if schedule is None or not is_valid_schedule(schedule):
+        return None
+    interval = parse_interval_minutes(schedule)
+    if interval is not None:
+        return interval
+    daily = DAILY_PATTERN.match(schedule)
+    if daily:
+        times = _parse_daily_times(daily.group(1))
+    else:
+        cron = CRON_PATTERN.match(schedule)
+        fields = _parse_cron_fields(cron.group(1)) if cron else None
+        if fields is None:
+            return None
+        times = _cron_day_times(fields)
+    minutes = sorted({hour * 60 + minute for hour, minute in times})
+    if not minutes:
+        return None
+    gaps = [later - earlier for earlier, later in pairwise(minutes)]
+    if daily or _cron_runs_on_consecutive_days(fields):
+        gaps.append(minutes[0] + 24 * 60 - minutes[-1])
+    return min(gaps) if gaps else None
+
+
+def _cron_runs_on_consecutive_days(fields: list[set[int]]) -> bool:
+    for year in range(2000, 2400):
+        for month in sorted(fields[3]):
+            for day_of_month in sorted(fields[2]):
+                try:
+                    day = date(year, month, day_of_month)
+                except ValueError:
+                    continue
+                if _cron_date_matches(day, fields) and _cron_date_matches(day + timedelta(days=1), fields):
+                    return True
+    return False
+
+
 def next_due_at(
     schedule: str | None,
     last_sync_iso: str | None,
@@ -897,6 +935,7 @@ def filter_due_tables(
             )
     return out
 
+
 _DAY_NAMES = (
     "Sunday",
     "Monday",
@@ -980,10 +1019,7 @@ def describe_schedule(schedule: str | None, tz: str | None = None) -> str:
             return f"Weekends at {at} {zone_label}"
         days = dow.split(",")
         if all(d.isdigit() and 0 <= int(d) <= 6 for d in days):
-            names = [
-                _DAY_NAMES[int(d)] + "s"
-                for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)
-            ]
+            names = [_DAY_NAMES[int(d)] + "s" for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)]
             return f"{_and_join(names)} at {at} {zone_label}"
         return raw
     if dom.isdigit() and dow == "*":

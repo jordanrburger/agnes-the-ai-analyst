@@ -749,6 +749,63 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
+def test_bootstrap_hides_admin_and_switched_off_routes_from_a_visitor_who_is_not_signed_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    monkeypatch.setattr(spa, "client_flags", lambda request, user: {"guards": {}})
+    monkeypatch.setattr(spa, "GUARDS", {"always_off": lambda: False})
+    monkeypatch.setattr(spa, "REQUEST_GUARDS", {"seat": lambda request, user: user is not None})
+    seated = spa.SpaRoute(path="/seat", spa=True, title="Seat", chrome="app", admin=False, guard="seat")
+    routes = [*ROUTES, seated]
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "query_string": b"",
+            "headers": [],
+            "route": SimpleNamespace(path="/"),
+            "app": SimpleNamespace(state=SimpleNamespace()),
+        }
+    )
+
+    def listed(user: dict | None, current: spa.SpaRoute = ROUTES[2]) -> list[str]:
+        data = spa.build_bootstrap(user, "tok", current, routes, request=request)
+        return [r["path"] for r in data["routes"]]
+
+    assert listed(None) == ["/me"]
+    assert listed(None, ROUTES[1]) == ["/admin/gated", "/me"]
+    assert listed(PLAIN_USER) == [r.path for r in routes]
+    assert listed(ADMIN_USER) == [r.path for r in routes]
+
+
+def test_the_anonymous_route_list_agrees_with_the_real_route_table_and_guards() -> None:
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/login",
+            "query_string": b"",
+            "headers": [],
+            "app": SimpleNamespace(state=SimpleNamespace()),
+        }
+    )
+    current = next(r for r in spa.SPA_ROUTES if r.path == "/login")
+    listed = [r for r in spa.listed_routes(spa.SPA_ROUTES, current, None, request) if r is not current]
+    assert [r.path for r in listed if r.admin] == []
+    assert [r.path for r in listed if r.guard in spa.GUARDS and not spa.GUARDS[r.guard]()] == []
+    assert [r.path for r in listed if r.guard in spa.REQUEST_GUARDS] == []
+    assert any(r.admin for r in spa.SPA_ROUTES) and len(listed) < len(spa.SPA_ROUTES) - 1
+
+
 def test_client_flags_answer_every_page_check_the_shell_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "GUARDS", {"on": lambda: True, "off": lambda: False, "broken": lambda: 1 / 0})
     monkeypatch.setattr(spa, "REQUEST_GUARDS", {"chat": lambda request, user: user is not None})

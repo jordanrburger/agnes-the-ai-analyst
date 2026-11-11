@@ -79,7 +79,7 @@ def _run_concurrently(file_ids: list[str]) -> dict[str, str]:
 
 
 def test_concurrent_ingests_of_one_collection_serialize(e2e_env, tmp_path, monkeypatch, memory_coordination):
-    from src.ingest import runner, tabular
+    from src.ingest import tabular
     from src.ingest.collection_lock import master_view_answers
     from src.repositories import corpus_files_repo
 

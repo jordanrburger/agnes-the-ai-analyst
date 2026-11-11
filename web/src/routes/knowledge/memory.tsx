@@ -50,13 +50,14 @@ import {
   memoryAskVocabulary,
   memoryFacets,
   memoryGroupings,
-  APPLIES_TO,
   layerOf,
+  reachesWord,
   metaLine,
   type KnowledgeMemoryRow,
 } from '../../features/knowledge/memoryGroups'
 import { knowledgeHeader, knowledgePath } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
+import { learnedChecksOn } from '../../features/knowledge/learnedChecks'
 
 interface KnowledgeMemorySearch {
   q?: string
@@ -74,7 +75,10 @@ export const Route = createFileRoute('/knowledge/memory')({
 const NONE_FOLDED: ReadonlySet<string> = new Set()
 const panelHref = (itemId: string) => `${knowledgePath('memory')}?sel=${encodeURIComponent(itemId)}`
 
-const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<KnowledgeMemoryRow>[] => [
+const columnsFor = (
+  onOpen: (row: KnowledgeMemoryRow) => void,
+  checks: boolean,
+): Column<KnowledgeMemoryRow>[] => [
   {
     id: 'name',
     header: 'Learned',
@@ -103,12 +107,12 @@ const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<Knowledge
   ),
   textColumn(
     'applies',
-    APPLIES_TO,
+    reachesWord(checks),
     (row: KnowledgeMemoryRow) => layerOf(row.item),
     WIDTH.kind,
     HIDE_BELOW.updated,
   ),
-  statusColumn((row: KnowledgeMemoryRow) => row.mark, { tone: 'draft', label: 'Not reviewed' }),
+  statusColumn((row: KnowledgeMemoryRow) => row.mark, null),
   updatedColumn((row: KnowledgeMemoryRow) => row.item.updated_at),
 ]
 
@@ -128,9 +132,13 @@ function KnowledgeMemoryRoute() {
   const list = useQuery({ queryKey: MEMORY_QUERY_KEY, queryFn: () => client.list() })
   const role = list.data?.role ?? 'member'
   const reviewer = role !== 'member'
-  const review = useCuratorReview(api, reviewer)
+  const review = useCuratorReview(api, reviewer, bootstrap)
   const isAdmin = role === 'admin'
-  const rows = useMemo(() => list.data?.items.map(fromMemoryItem), [list.data])
+  const checks = learnedChecksOn(bootstrap)
+  const rows = useMemo(
+    () => list.data?.items.map((item) => fromMemoryItem(item, { checks })),
+    [list.data, checks],
+  )
 
   const areaLinks = useMemo(() => {
     const links = new Map<string, string>()
@@ -205,7 +213,7 @@ function KnowledgeMemoryRoute() {
         searchText: (row: KnowledgeMemoryRow) => row.searchText,
       }}
       ask={{
-        vocabulary: memoryAskVocabulary(),
+        vocabulary: memoryAskVocabulary({ checks }),
         apply: (intent) => {
           setSelection(memoryAskSelection(intent))
           void navigate({
@@ -217,7 +225,7 @@ function KnowledgeMemoryRoute() {
       }}
       facets={{
         label: 'Filter memory',
-        list: memoryFacets(rows ?? []),
+        list: memoryFacets(rows ?? [], { checks }),
         selection,
         noun: 'memory item',
         onChange: setSelection,
@@ -240,7 +248,7 @@ function KnowledgeMemoryRoute() {
         error: list.error,
       }}
       body={{
-        columns: withPanel(columnsFor(open), Boolean(search.sel)),
+        columns: withPanel(columnsFor(open, checks), Boolean(search.sel)),
         rowKey: (row: KnowledgeMemoryRow) => row.key,
         rowActions: {
           menu: (row: KnowledgeMemoryRow) => [

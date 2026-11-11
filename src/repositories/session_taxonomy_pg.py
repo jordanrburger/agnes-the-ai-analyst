@@ -72,7 +72,8 @@ def _window_conversations(window_on: WindowOn = "conversation_end") -> str:
         "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
         "AS attributed FROM session_conversation_paths p "
         "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-        f"WHERE f.is_probe IS FALSE AND f.{window_on} >= :since AND f.{window_on} < :until "
+        f"WHERE f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
+        f"AND f.{window_on} >= :since AND f.{window_on} < :until "
         f"AND {not_private_sql('f')}"
     )
 

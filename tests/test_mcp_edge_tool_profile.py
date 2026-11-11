@@ -50,7 +50,7 @@ def _as_client(client_id):
 
 
 def _context():
-    scope = {"state": {edge.STATE_KEY: edge.EdgeIdentity("sub-1", "a@example.com", USER, "ray-9")}}
+    scope = {"state": {edge.STATE_KEY: edge.EdgeIdentity("sub-1", "a@example.com", USER, "ray-9", "203.0.113.9")}}
     request = SimpleNamespace(scope=scope, headers={})
     return SimpleNamespace(request_context=SimpleNamespace(request=request), transport=None)
 
@@ -107,7 +107,8 @@ def test_edge_refused_write_and_audited_read(seeded_app, edge_config):
     assert params["edge_subject"] == "sub-1"
     assert params["edge_request_id"] == "ray-9"
     assert params["client"] == "edge"
-    assert set(params) == {"tool", "args_hash", "client", "edge_subject", "edge_request_id"}
+    assert params["edge_client_ip"] == "203.0.113.9"
+    assert set(params) == {"tool", "args_hash", "client", "edge_subject", "edge_request_id", "edge_client_ip"}
 
 
 def test_non_edge_caller_is_unchanged(seeded_app, edge_config):

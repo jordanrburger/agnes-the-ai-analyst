@@ -5,6 +5,9 @@ import { AppLink, ChoiceList, DialogShell, IconButton, StatusMark, useNarrow } f
 import { KindTile } from '../../patterns/KindTile'
 import { AiBeam, useMotionEnv } from '../../patterns/motion'
 import { knowledgeStatus } from './KnowledgeStatus'
+import { useRouter } from '@tanstack/react-router'
+import type { Bootstrap } from '../../bootstrap'
+import { learnedChecksOn } from './learnedChecks'
 
 type Concept = 'topic' | 'trust' | 'status' | 'review' | 'applies'
 
@@ -136,11 +139,16 @@ const TIMELINE = [
   { tone: 'nothing-new', label: 'Checked', note: 'Still holds against the data' },
 ] as const
 
-function StatusScene() {
+const timelineFor = (checks: boolean) =>
+  checks
+    ? TIMELINE.map((t) => (t.label === 'Checked' ? { ...t, label: 'Verified' as const } : t))
+    : TIMELINE
+
+function StatusScene({ checks = false }: { checks?: boolean }) {
   return (
     <div className="brain-scene brain-scene--flow">
       <ol className="brain-scene__timeline">
-        {TIMELINE.map((t, i) => (
+        {timelineFor(checks).map((t, i) => (
           <li key={t.label} className="brain-scene__in" style={at(i)}>
             {status(t.tone, t.label)}
             <em>{t.note}</em>
@@ -276,11 +284,31 @@ const STEPS: readonly Step[] = [
   },
 ]
 
+const stepsFor = (checks: boolean): readonly Step[] =>
+  checks
+    ? STEPS.map((s) =>
+        s.value === 'applies'
+          ? {
+              ...s,
+              title: 'Who it reaches',
+              tag: 'Reaches',
+              explain:
+                'Most knowledge reaches the whole company or one team. Notes that are only for you live in Settings › Memory.',
+            }
+          : s.value === 'status'
+            ? { ...s, scene: <StatusScene checks /> }
+            : s,
+      )
+    : STEPS
+
 export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState<Concept>('topic')
   const narrow = useNarrow()
-  const step = STEPS.find((s) => s.value === picked) ?? STEPS[0]!
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
+  const bootstrap = (router?.options.context as { bootstrap?: Bootstrap } | undefined)?.bootstrap
+  const steps = stepsFor(learnedChecksOn(bootstrap))
+  const step = steps.find((s) => s.value === picked) ?? steps[0]!
   const stage = (
     <section aria-label={step.title} className="brain-stage" data-concept={step.value}>
       <div className="brain-stage__caption" key={`${step.value}-caption`}>
@@ -338,7 +366,7 @@ export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
               onChange={setPicked}
               describe="always"
               followHover={!narrow}
-              items={STEPS.map((s) => ({
+              items={steps.map((s) => ({
                 value: s.value,
                 title: s.title,
                 description: s.description,

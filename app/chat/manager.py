@@ -678,7 +678,7 @@ def vertex_background_env(llm_provider: str) -> dict[str, str]:
 def copilot_runner_policy(
     agent_id: str | None, *, surface: str = "web", session_id: str | None = None, config: Any = None
 ) -> dict[str, Any]:
-    from app.chat.copilot_policy import current_model_policy, current_routing_policy
+    from app.chat.copilot_policy import ANTHROPIC_WIRE, current_model_policy, current_routing_policy, purpose_for
     from src.repositories import agents_repo
 
     if session_id is not None and surface == Surface.API.value:
@@ -690,9 +690,9 @@ def copilot_runner_policy(
     repo = agents_repo()
     agent = repo.get_by_id(agent_id, include_managed=True) if agent_id else None
     pinned = agent.get("model") if agent and agent.get("deleted_at") is None else None
-    purpose = "work" if surface == Surface.API.value else "conversation"
-    policy: dict[str, Any] = current_model_policy(purpose=purpose, pinned_model=pinned, config=config).as_dict()
-    automatic = current_routing_policy(config) if not pinned else None
+    selected = current_model_policy(purpose=purpose_for(surface), pinned_model=pinned, config=config)
+    policy: dict[str, Any] = selected.as_dict()
+    automatic = current_routing_policy(config) if not pinned and selected.wire == ANTHROPIC_WIRE else None
     if automatic is not None:
         policy.update(automatic.tiers["light"].as_dict())
         policy["copilot_routing"] = {"max_changes": automatic.max_changes}
@@ -916,6 +916,8 @@ def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | N
         return "slack_routed" if agent_id else "slack_thread"
     if surface == Surface.SLACK_DM:
         return "slack_dm"
+    if surface == Surface.TEAMS_THREAD:
+        return "teams_thread"
     return "teams_dm" if surface == Surface.TEAMS_DM else None
 
 
@@ -1066,6 +1068,7 @@ class LiveSession:
     prompt_free_approvals: set = field(default_factory=set)
     critical_approvals: set = field(default_factory=set)
     critical_consents: set = field(default_factory=set)
+    sharing_approvals: set = field(default_factory=set)
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
@@ -1678,6 +1681,7 @@ class ChatManager:
         self._prewarm_started_at: dict[str, float] = {}
         self._prewarm_inflight: set[str] = set()
         self._prewarm_tasks: set[asyncio.Task] = set()
+        self._background_tasks: set[asyncio.Task] = set()
         self._prewarm_fast_ids: set[str] = set()
         self._audit_writes: set[asyncio.Task] = set()
         self._runner_installs: set[asyncio.Task] = set()
@@ -5785,10 +5789,15 @@ class ChatManager:
             live.linger_task.cancel()
         live.linger_task = None
 
+    def _spawn_background(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
     def _on_all_sinks_gone(self, live: LiveSession) -> None:
         if self._config.on_detach == "kill":
             if not self._agent_job_turns.holds_chat(live.chat_id):
-                asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+                self._spawn_background(self.kill(live.chat_id, reason="ws_disconnect"))
                 return
             self._cancel_linger(live)
             live.linger_task = asyncio.create_task(self._kill_after_bound_turns(live))
@@ -5944,6 +5953,7 @@ class ChatManager:
             current_routing_policy,
             fast_conversation_allowed,
         )
+        from app.chat.copilot_providers import default_model
         from app.chat.copilot_routing import current_ready
         from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
 
@@ -5974,7 +5984,7 @@ class ChatManager:
             and current_routing_policy(self._config) is not None
         ):
             agent = agents_repo().get_by_id(session.agent_id, include_managed=True) if session.agent_id else None
-            if agent is not None and agent.get("model"):
+            if (agent is not None and agent.get("model")) or default_model(session.surface) is not None:
                 return (session.relay_protocol_version or 0) >= RELAY_PROTOCOL_VERSION
             if session.relay_protocol_version != COPILOT_ROUTING_PROTOCOL_VERSION:
                 return False
@@ -6908,7 +6918,7 @@ class ChatManager:
         if live.linger_task is not None and not live.linger_task.done():
             live.linger_task.cancel()
         for entry in list(live.sinks):
-            asyncio.create_task(self._safe_close(entry.sink))
+            self._spawn_background(self._safe_close(entry.sink))
         live.sinks = []
 
     async def add_sink(
@@ -7742,6 +7752,7 @@ class ChatManager:
                 self._ensure_background_deadline(live, background)
         if fixed:
             policy.pop("copilot_routing", None)
+            policy.pop("copilot_wire", None)
             policy.update(FAST_CONVERSATION_MODEL_POLICY.as_dict())
             policy["copilot_fast_conversation"] = True
             from app.chat.copilot_background_runs import enabled
@@ -8356,6 +8367,7 @@ class ChatManager:
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
                 live.critical_consents.discard(frame.get("request_id"))
+                live.sharing_approvals.discard(frame.get("request_id"))
                 if frame.get("request_id") in live.critical_approvals:
                     live.critical_approvals.discard(frame.get("request_id"))
                     if frame.get("decision") not in ("allow", "allow_session"):
@@ -9183,7 +9195,7 @@ class ChatManager:
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
-            asyncio.create_task(self._safe_close(entry.sink))
+            self._spawn_background(self._safe_close(entry.sink))
         # A dead-sink sweep can be the moment the LAST sink disappears (e.g.
         # a co-drive joiner's socket died without a clean detach_sink). Fire
         # the same on-detach policy detach_sink would have, or the session
@@ -9520,6 +9532,23 @@ class ChatManager:
             await self._respawn_native_runner_for_profile_change(live)
             live.native_exec_fingerprint = current
 
+    async def _leave_fast_conversation_for_fixed_model(self, live: LiveSession) -> None:
+        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, claude_tiers
+        from app.chat.copilot_providers import default_model
+
+        if live.expected_runner_protocol != FAST_CONVERSATION_PROTOCOL_VERSION or not live.agent_id:
+            return
+        agent = await asyncio.to_thread(agents_repo().get_by_id, live.agent_id, include_managed=True)
+        if (
+            not (agent and agent.get("model"))
+            and await asyncio.to_thread(default_model, live.surface) is None
+            and await asyncio.to_thread(claude_tiers, self._config)
+        ):
+            return
+        logger.info("%s no longer runs on Claude's tiers; replacing its fast executor before this turn", live.chat_id)
+        async with live.native_profile_lock:
+            await self._respawn_native_runner_for_profile_change(live)
+
     async def _sync_native_uploads(self, live: LiveSession) -> None:
         if getattr(self._provider, "provides_own_credentials", False) is True or live.session_dir is None:
             return
@@ -9822,6 +9851,7 @@ class ChatManager:
         # runner (a pin edit, B7) — likewise outside `_stdin_lock` below.
         await self._require_current_session_plugins(live)
         await self._enforce_companion_turn(live, sender_email)
+        await self._leave_fast_conversation_for_fixed_model(live)
         await self._refresh_native_exec_profile(live)
         await self._sync_native_uploads(live)
         await self._refuse_cancelled_delivery(live, turn_id)
@@ -11017,12 +11047,17 @@ class ChatManager:
             critical = await asyncio.to_thread(
                 approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")
             )
+            sharing = critical and await asyncio.to_thread(
+                approval_level.opens_sharing, frame.get("tool"), arguments, frame.get("command")
+            )
         except Exception:
             logger.warning("approval level classification failed for session %s", live.chat_id, exc_info=True)
-            critical = True
+            critical, sharing = True, False
         if critical:
             live.critical_approvals.add(request_id)
             frame["allow_session"] = False
+        if sharing:
+            live.sharing_approvals.add(request_id)
 
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
@@ -11038,6 +11073,7 @@ class ChatManager:
                 by_person
                 and decision == "allow"
                 and request_id in live.critical_approvals
+                and request_id in live.sharing_approvals
                 and request_id not in live.critical_consents
             )
             if consents:
@@ -12564,6 +12600,10 @@ class ChatManager:
         channel_seat = await self._guard_channel_delivery(chat_id, turn_id, sender_email)
         if turn_id is None and not channel_seat and is_clear_command(text):
             return await self.clear_context(chat_id, sender_email=sender_email, client_msg_id=client_msg_id)
+        if content_refusal(text) is not None:
+            resident = self._live.get(chat_id)
+            sender = sender_email or (resident.user_email if resident is not None else "")
+            await self._enforce_sender_limits(sender, chat_id, resident, text=text)
         await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
         if live is not None:
@@ -14730,6 +14770,22 @@ def is_blank_message(text: str) -> bool:
     return not text.replace("\ufeff", "").strip()
 
 
+def content_refusal(text: str) -> dict[str, Any] | None:
+    from app.instance_config import chat_message_max_chars
+
+    if is_blank_message(text):
+        return {"type": "error", "kind": "message_empty", "message": "Type a message to send."}
+    max_chars = chat_message_max_chars()
+    if len(text) > max_chars:
+        return {
+            "type": "error",
+            "kind": "message_too_long",
+            "message": f"Message exceeds {max_chars:,} characters. Upload longer documents as files.",
+            "max_chars": max_chars,
+        }
+    return None
+
+
 class CompanionTurnRefused(RuntimeError):
     """``enforce_profile_access`` refused a companion turn. A ``RuntimeError``
     whose text is ``companion_access_revoked`` (a ``SENDER_LIMIT_REASONS``
@@ -14918,24 +14974,11 @@ async def enforce_sender_limits(
     api-role thin producer passes nothing (no local socket to put it on).
     The raised ``RuntimeError`` reasons are unchanged either way.
     """
-    from app.instance_config import chat_message_max_chars
-
-    if text is not None and is_blank_message(text):
+    refusal = content_refusal(text) if text is not None else None
+    if refusal is not None:
         if on_limit is not None:
-            await on_limit({"type": "error", "kind": "message_empty", "message": "Type a message to send."})
-        raise RuntimeError("message_empty")
-    max_chars = chat_message_max_chars()
-    if text is not None and len(text) > max_chars:
-        if on_limit is not None:
-            await on_limit(
-                {
-                    "type": "error",
-                    "kind": "message_too_long",
-                    "message": f"Message exceeds {max_chars:,} characters. Upload longer documents as files.",
-                    "max_chars": max_chars,
-                }
-            )
-        raise RuntimeError("message_too_long")
+            await on_limit(refusal)
+        raise RuntimeError(refusal["kind"])
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).

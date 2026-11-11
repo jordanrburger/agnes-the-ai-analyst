@@ -288,11 +288,14 @@ __all__ = [
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
+    "powerbi_sync_groups_repo",
+    "sync_writer_watermarks_repo",
     "source_enforcement_snapshot_repo",
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_deployments_repo",
+    "data_app_jobs_repo",
     "data_app_usage_repo",
     "data_app_collaborators_repo",
     "data_app_files_repo",
@@ -310,6 +313,7 @@ __all__ = [
     "product_events_repo",
     "ops_export_repo",
     "artifact_access_requests_repo",
+    "artifact_ownership_transfers_repo",
     "artifact_comments_repo",
     "design_systems_repo",
     "content_system_example_imports_repo",
@@ -319,7 +323,9 @@ __all__ = [
     "artifact_visits_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
+    "data_app_alerts_repo",
     "data_app_user_tags_repo",
+    "data_app_scaling_decisions_repo",
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
@@ -402,6 +408,7 @@ __all__ = [
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
     "teams_identities_repo",
+    "teams_threads_repo",
 ]
 
 
@@ -1166,6 +1173,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "group_sync_state": {
         PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
     },
+    "powerbi_sync_groups": {
+        PG: ("src.repositories.powerbi_sync_groups_pg", "PowerBiSyncGroupsPgRepository"),
+    },
+    "sync_writer_watermarks": {
+        PG: ("src.repositories.sync_writer_watermarks_pg", "SyncWriterWatermarksPgRepository"),
+    },
     "source_enforcement_snapshot": {
         PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
     },
@@ -1183,6 +1196,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
+    },
+    "data_app_jobs": {
+        PG: ("src.repositories.data_app_jobs_pg", "DataAppJobsPgRepository"),
     },
     "data_app_usage": {
         PG: ("src.repositories.data_app_usage_pg", "DataAppUsagePgRepository"),
@@ -1227,6 +1243,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_access_requests": {
         PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
     },
+    "artifact_ownership_transfers": {
+        PG: ("src.repositories.artifact_ownership_transfers_pg", "ArtifactOwnershipTransfersPgRepository"),
+    },
     "notifications_inbox": {
         PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
     },
@@ -1265,8 +1284,14 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_user_tags": {
         PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
     },
+    "data_app_alerts": {
+        PG: ("src.repositories.data_app_alerts_pg", "DataAppAlertsPgRepository"),
+    },
     "data_app_user_tags": {
         PG: ("src.repositories.data_app_user_tags_pg", "DataAppUserTagsPgRepository"),
+    },
+    "data_app_scaling_decisions": {
+        PG: ("src.repositories.data_app_scaling_decisions_pg", "DataAppScalingDecisionsPgRepository"),
     },
     # Artifact watches (migration 0159_artifact_watches) — POSTGRES-ONLY,
     # A3 ratchet: brand-new app-state table, no DuckDB backend.
@@ -1520,6 +1545,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "teams_identities": {
         PG: ("src.repositories.teams_identities_pg", "TeamsIdentitiesPgRepository"),
+    },
+    "teams_threads": {
+        PG: ("src.repositories.teams_threads_pg", "TeamsThreadsPgRepository"),
     },
 }
 
@@ -2308,6 +2336,14 @@ def group_sync_state_repo() -> Any:
     return _build("group_sync_state")
 
 
+def powerbi_sync_groups_repo() -> Any:
+    return _build("powerbi_sync_groups")
+
+
+def sync_writer_watermarks_repo() -> Any:
+    return _build("sync_writer_watermarks")
+
+
 def source_enforcement_snapshot_repo() -> Any:
     return _build("source_enforcement_snapshot")
 
@@ -2330,6 +2366,10 @@ def data_app_files_repo() -> Any:
 
 def data_app_deployments_repo() -> Any:
     return _build("data_app_deployments")
+
+
+def data_app_jobs_repo() -> Any:
+    return _build("data_app_jobs")
 
 
 def data_app_usage_repo() -> Any:
@@ -2360,6 +2400,10 @@ def ops_export_repo() -> Any:
 def artifact_access_requests_repo() -> Any:
     """Artifact access requests (PG-only)."""
     return _build("artifact_access_requests")
+
+
+def artifact_ownership_transfers_repo() -> Any:
+    return _build("artifact_ownership_transfers")
 
 
 def notifications_inbox_repo() -> Any:
@@ -2421,8 +2465,16 @@ def artifact_user_tags_repo() -> Any:
     return _build("artifact_user_tags")
 
 
+def data_app_alerts_repo() -> Any:
+    return _build("data_app_alerts")
+
+
 def data_app_user_tags_repo() -> Any:
     return _build("data_app_user_tags")
+
+
+def data_app_scaling_decisions_repo() -> Any:
+    return _build("data_app_scaling_decisions")
 
 
 def artifact_watches_repo() -> Any:
@@ -2759,6 +2811,10 @@ def voice_dtmf_failures_repo() -> Any:
 
 def teams_identities_repo() -> Any:
     return _build("teams_identities")
+
+
+def teams_threads_repo() -> Any:
+    return _build("teams_threads")
 
 
 def artifact_pages_repo() -> Any:

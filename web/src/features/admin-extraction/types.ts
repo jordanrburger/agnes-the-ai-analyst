@@ -132,9 +132,21 @@ export interface CompletenessRow {
   status: string
 }
 
+export interface UncoveredFolder {
+  drive_id: string
+  parent_id: string
+  parent_path: string
+  item_id: string
+  name: string
+  path: string
+  scoped_siblings: number
+  nested_scopes: number
+}
+
 export interface CompletenessBody {
   rows: CompletenessRow[]
   total: CompletenessRow
+  uncovered_folders?: UncoveredFolder[]
   provisional?: boolean
   cached?: boolean
   as_of?: string | null

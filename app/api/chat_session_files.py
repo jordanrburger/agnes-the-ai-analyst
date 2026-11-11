@@ -2058,7 +2058,11 @@ async def publish_session_file(
             raise _unsupported_type_415(name)
         if upload.stat().st_size > max_bytes:
             raise HTTPException(
-                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+                status_code=413,
+                detail=(
+                    f"File exceeds the {max_bytes / 1048576:g} MiB artifacts limit; split the document, "
+                    "or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config."
+                ),
             )
         data = await asyncio.to_thread(upload.read_bytes)
     elif _files_source(cfg) == "engine":
@@ -2078,7 +2082,11 @@ async def publish_session_file(
             )
         except EngineFileTooLarge:
             raise HTTPException(
-                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+                status_code=413,
+                detail=(
+                    f"File exceeds the {max_bytes / 1048576:g} MiB artifacts limit; split the document, "
+                    "or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config."
+                ),
             ) from None
         except EngineFilesUnavailable:
             logger.warning("chat_session_files: engine fetch unavailable for session %s", chat_id, exc_info=True)
@@ -2093,7 +2101,11 @@ async def publish_session_file(
             raise _unsupported_type_415(name)
         if resolved.stat().st_size > max_bytes:
             raise HTTPException(
-                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+                status_code=413,
+                detail=(
+                    f"File exceeds the {max_bytes / 1048576:g} MiB artifacts limit; split the document, "
+                    "or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config."
+                ),
             )
         data = await asyncio.to_thread(resolved.read_bytes)
 
