@@ -18,6 +18,7 @@ instead of requiring a manual invocation.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -26,7 +27,15 @@ import pytest
 
 HARNESS = Path("tests/test_auto_upgrade_role_split.sh")
 
-GROUPS = ("basic", "gc-defer", "host-artifacts", "provider", "native", "handoff")
+
+def _harness_groups() -> tuple[str, ...]:
+    match = re.search(r"^group_names=\(([^)]*)\)$", HARNESS.read_text(encoding="utf-8"), re.MULTILINE)
+    if match is None or not match.group(1).split():
+        raise RuntimeError(f"no group_names=(...) line in {HARNESS}; the harness groups cannot be collected")
+    return tuple(match.group(1).split())
+
+
+GROUPS = _harness_groups()
 
 # Host-side artifacts the VM runs: the ops scripts plus the boot startup
 # template that seeds them. Every one of these is refreshed from the pinned
@@ -77,18 +86,6 @@ def test_role_split_rolling_recreate_and_data_refresh_defer(group):
         )
 
     env = {**os.environ, "PATH": f"{Path(bash4).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
-    listed = subprocess.run(
-        [bash4, str(HARNESS), "--list-groups"],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-        check=False,
-    )
-    assert listed.stdout.split() == list(GROUPS), (
-        f"harness groups {listed.stdout.split()} differ from the wrapper's {list(GROUPS)}; "
-        "a group missing here would silently lose its scenarios"
-    )
     try:
         proc = subprocess.run(
             [bash4, str(HARNESS), group],
