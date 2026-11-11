@@ -426,7 +426,8 @@ RULES: tuple[Rule, ...] = (
         lambda s, now: s.release_cut and s.ejection is not None,
         "The merge queue took release cut #{n} out ({ejection}). Read the merge-group run: gh run list --workflow "
         "ci.yml --event merge_group --limit 5. A cut goes back in by gh pr merge, never by armed auto-merge: the release orchestrator "
-        "(agnes-release) requeues a back-merge from release-branch-cut.yml itself, a person any other cut. "
+        "(agnes-release) requeues a back-merge from release-branch-cut.yml itself, except after a manual or unknown "
+        "removal, which is a person's decision like any other cut. "
         + TELL
         + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood, its required checks are "
         "green and, after a failed-checks ejection, ejection-retest passed on this head (or the queue-retry label "
