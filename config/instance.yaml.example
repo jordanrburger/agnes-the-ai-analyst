@@ -519,6 +519,7 @@ auth:
 #   sensitivity:              # score each session per category (rollout switch,
 #     enabled: false          # off by default; needs session_analysis on)
 #     thresholds_version: 1   # raise it when you change a threshold or a definition
+#     not_saved_hold_days: 7  # days a not_saved session stays before its content is erased
 #     categories:
 #       mnpi:
 #         definition: "material non-public information about the organization"

@@ -785,6 +785,7 @@ its absence is a clean fallback, not an error.
 |------|----------------------|---------|----------|
 | Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `true` | `get_session_analysis_clustering_config()` |
 | Session sensitivity config (`None` = off) | `session_analysis.sensitivity.enabled` | `false` | `get_session_sensitivity_config()` |
+| Days a `not_saved` session is kept before its content is erased (1 to 3650; `0` while scoring is off) | `session_analysis.sensitivity.not_saved_hold_days` | `7` | `get_session_sensitivity_hold_days()` |
 
 Nested under, and a separate gate from, `session_analysis.enabled` above,
 and on by default whenever that is on; set it to `false` to keep facets

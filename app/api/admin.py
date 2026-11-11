@@ -23836,6 +23836,7 @@ async def run_retention_prune(
         get_chat_feedback_retention_days,
         get_llm_calls_retention_days,
         get_llm_usage_retention_days,
+        get_session_sensitivity_hold_days,
         get_session_transcripts_retention_days,
         get_sync_history_retention_days,
         get_web_journey_retention_days,
@@ -23860,6 +23861,7 @@ async def run_retention_prune(
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
         "otlp_inbox": TELEMETRY_BATCH_RETENTION_DAYS,
         "session_analysis_orphans": SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
+        "session_not_saved": get_session_sensitivity_hold_days(),
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)

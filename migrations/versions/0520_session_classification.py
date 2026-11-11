@@ -31,6 +31,7 @@ def upgrade() -> None:
         sa.Column("override_decision", sa.String(), nullable=True),
         sa.Column("override_by", sa.String(), nullable=True),
         sa.Column("override_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("purged_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("source", "thread_id"),
         sa.CheckConstraint(
             "decision in ('normal', 'restricted', 'not_saved')", name="ck_session_classification_decision"

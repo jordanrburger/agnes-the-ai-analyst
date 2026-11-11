@@ -4348,6 +4348,22 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
     return SensitivityConfig(version=version, categories=categories or dict(SENSITIVITY_DEFAULT_CATEGORIES))
 
 
+SENSITIVITY_NOT_SAVED_HOLD_DAYS_DEFAULT = 7
+
+
+def get_session_sensitivity_hold_days() -> int:
+    if get_session_sensitivity_config() is None:
+        return 0
+    return clamped_int(
+        get_value(
+            "session_analysis", "sensitivity", "not_saved_hold_days", default=SENSITIVITY_NOT_SAVED_HOLD_DAYS_DEFAULT
+        ),
+        default=SENSITIVITY_NOT_SAVED_HOLD_DAYS_DEFAULT,
+        lo=1,
+        hi=3650,
+    )
+
+
 APPROVAL_POLICIES = ("review", "auto")
 MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
 MEMORY_CHECK_BUDGET_BOUNDS = (5.0, 0.0, 1000.0)

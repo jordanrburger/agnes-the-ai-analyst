@@ -88,3 +88,26 @@ class SessionClassificationPgRepository:
                 )
             )
             return {row.thread_id: row.user_id for row in rows}
+
+    def due_for_purge(self, before: datetime, limit: int) -> list[dict[str, Any]]:
+        effective = sa.func.coalesce(_TABLE.c.override_decision, _TABLE.c.decision)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.select(_TABLE.c.source, _TABLE.c.thread_id, _TABLE.c.user_id)
+                .where(
+                    effective == "not_saved",
+                    _TABLE.c.purged_at.is_(None),
+                    _TABLE.c.classified_at < before,
+                )
+                .order_by(_TABLE.c.classified_at)
+                .limit(limit)
+            )
+            return [dict(row) for row in rows.mappings()]
+
+    def mark_purged(self, source: str, thread_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(_TABLE)
+                .where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
+                .values(purged_at=sa.func.now())
+            )

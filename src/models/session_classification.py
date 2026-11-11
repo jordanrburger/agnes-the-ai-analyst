@@ -28,6 +28,7 @@ class SessionClassification(Base):
     override_decision: Mapped[str | None] = mapped_column(String, nullable=True)
     override_by: Mapped[str | None] = mapped_column(String, nullable=True)
     override_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint("decision in ('normal', 'restricted', 'not_saved')", name="ck_session_classification_decision"),
