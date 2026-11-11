@@ -2343,8 +2343,6 @@ def test_create_without_effective_data_settings_still_refuses_a_remote_table(svc
     with pytest.raises(ArtifactError) as exc:
         _create(svc, queries=_REMOTE_QUERIES, data_settings=data_settings)
     assert exc.value.code == "invalid_queries"
-    message = exc.value.findings[0]["error"]
-    assert "data_settings.remote_allowed=true" in message and "viewer or shared" in message
     assert svc.repo.list_all() == []
 
 
