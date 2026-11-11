@@ -402,7 +402,11 @@ def validate_manifest(
     remote_rows = _remote_rows(catalog) if not remote_allowed else []
     sql_limit = max_sql_bytes()
     rows_fingerprint = _rows_fingerprint(remote_rows)
-    remote_hint = "turn on 'allow remote tables' in the artifact's data settings to query it"
+    remote_hint = (
+        "allow remote tables: send data_settings.remote_allowed=true when creating "
+        "(agnes artifact create --remote --mode viewer), or run agnes artifact data-settings <id> --remote "
+        "on an existing artifact; live data also needs data_mode viewer or shared"
+    )
     remote_ids = {str(r.get("id")) for r in remote_rows}
     resolved: list[Query] = []
     for index, query in enumerate(manifest.queries):

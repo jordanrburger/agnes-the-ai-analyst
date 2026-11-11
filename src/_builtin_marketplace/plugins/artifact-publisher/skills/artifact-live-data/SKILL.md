@@ -155,7 +155,8 @@ Checked when you publish and again at every refresh:
   DATABASE` and file-reading functions (`read_*`, `glob`, `parquet_scan`,
   …) are refused.
 - A query on a remote (warehouse) table is refused unless the artifact's
-  `remote_allowed` is on — see the publish order below.
+  `remote_allowed` is on — send it in `data_settings` when creating (see the
+  publish order below).
 - The query never decides who sees what: it runs as the service account
   (`shared`) or the reader (`viewer`), and that identity's catalog access
   and row/column policies filter the result.
@@ -234,14 +235,20 @@ is queued automatically when queries and settings are valid. A new version
 whose queries are unchanged keeps its numbers; changed queries run again on
 the next read (viewer) or are queued on publish (shared).
 
-**Remote (warehouse) tables** — creation always validates with remote
-access off, so a remote query in `artifact_create` is refused:
+**Remote (warehouse) tables** — creation validates with remote access off
+unless you send it on, so ask the user first: every refresh may run a billed
+warehouse query. Then one call:
 
-1. Create the artifact WITHOUT `queries`.
-2. Ask the user: every refresh may run a billed warehouse query. Then
-   `artifact_data_settings(id, remote_allowed=True, data_mode=...)`.
-3. Publish a new version WITH the queries:
-   `artifact_update(id, base_version=<head_version>, ..., queries=[...])`.
+`artifact_create(..., queries=[...], data_settings={"data_mode": "viewer", "remote_allowed": true})`
+(CLI: `agnes artifact create ... --queries q.json --mode viewer --remote`).
+
+`data_settings` goes through the same gate as `artifact_data_settings`
+(`viewer` needs an approved live-data author; `shared` needs
+`data_identity_user_id` and an account whose audience covers the artifact) and
+a refusal publishes nothing. Without `data_settings` (or with `{}`) a remote
+query is still refused. For an artifact that already exists, use
+`artifact_data_settings(id, remote_allowed=True, data_mode=...)` and then publish
+a new version with the queries.
 
 **Every later version keeps the queries** unless told otherwise: published
 without `queries` (or with `null`), it carries the base version's bundle
