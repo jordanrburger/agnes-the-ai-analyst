@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -197,12 +197,14 @@ def test_an_exhausted_request_budget_reports_not_attempted_and_a_drain_cursor(wo
 
     ids = sorted(world["make"](3))
     real = mod.transfer_ownership_locked
+    clock = [0.0]
 
     def slow(*args, **kwargs):
         out = real(*args, **kwargs)
-        time.sleep(0.2)
+        clock[0] += 1.0
         return out
 
+    monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(mod, "transfer_ownership_locked", slow)
     monkeypatch.setattr(mod, "_budget_s", lambda: 0.1)
     explicit = _reassign(world, ids)
