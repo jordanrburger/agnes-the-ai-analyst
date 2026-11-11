@@ -210,7 +210,13 @@ def effective_rows(rows: Sequence[dict]) -> list[dict]:
     if not rows or not annotations_enabled():
         return [_effective(r, []) for r in rows]
     by_model = active_annotations_by_model([str(r.get("id")) for r in rows if r.get("id")])
-    return [_effective(r, by_model.get(str(r.get("id")), [])) for r in rows]
+    return effective_rows_with(rows, by_model)
+
+
+def effective_rows_with(rows: Sequence[dict], annotations_by_model: dict[str, list[dict]]) -> list[dict]:
+    if not annotations_enabled():
+        return [_effective(r, []) for r in rows]
+    return [_effective(r, annotations_by_model.get(str(r.get("id")), [])) for r in rows]
 
 
 def effective_row(row: dict) -> dict:
