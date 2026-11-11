@@ -1388,3 +1388,64 @@ def test_the_exact_answer_tool_follows_its_own_switch(monkeypatch, switched_on):
     monkeypatch.setattr(instance_config, "get_value", configured)
     assert ("graph_aggregate" in feature_hidden_tool_names()) is not switched_on
 
+
+def test_invoke_409_when_the_source_is_disabled(seeded_app):
+    _seed_two_tools_two_groups()
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(
+        id="src_test", name="test-upstream", transport="stdio", command="/bin/true", args=[], enabled=False
+    )
+    conn.close()
+    with _patch_upstream_call(text="LEAK") as mock:
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 409, r.text
+    assert "disabled or was removed" in r.json()["detail"]
+    mock.assert_not_called()
+
+
+def test_invoke_missing_reader_credential_at_forward_time_is_a_403(seeded_app):
+    from connectors.mcp.client import ReaderCredentialRequired
+
+    _seed_two_tools_two_groups()
+    with _patch_upstream_call(raise_exc=ReaderCredentialRequired("src_test")):
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 403, r.text
+    assert "not connected to 'test-upstream'" in r.json()["detail"]
+
+
+def test_invoke_tool_error_stays_a_200_with_is_error(seeded_app):
+    _seed_two_tools_two_groups()
+    with _patch_upstream_call(text="upstream said no", is_error=True):
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {}, "for_model": True},
+        )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"is_error": True, "text": "upstream said no", "data": None}
+
+
+def test_invoke_429_names_the_wait_in_whole_seconds(seeded_app):
+    from app.api.mcp_policy import reset_rate_buckets_for_tests
+
+    reset_rate_buckets_for_tests()
+    _seed_rate_limited_tool(cap=1)
+    with _patch_upstream_call(text="ok"):
+        for expected in (200, 429):
+            r = seeded_app["client"].post(
+                "/api/mcp/passthrough/tools/rl-up.search/call",
+                headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+                json={"arguments": {}},
+            )
+            assert r.status_code == expected, r.text
+    assert 1 <= int(r.headers["Retry-After"]) <= 61
+    assert "rate limit exceeded" in r.json()["detail"]
+    reset_rate_buckets_for_tests()
