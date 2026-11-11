@@ -490,13 +490,15 @@ def _report(slug: str, name: str, problems: list) -> None:
     report_problems(problem_source(slug), problems, complete=True, label=f"App {name} jobs", url=f"/apps/detail/{slug}")
 
 
-def revoke_running_run_credentials(row: dict) -> None:
+def revoke_running_run_credentials(row: dict) -> bool:
     try:
         repo = data_app_jobs_repo()
     except RequiresPostgresBackend:
-        return
-    for run in repo.running_runs(row["id"]):
+        return False
+    runs = repo.running_runs(row["id"])
+    for run in runs:
         _delete_credentials(run.get("credential_ids"))
+    return bool(runs)
 
 
 def purge_for_app(row: dict) -> int:

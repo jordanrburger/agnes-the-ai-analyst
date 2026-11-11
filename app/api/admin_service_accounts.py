@@ -252,6 +252,16 @@ def _stored_job_scopes(row: dict) -> list[str]:
     return [str(scope) for scope in value] if isinstance(value, list) else []
 
 
+def _revoke_job_runs(account_id: str) -> list[str]:
+    from app.services.data_app_jobs import revoke_running_run_credentials
+
+    slugs: list[str] = []
+    for row in data_apps_repo().list_for_service_account(account_id):
+        if revoke_running_run_credentials(row):
+            slugs.append(str(row["slug"]))
+    return slugs
+
+
 def _clean_job_scopes(requested: list[str] | None) -> list[str]:
     from app.auth.token_scopes import SERVER_MINTED_SCOPES
     from src.data_apps.jobs import jobs_enabled
@@ -551,8 +561,10 @@ async def update_service_account(
             status_code=400, detail="Nothing to change: send active, purpose, owner_group_id or job_scopes"
         )
     repo = users_repo()
-    if job_scopes is not None:
+    stopped_runs: list[str] = []
+    if job_scopes is not None and job_scopes != _stored_job_scopes(account):
         repo.set_service_account_job_scopes(account["id"], job_scopes)
+        stopped_runs = _revoke_job_runs(account["id"])
     revoked_apps: list[str] = []
     if profile:
         owner_group_id = (
@@ -577,6 +589,8 @@ async def update_service_account(
     params: dict[str, Any] = {"email": account["email"], "fields": sorted(payload.model_fields_set)}
     if job_scopes is not None:
         params["job_scopes"] = job_scopes
+    if stopped_runs:
+        params["job_runs_revoked"] = stopped_runs
     if revoked_apps:
         params["bound_apps"] = revoked_apps
     log_safe(user_id=admin["id"], action=action, resource=f"user:{account['id']}", params=params)

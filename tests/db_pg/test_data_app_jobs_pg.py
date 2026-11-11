@@ -470,6 +470,12 @@ def test_a_job_token_reaches_only_its_app_and_the_job_rights_of_its_account(env)
         f"/api/admin/service-accounts/{plain['id']}", json={"job_scopes": ["write:service-problems"]}, headers=admin
     )
     assert changed.json()["job_scopes"] == ["write:service-problems"]
+    _sql("UPDATE data_app_job_runs SET status = 'succeeded' WHERE id = :id", id=run["id"])
+    run, token = job_token(granted["id"])
+    assert client.get("/api/sync/groups", headers=token).status_code == 200
+    taken = client.patch(f"/api/admin/service-accounts/{granted['id']}", json={"job_scopes": []}, headers=admin)
+    assert taken.json()["job_scopes"] == []
+    assert client.get("/api/sync/groups", headers=token).status_code == 401
     env["flags"]["data_app_jobs"] = False
     off = client.patch(f"/api/admin/service-accounts/{plain['id']}", json={"job_scopes": []}, headers=admin)
     assert (off.status_code, off.json()["detail"]["error"]) == (409, "data_app_jobs_disabled")
