@@ -3113,6 +3113,25 @@ def _validate_data_apps_object_store(store: dict[str, Any]) -> None:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+_DATA_APPS_ALERT_BOUNDS = {"cooldown_minutes": (1, 10080), "tests_per_hour": (1, 1000)}
+
+
+def _validate_data_apps_alerts(alerts: Any) -> None:
+    if not isinstance(alerts, dict):
+        raise HTTPException(status_code=422, detail="data_apps.alerts must be an object")
+    for key, value in alerts.items():
+        if key not in _DATA_APPS_ALERT_BOUNDS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"data_apps.alerts.{key} cannot be changed here; only cooldown_minutes and tests_per_hour are",
+            )
+        lower, upper = _DATA_APPS_ALERT_BOUNDS[key]
+        if isinstance(value, bool) or not isinstance(value, int) or not lower <= value <= upper:
+            raise HTTPException(
+                status_code=422, detail=f"data_apps.alerts.{key} must be a whole number from {lower} to {upper}"
+            )
+
+
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("data_apps")
     if patch is None:
@@ -3126,7 +3145,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
     }
-    allowed_top = {"object_store", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
+    allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
     if unknown:
         raise HTTPException(
@@ -3135,7 +3154,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
-                "data_apps.host_memory_reserve_bytes are. "
+                "data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -3151,6 +3170,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             value = patch[key]
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a positive integer")
+    if "alerts" in patch:
+        _validate_data_apps_alerts(patch["alerts"])
     if "object_store" not in patch:
         return
     store = patch["object_store"]
@@ -4555,6 +4576,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "data_apps": (
         "only data_apps.object_store.* (where hosted apps store their files), "
         "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length), "
+        "data_apps.alerts.* (owner alert cooldown and test cap), "
         "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
@@ -4612,6 +4634,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_files_per_app",),
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
+        ("alerts", "cooldown_minutes"),
+        ("alerts", "tests_per_hour"),
         ("deploy_wait_seconds",),
         ("query_cache_seconds",),
         ("host_memory_reserve_bytes",),
@@ -6132,6 +6156,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 14,
             "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
+        },
+        "alerts": {
+            "kind": "object",
+            "hint": (
+                "Owner alerts for hosted apps (needs the Owner alerts for apps switch). Read on every "
+                "alert, so a save applies without a restart."
+            ),
+            "fields": {
+                "cooldown_minutes": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": (
+                        "Minutes during which the same app error, or a failed wake of the app, alerts the "
+                        "owner once (1-10080). A failed deploy always reaches the Agnes bell."
+                    ),
+                },
+                "tests_per_hour": {
+                    "kind": "int",
+                    "default": 10,
+                    "hint": "Most Send test requests per app per hour (1-1000).",
+                },
+            },
         },
         "deploy_wait_seconds": {
             "kind": "int",
@@ -10096,6 +10142,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "My labels on apps: the private labels Artifacts have, on an app's row in the "
                 "Artifacts list, over REST, the CLI and MCP. Needs a Postgres-backed instance. "
                 "OFF by default: staged before every instance gets it."
+            ),
+        },
+        "data_app_owner_alerts_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_owner_alerts_enabled", False),
+            "hint": (
+                "Owner alerts for apps: the owner of an app is told about deploys and app errors on "
+                "the Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs "
+                "a Postgres-backed instance. OFF by default: staged before every instance gets it."
             ),
         },
         "unsaved_changes_guard": {

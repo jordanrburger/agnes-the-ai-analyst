@@ -2215,6 +2215,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_owner_alerts",
+        purpose="rollout",
+        issue=6610,
+        introduced="2026-11-05",
+        config_keys=("features", "data_app_owner_alerts_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Owner alerts for hosted apps: the owner of an app is told when a deploy succeeds or "
+            "fails and when the app errors, on the Agnes bell, their own Telegram chat, Slack "
+            "channels and signed webhooks. Needs a Postgres-backed instance. Off by default: "
+            "staged before every instance gets it."
+        ),
+    ),
+    Switch(
         name="unsaved_changes_guard",
         purpose="rollout",
         issue=6371,

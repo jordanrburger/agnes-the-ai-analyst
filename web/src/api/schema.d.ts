@@ -19829,6 +19829,126 @@ export interface paths {
         patch: operations["patch_data_app_api_data_apps__slug__patch"];
         trace?: never;
     };
+    "/api/data-apps/{slug}/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Alerts */
+        get: operations["get_alerts_api_data_apps__slug__alerts_get"];
+        /** Update Alerts */
+        put: operations["update_alerts_api_data_apps__slug__alerts_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Alert Deliveries */
+        get: operations["list_alert_deliveries_api_data_apps__slug__alerts_deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/slack-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Slack Channel */
+        post: operations["add_slack_channel_api_data_apps__slug__alerts_slack_channels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/slack-channels/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Slack Channel */
+        delete: operations["remove_slack_channel_api_data_apps__slug__alerts_slack_channels__channel_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Test Alert */
+        post: operations["send_test_alert_api_data_apps__slug__alerts_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Webhook */
+        post: operations["add_webhook_api_data_apps__slug__alerts_webhooks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/webhooks/{webhook_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Webhook */
+        delete: operations["remove_webhook_api_data_apps__slug__alerts_webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/collaborators": {
         parameters: {
             query?: never;
@@ -52678,6 +52798,87 @@ export interface components {
             /** Zone */
             zone: string;
         };
+        /** DataAppAlertSettingsOut */
+        DataAppAlertSettingsOut: {
+            /** Bell */
+            bell: boolean;
+            /** Events */
+            events: ("deploy_succeeded" | "deploy_failed" | "app_error")[];
+            /** Telegram */
+            telegram: boolean;
+            /**
+             * Telegram Status
+             * @enum {string}
+             */
+            telegram_status: "ready" | "not_linked" | "not_configured";
+        };
+        /** DataAppAlertsOut */
+        DataAppAlertsOut: {
+            settings: components["schemas"]["DataAppAlertSettingsOut"];
+            /** Slack Channels */
+            slack_channels: components["schemas"]["DataAppSlackChannelOut"][];
+            /** Slug */
+            slug: string;
+            /** Webhook Limit */
+            webhook_limit: number;
+            /** Webhooks */
+            webhooks: components["schemas"]["DataAppWebhookOut"][];
+        };
+        /** DataAppAlertsTestOut */
+        DataAppAlertsTestOut: {
+            /** Results */
+            results: components["schemas"]["DataAppTestResultOut"][];
+            /** Slug */
+            slug: string;
+        };
+        /** DataAppAlertsUpdate */
+        DataAppAlertsUpdate: {
+            /** Bell */
+            bell?: boolean | null;
+            /** Events */
+            events?: ("deploy_succeeded" | "deploy_failed" | "app_error")[] | null;
+            /** Telegram */
+            telegram?: boolean | null;
+        };
+        /** DataAppDeliveriesOut */
+        DataAppDeliveriesOut: {
+            /** Data */
+            data: components["schemas"]["DataAppDeliveryOut"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Slug */
+            slug: string;
+        };
+        /** DataAppDeliveryOut */
+        DataAppDeliveryOut: {
+            /** Attempts */
+            attempts: number;
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "bell" | "telegram" | "slack" | "webhook";
+            /** Created At */
+            created_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Event */
+            event: string;
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "sent" | "failed" | "skipped" | "suppressed" | "pending";
+            /** Target */
+            target?: string | null;
+        };
         /**
          * DataAppDeployOut
          * @description Body of `POST /api/data-apps/{slug}/deploy`.
@@ -52787,6 +52988,8 @@ export interface components {
          *     detail page resolved both itself; this is the first JSON caller).
          */
         DataAppDetailOut: {
+            /** Alerts Available */
+            alerts_available?: boolean | null;
             /** Can Edit */
             can_edit: boolean;
             /** Cover Url */
@@ -53042,6 +53245,15 @@ export interface components {
             labels: string[];
             /** Slug */
             slug: string;
+        };
+        /** DataAppLastDeliveryOut */
+        DataAppLastDeliveryOut: {
+            /** At */
+            at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Status */
+            status: string;
         };
         /** DataAppLastDeploymentOut */
         DataAppLastDeploymentOut: {
@@ -53440,6 +53652,26 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /** DataAppSlackChannelAdd */
+        DataAppSlackChannelAdd: {
+            /** Channel */
+            channel: string;
+        };
+        /** DataAppSlackChannelAddedOut */
+        DataAppSlackChannelAddedOut: {
+            /** Channel Id */
+            channel_id: string;
+            /** Created */
+            created: boolean;
+        };
+        /** DataAppSlackChannelOut */
+        DataAppSlackChannelOut: {
+            /** Channel Id */
+            channel_id: string;
+            /** Created At */
+            created_at?: string | null;
+            last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
+        };
         /**
          * DataAppStopOut
          * @description Body of `POST /api/data-apps/{slug}/stop`.
@@ -53450,6 +53682,20 @@ export interface components {
              * @enum {string}
              */
             state: "created" | "stopped";
+        };
+        /** DataAppTestResultOut */
+        DataAppTestResultOut: {
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "bell" | "telegram" | "slack" | "webhook";
+            /** Error */
+            error?: string | null;
+            /** Status */
+            status: string;
+            /** Target */
+            target?: string | null;
         };
         /** DataAppUsageDay */
         DataAppUsageDay: {
@@ -53510,6 +53756,51 @@ export interface components {
             opens: number;
             /** User Id */
             user_id: string;
+        };
+        /** DataAppWebhookAdd */
+        DataAppWebhookAdd: {
+            /** Events */
+            events?: ("deploy_succeeded" | "deploy_failed" | "app_error")[] | null;
+            /** Url */
+            url: string;
+        };
+        /** DataAppWebhookCreatedOut */
+        DataAppWebhookCreatedOut: {
+            /** Active */
+            active: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Disabled Reason */
+            disabled_reason?: string | null;
+            /** Events */
+            events: ("deploy_succeeded" | "deploy_failed" | "app_error")[];
+            /** Failures */
+            failures: number;
+            /** Id */
+            id: string;
+            last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
+            /** Secret */
+            secret: string;
+            /** Url */
+            url: string;
+        };
+        /** DataAppWebhookOut */
+        DataAppWebhookOut: {
+            /** Active */
+            active: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Disabled Reason */
+            disabled_reason?: string | null;
+            /** Events */
+            events: ("deploy_succeeded" | "deploy_failed" | "app_error")[];
+            /** Failures */
+            failures: number;
+            /** Id */
+            id: string;
+            last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
+            /** Url */
+            url: string;
         };
         /** DataGap */
         DataGap: {
@@ -128486,6 +128777,392 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DataAppPatchOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_alerts_api_data_apps__slug__alerts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppAlertsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_alerts_api_data_apps__slug__alerts_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAppAlertsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppAlertsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_alert_deliveries_api_data_apps__slug__alerts_deliveries_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppDeliveriesOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_slack_channel_api_data_apps__slug__alerts_slack_channels_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAppSlackChannelAdd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppSlackChannelAddedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_slack_channel_api_data_apps__slug__alerts_slack_channels__channel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_test_alert_api_data_apps__slug__alerts_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppAlertsTestOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_webhook_api_data_apps__slug__alerts_webhooks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAppWebhookAdd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppWebhookCreatedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_webhook_api_data_apps__slug__alerts_webhooks__webhook_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

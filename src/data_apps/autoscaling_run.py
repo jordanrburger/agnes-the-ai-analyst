@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_value
-from src.data_apps import autoscaling, sizes
+from src.data_apps import alerts, autoscaling, sizes
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 
 logger = logging.getLogger(__name__)
@@ -149,12 +149,14 @@ def _restore(repo: Any, row: dict, previous: str | None) -> None:
         repo.set_state(row["id"], "deploying", "starting")
         readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
         if readiness == "failed":
-            repo.set_state(row["id"], "error", "container exited after the autoscaling rollback")
+            alerts.mark_error(repo, row["id"], "container exited after the autoscaling rollback")
         elif readiness == "ready":
             repo.set_state(row["id"], "running")
     except Exception:
         logger.exception("autoscaling: rollback of %s to %s failed", row["slug"], previous)
-        repo.set_state(row["id"], "error", "autoscaling rollback failed")
+        current = repo.get(row["id"])
+        if current is None or current.get("state") != "error":
+            alerts.mark_error(repo, row["id"], "autoscaling rollback failed")
 
 
 def _stored_size(slug: str) -> str | None:
