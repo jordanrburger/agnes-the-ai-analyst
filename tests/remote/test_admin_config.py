@@ -59,6 +59,7 @@ EXCLUDED_FROM_SWEEP = {
     "google_group_source": "an auth surface, not toggled on a shared instance",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
+    "facts_extract_since": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
     "product_events_unfinished_turns": "has no surface of its own: it only adds events to the product events stream, which is off on the shared instance",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
@@ -462,6 +463,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_group_scoped_knowledge": SweptFlag(
         ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_team_hint_scope": SweptFlag(
+        ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -559,24 +563,6 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
-    "session_analysis_run_end": SweptFlag(("session_analysis", "run_end", "enabled")),
-    "session_analysis_needs_attention": SweptFlag(
-        ("session_analysis", "needs_attention", "enabled"), inert_while_off=("session_analysis",)
-    ),
-    "session_analysis_started_by": SweptFlag(
-        ("session_analysis", "started_by", "enabled"),
-        (
-            StatusProbe(
-                "admin",
-                "/api/admin/session-analysis/facets?started_by=automated",
-                (404,),
-                (200,),
-                off_code="session_analysis_started_by_disabled",
-            ),
-        ),
-    ),
-    "session_analysis_correct_refusal": SweptFlag(("session_analysis", "correct_refusal", "enabled")),
-    "session_analysis_manual_capture": SweptFlag(("session_analysis", "manual_capture", "enabled")),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),

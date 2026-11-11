@@ -108,8 +108,7 @@ def correct_refusals(
 
     A Correct Refusal is a failed conversation in which the assistant rightly withheld what was asked.
     Each conversation costs one small AI call on its stored summary. By default this is a dry run that
-    reports the labels, tokens and cost and writes nothing; `--store` saves the marks and needs the
-    `session_analysis_correct_refusal` switch on.
+    reports the labels, tokens and cost and writes nothing; `--store` saves the marks.
     """
     resp = api_post(
         "/api/admin/session-analysis/correct-refusal-checks",

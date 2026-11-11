@@ -1438,6 +1438,8 @@ SWITCHES: tuple[Switch, ...] = (
             "provider's `base_url` with the provider's own key from the vault, checks the agent's budgets and "
             "records the call in `llm_calls` under the provider's name. A provider's optional `reasoning_effort` "
             "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
+            "The same holds for every conversation with no pinned model once `chat.copilot.conversation.model` "
+            "or `chat.copilot.work.model` names such a model. "
             "Automatic model tiers, fast replies and background runs stay on Claude. Off: the Copilot engine "
             "accepts Claude models only, and a call for a named provider's model is refused without contacting "
             "the provider. Needs the sandbox image of the same release. Read on every call."
@@ -1764,107 +1766,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_analysis_needs_attention",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-09",
-        config_keys=("session_analysis", "needs_attention", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A Needs attention section at the top of the Overview tab on /admin/session-analysis: "
-            "open Topic Findings and the worst problems in the selected window, each linking to its "
-            "conversations, finding, proposal or memory review. Computed in the page from existing "
-            "routes; it adds no route and makes no LLM call. Off: the page is unchanged. Needs "
-            "`session_analysis` on. Read on every request."
-        ),
-    ),
-    Switch(
-        name="session_analysis_run_end",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-09",
-        config_keys=("session_analysis", "run_end", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A verdict rule that files a chat conversation as a technical failure when the platform "
-            "recorded its latest agent run as stopped, instead of taking the model's opinion. It can "
-            "turn a success into a failure. `unknown` is not evidence. No LLM call and no prompt change; "
-            "it applies to conversations extracted from now on. Needs `session_analysis` on. "
-            "Postgres-only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="session_analysis_started_by",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-09",
-        config_keys=("session_analysis", "started_by", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Started by, Person and Agent filters on /admin/session-analysis, so success rates can be "
-            "read without automated conversations, which a schedule, webhook, delegation, workflow or "
-            "task set going, or conversations started by a call with an access token (the "
-            "`started_by`, `user_id` and `agent_id` parameters of /summary and `started_by` and "
-            "`user_id` of /facets). Needs `session_analysis` on. Postgres-only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="session_analysis_correct_refusal",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-09",
-        config_keys=("session_analysis", "correct_refusal", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Reads failed conversations for a Correct Refusal: the assistant rightly withheld what was "
-            "asked, such as one person's salary or a credential. Each failed conversation costs one small "
-            "AI call from stored text, with no transcript and no re-extraction, using "
-            "`session_analysis.correct_refusal.model`. A Correct Refusal stays visible and leaves failure "
-            "rates. Needs `session_analysis` on. Postgres-only. Read on every run."
-        ),
-    ),
-    Switch(
-        name="session_analysis_manual_capture",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-10",
-        config_keys=("session_analysis", "manual_capture", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An admin route that sends one chat conversation's stored signals to corporate memory now, "
-            "through the same capture the session-facets job runs "
-            "(`POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`). It is for a conversation "
-            "whose signals changed while the conversation did not, such as after a re-extraction, which the "
-            "job does not capture again. Each call spends one capture's AI calls. Needs `session_analysis` "
-            "and corporate memory on. Postgres-only. Read on every request."
-        ),
-    ),
-    Switch(
         name="session_analysis_hierarchy",
         purpose="rollout",
         issue=4330,
@@ -2064,6 +1965,30 @@ SWITCHES: tuple[Switch, ...] = (
             "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
             "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
             "`corporate_memory_v2` on. Read when a batch of signals starts."
+        ),
+    ),
+    Switch(
+        name="memory_team_hint_scope",
+        purpose="rollout",
+        issue=7101,
+        introduced="2026-11-10",
+        config_keys=("features", "memory_team_hint_scope"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A new proposal hinted as one team's knowledge reaches only the author's group when the author is in "
+            "exactly one group that not everyone belongs to; in several, it waits for a person, and Review offers "
+            "each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
+            "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
+            "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
+            "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
+            "lists groups, only those count, and while `memory_group_scoped_knowledge` is on that switch decides. "
+            "Off: proposals reach everyone their domains allow, as before. Needs `corporate_memory_v2` on. Read "
+            "when a batch of signals starts and on each Review request."
         ),
     ),
     Switch(
@@ -4977,6 +4902,27 @@ SWITCHES: tuple[Switch, ...] = (
             "`agnes admin sharepoint facts-prune-excluded` removes the claims those documents already "
             "contributed, then sweeps the nodes and edges left without evidence. Off: the setting is "
             "refused, ignored if already stored, and the prune route answers 404. Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="facts_extract_since",
+        purpose="rollout",
+        issue=7126,
+        introduced="2026-11-10",
+        config_keys=("features", "facts_extract_since"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "A start date for fact extraction: a SharePoint connection's `extract_since` (YYYY-MM-DD, set "
+            "with `agnes admin sharepoint facts-config --extract-since`) keeps documents last changed in "
+            "SharePoint before that date out of every facts-extraction pass, counted as "
+            "`docs_skipped_before_since`, and out of the pending count. Documents named in a trial run are "
+            "still read. Clearing the date makes the older documents pending again. Off: the setting is "
+            "refused and ignored if already stored. Live, read on every call."
         ),
     ),
     Switch(

@@ -2059,8 +2059,7 @@ saw today's version), or `gone` (transcript no longer locatable, facets only).
 `facets/{source}/{thread_id}/reextract` re-runs extraction for that one row
 and upserts its `session_facets` row — the per-row counterpart to `run`
 above, for a single `stale` row rather than a batch. It costs one LLM call.
-`facets/chat/{thread_id}/capture`, behind the `session_analysis_manual_capture`
-switch (`404` while it is off), sends one chat conversation's stored memory
+`facets/chat/{thread_id}/capture` sends one chat conversation's stored memory
 signals to corporate memory now, through the capture the session-facets job runs, for a
 conversation the job does not capture again because it has not changed. It
 answers `{status, stored_signals}`, the capture status and how many memory
@@ -2225,9 +2224,7 @@ access. CLI: `agnes admin session-analysis status`. MCP:
 `limit` (1–500) unchecked failed conversations for a Correct Refusal, one small AI call each on
 the stored summary, and returns `dry_run`, `model`, `checked`, `marked`, `calls`, `failed_calls`,
 `input_tokens`, `output_tokens`, `cost_usd` and one `{source, thread_id, correct_refusal}` per
-conversation. A dry run, the default, stores nothing; `dry_run=false` stores the marks and answers
-`404` (`session_analysis_correct_refusal_disabled`) while the `session_analysis_correct_refusal`
-switch is off. `409` while session analysis is off. It needs Transcript access and is audited as
+conversation. A dry run, the default, stores nothing; `dry_run=false` stores the marks. `409` while session analysis is off. It needs Transcript access and is audited as
 `session_analysis.correct_refusal.run`. CLI: `agnes admin session-analysis correct-refusals`
 (`--store`); no MCP tool, because it spends money. `GET .../facets` takes `correct_refusal`, and
 `GET .../summary` returns `correct_refusals`. See
@@ -3108,6 +3105,18 @@ can be `document_limit`, `spend_cap` or `spend_cap_unreadable`. `reread_notice`
 /api/admin/semantic-models` for an ontology document, `POST
 /api/admin/ontology/drafts/{draft_id}/save` and `PUT
 /api/admin/prompts/facts-extraction`.
+
+**Fact-extraction start date (`facts_extract_since` switch).** `PATCH
+…/extraction/facts-config` accepts `extract_since`, a date written
+`YYYY-MM-DD`. Every facts-extraction pass of the connection then skips
+documents whose SharePoint last-modified time is before 00:00 UTC that day,
+or unknown, and counts them as `docs_skipped_before_since`. They are left
+out of `facts_pending_documents` and get no facts-ledger entry. A run on
+named `doc_ids` still reads them. `null` or an empty string clears the date,
+omitting the field leaves it alone, and a value that is not a date is
+refused with `422`. The response carries the stored `extract_since` while
+the switch is on. While the switch is off the field is refused with `409
+facts_extract_since_disabled` and a stored date is ignored.
 
 **Fact-extraction path exclusions (`facts_exclude_paths` switch).** `PATCH
 …/extraction/facts-config` accepts `exclude_paths`: a list of globs matched

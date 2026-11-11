@@ -44,7 +44,8 @@ give your group access to chat.
 ## Chat
 
 Write to the bot as you would write in [New chat](/chat). While {{ brand }}
-works, Teams shows that it is typing. The first answer in a new conversation
+works, Teams shows that it is typing; in a channel thread, where Teams shows no
+typing, a "working on it" note appears and the answer replaces it. The first answer in a new conversation
 can take several seconds; later ones come faster.
 
 All your messages to the bot belong to one conversation, so {{ brand }}

@@ -919,6 +919,17 @@ def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: 
     chat = prospective.get("chat")
     if not lost or not isinstance(chat, dict) or chat.get("harness") != "copilot":
         return
+    settings = chat.get("copilot")
+    for purpose in ("conversation", "work"):
+        configured = settings.get(purpose) if isinstance(settings, dict) else None
+        model = configured.get("model") if isinstance(configured, dict) else None
+        if isinstance(model, str) and model in lost:
+            raise _ai_routing_refusal(
+                "ai_provider_model_still_default",
+                f"ai.providers.{served_before[model].provider}",
+                f"chat.copilot.{purpose}.model is {model}, which only ai.providers.{served_before[model].provider} "
+                "serves to chat; change that setting first",
+            )
     for agent in agents_repo().list(include_managed=True):
         pin = agent.get("model")
         pin = pin.strip() if isinstance(pin, str) else ""
@@ -3849,7 +3860,8 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 
 def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
-    from app.chat.copilot_policy import select_model_policy, select_routing_policy
+    from app.chat.copilot_policy import ANTHROPIC_WIRE, select_model_policy, select_routing_policy
+    from app.chat.copilot_providers import SWITCH as PROVIDERS_SWITCH
     from app.chat.copilot_providers import provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
@@ -3861,6 +3873,14 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         features = config.get("features")
         features = features if isinstance(features, dict) else {}
         return {name: coerce_flag_value(features.get(name), get_switch(name).default) for name in names}
+
+    def providers_on(config: dict) -> bool:
+        features = config.get("features")
+        features = features if isinstance(features, dict) else {}
+        return all(
+            coerce_flag_value(features.get(get_switch(name).config_keys[-1]), get_switch(name).default)
+            for name in (PROVIDERS_SWITCH, "llm_model_routing")
+        )
 
     previous = before.get("chat")
     previous = previous if isinstance(previous, dict) else {}
@@ -3876,7 +3896,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     activation = (
         (not old_controls["copilot_conversations"] and new_controls["copilot_conversations"])
         or (new_controls["copilot_conversations"] and selected and selection != old_selection)
-        or (will_be_active and (not was_active or policy_changed))
+        or (will_be_active and (not was_active or policy_changed or providers_on(before) != providers_on(prospective)))
     )
     if not activation:
         return
@@ -3903,8 +3923,18 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     try:
         if not isinstance(settings, dict):
             raise TypeError("Copilot configuration must be an object")
+        served = provider_models(_ai_block(prospective))
         for purpose in ("conversation", "work"):
-            select_model_policy(settings, purpose=purpose)
+            if select_model_policy(settings, purpose=purpose, provider_models=served).wire == ANTHROPIC_WIRE:
+                continue
+            if not providers_on(prospective):
+                refuse(
+                    "copilot_model_providers_required",
+                    "chat.copilot." + purpose + ".model",
+                    "This model comes from a named provider, which Copilot chat uses only while "
+                    + PROVIDERS_SWITCH
+                    + " and llm_model_routing are on; turn them on in the same save or set a Claude model.",
+                )
         select_routing_policy(settings.get("routing", {}))
         budget = settings.get("background_run_budget_usd", 0.25)
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
@@ -3918,12 +3948,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         try:
             if not isinstance(pin, str):
                 raise TypeError("A pinned model must be a model id")
-            select_model_policy(
-                settings,
-                purpose="conversation",
-                pinned_model=pin,
-                provider_models=provider_models(_ai_block(prospective)),
-            )
+            select_model_policy(settings, purpose="conversation", pinned_model=pin, provider_models=served)
         except (TypeError, ValueError) as exc:
             refuse("copilot_agent_model_incompatible", "agents." + str(agent["id"]) + ".model", str(exc))
 
@@ -7849,48 +7874,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
-        "needs_attention": {
-            "kind": "object",
-            "hint": (
-                "A Needs attention section at the top of the Overview tab on /admin/session-analysis, "
-                "with open Topic Findings and the worst problems in the selected window."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "needs_attention", "enabled"), False),
-                    "hint": "Off by default. Applies on the next page load, no restart.",
-                },
-            },
-        },
-        "run_end": {
-            "kind": "object",
-            "hint": (
-                "A verdict rule that files a conversation whose latest agent run was recorded as "
-                "stopped as a technical failure. It can turn a success into a failure."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "run_end", "enabled"), False),
-                    "hint": "Off by default. Applies to conversations extracted from now on, no restart.",
-                },
-            },
-        },
-        "started_by": {
-            "kind": "object",
-            "hint": (
-                "Started by, Person and Agent filters on /admin/session-analysis, so success rates "
-                "can be read without automated conversations."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "started_by", "enabled"), False),
-                    "hint": "Off by default. Applies on the next page load, no restart.",
-                },
-            },
-        },
         "correct_refusal": {
             "kind": "object",
             "hint": (
@@ -7898,29 +7881,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "withheld leaves failure rates and stays visible. One small AI call per failed conversation."
             ),
             "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "correct_refusal", "enabled"), False),
-                    "hint": "Off by default. Spends a small amount per failed conversation.",
-                },
                 "model": {
                     "kind": "string",
                     "default": "",
                     "hint": "The model for this check. Use the cheapest one this instance can call.",
-                },
-            },
-        },
-        "manual_capture": {
-            "kind": "object",
-            "hint": (
-                "An admin route that sends one chat conversation's stored signals to corporate memory "
-                "now, for a conversation re-extracted after it was captured."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "manual_capture", "enabled"), False),
-                    "hint": "Off by default. Each call spends one capture's AI calls.",
                 },
             },
         },
@@ -9914,6 +9878,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the claims those paths already contributed. OFF by default."
             ),
         },
+        "facts_extract_since": {
+            "kind": "bool",
+            "default": _flag_default("features", "facts_extract_since", False),
+            "hint": (
+                "Let admins give each SharePoint connection a start date, so fact extraction reads only "
+                "documents changed on or after it. OFF by default."
+            ),
+        },
         "memory_curator_tools": {
             "kind": "bool",
             "default": _flag_default("features", "memory_curator_tools", False),
@@ -10340,6 +10312,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
                 "and is offered to the metric's owner as a suggested change. OFF by default. Takes effect on the "
                 "next run of the improvement agent."
+            ),
+        },
+        "memory_team_hint_scope": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_team_hint_scope", False),
+            "hint": (
+                "New knowledge hinted as one team's reaches only the author's group; an author in several groups "
+                "waits for a person. Review shows the hint and flags knowledge reaching everyone on one person's "
+                "word. OFF by default. Takes effect on the next run of the improvement agent."
             ),
         },
         "memory_group_scoped_knowledge": {
