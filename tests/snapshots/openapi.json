@@ -90405,22 +90405,34 @@
       },
       "OwnershipTransferList": {
         "properties": {
-          "has_more": {
-            "default": false,
-            "description": "More offers exist past this page; ask again with a larger offset.",
-            "title": "Has More",
-            "type": "boolean"
-          },
-          "items": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/OwnershipTransfer"
             },
-            "title": "Items",
+            "title": "Data",
             "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "description": "More offers exist past this page.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to read the next page; null when there is none.",
+            "title": "Next Cursor"
           }
         },
         "required": [
-          "items"
+          "data"
         ],
         "title": "OwnershipTransferList",
         "type": "object"
@@ -219911,15 +219923,21 @@
             }
           },
           {
+            "description": "The `next_cursor` of the previous page.",
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page.",
+              "title": "Cursor"
             }
           },
           {

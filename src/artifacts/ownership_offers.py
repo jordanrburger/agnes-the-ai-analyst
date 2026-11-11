@@ -325,18 +325,25 @@ def _close_by_party(row: dict, *, to: str, actor_id: str, outcome: str) -> Offer
     return OfferResult(current, True)
 
 
-def _invalid_reason(offer_row: dict, pub: dict) -> tuple[str, str] | None:
+def _invalid_reason(conn: Any, offer_row: dict, pub: dict) -> tuple[str, str] | None:
+    import sqlalchemy as sa
+
     from src.repositories import workflows_repo
     from src.service_accounts import is_person
 
     if str(pub.get("owner_user_id") or "") != str(offer_row["from_user_id"]):
         return "superseded", "owner_changed"
-    users = _users()
-    sender = users.get_by_id(offer_row["from_user_id"])
-    receiver = users.get_by_id(offer_row["to_user_id"])
-    if sender is None or sender.get("active") is False:
+    locked = {
+        str(r[0]): r[1] is not False
+        for r in conn.execute(
+            sa.text("SELECT id, active FROM users WHERE id IN (:f, :t) ORDER BY id FOR SHARE"),
+            {"f": offer_row["from_user_id"], "t": offer_row["to_user_id"]},
+        )
+    }
+    if not locked.get(str(offer_row["from_user_id"])) or not locked.get(str(offer_row["to_user_id"])):
         return "cancelled", "deactivated"
-    if receiver is None or receiver.get("active") is False or not is_person(receiver):
+    receiver = _users().get_by_id(offer_row["to_user_id"])
+    if receiver is None or not is_person(receiver):
         return "cancelled", "deactivated"
     if workflows_repo().is_workflow(offer_row["artifact_id"]):
         return "cancelled", "workflow"
@@ -362,7 +369,7 @@ def accept(transfer_id: str, actor: Any) -> OfferResult:
         if current["status"] != "pending":
             kind = "replay" if _is_replay(current, "accepted", actor_id) else "closed"
             raise TransferNotApplied((kind, current, None))
-        invalid = _invalid_reason(current, pub)
+        invalid = _invalid_reason(conn, current, pub)
         if invalid is not None:
             to, why = invalid
             transfers.transition(conn, transfer_id, to=to, decided_by=None, close_reason=why)

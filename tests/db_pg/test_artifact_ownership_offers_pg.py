@@ -228,8 +228,9 @@ def test_trash_closes_the_offer_for_good_and_restore_does_not_reopen_it(env):
     assert c.post(f"/api/artifacts/{env['pid']}/restore", headers=env["h"]["owner"]).status_code == 200
     assert _error(_act(env, "accept", tid, "bob1")) == "transfer_closed"
     assert c.get("/api/me/artifact-ownership-transfers", headers=env["h"]["bob1"]).json() == {
-        "items": [],
+        "data": [],
         "has_more": False,
+        "next_cursor": None,
     }
     assert len(_audit(env, "artifact.ownership.offer_close")) == 1
 
@@ -462,7 +463,7 @@ def test_declining_keeps_the_owner_and_tells_them(env):
     assert env["repo"].get(env["pid"])["owner_user_id"] == env["owner"]
     assert env["calls"]["outcome"] == [tid]
     listed = env["c"].get("/api/me/artifact-ownership-transfers?direction=outgoing", headers=env["h"]["owner"])
-    assert listed.json() == {"items": [], "has_more": False}
+    assert listed.json() == {"data": [], "has_more": False, "next_cursor": None}
 
 
 def test_a_public_artifact_gives_the_target_no_link_and_not_open(env):
@@ -539,9 +540,11 @@ def test_the_list_pages_and_says_when_more_exist(env):
     _offer(env, pid=_make(env), to="bob1@test.com")
     c, h = env["c"], env["h"]["bob1"]
     first = c.get("/api/me/artifact-ownership-transfers?limit=1", headers=h).json()
-    assert len(first["items"]) == 1 and first["has_more"] is True
-    second = c.get("/api/me/artifact-ownership-transfers?limit=1&offset=1", headers=h).json()
-    assert len(second["items"]) == 1 and second["has_more"] is False
+    assert len(first["data"]) == 1 and first["has_more"] is True and first["next_cursor"]
+    second = c.get(f"/api/me/artifact-ownership-transfers?limit=1&cursor={first['next_cursor']}", headers=h).json()
+    assert len(second["data"]) == 1 and second["has_more"] is False and second["next_cursor"] is None
+    bad = c.get("/api/me/artifact-ownership-transfers?cursor=junk!", headers=h)
+    assert bad.status_code == 400
 
 
 def test_a_failing_offer_read_never_breaks_the_artifact_page(env, monkeypatch):
@@ -600,3 +603,21 @@ def test_a_failed_user_delete_leaves_offers_pending_and_logs_no_close(env, monke
     assert _notices("bob1", "artifact_ownership_offer") == [] or all(
         n["resolved_at"] is None for n in _notices("bob1", "artifact_ownership_offer")
     )
+
+
+def test_accept_reads_activity_under_the_user_row_lock(env, monkeypatch):
+    from src.artifacts import ownership_offers
+    from src.repositories import users_repo
+
+    tid = _offer(env).json()["id"]
+    real = ownership_offers._invalid_reason
+
+    def deactivate_then_check(conn, offer_row, pub):
+        users_repo().update(id="bob1", active=False)
+        return real(conn, offer_row, pub)
+
+    monkeypatch.setattr(ownership_offers, "_invalid_reason", deactivate_then_check)
+    refused = _act(env, "accept", tid, "bob1")
+    assert refused.status_code == 409 and _error(refused) == "transfer_closed"
+    assert _row(tid)["status"] == "cancelled" and _row(tid)["close_reason"] == "deactivated"
+    assert env["repo"].get(env["pid"])["owner_user_id"] == env["owner"]

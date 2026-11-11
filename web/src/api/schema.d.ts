@@ -70137,14 +70137,19 @@ export interface components {
         };
         /** OwnershipTransferList */
         OwnershipTransferList: {
+            /** Data */
+            data: components["schemas"]["OwnershipTransfer"][];
             /**
              * Has More
-             * @description More offers exist past this page; ask again with a larger offset.
+             * @description More offers exist past this page.
              * @default false
              */
             has_more: boolean;
-            /** Items */
-            items: components["schemas"]["OwnershipTransfer"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` to read the next page; null when there is none.
+             */
+            next_cursor?: string | null;
         };
         /** OwnershipTransferPerson */
         OwnershipTransferPerson: {
@@ -139291,7 +139296,8 @@ export interface operations {
                 /** @description incoming: offered to you; outgoing: offered by you. */
                 direction?: "incoming" | "outgoing";
                 limit?: number;
-                offset?: number;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;

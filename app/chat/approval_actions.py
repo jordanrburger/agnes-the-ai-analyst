@@ -894,7 +894,6 @@ def _access_request_decide(ctx: _Ctx) -> None:
 
 
 def _transfer_offer_row(ctx: _Ctx, transfer_id: Any, party: str) -> dict | None:
-    """The offer as its party sees it, when the session is that party — else None."""
     if not isinstance(transfer_id, str) or not transfer_id.strip() or not _user_id(ctx.user):
         return None
     try:

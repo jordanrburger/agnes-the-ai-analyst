@@ -1153,8 +1153,9 @@ class TestArtifactOwnershipTransferSmoke:
                 assert r.json()["error"] == "requires_postgres_backend"
             return
         assert c.get("/api/me/artifact-ownership-transfers", headers=owner).json() == {
-            "items": [],
+            "data": [],
             "has_more": False,
+            "next_cursor": None,
         }
         assert c.get("/api/artifacts/x/ownership-transfer", headers=owner).json() is None
         assert (

@@ -122,7 +122,7 @@ def transfer_list(
     incoming: bool = typer.Option(False, "--incoming", help="Offers made to you (the default)"),
     outgoing: bool = typer.Option(False, "--outgoing", help="Offers you made"),
     limit: int = typer.Option(50, "--limit", min=1, max=50, help="At most this many, newest first"),
-    offset: int = typer.Option(0, "--offset", min=0, help="Skip this many, to read the next page"),
+    cursor: str = typer.Option("", "--cursor", help="The next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List your pending ownership offers.
@@ -134,7 +134,8 @@ def transfer_list(
         raise typer.Exit(2)
     direction = "outgoing" if outgoing else "incoming"
     resp = api_get(
-        "/api/me/artifact-ownership-transfers", params={"direction": direction, "limit": limit, "offset": offset}
+        "/api/me/artifact-ownership-transfers",
+        params={"direction": direction, "limit": limit, **({"cursor": cursor} if cursor else {})},
     )
     if resp.status_code != 200:
         _fail(resp)
@@ -142,7 +143,7 @@ def transfer_list(
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
-    rows = body.get("items") or []
+    rows = body.get("data") or []
     if not rows:
         typer.echo(f"No {direction} ownership offers.")
     for row in rows:
@@ -150,5 +151,5 @@ def transfer_list(
         if row.get("message"):
             typer.echo(f"    message: {row['message']}")
     if body.get("has_more"):
-        typer.echo(f"More offers exist: add --offset {offset + len(rows)} to read the next page.")
+        typer.echo(f"More offers exist: add --cursor {body.get('next_cursor')} to read the next page.")
     typer.echo("source: server")

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from app.api.artifacts import _translate
 from app.api.artifacts_models import OwnershipTransfer
 from app.auth.dependencies import get_current_user, require_person_credential
-from app.cursor import MAX_OFFSET
+from app.cursor import decode_cursor, encode_cursor, raise_invalid_cursor
 from src.artifacts import ownership_offer_notify, ownership_offers
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
@@ -27,9 +27,10 @@ class OwnershipTransferCreate(BaseModel):
 
 
 class OwnershipTransferList(BaseModel):
-    items: list[OwnershipTransfer]
-    has_more: bool = Field(
-        default=False, description="More offers exist past this page; ask again with a larger offset."
+    data: list[OwnershipTransfer]
+    has_more: bool = Field(default=False, description="More offers exist past this page.")
+    next_cursor: str | None = Field(
+        default=None, description="Pass as `cursor` to read the next page; null when there is none."
     )
 
 
@@ -198,12 +199,20 @@ def list_my_ownership_transfers(
         default="incoming", description="incoming: offered to you; outgoing: offered by you."
     ),
     limit: int = Query(default=50, ge=1, le=50),
-    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    cursor: str | None = Query(default=None, description="The `next_cursor` of the previous page."),
     user: dict = Depends(require_ownership_person),
 ) -> dict:
     """Your pending ownership offers, newest first."""
     try:
+        offset = decode_cursor(cursor)
+    except ValueError:
+        raise_invalid_cursor()
+    try:
         rows, has_more = ownership_offers.list_pending(user, direction=direction, limit=limit, offset=offset)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {"items": [ownership_offers.present(row, user) for row in rows], "has_more": has_more}
+    return {
+        "data": [ownership_offers.present(row, user) for row in rows],
+        "has_more": has_more,
+        "next_cursor": encode_cursor(offset + len(rows)) if has_more else None,
+    }

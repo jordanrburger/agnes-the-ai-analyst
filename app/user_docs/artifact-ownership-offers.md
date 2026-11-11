@@ -16,7 +16,8 @@ Admin who wants to hand over somebody else's artifact uses the Admin transfer in
 
 ## Offering an artifact
 
-In the web app, open the artifact's sharing and choose **Transfer ownership**. From a terminal:
+A control on the artifact page is coming; for now offer it from a terminal or an MCP client signed in with
+your personal token (`artifact_transfer_offer`):
 
 ```
 agnes artifact transfer offer <artifact> --to colleague@example.com --message "You run this report now"
