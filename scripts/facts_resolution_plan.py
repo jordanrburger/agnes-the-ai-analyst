@@ -65,7 +65,7 @@ def _effective_ontology_rows(conn) -> list[dict]:
     return effective_rows_with(rows, by_model)
 
 
-def _identity(engine, overrides: list[str]) -> dict[str, TypeIdentity]:
+def _identity(engine, overrides: list[str]) -> tuple[dict[str, TypeIdentity], bool]:
     from src.repositories.graph_resolution_pg import ontology_models_from_rows
 
     try:
@@ -73,8 +73,8 @@ def _identity(engine, overrides: list[str]) -> dict[str, TypeIdentity]:
             found = identity_from_models(ontology_models_from_rows(_effective_ontology_rows(conn)))
     except Exception as exc:  # noqa: BLE001
         print(f"warning: could not read the ontology's identity flags, using --identity only: {exc}", file=sys.stderr)
-        found = {}
-    return merge_overrides(found, overrides)
+        return merge_overrides({}, overrides), False
+    return merge_overrides(found, overrides), True
 
 
 def merge_overrides(found: dict[str, TypeIdentity], overrides: list[str]) -> dict[str, TypeIdentity]:
@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         engine = read_only_engine(args.dsn)
-        identity = _identity(engine, args.identity)
+        identity, ontology_read = _identity(engine, args.identity)
         with engine.connect() as conn:
             plan = build_resolution_plan(conn, identity=identity)
     except Exception as exc:  # noqa: BLE001
@@ -157,6 +157,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     for suggestion in plan["identifier_suggestions"]:
         print(f"suggest identity: {suggestion['type']}.{suggestion['attr']} on {suggestion['nodes']} node(s)")
+    if args.write_keys and not ontology_read:
+        print("error: --write-keys needs the ontology's identity flags; nothing was written", file=sys.stderr)
+        return 2
     if args.write_keys:
         try:
             print(f"{_write_keys(args.dsn, keys)} key(s) written")
