@@ -5,7 +5,15 @@ import type { ReassignRequest, ReassignResponse, ReassignResult, ReassignRun } f
 const BATCH = 100
 
 function empty(): ReassignRun {
-  return { moved: 0, alreadyOwned: 0, skipped: 0, failed: 0, remaining: null, results: [], unresolved: [] }
+  return {
+    moved: 0,
+    alreadyOwned: 0,
+    skipped: 0,
+    failed: 0,
+    remaining: null,
+    results: [],
+    unresolved: [],
+  }
 }
 
 function add(run: ReassignRun, page: ReassignResponse, results: ReassignResult[], retried = 0) {
