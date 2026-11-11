@@ -243,7 +243,7 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
                 repo.link(user_id, SOURCE, external_id=okta_id, external_tenant=cfg.domain, login_at_link=address)
             except BindingConflictError:
                 return Unavailable("binding_conflict")
-    elif any(bound_id in data.gone for _, data in rows):
+    elif any(data.loaded and not data.error and bound_id in data.gone for _, data in rows):
         return UserGone()
     elif bound_id not in {i for _, data in rows for i in data.ids} and candidates - {bound_id}:
         return UserGone(conflict=True)

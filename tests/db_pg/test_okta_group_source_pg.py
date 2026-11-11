@@ -258,6 +258,16 @@ def test_group_mode_deactivated_member_loses_every_group(group_org, alice, pg_in
     assert report.groups == ()
 
 
+def test_group_mode_a_failed_read_does_not_revoke_a_reactivated_member(group_org, alice, fast_refresh):
+    _refresh(alice)
+    group_org.users["00u1"]["status"] = "SUSPENDED"
+    assert _refresh(alice) == "user_gone"
+    group_org.users["00u1"]["status"] = "ACTIVE"
+    group_org.failing_groups = {"00gA"}
+    assert _refresh(alice) == "applied"
+    assert _groups(alice["id"]) == {"okta:00gB": "grp_sales_editor"}
+
+
 def test_group_mode_unbound_account_cannot_take_an_already_bound_okta_user(group_org, alice, pg_instance, fast_refresh):
     from src.repositories import google_group_sync_state_repo, users_repo
 
