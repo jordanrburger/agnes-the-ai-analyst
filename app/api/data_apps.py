@@ -3986,13 +3986,13 @@ async def trash_data_app(
         if current.get("trashed_at") is not None:
             return {"slug": slug, "trashed_at": current["trashed_at"]}
         if current.get("repo_mode") != "linked":
-            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
-                await _teardown_draft(repo, slug, draft, conn, user["id"])
             if not (current.get("state") == "created" and not current.get("deployed_sha")):
                 try:
                     await run_in_threadpool(_runner().stop, slug, "recreate")
                 except (RunnerUnavailable, RunnerError) as exc:
                     raise _runner_http_error(exc)
+            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
+                await _teardown_draft(repo, slug, draft, conn, user["id"])
             _revoke_service_token(current)
             await run_in_threadpool(repo.update, current["id"], service_token_id="")
             _rmtree_config_dir(slug)
