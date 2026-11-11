@@ -11,6 +11,16 @@ from cli.lib.user_input import read_user_text
 space_app = typer.Typer(help="Organize independently shared artifacts around a homepage.", no_args_is_help=True)
 
 
+def pinned_head_notice(row: dict, artifact_id: str, number: int | None) -> None:
+    head = row.get("head_version")
+    if row.get("head_pinned") and head is not None and head != number:
+        typer.echo(
+            f"Readers still see v{head}: the current version is pinned. "
+            f"Show the new version with: agnes artifact head {artifact_id} latest",
+            err=True,
+        )
+
+
 def _resolve(ctx: typer.Context, value: str) -> str:
     from cli.commands.artifact import _resolve_ref
 
@@ -118,7 +128,11 @@ def curate(
     optional map_initially_open and members. Never replace from a partial read.
     At most 1000 members; conflict requires reading and applying changes again.
     """
-    payload = json.loads(read_user_text(file))
+    try:
+        payload = json.loads(read_user_text(file))
+    except (OSError, json.JSONDecodeError) as exc:
+        typer.echo(f"Could not read {file}: {exc}", err=True)
+        raise typer.Exit(2) from exc
     response = api_put(f"/api/artifacts/{artifact_id}/space-curation", json=payload)
     _check(response, artifact_id)
     typer.echo(json.dumps({**response.json(), "source": "server"}, indent=2, default=str))

@@ -241,3 +241,22 @@ def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(e
     assert client.get("/api/admin/telemetry/quiet", headers=admin).json()["members"] == []
     mine = client.get("/api/me/telemetry", headers=person).json()
     assert mine["quiet"] is False and mine["last_received_at"] is not None
+
+
+def test_sessions_assigned_from_a_shared_token_are_not_uploads_only(env, monkeypatch, stored_unassigned_session):
+    from app import switches
+    from src.session_telemetry.upload_only import upload_only
+
+    from datetime import UTC, datetime, timedelta
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_off_notice" or real(name))
+    week = datetime.now(UTC) - timedelta(days=7)
+    assert upload_only(["analyst1"], week) == {"analyst1": True}
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(sa.text("update client_sessions set owner_user_id = 'analyst1', owner_source = 'management'"))
+    assert upload_only(["analyst1"], week) == {"analyst1": False}
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(sa.text("update client_sessions set last_telemetry_at = now() - interval '10 days'"))
+    assert upload_only(["analyst1"], week) == {"analyst1": True}
+    assert upload_only(["analyst1"], datetime.now(UTC) - timedelta(days=30)) == {"analyst1": False}

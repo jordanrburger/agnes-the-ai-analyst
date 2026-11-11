@@ -11,6 +11,7 @@ import {
 import {
   Trash2,
   BarChart3,
+  Bell,
   Coins,
   Database,
   FileText,
@@ -21,6 +22,7 @@ import {
   ShieldCheck,
   Table,
   Terminal,
+  Timer,
   Users,
 } from '@keboola/design/icons'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -43,11 +45,13 @@ import {
 } from '../../patterns'
 import { chatHref } from '../../patterns/PromptList'
 import { toast } from '../../patterns/toast'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
+import { JobsSection } from './jobs'
 import {
   FILES_CACHE_CUSTOM,
   FILES_CACHE_OPTIONS,
@@ -58,11 +62,12 @@ import {
   filesCacheSecondsToSave,
 } from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
+import { AlertsSection } from './AlertsSection'
+import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
-import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
-import { ownerOf } from '../data-apps-index/types'
+import { GRANTS_WORDS, IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
   DETAIL_QUERY_KEY,
@@ -78,6 +83,8 @@ import {
   type DataAppPatchResult,
   type DataAppTable,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { formatBytes } from '../../patterns/numberFormat'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -107,6 +114,12 @@ const SIZE_OPTIONS: SelectOption[] = [
   { value: 'large', label: 'Large — 4 GiB memory, 4 CPUs' },
 ]
 
+const CRITICALITY_OPTIONS: SelectOption[] = [
+  { value: '1', label: '1 — Business critical: keep it fast and up' },
+  { value: '2', label: '2 — Important: grow it when it struggles repeatedly' },
+  { value: '3', label: '3 — Everyday: grow it only when it keeps struggling' },
+]
+
 const IDLE_TIMEOUT_DEFAULT = 1800
 const IDLE_TIMEOUT_PRESETS = [60, 300, 900, 1800, 3600, 7200, 21600, 43200, 86400, 172800]
 const IDLE_TIMEOUT_MAX_MINUTES = 2880
@@ -115,10 +128,10 @@ const IDLE_TIMEOUT_CUSTOM = 'custom'
 function formatIdleTimeout(seconds: number): string {
   if (seconds % 3600 === 0) {
     const hours = seconds / 3600
-    return hours === 1 ? '1 hour' : `${hours} hours`
+    return pluralize(hours, 'hour')
   }
   const minutes = seconds / 60
-  return minutes === 1 ? '1 minute' : `${minutes} minutes`
+  return pluralize(minutes, 'minute')
 }
 
 const IDLE_TIMEOUT_OPTIONS: SelectOption[] = [
@@ -170,6 +183,27 @@ function identityNoteOwner(ownerEmail: string): string {
 }
 const IDENTITY_NOTE_VIEWER = 'Each viewer sees only what their own grants allow (admins included).'
 
+function identityNoteServiceAccount(account: {
+  id: string
+  name?: string | null
+  active: boolean
+}): string {
+  const name = account.name || account.id
+  return account.active
+    ? 'Viewers see data under the grants of the service account ' +
+        name +
+        '. Sharing this app publishes what it fetches.'
+    : 'The service account ' +
+        name +
+        ' this app runs as is deactivated, so the app cannot read data. An admin turns the account back on or moves the app off it.'
+}
+
+const SERVICE_ACCOUNT_OPTION: SelectOption = {
+  value: 'service_account',
+  label: IDENTITY_COPY.service_account.label,
+  hint: IDENTITY_COPY.service_account.oneLiner,
+}
+
 function errMessage(error: unknown): string {
   return humanError(error)
 }
@@ -182,6 +216,7 @@ interface SectionsContext {
   api: ApiClient
   canManage: boolean
   isAdmin: boolean
+  canBindServiceAccount: boolean
   form: FormSections
   canChat: boolean
   openShare?: () => void
@@ -270,19 +305,27 @@ function IdentitySection({
   api,
   app,
   canEdit,
+  isAdmin,
+  canBindServiceAccount,
   form,
 }: {
   api: ApiClient
   app: DataAppDetail
   canEdit: boolean
+  isAdmin: boolean
+  canBindServiceAccount: boolean
   form: FormSections
 }) {
   const note = (
     <p id="dda-identity-note">
-      {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
+      {app.service_account
+        ? identityNoteServiceAccount(app.service_account)
+        : app.data_identity === 'viewer'
+          ? IDENTITY_NOTE_VIEWER
+          : identityNoteOwner(app.owner_email)}
     </p>
   )
-  if (!canEdit) return note
+  if (!canEdit || (app.service_account && !isAdmin)) return note
   return (
     <>
       {note}
@@ -290,35 +333,78 @@ function IdentitySection({
         api={api}
         app={app}
         form={form}
-        intro={<p>Decides whose data grants the app reads Agnes data with. Pick one, then save.</p>}
+        serviceAccounts={isAdmin && (canBindServiceAccount || app.service_account != null)}
+        canBindServiceAccount={canBindServiceAccount}
+        intro={
+          <p>
+            Decides whose data grants the app reads Agnes data with. Pick one, then save.
+            {isAdmin &&
+              (canBindServiceAccount || app.service_account != null) &&
+              ' Binding the app to a service account, or moving it off one, redeploys it and revokes the tokens it held.'}
+          </p>
+        }
       />
     </>
   )
+}
+
+function useServiceAccountOptions(
+  api: ApiClient,
+  app: DataAppDetail,
+  enabled: boolean,
+  canBind: boolean,
+): { options: SelectOption[]; problem: string | null } {
+  const client = useMemo(() => dataAppDetailApi(api), [api])
+  const accounts = useQuery({
+    queryKey: ['admin-users', 'service-accounts'],
+    queryFn: () => client.serviceAccounts(),
+    enabled: enabled && canBind,
+  })
+  const bound = app.service_account
+  const options: SelectOption[] = canBind
+    ? (accounts.data ?? [])
+        .filter((account) => account.active || account.id === bound?.id)
+        .map((account) => ({ value: account.id, label: account.name || account.email }))
+    : []
+  if (bound && !options.some((option) => option.value === bound.id)) {
+    options.unshift({ value: bound.id, label: bound.name || bound.id })
+  }
+  const problem = accounts.isError
+    ? "Couldn't load the service accounts: " + humanError(accounts.error)
+    : canBind && accounts.isSuccess && options.length === 0
+      ? 'No active service account yet. Create one under People, then come back.'
+      : null
+  return { options, problem }
 }
 
 function IdentityForm({
   api,
   app,
   form,
+  serviceAccounts,
+  canBindServiceAccount,
   intro,
 }: {
   api: ApiClient
   app: DataAppDetail
   form: FormSections
+  serviceAccounts: boolean
+  canBindServiceAccount: boolean
   intro: ReactNode
 }) {
+  const accounts = useServiceAccountOptions(api, app, serviceAccounts, canBindServiceAccount)
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [confirmation, setConfirmation] = useState<{
     hint: string
-    identity: 'owner' | 'viewer'
+    identity: string
     resolve: (confirmed: boolean) => void
   } | null>(null)
   const [generation, setGeneration] = useState(0)
 
   const patch = useMutation({
     meta: { errorShownInline: true },
-    mutationFn: (vars: { identity: 'owner' | 'viewer'; confirmBroadShare: boolean }) =>
+    mutationFn: (vars: { identity: string; confirmBroadShare: boolean }) =>
       client.patch(app.slug, {
         data_identity: vars.identity,
         confirm_broad_share: vars.confirmBroadShare,
@@ -343,7 +429,7 @@ function IdentityForm({
     },
   })
 
-  const save = async (identity: 'owner' | 'viewer') => {
+  const save = async (identity: string) => {
     try {
       await patch.mutateAsync({ identity, confirmBroadShare: false })
     } catch (error) {
@@ -381,14 +467,19 @@ function IdentityForm({
               name: 'data_identity',
               label: 'Data identity',
               required: true,
-              options: IDENTITY_OPTIONS,
+              options: serviceAccounts
+                ? [...IDENTITY_OPTIONS, SERVICE_ACCOUNT_OPTION]
+                : IDENTITY_OPTIONS,
               tooltip: (
                 <>
                   <p>{IDENTITY_COPY.owner.long}</p>
                   <p>{IDENTITY_COPY.viewer.long}</p>
+                  {serviceAccounts && <p>{IDENTITY_COPY.service_account.long}</p>}
                 </>
               ),
               help: (values) => {
+                if (values.data_identity === 'service_account')
+                  return IDENTITY_COPY.service_account.long
                 const viewer = values.data_identity === 'viewer'
                 const copy = viewer ? IDENTITY_COPY.viewer : IDENTITY_COPY.owner
                 return (
@@ -401,10 +492,33 @@ function IdentityForm({
                 )
               },
             },
+            {
+              kind: 'select',
+              name: 'service_account',
+              label: 'Run as',
+              required: true,
+              options: accounts.options,
+              visibleWhen: (values) => values.data_identity === 'service_account',
+              help:
+                accounts.problem ??
+                (canBindServiceAccount
+                  ? 'The service account the app reads data as.'
+                  : 'Binding apps to service accounts is switched off; you can still move this app off its account.'),
+            },
           ],
-          values: { data_identity: app.data_identity },
+          values: {
+            data_identity: app.data_identity,
+            service_account: app.service_account?.id ?? '',
+          },
           submitDisabled: patch.isPending,
-          onSubmit: (values) => save(values.data_identity === 'viewer' ? 'viewer' : 'owner'),
+          onSubmit: (values) =>
+            save(
+              values.data_identity === 'service_account'
+                ? 'service_account:' + String(values.service_account)
+                : values.data_identity === 'viewer'
+                  ? 'viewer'
+                  : 'owner',
+            ),
         },
         `${app.slug}:${generation}`,
       )}
@@ -593,6 +707,13 @@ function SettingsSection({
               options: SLEEP_MODE_OPTIONS,
               help: SLEEP_MODE_HELP,
             },
+            {
+              kind: 'select',
+              name: 'criticality',
+              label: 'How critical is this app?',
+              options: CRITICALITY_OPTIONS,
+              help: 'When automatic scaling is on, a more critical app is moved to a faster backend sooner and may grow larger. Applies live.',
+            },
             isAdmin
               ? {
                   kind: 'select',
@@ -612,12 +733,16 @@ function SettingsSection({
             idle_timeout_choice: idleTimeoutChoice(currentIdleSeconds),
             idle_timeout_custom_minutes: Math.max(1, Math.round(currentIdleSeconds / 60)),
             sleep_mode: app.sleep_mode ?? 'recreate',
+            criticality: String(app.criticality ?? 3),
             size: app.size ?? '',
           },
           onSubmit: async (values) => {
             await client.patch(app.slug, {
               idle_timeout_s: idleSecondsToSave(values, currentIdleSeconds),
               sleep_mode: values.sleep_mode === 'pause' ? 'pause' : 'recreate',
+              ...(Number(values.criticality) !== (app.criticality ?? 3)
+                ? { criticality: Number(values.criticality) }
+                : {}),
               ...(isAdmin && values.size ? { size: values.size as string } : {}),
               confirm_broad_share: false,
             })
@@ -762,6 +887,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           save.mutate()
         }}
       >
+        <LeaveGuard dirty={name.trim() !== '' || value !== ''} />
         <div className="tw:flex tw:min-w-48 tw:flex-1 tw:flex-col tw:gap-1">
           <Label htmlFor="dda-env-name">Name</Label>
           <TextInput id="dda-env-name" value={name} onValueChange={setName} placeholder="API_KEY" />
@@ -856,12 +982,6 @@ function FileThumbnail({ file }: { file: DataAppFile }) {
   )
 }
 
-function bytesLabel(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
-}
-
 export function FilesSection({
   api,
   app,
@@ -875,6 +995,7 @@ export function FilesSection({
   const queryClient = useQueryClient()
   const [picked, setPicked] = useState<File | null>(null)
   const [destPath, setDestPath] = useState('')
+  const [deleting, setDeleting] = useState<string | null>(null)
 
   const { query: list, unavailableReason } = useFilesQuery(api, app.slug)
   const unavailable = unavailableReason !== null
@@ -896,6 +1017,7 @@ export function FilesSection({
   const remove = useMutation({
     mutationFn: (path: string) => client.deleteFile(app.slug, path),
     onSuccess: () => {
+      setDeleting(null)
       toast('File deleted', 'success')
       return invalidate()
     },
@@ -904,7 +1026,7 @@ export function FilesSection({
 
   const columns: Column<DataAppFile>[] = [
     { id: 'path', header: 'File', cell: (f) => <FileThumbnail file={f} /> },
-    { id: 'size', header: 'Size', cell: (f) => bytesLabel(f.size_bytes) },
+    { id: 'size', header: 'Size', cell: (f) => formatBytes(f.size_bytes) },
     { id: 'uploader', header: 'Uploaded by', cell: (f) => f.uploaded_by ?? '—' },
     { id: 'updated', header: 'Updated', cell: (f) => <Timestamp value={f.updated_at} /> },
     {
@@ -916,7 +1038,7 @@ export function FilesSection({
           size="small"
           disabled={remove.isPending}
           label={`Delete file ${f.path}`}
-          onClick={() => remove.mutate(f.path)}
+          onClick={() => setDeleting(f.path)}
         >
           <Trash2 aria-hidden size={14} />
         </IconButton>
@@ -1003,6 +1125,7 @@ export function FilesSection({
             if (picked && path) upload.mutate({ path, file: picked })
           }}
         >
+          <LeaveGuard dirty={picked !== null} />
           <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
             <Label htmlFor="dda-file-picker">Upload a file</Label>
             <FileUpload
@@ -1053,6 +1176,18 @@ export function FilesSection({
           </Button>
         </form>
       )}
+      <ConfirmAction
+        open={deleting !== null}
+        title={`Delete ${deleting ?? ''}?`}
+        body="The app can no longer read it, and its link stops working. This cannot be undone."
+        confirmLabel="Delete file"
+        busyLabel="Deleting…"
+        busy={remove.isPending}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting)
+        }}
+      />
     </div>
   )
 }
@@ -1129,7 +1264,6 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       value: <code>{(app.deployed_sha || '—').slice(0, 7)}</code>,
     })
   }
-  const owner = ownerOf(app)
   facts.push(
     { label: 'Your role', value: role },
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
@@ -1138,7 +1272,6 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
-        {owner && <span style={{ fontSize: 14 }}>{owner} owns it.</span>}
         {ctx.canManage && ctx.openShare && (
           <span>
             <ButtonInline type="button" onClick={ctx.openShare}>
@@ -1156,18 +1289,18 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       )}
       {hosted && (
         <Block title="Data" icon={<Database aria-hidden size={14} />}>
-          <strong style={{ fontSize: 14 }}>
-            {app.data_identity === 'viewer' ? "Each viewer's own grants" : "The owner's grants"}
-          </strong>
+          <strong style={{ fontSize: 14 }}>{GRANTS_WORDS[identityKind(app.data_identity)]}</strong>
           {canChangeIdentity ? (
             <InfoTip label="What does this mean?">
-              {IDENTITY_COPY[app.data_identity === 'viewer' ? 'viewer' : 'owner'].long}
+              {IDENTITY_COPY[identityKind(app.data_identity)].long}
             </InfoTip>
           ) : (
             <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-              {app.data_identity === 'viewer'
-                ? IDENTITY_NOTE_VIEWER
-                : identityNoteOwner(app.owner_email)}
+              {app.service_account
+                ? identityNoteServiceAccount(app.service_account)
+                : app.data_identity === 'viewer'
+                  ? IDENTITY_NOTE_VIEWER
+                  : identityNoteOwner(app.owner_email)}
             </span>
           )}
           {ctx.canManage && app.my_role !== 'collaborator' && (
@@ -1227,6 +1360,15 @@ export function asideSections(app: DataAppDetail, ctx: AsideContext): DetailSect
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
   const sections: DetailSection[] = []
+  if (app.my_labels != null) {
+    sections.push({
+      id: 'labels',
+      title: 'My labels',
+      meta: pluralize(app.my_labels.length, 'label'),
+      collapsible: 'open',
+      body: <LabelsSection api={ctx.api} app={app} />,
+    })
+  }
   if (app.kind === 'hosted' && ctx.canManage) {
     sections.push({
       id: 'access',
@@ -1256,6 +1398,8 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           api={ctx.api}
           app={app}
           canEdit={ctx.canManage && !app.is_draft}
+          isAdmin={ctx.isAdmin}
+          canBindServiceAccount={ctx.canBindServiceAccount}
           form={ctx.form}
         />
       ),
@@ -1288,6 +1432,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <DeploymentsSection api={ctx.api} app={app} canChat={ctx.canChat} />,
     })
+    if (!app.is_draft && app.repo_mode === 'internal') {
+      sections.push({
+        id: 'jobs',
+        icon: <Timer aria-hidden size={16} />,
+        title: 'Jobs',
+        meta: 'Commands the app runs on a schedule',
+        collapsible: 'closed',
+        body: <JobsSection api={ctx.api} app={app} />,
+      })
+    }
     if (!app.is_draft) {
       sections.push({
         id: 'data-tables',
@@ -1325,6 +1479,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           body: <QueryCostSection api={ctx.api} app={app} />,
         })
       }
+    }
+    if (app.alerts_available) {
+      sections.push({
+        id: 'alerts',
+        icon: <Bell aria-hidden size={16} />,
+        title: 'Alerts',
+        meta: 'Tell the owner when a deploy succeeds or fails and when the app errors',
+        collapsible: 'closed',
+        body: <AlertsSection api={ctx.api} app={app} />,
+      })
     }
     sections.push({
       id: 'logs',

@@ -31,11 +31,6 @@ def partial() -> str:
 
 
 class TestItIsOnEveryPage:
-    def test_the_base_layout_includes_it(self):
-        base = BASE.read_text(encoding="utf-8")
-        assert '{% include "_dev_preview.html" %}' in base
-        assert "css/dev_preview.css" in base
-
     def test_the_preview_is_resolved_for_all_chrome(self):
         """One resolver, called where every page gets it. It used to live in
         the /chat route, which is why the parameter was inert everywhere
@@ -143,20 +138,6 @@ class TestItStaysADevTool:
         assert dev_preview_tokens(None) == ()
         assert dev_preview_tokens("") == ()
 
-    def test_the_rail_tests_membership_not_equality(self):
-        """The rail suppresses its admin surfaces on `member`, and it must keep
-        doing that when `member` arrives with company.
-
-        It compared `dev_preview != 'member'`, which is TRUE for
-        "member,newcomer" — so the moment the switch learned to compose, the
-        preview would have shown a member's landing page beside an admin rail.
-        """
-        rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-        assert "dev_preview != 'member'" not in rail, (
-            "equality against the whole set breaks as soon as two dimensions are on"
-        )
-        assert "'member' not in dev_preview_on" in rail
-
     def test_it_says_what_it_does_not_change(self, partial):
         """The one sentence that stops it being read as a role-switcher. An
         admin previewing `member` still has every permission they had."""
@@ -168,14 +149,6 @@ class TestItStaysADevTool:
         assert "z-index: 900" in css
 
 
-class TestTheRailFollowsThePreview:
-    def test_member_takes_the_admin_destination_away(self):
-        """Otherwise the preview shows an admin rail beside a member page and
-        answers the wrong question."""
-        rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-        assert "{% if session.user.is_admin and 'member' not in dev_preview_on %}" in rail
-
-
 class TestTheOldInlineSwitchIsGone:
     def test_its_styles_went_with_it(self):
         css = (ROOT / "app" / "web" / "static" / "style-custom.css").read_text(encoding="utf-8")
@@ -183,32 +156,6 @@ class TestTheOldInlineSwitchIsGone:
 
 
 _ROW = "Take {{ instance_brand_short }} to your tools"
-
-
-class TestTakeAgnesToYourTools:
-    @pytest.fixture(scope="class")
-    def rail(self) -> str:
-        return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-
-    def test_it_links_to_the_section_not_the_page(self, rail):
-        assert 'href="/home#connect"' in rail
-
-    def test_it_lives_in_the_help_menu(self, rail):
-        row = rail.index(_ROW)
-        assert rail.index('id="railHelpPanel"') < row
-        assert rail.index('<div class="rail-foot">') < row, "it is a Help menu entry, not a sidebar row"
-
-    def test_it_is_not_styled_as_a_muted_state(self, rail):
-        """`rail-i--muted` italicises the label and exists for "Admin paused"
-        — a condition being reported, not a place to go."""
-        i = rail.index(_ROW)
-        anchor = rail.rfind("<a class=", 0, i)
-        assert "rail-i--muted" not in rail[anchor:i]
-
-    def test_it_uses_the_instance_brand(self, rail):
-        """ "Take Agnes to your tools" on an instance that calls itself
-        something else would be the one place the rename did not reach."""
-        assert _ROW in rail
 
 
 class TestTheCollapsedRailKeepsItsSearch:

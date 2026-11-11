@@ -52,7 +52,6 @@ export const MASKS = [
 
 const TEXT_ONLY = new Set(['last4', 'email_partial', 'pseudonymize_keyed'])
 const NO_GROUPS = new Set(['hide', 'tiered'])
-const TIER_REVEAL_IDS = ['show', 'nullify', 'hash', 'last4', 'email_partial', 'pseudonymize_keyed']
 
 export function isTextType(type: string): boolean {
   const base = type.trim().toUpperCase()
@@ -84,29 +83,43 @@ export interface Tier {
   reveal: string
 }
 
-function revealId(word: string): string | null {
-  const key = word.trim().toLowerCase()
-  if (key === 'show') return 'show'
-  for (const id of TIER_REVEAL_IDS) {
-    const label = MASKS.find((m) => m.value === id)?.label.toLowerCase()
-    if (key === id || key === label) return id
-  }
+const TIER_REVEALS = new Set(['nullify', 'hash', 'last4', 'email_partial', 'pseudonymize_keyed'])
+
+export function newTier(): Tier {
+  return { groups: [], reveal: 'show' }
+}
+
+export function tierRevealOptions(column: PolicyColumn | undefined, remote: boolean) {
+  return [
+    { value: 'show', label: 'Show (verbatim)' },
+    ...maskOptions(column, remote)
+      .filter((mask) => TIER_REVEALS.has(mask.value))
+      .map((mask) => ({ value: mask.value, label: mask.label })),
+  ]
+}
+
+export function tierProblem(
+  tiers: readonly Tier[],
+  reveals?: readonly { value: string }[],
+): string | null {
+  if (tiers.length === 0)
+    return 'Add at least one tier: a tiered mask needs at least one group and what it reveals.'
+  if (tiers.some((tier) => tier.groups.length === 0))
+    return 'Every tier needs at least one group: an empty group list matches nobody.'
+  const allowed = reveals && new Set(reveals.map((reveal) => reveal.value))
+  const stale = allowed ? tiers.findIndex((tier) => !allowed.has(tier.reveal)) : -1
+  if (stale >= 0)
+    return `Tier ${stale + 1} reveals something this column doesn't allow. Pick what it reveals again.`
   return null
 }
 
-export function parseTiers(text: string): Tier[] | string {
-  const tiers: Tier[] = []
-  for (const chunk of text.split(';')) {
-    if (!chunk.trim()) continue
-    const [groups = '', reveal = ''] = chunk.split('=').map((part) => part.trim())
-    const names = splitList(groups)
-    if (names.length === 0) return 'Every tier needs at least one group, as Group=Reveal.'
-    const id = revealId(reveal)
-    if (!id)
-      return `"${reveal || chunk.trim()}" is not something a tier can reveal. Use Show, Nullify, Pseudonymize (hash), Last 4, Email (partial) or Pseudonymize (keyed).`
-    tiers.push({ groups: names, reveal: id })
-  }
-  return tiers.length > 0 ? tiers : 'Add at least one tier, as Group=Reveal.'
+export function moveTier(tiers: readonly Tier[], index: number, by: -1 | 1): Tier[] {
+  const target = index + by
+  const moved = tiers[index]
+  if (!moved || target < 0 || target >= tiers.length) return [...tiers]
+  const next = tiers.filter((_, n) => n !== index)
+  next.splice(target, 0, moved)
+  return next
 }
 
 export interface RuleValues {
@@ -119,7 +132,7 @@ export interface MaskValues {
   column: string
   mask: string
   groups: string
-  tiers: string
+  tiers: Tier[]
   fallback: string
 }
 
@@ -141,9 +154,12 @@ export function compileBody(
   for (const m of masks) {
     if (!m.column || !m.mask) continue
     if (m.mask === 'tiered') {
-      const tiers = parseTiers(m.tiers)
-      if (typeof tiers === 'string') continue
-      column_masks[m.column] = { choice: 'tiered', tiers, default: m.fallback || 'nullify' }
+      if (tierProblem(m.tiers)) continue
+      column_masks[m.column] = {
+        choice: 'tiered',
+        tiers: m.tiers.map((tier) => ({ groups: [...tier.groups], reveal: tier.reveal })),
+        default: m.fallback || 'nullify',
+      }
     } else if (maskTakesGroups(m.mask) && splitList(m.groups).length > 0) {
       column_masks[m.column] = { choice: m.mask, groups: splitList(m.groups) }
     } else {

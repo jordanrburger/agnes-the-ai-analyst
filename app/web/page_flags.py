@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -66,12 +67,12 @@ def voice_page_state() -> dict[str, bool]:
     return {"available": True, "ready": True}
 
 
-def chat_pin_to_home_enabled() -> bool:
+def chat_pin_to_home_enabled(request: Any = None) -> bool:
     from app.instance_config import artifacts_config, get_home_dashboard_enabled
     from src.repositories import use_pg
 
     try:
-        return bool(get_home_dashboard_enabled() and artifacts_config().get("enabled") and use_pg())
+        return bool(get_home_dashboard_enabled(request) and artifacts_config().get("enabled") and use_pg())
     except Exception:
         logger.warning("chat: could not resolve Pin to Home availability", exc_info=True)
         return False

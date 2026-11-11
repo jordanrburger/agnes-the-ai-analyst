@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface BellCounts {
   needs_you: number
@@ -17,6 +18,12 @@ export interface RailBell {
 
 interface RailUnread {
   sync: (counts: BellCounts, doc: Document) => void
+  hold?: (held: boolean) => void
+}
+
+function railUnread(doc: Document): RailUnread | undefined {
+  const view = doc.defaultView as (Window & { AgnesRailUnread?: RailUnread }) | null
+  return view?.AgnesRailUnread
 }
 
 const listeners = new Set<() => void>()
@@ -30,7 +37,7 @@ function bellLabel(needsYou: number, fresh: number, unread: number): string {
     parts.push(`${capped(needsYou)} need you`)
     if (fresh > 0) parts.push(`${capped(fresh)} new`)
   }
-  if (unread > 0) parts.push(`${unread} ${unread === 1 ? 'unread update' : 'unread updates'}`)
+  if (unread > 0) parts.push(pluralize(unread, 'unread update'))
   return parts.length ? `Inbox — ${parts.join(', ')}` : 'Inbox'
 }
 
@@ -61,6 +68,9 @@ export function useRailBell(initial: RailBell): RailBell {
 export function syncRailBadge(counts: BellCounts, doc: Document = document): void {
   live = railBell(counts, doc)
   for (const listener of listeners) listener()
-  const view = doc.defaultView as (Window & { AgnesRailUnread?: RailUnread }) | null
-  view?.AgnesRailUnread?.sync(counts, doc)
+  railUnread(doc)?.sync(counts, doc)
+}
+
+export function holdRailBadgeRefresh(held: boolean, doc: Document = document): void {
+  railUnread(doc)?.hold?.(held)
 }

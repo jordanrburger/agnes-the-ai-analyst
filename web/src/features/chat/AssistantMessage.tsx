@@ -1,9 +1,13 @@
 import { MessageBubble } from '@keboola/design'
 import { ChatAnswerFrame, ChatProcess, ChatSuggestions, useLookNext } from '../../patterns'
+import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
+import { HandoffPermissionCard } from '../agent-handoffs/HandoffPermissionCard'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
+import { CantHelpCard } from './CantHelpCard'
+import type { SendBadAnswer } from './badAnswer'
 import { lastPinCandidate, type PinToHome } from './pinHome'
 import { AnswerProvenance } from './AnswerProvenance'
 import { answerShows } from './answerShows'
@@ -11,12 +15,28 @@ import type { Citations } from './citation'
 import { DataAppNotes } from './DataAppNotes'
 import { linkArtifactIds } from './sources'
 import { AnswerMarkdown } from './AnswerMarkdown'
+import { AnswerCardBody } from './AnswerCardBody'
+import { cardOf, linkBulletSources } from './answerCard'
 import { ArtifactCard } from './ArtifactCard'
 import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
 import { artifactResultOf } from './artifactResult'
 import { scheduleProposalOf } from './scheduleProposalResult'
+import { createdAgentOf } from './createdAgentResult'
+import { CreatedAgentLink } from './CreatedAgentLink'
+import { ShareChangeCard } from './ShareChangeCard'
+import { shareChangeOf } from './shareChangeResult'
 import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
+import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
+import type { SettingsChangesClient } from '../settings-changes/api'
+import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
+import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
+import { secretCardOf } from '../settings-changes/secretCardResult'
+import { SetupChoices } from './SetupChoices'
+import { setupChoicesOf } from './setupAnswers'
+import type { ChatConnectionsClient } from '../chat-connections/api'
+import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
+import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
@@ -30,6 +50,7 @@ const COLLAPSE_AFTER_PX = 2500
 export interface AssistantIdentity {
   seed: string
   isDefault: boolean
+  name: string
 }
 
 export interface ArtifactCards {
@@ -40,10 +61,13 @@ export interface ArtifactCards {
 export interface Suggest {
   disabled: boolean
   onPick: (text: string, turnId: string | null) => void
+  onSend?: (text: string) => void
+  onSendAction?: (text: string, turnId: string | null) => void
 }
 
 export const AssistantMessage = ({
   message,
+  identity,
   latest = false,
   failed = false,
   onFeedback,
@@ -54,10 +78,15 @@ export const AssistantMessage = ({
   suggest,
   artifactCards,
   scheduleProposals,
+  settingsChanges,
+  chatConnections,
   fileChips,
   citations,
   paneErrored,
   pinToHome,
+  onRunDetails,
+  onBadAnswer,
+  canFix = false,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -71,10 +100,15 @@ export const AssistantMessage = ({
   suggest: Suggest | undefined
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
+  settingsChanges?: SettingsChangesClient
+  chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
   pinToHome: PinToHome | undefined
+  onRunDetails?: () => void
+  onBadAnswer?: SendBadAnswer
+  canFix?: boolean
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
@@ -92,6 +126,10 @@ export const AssistantMessage = ({
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const claims = live ? [] : (message.sources?.claims ?? [])
+  const card = cardOf(message)
+  const cardSegment = card
+    ? segments.reduce((last, segment, index) => (segment.kind === 'text' ? index : last), -1)
+    : -1
   const pinCandidate =
     pinToHome && !live
       ? lastPinCandidate(
@@ -100,8 +138,29 @@ export const AssistantMessage = ({
         )
       : null
   const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
+  const setup = suggest && latest && !live ? setupChoicesOf(messageText(message.parts)) : []
+  const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
   const suggestions =
-    suggest && actions.length > 0 ? (
+    suggest && cantHelp && actions.length > 0 ? (
+      <CantHelpCard
+        reason={cantHelp.reason}
+        actions={actions}
+        disabled={suggest.disabled}
+        onPick={(text) =>
+          suggest.onSendAction
+            ? suggest.onSendAction(text, message.turnId ?? null)
+            : suggest.onPick(text, message.turnId ?? null)
+        }
+      />
+    ) : suggest && setup.length > 0 ? (
+      <SetupChoices
+        choices={setup}
+        disabled={suggest.disabled}
+        onPick={(text) =>
+          suggest.onSend ? suggest.onSend(text) : suggest.onPick(text, message.turnId ?? null)
+        }
+      />
+    ) : suggest && actions.length > 0 ? (
       <ChatSuggestions
         items={actions}
         disabled={suggest.disabled || live}
@@ -122,12 +181,17 @@ export const AssistantMessage = ({
               createdAt={message.createdAt}
               copyText={copyText}
               question={question}
+              canMakeAgent={!message.producerRunId}
+              onRunDetails={message.producerRunId && onRunDetails ? onRunDetails : undefined}
               turnId={message.turnId}
               onFeedback={onFeedback}
               onAskAgain={onAskAgain}
               pinToHome={
                 pinToHome && pinCandidate ? { candidate: pinCandidate, pin: pinToHome } : undefined
               }
+              onBadAnswer={onBadAnswer}
+              canFix={canFix}
+              focusComposer={decisionHandlers.focusComposer}
             />
           )
         }
@@ -146,12 +210,32 @@ export const AssistantMessage = ({
               ) : null
             }
             if (segment.kind === 'steps') return null
+            if (card && index === cardSegment) {
+              return (
+                <AnswerCardBody
+                  key={segment.key}
+                  card={card}
+                  text={linkArtifactIds(segment.text, claims)}
+                  chooser={identity.name}
+                  claims={claims}
+                  citations={citations}
+                  anchor={message.id}
+                />
+              )
+            }
             return (
-              <AnswerMarkdown
-                key={segment.key}
-                text={live ? segment.text : linkArtifactIds(segment.text, claims)}
-                streaming={live && index === segments.length - 1}
-              />
+              <div key={segment.key} data-answer-text>
+                <AnswerMarkdown
+                  text={
+                    linkBulletSources(
+                      live ? segment.text : linkArtifactIds(segment.text, claims),
+                      [],
+                    ).markdown
+                  }
+                  streaming={live && index === segments.length - 1}
+                  rawSvg
+                />
+              </div>
             )
           })}
           {artifactCards &&
@@ -164,6 +248,36 @@ export const AssistantMessage = ({
                       artifact={artifact}
                       artifacts={artifactCards.artifacts}
                       undoable={message.persistedId === undefined}
+                    />,
+                  ]
+                : []
+            })}
+          {artifactCards &&
+            steps.flatMap((part) => {
+              const change = shareChangeOf(part)
+              return change
+                ? [
+                    <ShareChangeCard
+                      key={part.tool_use_id}
+                      change={change}
+                      artifacts={artifactCards.artifacts}
+                    />,
+                  ]
+                : []
+            })}
+          {steps.flatMap((part) => {
+            const agent = createdAgentOf(part)
+            return agent ? [<CreatedAgentLink key={part.tool_use_id} agent={agent} />] : []
+          })}
+          {chatConnections &&
+            steps.flatMap((part) => {
+              const card = connectionCardOf(part)
+              return card
+                ? [
+                    <ConnectionOfferCard
+                      key={part.tool_use_id}
+                      card={card}
+                      client={chatConnections}
                     />,
                   ]
                 : []
@@ -182,6 +296,31 @@ export const AssistantMessage = ({
                   ]
                 : []
             })}
+          {settingsChanges &&
+            steps.flatMap((part) => {
+              const card = secretCardOf(part)
+              return card
+                ? [<SecretOfferCard key={part.tool_use_id} card={card} client={settingsChanges} />]
+                : []
+            })}
+          {settingsChanges &&
+            !live &&
+            settingsChangeIdsOf(messageText(message.parts)).map((changeId) => (
+              <SettingsChangeCard key={changeId} client={settingsChanges} changeId={changeId} />
+            ))}
+          {settingsChanges &&
+            steps.flatMap((part) => {
+              const changeId = settingsChangeOf(part)
+              return changeId
+                ? [
+                    <SettingsChangeCard
+                      key={part.tool_use_id}
+                      client={settingsChanges}
+                      changeId={changeId}
+                    />,
+                  ]
+                : []
+            })}
           {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
           {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
           {!next && provenance}
@@ -192,6 +331,19 @@ export const AssistantMessage = ({
             ))}
           {message.agentQuestion && (
             <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
+          )}
+          {message.agentHandoff?.permission && (
+            <HandoffPermissionCard
+              handoffId={message.agentHandoff.handoff_id}
+              permission={message.agentHandoff.permission}
+              api={decisionHandlers.client.handoffs}
+            />
+          )}
+          {message.agentHandoff?.chain && (
+            <HandoffChainLine
+              chain={message.agentHandoff.chain}
+              api={decisionHandlers.client.handoffs}
+            />
           )}
         </div>
       </MessageBubble>

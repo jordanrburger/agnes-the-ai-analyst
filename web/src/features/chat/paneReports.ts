@@ -1,6 +1,13 @@
 import { useEffect, useRef } from 'react'
 import { HISTORY_PAINTED_MESSAGE } from '../agents-list/usePaintGate'
-import { HEADER_SHOWN_MESSAGE, SESSION_MESSAGE, tellParent } from '../agent-conversation/model'
+import {
+  ARTIFACTS_MESSAGE,
+  HEADER_SHOWN_MESSAGE,
+  SESSION_MESSAGE,
+  tellParent,
+} from '../agent-conversation/model'
+import type { ConversationArtifact } from './model'
+import type { SavedEntry } from './useLibrarySaves'
 
 export interface ShownSession {
   sessionId: string | null
@@ -65,6 +72,23 @@ export const useSessionReport = (agentId: string | null, shown: ShownSession | n
     sent.current = key
     tellParent({ type: SESSION_MESSAGE, agentId, sessionId, pinned })
   }, [ready, agentId, sessionId, pinned])
+}
+
+export const useArtifactsReport = (
+  agentId: string | null,
+  sessionId: string | null,
+  artifacts: readonly ConversationArtifact[],
+  beside: boolean,
+  saves: readonly SavedEntry[],
+) => {
+  const sent = useRef<string | null>(null)
+  useEffect(() => {
+    if (!agentId) return
+    const key = JSON.stringify([agentId, sessionId, beside, artifacts, saves])
+    if (sent.current === key) return
+    sent.current = key
+    tellParent({ type: ARTIFACTS_MESSAGE, agentId, sessionId, artifacts, beside, saves })
+  }, [agentId, sessionId, artifacts, beside, saves])
 }
 
 export const useHistoryPaintedReport = (chatId: string | null, painted: boolean) => {

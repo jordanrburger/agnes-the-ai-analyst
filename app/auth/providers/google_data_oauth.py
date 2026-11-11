@@ -60,7 +60,6 @@ def consent_url(*, state: str, redirect_uri: str, code_challenge: str, login_hin
         "redirect_uri": redirect_uri,
         "scope": " ".join(DATA_SCOPES),
         "access_type": "offline",
-        "include_granted_scopes": "true",
         "prompt": "consent",
         "state": state,
         "code_challenge": code_challenge,

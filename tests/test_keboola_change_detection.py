@@ -93,8 +93,14 @@ class TestSelectUnchanged:
         ).hexdigest()
         current = hashlib.sha256(
             json.dumps(
-                {**payload, "__numeric_types__": cd.NUMERIC_TYPES_REVISION},
-                sort_keys=True, default=str, separators=(",", ":"),
+                {
+                    **payload,
+                    "__numeric_types__": cd.NUMERIC_TYPES_REVISION,
+                    "__timestamp_types__": cd.TIMESTAMP_TYPES_REVISION,
+                },
+                sort_keys=True,
+                default=str,
+                separators=(",", ":"),
             ).encode()
         ).hexdigest()
         assert cd.extraction_fingerprint(_row()) == current != previous_release

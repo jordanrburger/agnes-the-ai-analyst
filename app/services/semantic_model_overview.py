@@ -17,6 +17,7 @@ from app.web.semantic_layer_view import (
     source_label,
     warehouse_only_metric_count,
 )
+from src.semantic.dialect import is_unknown_dialect_metric, model_metrics
 
 SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
 
@@ -124,8 +125,14 @@ class OverviewView:
     glossary: list[dict]
 
 
+def _metric_dataset_ref(metric: dict) -> Any:
+    return (
+        metric.get("dataset") if is_unknown_dialect_metric(metric) else agnes_extension_payload(metric).get("dataset")
+    )
+
+
 def _metric_dataset(metric: dict) -> str:
-    return str(agnes_extension_payload(metric).get("dataset") or "").lower()
+    return str(_metric_dataset_ref(metric) or "").lower()
 
 
 def compute_overview_view(
@@ -147,7 +154,7 @@ def compute_overview_view(
     model = model_of(row)
 
     datasets = [d for d in model.get("datasets") or [] if isinstance(d, dict)]
-    metrics = [m for m in model.get("metrics") or [] if isinstance(m, dict)]
+    metrics = model_metrics(model)
     constraints = model_constraints(model)
     relationships = [r for r in model.get("relationships") or [] if isinstance(r, dict)]
     glossary = model_glossary(model)
@@ -231,7 +238,7 @@ def overview_header_context(view: OverviewView, slug: str) -> dict[str, Any]:
         "validation_errors": row.get("validation_errors") or [],
         "pg_backend": use_pg(),
         "counts": object_counts(model),
-        "warehouse_only_metric_count": warehouse_only_metric_count(model),
+        "warehouse_only_metric_count": warehouse_only_metric_count(row),
         "resolved_model_id": row.get("id"),
     }
 
@@ -280,7 +287,7 @@ def build_semantic_model_overview(
                 name=str(m.get("name") or ""),
                 description=_text(m.get("description")),
                 dialects=[e["dialect"] for e in metric_expressions(m)],
-                dataset=_text(agnes_extension_payload(m).get("dataset")),
+                dataset=_text(_metric_dataset_ref(m)),
             )
             for m in view.metrics
         ],

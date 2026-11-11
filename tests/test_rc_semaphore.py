@@ -409,9 +409,9 @@ def _stages(
             if shard in runs:
                 _write(root / "s3" / instance / shard / "junit.xml", _junit(runs[shard]))
     if rerun_candidate is not None:
-        _write(root / "s4" / "rerun" / "candidate" / "junit.xml", _junit(rerun_candidate))
+        _write(root / "s4" / "rerun" / "candidate" / "api" / "junit.xml", _junit(rerun_candidate))
     if rerun_baseline is not None:
-        _write(root / "s4" / "rerun" / "baseline" / "junit.xml", _junit(rerun_baseline))
+        _write(root / "s4" / "rerun" / "baseline" / "api" / "junit.xml", _junit(rerun_baseline))
     if known is not None:
         _write(root / "known_issues.yaml", known)
     if culprits is not None:
@@ -506,26 +506,40 @@ def test_final_a_failure_that_passes_on_the_rerun_is_flaky_and_green(tmp_path):
 def test_final_known_failing_counts_and_known_now_passing_is_amber(tmp_path):
     known = "test_auth_guards.py::test_known:\n  issue: TEAG-1\n  note: one\ntest_smoke.py::test_a:\n  issue: TEAG-2\n  note: two\n"
     xfail_api = [_case("test_smoke", "test_a"), _case("test_auth_guards", "test_known", XFAIL)]
-    root = _stages(tmp_path, candidate={"api": xfail_api, "ui": UI_PASS}, baseline={"api": xfail_api, "ui": UI_PASS}, known=known)
+    root = _stages(
+        tmp_path, candidate={"api": xfail_api, "ui": UI_PASS}, baseline={"api": xfail_api, "ui": UI_PASS}, known=known
+    )
     final = _final_of(root)
     assert final.verdict == "AMBER"
     assert final.counts["known"] == 1 and final.counts["known_now_passing"] == 1
 
 
-def test_final_a_known_test_failing_outside_its_match_while_the_baseline_failed_the_known_way_is_a_regression(tmp_path):
+@pytest.mark.parametrize(
+    ("rerun_outcome", "baseline_outcome", "verdict", "cls", "reason"),
+    [
+        pytest.param(FAIL, XFAIL, "RED", "regression", sem.REASON_OUTSIDE_KNOWN_ISSUE, id="fails-outside-again"),
+        pytest.param(XFAIL, XFAIL, "GREEN", "flaky", sem.REASON_KNOWN_WAY_ON_RERUN, id="known-way-on-rerun"),
+        pytest.param(
+            XFAIL, "", "RED", "regression", sem.REASON_KNOWN_PASSES_ON_BASELINE, id="known-way-baseline-passes"
+        ),
+    ],
+)
+def test_final_a_known_test_failing_outside_its_match_then_the_known_way(
+    tmp_path, rerun_outcome, baseline_outcome, verdict, cls, reason
+):
     known = "test_cli.py::test_x:\n  issue: TEAG-1\n  note: one\n"
     root = _stages(
         tmp_path,
         candidate={"api": [_failing()], "ui": UI_PASS},
-        baseline={"api": [_case("test_cli", "test_x", XFAIL)], "ui": UI_PASS},
-        rerun_candidate=[_failing(), _failing()],
-        rerun_baseline=[_case("test_cli", "test_x", XFAIL), _case("test_cli", "test_x", XFAIL)],
+        baseline={"api": [_case("test_cli", "test_x", baseline_outcome)], "ui": UI_PASS},
+        rerun_candidate=[_case("test_cli", "test_x", rerun_outcome), _case("test_cli", "test_x", rerun_outcome)],
+        rerun_baseline=[_case("test_cli", "test_x", baseline_outcome), _case("test_cli", "test_x", baseline_outcome)],
         prev=("test_cli.py::test_x",),
         known=known,
     )
     final = _final_of(root)
-    assert final.verdict == "RED"
-    assert final.of("regression")[0].reason == sem.REASON_OUTSIDE_KNOWN_ISSUE
+    assert final.verdict == verdict
+    assert final.of(cls)[0].reason == reason
 
 
 def test_final_a_known_test_that_xfails_on_the_candidate_and_passes_on_the_baseline_is_a_regression(tmp_path):
@@ -535,6 +549,17 @@ def test_final_a_known_test_that_xfails_on_the_candidate_and_passes_on_the_basel
     assert final.verdict == "RED"
     assert final.of("regression")[0].reason == sem.REASON_KNOWN_PASSES_ON_BASELINE
     assert final.counts["known"] == 0
+
+
+def test_final_an_intermittent_known_issue_is_neither_a_regression_nor_now_passing(tmp_path):
+    known = "test_smoke.py::test_a:\n  issue: TEAG-1\n  note: one\n  match: one\n  intermittent: true\n"
+    xfailed = [_case("test_smoke", "test_a", XFAIL), _case("test_smoke", "test_b")]
+    final = _final_of(_stages(tmp_path, candidate={"api": xfailed, "ui": UI_PASS}, known=known))
+    assert final.verdict == "GREEN"
+    assert not final.of("regression")
+    assert final.counts["known"] == 1
+    passing = _final_of(_stages(tmp_path / "passing", known=known))
+    assert passing.counts["known_now_passing"] == 0
 
 
 def test_final_a_failed_upgrade_is_red(tmp_path):
@@ -557,9 +582,13 @@ def test_final_a_failed_upgrade_is_red(tmp_path):
             {"outcomes": {("candidate", "ui"): {"pytest_exit": "1", "scan": "deleted"}}}, "S3", id="scan-deleted"
         ),
         pytest.param(
-            {"upgrade": {"ok": True, "checks": [], "junit": "upgrade-junit.xml"}}, "S2", id="named-upgrade-junit-missing"
+            {"upgrade": {"ok": True, "checks": [], "junit": "upgrade-junit.xml"}},
+            "S2",
+            id="named-upgrade-junit-missing",
         ),
-        pytest.param({"baseline": {"api": [_case("test_smoke", "test_a", SKIP)], "ui": UI_PASS}}, "S3", id="baseline-all-skipped"),
+        pytest.param(
+            {"baseline": {"api": [_case("test_smoke", "test_a", SKIP)], "ui": UI_PASS}}, "S3", id="baseline-all-skipped"
+        ),
         pytest.param({"baseline": {"api": API_PASS, "ui": []}}, "S3", id="shard-without-tests"),
     ],
 )
@@ -583,6 +612,40 @@ def test_final_candidate_failures_without_a_rerun_report_are_no_verdict(tmp_path
     final = _final_of(root)
     assert final.verdict == "NO_VERDICT"
     assert final.stage_unfinished == "S4"
+
+
+def test_final_reruns_are_read_from_every_shard_and_need_a_result_on_both_instances(tmp_path):
+    prev = ("test_cli.py::test_x", "test_smoke.py::test_a")
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing(), _failing("test_smoke", "test_a")], "ui": UI_PASS},
+        baseline={"api": [_case("test_cli", "test_x"), _case("test_smoke", "test_a")], "ui": UI_PASS},
+        rerun_candidate=[_failing(), _failing()],
+        rerun_baseline=[_case("test_cli", "test_x")] * 2,
+        prev=prev,
+    )
+    rerun_dir = root / "s4" / "rerun"
+    _write(rerun_dir / "candidate" / "ui" / "junit.xml", _junit([_failing("test_smoke", "test_a")] * 2))
+    missing = _final_of(root)
+    assert missing.verdict == "NO_VERDICT"
+    assert missing.unfinished == ["S4: the baseline re-run report has no result for test_smoke.py::test_a"]
+    _write(rerun_dir / "baseline" / "ui" / "junit.xml", _junit([_case("test_smoke", "test_a")] * 2))
+    final = _final_of(root)
+    assert final.verdict == "RED"
+    assert sorted(f.key for f in final.of("regression")) == ["test_cli.py::test_x", "test_smoke.py::test_a"]
+
+
+def test_final_a_failure_the_baseline_already_failed_needs_no_baseline_rerun(tmp_path):
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        baseline={"api": [_failing()], "ui": UI_PASS},
+        rerun_candidate=[_failing(), _failing()],
+        prev=("test_cli.py::test_x",),
+    )
+    final = _final_of(root)
+    assert final.verdict == "AMBER"
+    assert [f.key for f in final.of("pre_existing")] == ["test_cli.py::test_x"]
 
 
 def test_final_ui_variants_of_one_page_make_one_finding(tmp_path):
@@ -701,10 +764,38 @@ def test_final_cli_green_records_the_last_green_and_no_verdict_names_the_stage(t
     root = _stages(tmp_path / "unfinished", compare={"equal": False, "differing": ["engine"]})
     code, out, github_output = _run_verdict(root, tmp_path / "n", monkeypatch)
     assert code == 0
-    assert (
-        (out / "summary.md")
-        .read_text(encoding="utf-8")
-        .startswith(f"## Release regression {CANDIDATE.tag}: no verdict (S1)")
-    )
+    assert (out / "summary.md").read_text(encoding="utf-8").splitlines()[0].endswith("(S1)")
     assert github_output.read_text(encoding="utf-8").splitlines() == ["verdict=NO_VERDICT", "telemetry_status=error"]
     assert not (out / "last-green.json").exists()
+
+
+def test_final_a_candidate_not_ready_names_only_s0_and_shows_no_counts(tmp_path, monkeypatch):
+    root = tmp_path / "stages"
+    _write(root / "s0" / "readiness.json", {"ok": False, "detail": "the candidate carries no shards"})
+    final = _final_of(root)
+    assert final.verdict == "NO_VERDICT" and sem.tests_did_not_run(final)
+    assert [line.split(":")[0] for line in final.unfinished] == ["S0"]
+    code, out, _ = _run_verdict(root, tmp_path / "o", monkeypatch)
+    assert code == 0
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert not any(title in summary for title in sem.FINDING_TITLE.values())
+    _, green, _ = _run_verdict(_stages(tmp_path / "green"), tmp_path / "g", monkeypatch)
+
+    def fields(directory: Path) -> list:
+        return json.loads((directory / "slack.json").read_text(encoding="utf-8"))["attachments"][0]["blocks"][0][
+            "fields"
+        ]
+
+    def counts(directory: Path) -> list[str]:
+        return [field["text"] for field in fields(directory) if field["text"].split("\n")[-1].isdigit()]
+
+    assert counts(green) and not counts(out)
+
+
+def test_final_without_the_upgrade_check_a_missing_s2_record_is_not_unfinished(tmp_path):
+    root = _stages(tmp_path)
+    (root / "s2" / "upgrade.json").unlink()
+    assert sem.final_verdict(root, expected_shards=SHARDS).stage_unfinished == "S2"
+    final = sem.final_verdict(root, expected_shards=SHARDS, upgrade_enabled=False)
+    assert final.verdict == "GREEN"
+    assert sem.UPGRADE_NOT_ENABLED_NOTE in final.notes

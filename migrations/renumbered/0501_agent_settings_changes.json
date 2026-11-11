@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0501_agent_handoff_chains",
+    "0502_issue_external_resolved_by",
+    "0503_user_approval_levels"
+  ],
+  "stamp": "0504_agent_settings_changes"
+}

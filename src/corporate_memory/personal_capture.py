@@ -25,7 +25,7 @@ PERSONAL_LOOKBACK_DAYS = 14
 
 NEAR_DUPLICATE_SCORE = 0.8
 
-TYPED_ORIGINS = frozenset({"session", "slack_dm"})
+TYPED_ORIGINS = frozenset({"session", "slack_dm", "teams_dm"})
 
 KEPT_STATUSES = ("active", "pending", "archived")
 

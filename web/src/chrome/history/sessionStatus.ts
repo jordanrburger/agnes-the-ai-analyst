@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { ApiClient } from '../../api/client'
+import type { BackgroundResultReadyFrame } from '../../api/chatFrames'
 import {
   attentionCount,
   compareAt,
@@ -379,6 +380,27 @@ export function startSessionStatus(api: ApiClient, hydrate: () => Promise<Sessio
       }
       if (frame.type === 'voice_call') {
         window.dispatchEvent(new CustomEvent('agnes:voice-call', { detail: frame }))
+        return
+      }
+      if (
+        frame.type === 'background_result_ready' &&
+        'chat_id' in frame &&
+        typeof frame.chat_id === 'string' &&
+        'message_id' in frame &&
+        typeof frame.message_id === 'string' &&
+        'run_id' in frame &&
+        typeof frame.run_id === 'string'
+      ) {
+        window.dispatchEvent(
+          new CustomEvent<BackgroundResultReadyFrame>('agnes:background-result-ready', {
+            detail: {
+              type: 'background_result_ready',
+              chat_id: frame.chat_id,
+              message_id: frame.message_id,
+              run_id: frame.run_id,
+            },
+          }),
+        )
         return
       }
       if (

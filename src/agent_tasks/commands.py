@@ -27,7 +27,6 @@ FAILURE_NOTE_KEY = "task_failed"
 FINAL_NOTE_KEY = "task"
 WAIT_KIND = "wait"
 ASK_YIELD = "ask"
-WAIT_NOTE_KEY = "task_wait"
 NOTE_MAX_CHARS = 2000
 
 
@@ -305,18 +304,10 @@ def _wait_response(receipt: dict[str, Any], *, replayed: bool) -> dict[str, Any]
     return {**receipt, "state": "queued", "replayed": replayed, "message": message}
 
 
-def _wait_mirror_text(until_local: str, note: str) -> str:
-    from app.chat.agent_posting import _plain_source
-
-    head = f"I continue this at {until_local} at the latest."
-    return f"{head} Note to myself: {_plain_source(note)}" if note else head
-
-
 def wait_task(
     *, run_id: str, caller_user_id: str, until: str, note: str, arrived_extra: list[str] | None = None
 ) -> dict[str, Any]:
     from src.agent_tasks.when import parse_until, user_timezone, zone_of
-    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
 
     note_text = _clean(note, NOTE_MAX_CHARS)
     run = _run_for_tool(run_id, caller_user_id)
@@ -381,15 +372,7 @@ def wait_task(
                 "resumed_at_once": bool(arrived),
             }
             store.mark_yielded_on(conn, run_id=run_id, kind=WAIT_KIND, receipt=receipt, now=now)
-            conversations.append_agent_post(
-                conn,
-                session_id=task["topic_session_id"],
-                content=_wait_mirror_text(until_local, note_text),
-                client_msg_id=f"{AGENT_POST_KEY_PREFIX}{WAIT_NOTE_KEY}:{task['id']}:{link['generation']}",
-            )
             return _wait_response(receipt, replayed=False)
-    except TopicClosed as exc:
-        raise TaskRefusal(409, "topic_closed") from exc
     except IntegrityError as exc:
         logger.warning("agent task wait: unique constraint refused run %s", run_id, exc_info=True)
         raise TaskRefusal(409, "task_conflict") from exc

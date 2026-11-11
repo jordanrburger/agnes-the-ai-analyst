@@ -2,7 +2,7 @@ import { AppLink } from '../../patterns'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { UPLOAD_LABEL, type Dialog } from './addMenu'
-import type { LibraryPage, Surface } from './types'
+import type { LibraryPage, Surface, ViewId } from './types'
 
 const actions = (children: ReactNode) => (
   <span className="tw:mt-2 tw:flex tw:flex-wrap tw:justify-center tw:gap-2">{children}</span>
@@ -15,6 +15,11 @@ export interface EmptyArgs {
   emptyLibrary: boolean
   openDialog: (dialog: Dialog) => void
   headerUploads: boolean
+  view?: ViewId | null
+}
+
+const NOT_SHARED: Partial<Record<ViewId, string>> = {
+  data: 'No data packages or ready answers have been shared with you yet.',
 }
 
 export function emptyMessage({
@@ -24,6 +29,7 @@ export function emptyMessage({
   emptyLibrary,
   openDialog,
   headerUploads,
+  view,
 }: EmptyArgs): ReactNode {
   const upload = (variant: 'primary' | 'secondary') =>
     data?.add_menu.upload && !headerUploads ? (
@@ -31,6 +37,8 @@ export function emptyMessage({
         {UPLOAD_LABEL}
       </Button>
     ) : null
+  const notShared = view ? NOT_SHARED[view] : undefined
+  if (notShared && !isAdmin) return `${notShared} Ask an admin to share more with you.`
   if (!emptyLibrary) return 'Nothing in this view yet.'
   if (surface === 'plugins')
     return data?.add_menu.build ? (

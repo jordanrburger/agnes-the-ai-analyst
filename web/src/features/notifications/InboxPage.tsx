@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import {
   ConfirmAction,
   FacetChips,
@@ -45,10 +46,11 @@ import { SplitView } from '../../patterns/SplitView'
 import { InlineAnswer } from '../../patterns'
 import { agentFix } from '../agent-fixes/model'
 import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
-import { syncRailBadge } from './railBadge'
+import { holdRailBadgeRefresh, syncRailBadge } from './railBadge'
 import { LeadResolve, NotificationResolve } from './ResolveActions'
-import { inlineKind, useInboxResolve } from './useInboxResolve'
+import { decidedOnlyHere, inlineKind, useInboxResolve } from './useInboxResolve'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const NEEDS_YOU = NEEDS_YOU_KEY
 const UPDATES = ['notifications', 'updates'] as const
@@ -83,10 +85,6 @@ function failedText(error: Error): string {
   return error instanceof ApiError && error.status === 501
     ? UNAVAILABLE
     : 'Failed to load the Inbox: ' + failureText(error)
-}
-
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
 }
 
 function MoreRows({ busy, onLoad }: { busy: boolean; onLoad: () => void }) {
@@ -164,12 +162,12 @@ export function emptyPaneText({
   if (tab === 'updates')
     return updatesUnread > 0
       ? {
-          title: `${cappedCount(updatesUnread)} unread ${updatesUnread === 1 ? 'update' : 'updates'}`,
+          title: `${cappedCount(updatesUnread)} unread ${pluralWord(updatesUnread, 'update')}`,
           message: 'Pick one to read it here.',
         }
       : { title: 'Pick an update to see it here' }
   if (needsYou <= 0) return { title: 'Nothing needs you right now' }
-  const title = `${cappedCount(needsYou)} ${needsYou === 1 ? 'needs' : 'need'} you`
+  const title = `${cappedCount(needsYou)} ${pluralWord(needsYou, 'needs', 'need')} you`
   if (!isAdmin) return { title, message: 'Pick one to act on it here.' }
   const mine = Math.min(forYou, needsYou)
   return { title, message: `${mine} for you, ${needsYou - mine} in admin queues.` }
@@ -194,6 +192,7 @@ export interface InboxPageProps {
   onLeave: (href: string) => void
   isAdmin?: boolean
   inboxNext?: boolean
+  agentProfiles: boolean
 }
 
 export function InboxPage({
@@ -204,6 +203,7 @@ export function InboxPage({
   onLeave,
   isAdmin = false,
   inboxNext = false,
+  agentProfiles,
 }: InboxPageProps) {
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
@@ -217,7 +217,7 @@ export function InboxPage({
     api,
     isAdmin,
     { refetchInterval: REFRESH_MS, staleTime: inboxTiming.staleMs },
-    { agents: inboxNext },
+    { agents: inboxNext, agentProfiles },
   )
   const focusOrder = useRef<string[]>([])
   const focusNext = useCallback((id: string) => {
@@ -252,6 +252,11 @@ export function InboxPage({
   useEffect(() => {
     if (!inboxNext && bellNow) syncRailBadge(bellNow)
   }, [inboxNext, bellNow, bellAt])
+  useEffect(() => {
+    if (inboxNext) return
+    holdRailBadgeRefresh(true)
+    return () => holdRailBadgeRefresh(false)
+  }, [inboxNext])
   const decidingTab = !search.tab && firstTab.current === null
   const tab: InboxTab = search.tab ?? firstTab.current ?? 'needs_you'
   const refetchCounts = counts.refetch
@@ -263,8 +268,10 @@ export function InboxPage({
       (before.needs > 0 && needsYou.dataUpdatedAt !== before.needs) ||
       (before.updates > 0 && updates.dataUpdatedAt !== before.updates)
     listStamps.current = { needs: needsYou.dataUpdatedAt, updates: updates.dataUpdatedAt }
-    if (changedAfterLoad) void refetchCounts()
-  }, [needsYou.dataUpdatedAt, updates.dataUpdatedAt, refetchCounts])
+    if (!changedAfterLoad) return
+    if (Date.now() - bellAt < inboxTiming.staleMs) return
+    void refetchCounts({ cancelRefetch: false })
+  }, [needsYou.dataUpdatedAt, updates.dataUpdatedAt, refetchCounts, bellAt])
   const now = useMemo(() => (refreshedAt ? new Date(refreshedAt) : new Date()), [refreshedAt])
 
   const fail = (e: Error) => toast(failureText(e), 'error')
@@ -406,7 +413,7 @@ export function InboxPage({
     onSuccess: async ({ marked }) => {
       await queryClient.invalidateQueries({ queryKey: ['notifications'] })
       toast(
-        marked ? `Marked ${plural(marked, 'update', 'updates')} as read` : 'No unread updates',
+        marked ? `Marked ${pluralize(marked, 'update', 'updates')} as read` : 'No unread updates',
         'success',
       )
     },
@@ -699,14 +706,10 @@ export function InboxPage({
     [tab, remove, setRead],
   )
   const copyLink = useCallback((item: NotificationItem) => {
-    const write = navigator.clipboard?.writeText(itemLink(item))
-    if (!write) {
-      toast('Could not copy the link', 'error')
-      return
-    }
-    write
-      .then(() => toast('Link copied', 'success'))
-      .catch(() => toast('Could not copy the link', 'error'))
+    void copyText(itemLink(item), {
+      copied: 'Link copied',
+      failed: 'Could not copy the link. Open the notification and copy it from the address bar.',
+    })
   }, [])
   const openMutate = openPage.mutate
   const openFull = useCallback(
@@ -728,7 +731,7 @@ export function InboxPage({
     onSuccess: async ({ deleted }) => {
       setConfirmDelete(false)
       await queryClient.invalidateQueries({ queryKey: ['notifications'] })
-      toast(`Deleted ${plural(deleted, 'read update', 'read updates')}`, 'success')
+      toast(`Deleted ${pluralize(deleted, 'read update', 'read updates')}`, 'success')
     },
     onError: (error: Error) => {
       setConfirmDelete(false)
@@ -748,7 +751,12 @@ export function InboxPage({
     paused: menu.open,
     actions,
     decide: (item, decision) => {
-      if (!inboxNext || tab !== 'needs_you' || inlineKind(item) !== 'access') return false
+      if (
+        !(inboxNext || decidedOnlyHere(item)) ||
+        tab !== 'needs_you' ||
+        inlineKind(item) !== 'access'
+      )
+        return false
       resolve.decide(item, decision)
       return true
     },
@@ -817,7 +825,7 @@ export function InboxPage({
         next={inboxNext}
         leaving={resolve.leaving}
         rowAction={(item) =>
-          inboxNext && tab === 'needs_you' && inlineKind(item) ? (
+          (inboxNext || decidedOnlyHere(item)) && tab === 'needs_you' && inlineKind(item) ? (
             <NotificationResolve item={item} resolve={resolve} />
           ) : undefined
         }
@@ -921,6 +929,7 @@ export function InboxPage({
       loading={needsYou.isPending || updates.isPending}
       content={selected ? paneContent(selected, routes) : { kind: 'summary' }}
       fullScreen={narrow}
+      agentProfiles={agentProfiles}
       now={now}
       onClose={close}
       onOpenPage={(item, href) => openPage.mutate({ item, href })}
@@ -951,7 +960,7 @@ export function InboxPage({
       link={
         tab === 'updates' && updatesUnread === 0 && needsYouCount > 0
           ? {
-              label: `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'needs' : 'need'} you`,
+              label: `${cappedCount(needsYouCount)} ${pluralWord(needsYouCount, 'needs', 'need')} you`,
               onClick: () => setTab('needs_you'),
             }
           : undefined
@@ -974,7 +983,7 @@ export function InboxPage({
         <ConfirmAction
           open={confirmDelete}
           title="Delete all read updates?"
-          body={`This deletes ${updates.hasNextPage ? 'every read update, including ones not loaded yet' : plural(readUpdateCount, 'read update', 'read updates')}. Unread updates and work that needs you are kept.`}
+          body={`This deletes ${updates.hasNextPage ? 'every read update, including ones not loaded yet' : pluralize(readUpdateCount, 'read update', 'read updates')}. Unread updates and work that needs you are kept.`}
           confirmLabel="Delete"
           busyLabel="Deleting…"
           busy={deleteRead.isPending}

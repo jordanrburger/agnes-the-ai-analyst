@@ -6,7 +6,9 @@ paths: ["src/llm_pricing.py", "src/observability/**", "app/chat/**", "src/chat_c
 One model-aware, cache-aware price table is the only place token counts
 become USD — input, output, cache read (0.1x input by default; a model's
 row overrides it where Anthropic prices reads lower, e.g. 0.05x on Opus 5.5 and Sonnet 5.5)
-and cache write (1.25x input), resolved by exact id then longest known prefix, then (for a
+and cache write (1.25x input), resolved by exact id then longest known prefix, then, with the
+`llm_model_routing` switch on, an admin-set price from `ai.prices` for a model the table does not
+know (never one it knows; a row priced so stores `price_key: admin:<model>`), then (for a
 model that is not Claude, only where a caller asks with `external_rates=True`, which the in-process
 LLM runtime's write-time records do) the bundled `genai-prices` snapshot, with an unknown
 model priced at the most expensive general-purpose tier (a guardrail that

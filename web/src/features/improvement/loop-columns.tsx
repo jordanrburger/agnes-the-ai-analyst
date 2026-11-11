@@ -17,6 +17,9 @@ import type {
   Stage,
   UnbackedProposal,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { rateCounts, rateText } from '../admin-session-analysis/format'
+import { formatUsd } from '../../patterns/numberFormat'
 
 export const WINDOWS = [7, 14, 30] as const
 
@@ -44,7 +47,7 @@ export function percent(value: number | null | undefined): string {
 }
 
 export function money(value: number): string {
-  return `$${value.toFixed(2)}`
+  return formatUsd(value)
 }
 
 export function slice<T, R>(query: QueryLike<T>, pick: (data: T) => R[]): QueryLike<R[]> {
@@ -53,6 +56,7 @@ export function slice<T, R>(query: QueryLike<T>, pick: (data: T) => R[]): QueryL
     isPending: query.isPending,
     isError: query.isError,
     error: query.error,
+    refetch: query.refetch,
   }
 }
 
@@ -131,7 +135,7 @@ export function signalCounts(record: Record<string, number>): Count[] {
 }
 
 function conversations(n: number): string {
-  return n === 1 ? '1 conversation' : `${n} conversations`
+  return pluralize(n, 'conversation')
 }
 
 export function captureCounts(captures: CaptureHealth): Count[] {
@@ -193,6 +197,48 @@ export const JUDGEMENT_COLUMNS: Column<JudgementRow>[] = [
   },
 ]
 
+function reviewerApproved(row: JudgementRow): number {
+  return row.approved_as_is - row.approved_auto + row.approved_edited
+}
+
+function reviewerDecided(row: JudgementRow): number {
+  return decidedCount(row) - row.approved_auto - row.rejected_auto
+}
+
+export const REVIEWER_JUDGEMENT_COLUMNS: Column<JudgementRow>[] = [
+  JUDGEMENT_COLUMNS[0]!,
+  {
+    id: 'as-is',
+    header: 'Approved as is by a reviewer',
+    cell: (row) => row.approved_as_is - row.approved_auto,
+  },
+  { id: 'edited', header: 'Approved with edits', cell: (row) => row.approved_edited },
+  {
+    id: 'rejected',
+    header: 'Rejected by a reviewer',
+    cell: (row) => row.rejected - row.rejected_auto,
+  },
+  {
+    id: 'auto-approved',
+    header: 'Approved automatically',
+    headTitle: 'Applied by the approval policy, with no reviewer',
+    cell: (row) => row.approved_auto,
+  },
+  {
+    id: 'auto-closed',
+    header: 'Closed automatically',
+    headTitle: 'Closed with no reviewer: already known, or their evidence withdrawn',
+    cell: (row) => row.rejected_auto,
+  },
+  { id: 'open', header: 'Open', cell: (row) => row.open },
+  {
+    id: 'share',
+    header: 'Approved, of reviewer decisions',
+    cell: (row) =>
+      countedShare(reviewerApproved(row), reviewerDecided(row), 'approved', 'No reviewer decision'),
+  },
+]
+
 function rate(succeeded: number, total: number): string {
   return total ? percent(succeeded / total) : '—'
 }
@@ -210,5 +256,38 @@ export const NODE_COLUMNS: Column<LevelImpact>[] = [
     id: 'without-rate',
     header: 'Success without',
     cell: (row) => rate(row.unattributed_succeeded, row.unattributed),
+  },
+]
+
+function comparedRate(row: LevelImpact, succeeded: number, total: number): string {
+  if (!total) return '—'
+  return row.comparable ? rateText(succeeded, total) : rateCounts(succeeded, total)
+}
+
+export const COMPARED_NODE_COLUMNS: Column<LevelImpact>[] = [
+  {
+    id: 'node',
+    header: 'Name',
+    cell: (row) => (
+      <>
+        {row.name ?? 'Not named yet'}
+        {row.worse_with_items ? (
+          <>
+            {' '}
+            <StatusMark tone="needs-you" label="Did worse with an item" compact />
+          </>
+        ) : null}
+      </>
+    ),
+  },
+  {
+    id: 'with',
+    header: 'Succeeded with an item',
+    cell: (row) => comparedRate(row, row.attributed_succeeded, row.attributed),
+  },
+  {
+    id: 'without',
+    header: 'Succeeded without one',
+    cell: (row) => comparedRate(row, row.unattributed_succeeded, row.unattributed),
   },
 ]

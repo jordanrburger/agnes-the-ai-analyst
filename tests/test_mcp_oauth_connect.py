@@ -129,7 +129,7 @@ def test_state_round_trip(monkeypatch):
     monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
     state = sign_connect_state("src_1", "user_1", "nonce_1")
     data = verify_connect_state(state)
-    assert data == {"source_id": "src_1", "user_id": "user_1", "nonce": "nonce_1", "origin": "connections"}
+    assert data == {"source_id": "src_1", "user_id": "user_1", "nonce": "nonce_1", "origin": "connections", "session_id": ""}
 
 
 def test_state_round_trip_carries_admin_origin(monkeypatch):

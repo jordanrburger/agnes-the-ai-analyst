@@ -90,6 +90,7 @@ class TestRegisterAllKinds:
         "data-app-tables-rebuild",
         "webhook-deliver",
         "artifact-webhook-deliver",
+        "data-app-alert-deliver",
         "artifact-mention-deliver",
         "artifact-watch-deliver",
         "artifact-watch-relay",
@@ -106,8 +107,11 @@ class TestRegisterAllKinds:
         "artifacts-blob-delete",
         "artifacts-reserved-expire",
         "artifacts-reconcile",
+        "artifacts-import",
+        "artifacts-import-finalize",
         "artifacts-index",
         "artifact-event-sequence",
+        "artifact-visits-close",
         "artifact-follow-backfill",
         "artifact-follow-maintenance",
         "personal-agent-provision",
@@ -130,8 +134,11 @@ class TestRegisterAllKinds:
         "wallet-reconcile",
         "push-deliver",
         "push-maintenance",
+        "knowledge-repository-relabel-sweep",
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
+        "service-account-token-expiry",
+        "data-app-jobs-due",
         "sharepoint-origin-classify",
         "sp-acl-walk",
         "sp-membership-refresh",
@@ -144,10 +151,12 @@ class TestRegisterAllKinds:
         "sp-membership-part",
         "wallet-catalog-sync",
         "agent-job-deliveries",
+        "agent-schedule-result-post",
         "agent-job-sweep",
         "voice-call-post",
         "workflow-phone-call-result",
         "voice-call-sweep",
+        "graph-record-reconcile",
         "artifacts-refresh",
         "artifacts-filtered-run",
         "session-facets",
@@ -633,7 +642,7 @@ class TestSharePointFactsExtractionHandler:
     def _stub_run(self, monkeypatch, *, report=None, boom=None):
         calls: list = []
 
-        def _fake(connection_id, *, doc_ids=None, timeout_s=None, partition=None):
+        def _fake(connection_id, *, doc_ids=None, timeout_s=None, partition=None, reread=False, max_documents=None):
             calls.append(
                 {"connection_id": connection_id, "doc_ids": doc_ids, "timeout_s": timeout_s, "partition": partition}
             )

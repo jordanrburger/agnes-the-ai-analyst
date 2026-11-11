@@ -245,10 +245,15 @@ function ChannelSettingsRoute() {
       danger={danger}
       loading="Loading the channel"
       failed={
-        <StateView
-          state="failed"
-          message="This channel does not exist, or you are not a member of it."
-        />
+        query.error instanceof ApiError &&
+        (query.error.status === 404 || query.error.status === 403) ? (
+          <StateView
+            state="not_found"
+            message="This channel does not exist, or you are not a member of it."
+          />
+        ) : (
+          <StateView state="failed" message="Failed to load the channel. Reload to try again." />
+        )
       }
     />
   )

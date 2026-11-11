@@ -15,6 +15,7 @@ import { AsOf, money } from '../ui'
 import { changeText, lastDayOf, periodText, usdUnits } from './spend'
 import { StateView } from '../../../patterns/StateView'
 import { Segmented } from '../../../patterns/Segmented'
+import { pluralize } from '../../../patterns/pluralize'
 
 type SpendDay = SpendTrend['days'][number]
 
@@ -49,7 +50,7 @@ function scaled(value: bigint, max: bigint): number {
 }
 
 function settlementsText(count: number): string {
-  return count === 1 ? '1 settlement' : `${count} settlements`
+  return pluralize(count, 'settlement')
 }
 
 function chartSummary(trend: SpendTrend, peak: SpendDay | null): string {

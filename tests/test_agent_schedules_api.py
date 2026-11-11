@@ -131,8 +131,7 @@ def test_create_schedule_returns_the_row(owner_client):
     assert body["schedule"] == "cron 0 7 * * 1-5"
     assert body["prompt"] == "invoke the briefing skill"
     assert body["enabled"] is True
-    # Cadence anchors at creation — a new schedule is NOT immediately due.
-    assert body["last_run_at"] is not None
+    assert body["last_run_at"] is None
     assert body["last_status"] is None
     assert body["last_job_id"] is None
 
@@ -184,9 +183,17 @@ def test_create_schedule_rejects_agent_pat(env):
     assert resp.status_code == 403
 
 
+def test_create_schedule_rejects_an_interval_longer_than_a_year(owner_client):
+    resp = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "schedule": "every 5000000000m"}
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "invalid_schedule"
+
+
 @pytest.mark.parametrize(
     "schedule",
-    ["weekly", "every -1m", "daily 25:00", "0 7 * * 1-5", "cron 99 5 7 * *"],
+    ["weekly", "every -1m", "daily 25:00", "0 7 * * 1-5", "cron 99 5 7 * *", "every " + "9" * 5000 + "m"],
 )
 def test_create_schedule_rejects_invalid_schedule_grammar(owner_client, schedule):
     resp = owner_client.post("/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "schedule": schedule})
@@ -722,6 +729,24 @@ def test_run_due_atomic_claim_under_a_concurrent_sweep(env, owner_client):
     assert second is False
 
 
+def test_a_failed_enqueue_does_not_report_a_last_run(env, admin_client, owner_client, monkeypatch):
+    from app.api import agent_schedules
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+
+    def _refuse(*args, **kwargs):
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(agent_schedules, "_enqueue_schedule_job", _refuse)
+
+    assert admin_client.post("/api/v1/agents/run-due").json()["dispatched"] == [created["id"]]
+
+    row = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
+    assert row["last_status"] == "failed_enqueue"
+    assert row["last_run_at"] is None
+
+
 def test_run_due_one_bad_row_does_not_abort_the_sweep(env, admin_client, owner_client, monkeypatch):
     """A per-row exception is logged and skipped — the sweep must keep
     going and still dispatch every other due row."""
@@ -919,6 +944,12 @@ def _anchor(schedule_id: str, at: datetime) -> None:
     assert repo.claim_for_run(schedule_id, row["last_run_at"], at) is True
 
 
+def _stored_anchor(schedule_id: str):
+    from src.repositories import agent_schedules_repo
+
+    return agent_schedules_repo().get(schedule_id)["last_run_at"]
+
+
 def _is_due_now(schedule_id: str) -> bool:
     from src.repositories import agent_schedules_repo
     from src.scheduler import is_table_due
@@ -955,24 +986,24 @@ def test_editing_only_the_prompt_keeps_the_anchor(owner_client):
     created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
     past = datetime.now(timezone.utc) - timedelta(hours=5)
     _anchor(created["id"], past)
-    before = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    before = _stored_anchor(created["id"])
 
     owner_client.patch(f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"prompt": "new words"})
 
-    after = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    after = _stored_anchor(created["id"])
     assert after == before, "a prompt edit must not delay the next run"
 
 
 def test_re_sending_the_same_cadence_keeps_the_anchor(owner_client):
     created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
     _anchor(created["id"], datetime.now(timezone.utc) - timedelta(hours=5))
-    before = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    before = _stored_anchor(created["id"])
 
     owner_client.patch(
         f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": _VALID_PAYLOAD["schedule"]}
     )
 
-    after = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    after = _stored_anchor(created["id"])
     assert after == before
 
 

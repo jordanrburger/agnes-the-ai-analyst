@@ -155,6 +155,14 @@ def dispatch_agent_run(
 # ---------------------------------------------------------------------------
 
 
+MANAGER_ONLY = "reads and expiry go only to the artifact's owner and Editors"
+MANAGER_EVENTS_OFF = "reads and expiry on watches are turned off on this instance"
+
+
+def _manager_events_skip() -> str:
+    return MANAGER_ONLY if w.manager_events_enabled() else MANAGER_EVENTS_OFF
+
+
 def _subscriber_level(user: dict, artifact: dict) -> str | None:
     """The same read gate the detail page uses, evaluated for the user now."""
     from app.artifacts.access import effective_level
@@ -214,11 +222,13 @@ def collect(changes: list[dict], user: dict) -> list[dict]:
             if change.get("watch_id"):
                 repo.record_watch_status(change["watch_id"], "skipped", reason)
             continue
-        # Only the kinds a watch may carry — a change queued before 0130
-        # may still name a retired kind.
-        change["kinds"] = [k for k in change["kinds"] if k in w.WATCH_EVENTS]
-        if not change["kinds"]:
+        allowed = w.allowed_events(w.may_manage(level))
+        kept = [k for k in change["kinds"] if k in allowed]
+        if not kept:
+            if change.get("watch_id") and any(k in w.MANAGER_WATCH_EVENTS for k in change["kinds"]):
+                repo.record_watch_status(change["watch_id"], "skipped", _manager_events_skip())
             continue
+        change["kinds"] = kept
         head = change.get("head_version") or pub.get("head_version")
         diff, previous = _diff(svc, pid, head) if "version" in change["kinds"] else (None, None)
         entries.append(
@@ -332,15 +342,23 @@ def _deliver_batch(repo: Any, channel: dict, batch: dict) -> None:
 def _post_digest(channel: dict, entries: list[dict], event_id: str) -> None:
     """One signed POST for the whole window. Metadata only — which artifacts
     changed and how — never their content; the receiver fetches what it needs."""
+    _post(
+        channel,
+        {
+            "event": "artifacts.changed",
+            "event_id": event_id,
+            "ts": datetime.now(UTC).isoformat(),
+            "channel_id": channel["id"],
+            "changes": [
+                {k: e.get(k) for k in ("artifact_id", "title", "url", "kinds", "head_version")} for e in entries
+            ],
+        },
+    )
+
+
+def _post(channel: dict, body: dict) -> None:
     from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve
 
-    body = {
-        "event": "artifacts.changed",
-        "event_id": event_id,
-        "ts": datetime.now(UTC).isoformat(),
-        "channel_id": channel["id"],
-        "changes": [{k: e.get(k) for k in ("artifact_id", "title", "url", "kinds", "head_version")} for e in entries],
-    }
     try:
         headers = auth_header.headers_for_send(auth_header.PURPOSE_CHANNEL, channel)
     except auth_header.AuthHeaderUnreadable:
@@ -355,6 +373,35 @@ def _post_digest(channel: dict, entries: list[dict], event_id: str) -> None:
         raise w.WatchDeliveryError(f"delivery failed: {type(exc).__name__}", retry=True) from None
     if not ok:
         raise w.WatchDeliveryError("the receiver did not answer 2xx", retry=True)
+
+
+def deliver_expiry(payload: dict) -> None:
+    from app.worker.kinds_artifact_expiry import expiry_webhook_is_stale
+    from src.repositories import artifacts_repo, users_repo
+
+    repo = _repo()
+    watch = repo.get_watch(str(payload.get("watch_id") or ""))
+    channel = repo.get_channel(watch["channel_id"]) if watch else None
+    if watch is None or channel is None or not channel.get("active") or channel.get("target_kind") != "url":
+        return
+    if "expiry" not in (watch.get("events") or []) or expiry_webhook_is_stale(payload.get("expiry") or {}):
+        return
+    artifact = artifacts_repo().get(watch["artifact_id"])
+    user = users_repo().get_by_id(watch["user_id"])
+    if artifact is None or user is None or user.get("active") is False:
+        return
+    if "expiry" not in w.allowed_events(w.may_manage(_subscriber_level(user, artifact))):
+        repo.record_watch_status(watch["id"], "skipped", _manager_events_skip())
+        return
+    try:
+        _post(channel, payload.get("body") or {})
+    except w.WatchDeliveryError as exc:
+        _fail(channel["id"], str(exc))
+        if exc.retry:
+            raise RuntimeError(f"artifact-webhook-deliver: channel {channel['id']} failed: {exc}") from exc
+        return
+    repo.record_watch_status(watch["id"], "delivered")
+    repo.record_success(channel["id"], "delivered")
 
 
 # ---------------------------------------------------------------------------

@@ -15,6 +15,7 @@ import { freshnessText } from '../shell/WalletStatusLine'
 import { useInvalidateWallet, useWalletExposure } from '../shell/WalletHeaderActions'
 import { networkLabel } from '../shell/network'
 import { ContainmentDialog, money, utcText } from '../ui'
+import { formatNumber } from '../../../patterns/numberFormat'
 
 type Status = WalletOverview['reconciliation']['status']
 
@@ -132,7 +133,7 @@ export function ReconciliationSettings({ overview }: { overview: WalletOverview 
               value:
                 reconciliation.cursor_block === null
                   ? 'Unknown'
-                  : reconciliation.cursor_block.toLocaleString('en-US'),
+                  : formatNumber(reconciliation.cursor_block),
             },
             { label: 'Balance on chain', value: chainBalance(overview.chain) },
             ...(halted

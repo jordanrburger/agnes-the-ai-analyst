@@ -22,6 +22,7 @@ from typing import NoReturn
 import typer
 
 from cli.api_paths import encode_segment
+from cli.commands.library import render_typed_error
 from cli.query_hints import collection_file_not_found_hint
 from cli.v2_client import (
     V2ClientError,
@@ -77,6 +78,8 @@ def create_collection(
     try:
         body = api_post_json("/api/collections", payload)
     except V2ClientError as exc:
+        if as_json:
+            render_typed_error(exc, as_json=True)
         typer.echo(str(exc), err=True)
         raise typer.Exit(1)
 
@@ -112,7 +115,10 @@ def edit_collection(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Edit a collection's name, description or slug (owner or admin).
+    """Edit a collection's name, description or slug.
+
+    Allowed for the owner, or an admin on a full-surface credential (browser
+    session, regular personal access token or --as-admin workspace).
 
     Only the options you pass are changed — anything omitted is left alone.
     Renaming does NOT move the slug, so links already handed out keep working;
@@ -688,7 +694,11 @@ def remove_collection(
     collection_id: str = typer.Argument(..., help="Collection ID to delete"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Soft-delete a collection (owner or admin)."""
+    """Soft-delete a collection.
+
+    Allowed for the owner, or an admin on a full-surface credential (browser
+    session, regular personal access token or --as-admin workspace).
+    """
     if not yes:
         confirmed = typer.confirm(f"Delete collection {collection_id}?")
         if not confirmed:

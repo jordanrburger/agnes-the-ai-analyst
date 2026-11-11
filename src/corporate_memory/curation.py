@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.auth.access import is_admin_session
@@ -32,6 +32,14 @@ def metric_owner_scope(user: dict) -> frozenset[str]:
     return owned_metric_ids(user.get("id"))
 
 
+def metric_owner_domains(user: dict, owned: frozenset[str]) -> frozenset[str]:
+    if not owned:
+        return frozenset()
+    from src.semantic.metric_owner_routes import readable_memory_domain_ids
+
+    return readable_memory_domain_ids(user.get("id"))
+
+
 def memory_reviewer_visible(user: dict) -> bool:
     curated = curated_domain_ids(user)
     return curated is None or bool(curated)
@@ -58,3 +66,32 @@ def curator_tools_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("memory_curator_tools"))
+
+
+def approval_item_ids(proposal: Mapping[str, Any]) -> list[str]:
+    target = proposal.get("target_id")
+    if not target:
+        return []
+    action = proposal.get("action")
+    if action in ("update", "retire"):
+        return [str(target)]
+    if action == "resolve_conflict":
+        named = (proposal.get("payload") or {}).get("conflict_item_ids") or []
+        return list(dict.fromkeys([str(target), *(str(i) for i in named if i)]))
+    return []
+
+
+def may_approve(
+    curated: set[str] | None, proposal: Mapping[str, Any], item_domains: Mapping[str, Sequence[str]]
+) -> bool:
+    if curated is None:
+        return True
+    payload = proposal.get("payload") or {}
+    named = set(payload.get("domain_ids") or [])
+    if payload.get("admin_only") is True or not named or not named <= curated:
+        return False
+    for item_id in approval_item_ids(proposal):
+        domains = set(item_domains.get(item_id) or [])
+        if not domains or not domains <= curated:
+            return False
+    return True

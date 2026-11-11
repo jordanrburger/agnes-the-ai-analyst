@@ -2957,7 +2957,7 @@ class TestMcpConnectorGetsPlainGitUrl:
         _withdraw_authoring_grant()
         token = mint_mcp_oauth_token("admin1", "admin@test.local")
         response = api_env["client"].post(
-            "/api/data-apps/sapp/git-credential", headers={"Authorization": f"Bearer {token}"}
+            "/api/data-apps/sapp/drafts", json={"branch": "init"}, headers={"Authorization": f"Bearer {token}"}
         )
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "owner_cannot_author"

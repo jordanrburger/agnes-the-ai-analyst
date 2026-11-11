@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import { ApiError } from '../../api/errors'
 import { errorCode } from './autonomyModel'
+import { formatUsd } from '../../patterns/numberFormat'
 
 export type Mandate = components['schemas']['MandateView']
 export type MandateCreate = components['schemas']['MandateCreateBody']
@@ -170,8 +171,8 @@ export const activeMandate = (rows: readonly Mandate[], agentId: string): Mandat
   rows.find((row) => row.agent_id === agentId && !row.session_id && row.status === 'active') ?? null
 
 export function allowanceLine(allowance: NonNullable<WalletSpending['allowance']>): string {
-  const left = (cap: string, spent: string) => Math.max(0, Number(cap) - Number(spent)).toFixed(2)
-  return `You pay from your own spending allowance: $${left(allowance.daily_usd, allowance.spent_today_usd)} of $${allowance.daily_usd} left today, $${left(allowance.monthly_usd, allowance.spent_month_usd)} of $${allowance.monthly_usd} left this month.${allowance.frozen ? ' Your allowance is frozen.' : ''}`
+  const left = (cap: string, spent: string) => formatUsd(Math.max(0, Number(cap) - Number(spent)))
+  return `You pay from your own spending allowance: ${left(allowance.daily_usd, allowance.spent_today_usd)} of $${allowance.daily_usd} left today, ${left(allowance.monthly_usd, allowance.spent_month_usd)} of $${allowance.monthly_usd} left this month.${allowance.frozen ? ' Your allowance is frozen.' : ''}`
 }
 
 export const mandateHeadline = (mandate: Mandate): string =>

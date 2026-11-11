@@ -12,6 +12,7 @@ import type { IssueDetail, homeDashboardApi } from './api'
 import type { DayItem } from './dayModel'
 import { IssueStage } from './IssueStage'
 import { PRIORITY_WORD, STAGE_WORD, stageWord, type Task } from './tasks'
+import { pluralWord } from '../../patterns/pluralize'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -73,7 +74,7 @@ function statusFact(task: Task, detail: IssueDetail | undefined, now: Date): Fac
 function issueLink(key: string, url: string | null | undefined, title?: string | null) {
   const text = title ? `${key} ${title}` : key
   return url ? (
-    <AppLink href={url} target="_blank" rel="noopener noreferrer" className="landing-card__link">
+    <AppLink href={url} external className="landing-card__link">
       {text}
     </AppLink>
   ) : (
@@ -182,12 +183,7 @@ function Comments({ detail, url, now }: { detail: IssueDetail; url?: string; now
       ) : (
         (more > 0 || detail.more_comments) &&
         (url ? (
-          <AppLink
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="landing-card__more"
-          >
+          <AppLink href={url} external className="landing-card__more">
             {detail.more_comments ? 'Older comments' : `${more} older`} in Linear
           </AppLink>
         ) : (
@@ -250,7 +246,7 @@ export function IssueSections({
         </p>
       )}
       {detail && detail.comments.length > 0 && (
-        <SidePanelSection title={detail.comment_count === 1 ? 'Latest comment' : 'Latest comments'}>
+        <SidePanelSection title={pluralWord(detail.comment_count ?? 0, 'Latest comment')}>
           <Comments detail={detail} url={item.about?.url} now={now} />
         </SidePanelSection>
       )}

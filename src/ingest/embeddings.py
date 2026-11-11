@@ -13,17 +13,31 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+import threading
+from contextlib import nullcontext
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 EMBED_DIM = 384
 _MODEL_NAME = os.environ.get("AGNES_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+_MAX_ENCODE_THREADS = 4
+_CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
 
 _model = None  # lazily loaded SentenceTransformer (or False once known-absent)
+_model_lock = threading.Lock()
+_mps_encode_lock = threading.Lock()
 
 
 def _load_model():
     """Return a cached embedding model, or None if the extra isn't installed."""
+    if _model is not None:
+        return _model or None
+    with _model_lock:
+        return _load_model_once()
+
+
+def _load_model_once():
     global _model
     if _model is not None:
         return _model or None
@@ -35,6 +49,7 @@ def _load_model():
         return None
     try:
         _model = _construct_model(SentenceTransformer)
+        _apply_encode_threads()
         return _model
     except Exception as exc:  # pragma: no cover - model-download/runtime issues
         logger.warning("embeddings: failed to load model %s: %s", _MODEL_NAME, exc)
@@ -47,6 +62,28 @@ def _construct_model(sentence_transformer):
         return sentence_transformer(_MODEL_NAME, local_files_only=True)
     except Exception:
         return sentence_transformer(_MODEL_NAME)
+
+
+def _cgroup_cpus() -> float | None:
+    try:
+        quota, period = _CGROUP_CPU_MAX.read_text().split()[:2]
+        return None if quota == "max" else int(quota) / int(period)
+    except (OSError, ValueError):
+        return None
+
+
+def encode_threads() -> int:
+    cpus = _cgroup_cpus() or os.cpu_count() or 1
+    return max(1, min(_MAX_ENCODE_THREADS, int(cpus // 2)))
+
+
+def _apply_encode_threads() -> None:
+    try:
+        import torch  # type: ignore
+
+        torch.set_num_threads(encode_threads())
+    except (ImportError, RuntimeError, ValueError) as exc:
+        logger.warning("embeddings: could not set the encode thread count: %s", exc)
 
 
 def embedding_available() -> bool:
@@ -131,13 +168,19 @@ def embed_texts(texts: list[str]) -> list[list[float]] | None:
     if model is None:
         return None
     try:
-        vectors = model.encode(list(texts), normalize_embeddings=True)
+        vectors = _encode(model, list(texts))
     except Exception as exc:  # noqa: BLE001 - any runtime encode failure degrades, never propagates
         global _model
         logger.warning("embeddings: encode failed — degrading to lexical-only: %s", exc)
         _model = False
         return None
     return [[float(x) for x in row] for row in vectors]
+
+
+def _encode(model, texts: list[str]):
+    on_mps = getattr(getattr(model, "device", None), "type", None) == "mps"
+    with _mps_encode_lock if on_mps else nullcontext():
+        return model.encode(texts, normalize_embeddings=True)
 
 
 def embed_query(text: str) -> list[float] | None:

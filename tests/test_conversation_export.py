@@ -462,6 +462,7 @@ class TestFeedbackAndMemoryJoins:
                 "user_id": "user_123",
                 "verdict": "down",
                 "comment": "wrong number",
+                "reasons": [],
                 "created_at": "2026-01-01T10:05:00+00:00",
                 "updated_at": "2026-01-01T10:06:00+00:00",
                 # A row read before migration 0149 carries no `source`: a thumb.
@@ -606,6 +607,20 @@ class TestContentPolicy:
 
 
 class TestCostStatus:
+    @pytest.mark.parametrize("model", ["mixed", "routed"])
+    def test_mixed_transcript_fallback_keeps_cost_unavailable(self, model):
+        record = build_conversation_record(
+            _session(),
+            [_msg(role="assistant", model=model, tokens_in=1_000_000, tokens_out=200)],
+            None,
+            [],
+            [],
+            content_mode="full",
+        )
+        assert record["total_cost"] is None
+        assert record["cost_status"] == "unavailable"
+        assert record["total_prompt_tokens"] == 1_000_000
+
     def test_transcript_fallback_from_message_token_columns(self):
         messages = [
             _msg(

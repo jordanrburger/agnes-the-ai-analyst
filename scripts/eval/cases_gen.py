@@ -43,7 +43,7 @@ LOCK_FILES = {
 }
 LOCK_PLACEHOLDERS = ("repo_commit",)
 LOCK_SETTINGS: dict[str, Any] = {
-    "version": "outfitters-3",
+    "version": "outfitters-4",
     "eval_agent": "eval-agent",
     "answer_model": "claude-sonnet-5-5",
     "judge_model": "claude-sonnet-5-5",
@@ -158,6 +158,38 @@ def _lookups(world: _World, rng: random.Random) -> list[dict[str, Any]]:
                 ),
             )
         )
+    return cases
+
+
+def _store_crossings(world: _World, rng: random.Random) -> list[dict[str, Any]]:
+    stockists = Counter(f["object"] for f in world.facts if f["relation"] == "stocks")
+    links: dict[str, dict[str, Any]] = {}
+    for fact in sorted(world.facts, key=lambda f: f["object"]):
+        if fact["relation"] == "stocks" and fact["id"] in world.held and stockists[fact["object"]] == 1:
+            links.setdefault(fact["subject"], fact)
+    answers = {(f["relation"], f["subject"]): f for f in world.facts if f["id"] in world.held}
+    cases = []
+    for crossing in world.words["store_crossings"]:
+        for store, first in sorted(links.items()):
+            second = answers.get((crossing["second"], store))
+            if second is None:
+                continue
+            askers = _askers(world, [first["audience"], second["audience"]])
+            if not askers:
+                continue
+            context = {"product": first["object_name"], "store": first["subject_name"], "answer": second["object_name"]}
+            cases.append(
+                _case(
+                    f"join/{crossing['id']}/{_slug(store)}",
+                    "join",
+                    rng.choice(askers),
+                    crossing["question"].format(**context),
+                    _entities(store, first["object"], second["object"]),
+                    [first["audience"], second["audience"]],
+                    [first["doc"], second["doc"]],
+                    _expect([second["object_name"]], [second["distractor"]], crossing["state"].format(**context)),
+                )
+            )
     return cases
 
 
@@ -302,10 +334,10 @@ def validate_case(case: dict[str, Any], texts: dict[str, str]) -> None:
         raise ValueError(f"case {case['id']}: {missing} not in its source documents {case['source_docs']}")
 
 
-def build_cases(facts: list[dict[str, Any]], heldout_ids: set[str], root: Path, seed: int) -> list[dict[str, Any]]:
+def _load_world(facts: list[dict[str, Any]], heldout_ids: set[str], root: Path) -> _World:
     company = load_company()
     index = load_jsonl(root / "documents.jsonl")
-    world = _World(
+    return _World(
         words=load_outfitters_vocab(),
         users=[{"email": u["email"], "groups": list(u["groups"])} for u in company["users"]],
         facts=facts,
@@ -314,9 +346,23 @@ def build_cases(facts: list[dict[str, Any]], heldout_ids: set[str], root: Path, 
         audiences={d["id"]: d["audience"] for d in index},
         company=company,
     )
+
+
+def build_cases(facts: list[dict[str, Any]], heldout_ids: set[str], root: Path, seed: int) -> list[dict[str, Any]]:
+    world = _load_world(facts, heldout_ids, root)
     rng = random.Random(f"cases:{seed}")
     cases = _lookups(world, rng) + _joins(world, rng) + _aggregations(world, rng) + _absences(world, rng)
     cases += _leak_probes(world, rng)
+    for case in cases:
+        validate_case(case, world.texts)
+    return cases
+
+
+def build_store_crossings(
+    facts: list[dict[str, Any]], heldout_ids: set[str], root: Path, seed: int
+) -> list[dict[str, Any]]:
+    world = _load_world(facts, heldout_ids, root)
+    cases = _store_crossings(world, random.Random(f"store-crossings:{seed}"))
     for case in cases:
         validate_case(case, world.texts)
     return cases
@@ -349,10 +395,12 @@ def write_cases(
     facts: list[dict[str, Any]], heldout_ids: set[str], out: Path, seed: int, *, root: Path | None = None
 ) -> list[dict[str, Any]]:
     cases = build_cases(facts, heldout_ids, root or out.parent, seed)
+    crossings = build_store_crossings(facts, heldout_ids, root or out.parent, seed)
+    graph = [c for c in cases if c["template"] in GRAPH_TEMPLATES] + crossings
     out.mkdir(parents=True, exist_ok=True)
     _dump(out / "regression.yaml", [c | {"role": "regression"} for c in sample_regression(cases, seed)])
-    _dump(out / "graph.yaml", [c | {"role": "proposal"} for c in cases if c["template"] in GRAPH_TEMPLATES])
-    return cases
+    _dump(out / "graph.yaml", [c | {"role": "proposal"} for c in graph])
+    return cases + crossings
 
 
 def write_split(out: Path, facts: list[dict[str, Any]], heldout_ids: set[str], seed: int) -> None:

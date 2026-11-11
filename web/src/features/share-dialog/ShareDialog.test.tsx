@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { ShareDialog } from './ShareDialog'
+import { AccessSection } from '../artifact-detail/AccessSection'
+import { artifactDetailApi } from '../artifact-detail/api'
 
 vi.mock('../../patterns/toast', async (original) => ({
   ...(await original<typeof import('../../patterns/toast')>()),
@@ -23,23 +25,42 @@ const GROUPS = [
 ]
 
 let calls: { method: string; path: string; body: unknown }[]
+let settingsCalls: unknown[]
 let readyResponse: () => Response
 let sharedWith: string[]
 let declined: unknown[]
 let seenResponse: () => Response
 let shareResponse: () => Response
+let groupsResponse: () => Response
 
 beforeEach(() => {
   calls = []
+  settingsCalls = []
   readyResponse = () => json({ id: 'a3', status: 'ready' })
   sharedWith = []
   declined = []
   seenResponse = () => json({ acknowledged: 1 })
   shareResponse = () => json({ resource_type: 'agent', resource_id: 'a3', group_ids: ['g_fin'] })
+  groupsResponse = () => json(GROUPS)
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const { pathname } = new URL(req.url)
-    if (req.method === 'GET' && pathname === '/api/sharing/groups') return json(GROUPS)
+    if (req.method === 'GET' && pathname === '/api/sharing/groups') return groupsResponse()
+    if (req.method === 'GET' && pathname === '/api/sharing/artifact/a3')
+      return json({
+        resource_type: 'artifact',
+        resource_id: 'a3',
+        group_ids: sharedWith,
+        users: [{ user_id: 'u1', email: 'ann@example.test', name: 'Ann', level: 'read' }],
+      })
+    if (req.method === 'PUT' && pathname === '/api/sharing/artifact/a3') {
+      calls.push({ method: 'PUT', path: pathname, body: await req.json() })
+      return shareResponse()
+    }
+    if (req.method === 'PATCH' && pathname === '/api/artifacts/a3') {
+      settingsCalls.push(await req.json())
+      return json({ id: 'a3' })
+    }
     if (req.method === 'GET' && pathname === '/api/sharing/agent/a3')
       return json({ resource_type: 'agent', resource_id: 'a3', group_ids: sharedWith, declined })
     if (req.method === 'GET' && pathname === '/api/sharing/artifact/x1')
@@ -105,6 +126,172 @@ async function addFinance() {
   await userEvent.click(await screen.findByRole('combobox'))
   await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
 }
+
+function mountArtifact(canShare = true) {
+  const api = createApiClient('', 'http://localhost')
+  return render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <AccessSection
+        api={api}
+        client={artifactDetailApi(api)}
+        artifact={{
+          id: 'a3',
+          title: 'Report',
+          visibility: 'instance',
+          instance_audience: 'shared',
+        }}
+        groups={[]}
+        people={[{ user_id: 'u1', name: 'Ann', level: 'read' }]}
+        peopleCount={1}
+        ownerLabel="Owner"
+        brand="Agnes"
+        publicLinks
+        canShare={canShare}
+        canEditRules={canShare}
+      />
+    </QueryClientProvider>,
+  )
+}
+
+describe('artifact sharing panels', () => {
+  it('saves people, groups, link access and comment rules with the one Save', async () => {
+    shareResponse = () =>
+      json({ resource_type: 'artifact', resource_id: 'a3', group_ids: ['g_fin'] })
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
+    await userEvent.click(
+      dialog.getByRole('checkbox', { name: /Anyone who can open it may comment/ }),
+    )
+    await userEvent.click(dialog.getByRole('radio', { name: /^Everyone/ }))
+    await userEvent.click(await dialog.findByRole('combobox', { name: 'Add a group' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
+    await userEvent.click(dialog.getByRole('button', { name: /^Save( groups)?$/ }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({
+      group_ids: ['g_fin'],
+      confirm_broad_share: false,
+      levels: {},
+      users: [],
+    })
+    await waitFor(() => expect(settingsCalls).toHaveLength(2))
+    expect(settingsCalls).toEqual(
+      expect.arrayContaining([
+        { instance_audience: 'everyone' },
+        expect.objectContaining({ comments_open: true }),
+      ]),
+    )
+  })
+
+  it('saves a link access change alone with the footer Save', async () => {
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.click(await dialog.findByRole('radio', { name: /^Everyone/ }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(settingsCalls).toEqual([{ instance_audience: 'everyone' }]))
+    expect(calls).toHaveLength(0)
+  })
+
+  it('saves nothing when the link password is too short', async () => {
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
+    await userEvent.click(dialog.getByRole('radio', { name: /^Public link/ }))
+    await userEvent.click(dialog.getByRole('checkbox', { name: /Require a password/ }))
+    await userEvent.type(dialog.getByLabelText('Password'), 'short')
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(await dialog.findByRole('alert')).toBeInTheDocument()
+    expect(calls).toHaveLength(0)
+    expect(settingsCalls).toHaveLength(0)
+  })
+
+  it('keeps link and comment changes unsaved when the people save fails', async () => {
+    shareResponse = () => json({ detail: 'boom' }, 500)
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
+    await userEvent.click(dialog.getByRole('radio', { name: /^Everyone/ }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(await dialog.findByRole('alert')).toBeInTheDocument()
+    expect(settingsCalls).toHaveLength(0)
+  })
+
+  it('keeps its own save for comment rules when the viewer can edit rules but not share', async () => {
+    const api = createApiClient('', 'http://localhost')
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <AccessSection
+          api={api}
+          client={artifactDetailApi(api)}
+          artifact={{
+            id: 'a3',
+            title: 'Report',
+            visibility: 'instance',
+            instance_audience: 'shared',
+          }}
+          groups={[]}
+          people={[]}
+          peopleCount={0}
+          ownerLabel="Owner"
+          brand="Agnes"
+          publicLinks
+          canShare={false}
+          canEditRules
+        />
+      </QueryClientProvider>,
+    )
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: /Anyone who can open it may comment/ }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save comment rules' }))
+    await waitFor(() => expect(settingsCalls).toHaveLength(1))
+  })
+
+  it('allows people sharing without any available groups', async () => {
+    groupsResponse = () => json([])
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByRole('combobox', { name: 'Add a person' })).toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove Ann' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ confirm_broad_share: false, users: [] })
+  })
+
+  it('retains the group draft after a failed save so it can be retried', async () => {
+    shareResponse = () => json({ detail: 'unavailable' }, 500)
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.click(await dialog.findByRole('combobox', { name: 'Add a group' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
+    await userEvent.click(dialog.getByRole('button', { name: /^Save( groups)?$/ }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent("Sharing couldn't be saved")
+    expect(dialog.getByRole('button', { name: /^Save( groups)?$/ })).toBeEnabled()
+    shareResponse = () =>
+      json({ resource_type: 'artifact', resource_id: 'a3', group_ids: ['g_fin'] })
+    await userEvent.click(dialog.getByRole('button', { name: /^Save( groups)?$/ }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]?.body).toEqual(calls[0]?.body)
+  })
+
+  it('shows direct access from page context and opens its shared people editor', async () => {
+    mountArtifact()
+    expect(screen.getByText('Ann')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    expect(await screen.findByRole('combobox', { name: 'Add a person' })).toBeInTheDocument()
+  })
+})
 
 describe('ShareDialog on a draft agent', () => {
   it('says saving marks it ready, and cancelling changes nothing', async () => {

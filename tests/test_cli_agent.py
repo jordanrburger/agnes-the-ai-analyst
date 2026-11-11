@@ -732,3 +732,13 @@ class TestAskWithoutSlug:
         assert 'agnes agent ask research "<prompt>"' in result.output
         got.assert_not_called()
         posted.assert_not_called()
+
+
+class TestResolveAgentById:
+    def test_an_id_is_read_directly_so_an_admin_reaches_another_owners_agent(self):
+        from cli.commands.agent import _resolve_agent
+
+        agent_id = "6f1c2f6e-2b0b-4f0e-9d63-0d3b7a1f0a11"
+        with patch("cli.commands.agent.api_get", return_value=_resp(200, {"id": agent_id})) as mock_get:
+            assert _resolve_agent(agent_id)["id"] == agent_id
+        assert [c.args[0] for c in mock_get.call_args_list] == [f"/api/v1/agents/{agent_id}"]

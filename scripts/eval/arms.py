@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -256,6 +257,12 @@ def finished_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]
     return out
 
 
+class AskTimeLimit(ArmExecutionError):
+    def __init__(self, message: str, result: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.result = result
+
+
 class ChatSurface(AgentSurface):
     """One-shot request/response over `POST /api/v1/agents/{slug}/
     responses`, polling `GET /api/v1/jobs/{id}` on a `202` -- the same two
@@ -278,6 +285,7 @@ class ChatSurface(AgentSurface):
 
     def ask(self, prompt_text: str, *, token: str, timeout_s: float) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {token}"}
+        deadline = time.monotonic() + timeout_s
         with httpx.Client(
             base_url=self.base_url, headers=headers, timeout=timeout_s + 10.0, transport=self._transport
         ) as client:
@@ -287,10 +295,13 @@ class ChatSurface(AgentSurface):
             )
             if resp.status_code == 200:
                 body = resp.json()
-                return {"answer": body.get("answer"), "raw": body}
+                result = {"answer": body.get("answer"), "raw": body}
+                if time.monotonic() >= deadline:
+                    raise AskTimeLimit(f"the answer took longer than {timeout_s:.0f}s", result)
+                return result
             if resp.status_code == 202:
                 job_id = resp.json()["job_id"]
-                return self._poll_job(client, job_id, timeout_s)
+                return self._poll_job(client, job_id, deadline, timeout_s)
             raise ArmExecutionError(f"POST /responses -> {resp.status_code}: {resp.text[:500]}")
 
     @staticmethod
@@ -418,24 +429,104 @@ class ChatSurface(AgentSurface):
         body = resp.json()
         return body.get("messages") if isinstance(body, dict) else None
 
-    def _poll_job(self, client: httpx.Client, job_id: str, timeout_s: float) -> dict[str, Any]:
-        deadline = time.monotonic() + timeout_s
-        job: dict[str, Any] = {}
-        while time.monotonic() < deadline:
+    def _poll_job(self, client: httpx.Client, job_id: str, deadline: float, timeout_s: float) -> dict[str, Any]:
+        while True:
             resp = client.get(f"/api/v1/jobs/{job_id}")
             if resp.status_code != 200:
                 raise ArmExecutionError(f"GET /jobs/{job_id} -> {resp.status_code}: {resp.text[:500]}")
             job = resp.json()
             if job.get("status") in self._TERMINAL_STATUSES:
                 break
+            if time.monotonic() >= deadline:
+                raise AskTimeLimit(f"job {job_id} did not complete in {timeout_s:.0f}s (status={job.get('status')})")
             time.sleep(self._POLL_INTERVAL_S)
         if job.get("status") != "completed":
             raise ArmExecutionError(
-                f"job {job_id} did not complete in {timeout_s:.0f}s "
-                f"(status={job.get('status')}, error={str(job.get('error') or '')[:500]})"
+                f"job {job_id} did not complete (status={job.get('status')}, error={str(job.get('error') or '')[:500]})"
             )
         result = job.get("result") or {}
-        return {"answer": result.get("answer"), "raw": job}
+        answer = {"answer": result.get("answer"), "raw": job}
+        if time.monotonic() >= deadline:
+            raise AskTimeLimit(f"job {job_id} finished after {timeout_s:.0f}s", answer)
+        return answer
+
+
+Responder = Callable[[list[dict[str, Any]]], dict[str, str] | None]
+
+
+def sse_events(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
+    data: list[str] = []
+    for line in lines:
+        if line.startswith("data:"):
+            data.append(line[5:].strip())
+        elif not line.strip() and data:
+            yield json.loads("\n".join(data))
+            data = []
+    if data:
+        yield json.loads("\n".join(data))
+
+
+class InteractiveChatSurface(ChatSurface):
+    def __init__(
+        self,
+        base_url: str,
+        agent_slug: str,
+        *,
+        responder: Responder,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        super().__init__(base_url, agent_slug, transport=transport)
+        self.responder = responder
+
+    def ask(self, prompt_text: str, *, token: str, timeout_s: float) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout_s
+        with httpx.Client(
+            base_url=self.base_url,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout_s + 10.0,
+            transport=self._transport,
+        ) as client:
+            created = client.post(f"/api/v1/agents/{self.agent_slug}/sessions", json={})
+            if created.status_code != 201:
+                raise ArmExecutionError(f"POST /sessions -> {created.status_code}: {created.text[:500]}")
+            session_id = str(created.json()["session_id"])
+            raw: dict[str, Any] = {"session_id": session_id, "questions": [], "replies": []}
+            answer = ""
+            path = f"/api/v1/sessions/{session_id}/messages"
+            with client.stream("POST", path, json={"input": prompt_text, "interactive": True}) as resp:
+                if resp.status_code != 200:
+                    raise ArmExecutionError(f"POST {path} -> {resp.status_code}: {resp.read()[:500]!r}")
+                finished = False
+                for event in sse_events(resp.iter_lines()):
+                    kind = event.get("type")
+                    if kind == "TEXT_MESSAGE_END":
+                        answer = str(event.get("content") or answer)
+                    if time.monotonic() >= deadline:
+                        raise AskTimeLimit(
+                            f"session {session_id} did not finish in {timeout_s:.0f}s",
+                            {"answer": answer, "raw": raw},
+                        )
+                    if kind == "QUESTION_REQUEST":
+                        raw["questions"].append(event)
+                        raw["replies"].append(self._reply(client, session_id, event))
+                    elif kind == "RUN_ERROR":
+                        raise ArmExecutionError(f"session {session_id} run failed: {event.get('message')}")
+                    elif kind == "RUN_FINISHED":
+                        finished = True
+                        break
+                if not finished:
+                    raise ArmExecutionError(f"session {session_id} stream ended before RUN_FINISHED")
+        return {"answer": answer, "raw": raw}
+
+    def _reply(self, client: httpx.Client, session_id: str, event: dict[str, Any]) -> dict[str, Any]:
+        questions = [q for q in event.get("questions") or [] if isinstance(q, dict)]
+        answers = self.responder(questions)
+        body: dict[str, Any] = {"answers": answers} if answers else {"dismissed": True}
+        path = f"/api/v1/sessions/{session_id}/questions/{event.get('request_id')}"
+        resp = client.post(path, json=body)
+        if resp.status_code != 202:
+            raise ArmExecutionError(f"POST {path} -> {resp.status_code}: {resp.text[:500]}")
+        return {"request_id": event.get("request_id"), **body, "outcome": resp.json().get("outcome")}
 
 
 class SlackSurface(AgentSurface):

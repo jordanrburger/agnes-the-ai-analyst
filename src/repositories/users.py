@@ -589,6 +589,10 @@ class UserRepository:
             "DELETE FROM user_group_members WHERE user_id = ?",
             [user_id],
         )
+        self.conn.execute(
+            "UPDATE personal_access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+            [datetime.now(UTC), user_id],
+        )
         self.conn.execute("DELETE FROM users WHERE id = ?", [user_id])
 
     # -----------------------------------------------------------------
@@ -601,12 +605,36 @@ class UserRepository:
     # unhandled crash.
     # -----------------------------------------------------------------
 
-    def create_service_account(self, id: str, email: str, name: str) -> None:
+    def create_service_account(
+        self,
+        id: str,
+        email: str,
+        name: str,
+        owner_group_id: str | None = None,
+        purpose: str | None = None,
+        own_group_id: str | None = None,
+        job_scopes: list[str] | None = None,
+    ) -> None:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")
+
+    def set_service_account_profile(self, user_id: str, owner_group_id: str | None, purpose: str | None) -> None:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")
+
+    def set_service_account_job_scopes(self, user_id: str, job_scopes: list[str]) -> None:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("service_accounts")
 
     def list_service_accounts(self) -> List[Dict[str, Any]]:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")
+
+    def get_service_account(self, user_id: str) -> dict[str, Any] | None:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("service_accounts")

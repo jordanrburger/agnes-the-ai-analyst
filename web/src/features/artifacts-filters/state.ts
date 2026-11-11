@@ -1,5 +1,6 @@
 import type { FacetSelection } from '../../patterns/facets'
-import type { ArtifactRowData, ListQuery } from './types'
+import type { ArtifactRowData, FacetQuery, ListQuery } from './types'
+import { searchFlag } from '../../searchParams'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
@@ -32,6 +33,7 @@ export const FACET_KEYS = [
   'data',
   'owner',
   'agent',
+  'origin',
   'topic',
   'access',
   'edited',
@@ -84,6 +86,17 @@ export const SORT_LABELS: Record<Sort, string> = {
   relevance: 'Best match',
 }
 
+export const ORIGIN_LABELS: Readonly<Record<string, string>> = {
+  person: 'People',
+  agent: 'Agents',
+  confluence: 'Confluence',
+  notion: 'Notion',
+}
+
+export function originLabel(origin: string): string {
+  return ORIGIN_LABELS[origin] ?? origin.charAt(0).toUpperCase() + origin.slice(1)
+}
+
 export const ROW_LIMIT = 200
 export const YOU = 'You'
 export const LIVE_DATA = 'Live data'
@@ -102,10 +115,6 @@ function text(raw: unknown): string | undefined {
 
 function topicOf(raw: unknown): string | undefined {
   return text(raw)?.toLowerCase().split(/\s+/).join(' ')
-}
-
-function flag(raw: unknown): boolean {
-  return raw === true || raw === 'true' || raw === '1' || raw === 1
 }
 
 function splitEscaped(joined: string): string[] {
@@ -180,7 +189,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
             : raw.status === 'final'
               ? FINAL
               : undefined
-          : key === 'data' && flag(raw.live)
+          : key === 'data' && searchFlag(raw.live)
             ? LIVE_DATA
             : key === 'topic'
               ? topicOf(raw.keyword)
@@ -202,7 +211,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   if (v) out.v = v
   const sel = text(raw.sel)
   if (sel) out.sel = sel
-  if (flag(raw.watching)) out.watching = true
+  if (searchFlag(raw.watching)) out.watching = true
   const sort = SORTS.find((s) => s === raw.sort)
   if (sort && (sort !== 'relevance' || out.q)) out.sort = sort
   if (out.status === 'trashed') {
@@ -297,7 +306,18 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]
+  const origins = splitValues(search.origin)
+  if (origins.length === 1 && origins[0]) query.origin = origins[0]
   return query
+}
+
+export function originFacetQuery(query: ListQuery): FacetQuery {
+  const facetQuery: FacetQuery = { ...query }
+  delete facetQuery.origin
+  delete (facetQuery as Partial<ListQuery>).limit
+  delete (facetQuery as Partial<ListQuery>).offset
+  delete (facetQuery as Partial<ListQuery>).sort
+  return facetQuery
 }
 
 export function clearFilters(search: FiltersSearch): FiltersSearch {

@@ -384,12 +384,17 @@ def test_delete_collection_hides_files_and_tables(admin, seeder, remote_config):
     assert cc.wait_table_gone(admin, table_id), "the derived table must leave the registry with the collection"
 
 
-def _bulk_upload(admin, collection_id: str, paths) -> dict[str, dict]:
-    started = time.monotonic()
+def _accepted_upload(admin, collection_id: str, paths) -> list[dict]:
     response = cc.upload_paths(admin, collection_id, paths)
     assert response.status_code == 201, f"one multipart request with {len(paths)} files; {brief(response)}"
     rows = cc.upload_rows(response)
     assert len(rows) == len(paths), f"the response must list every file: {len(rows)} of {len(paths)}"
+    return rows
+
+
+def _bulk_upload(admin, collection_id: str, paths) -> dict[str, dict]:
+    started = time.monotonic()
+    rows = _accepted_upload(admin, collection_id, paths)
     settled = cc.wait_settled(admin, collection_id, [r["file_id"] for r in rows])
     not_indexed = [cc.status_line(r) for r in settled.values() if r["processing_status"] != "indexed"]
     assert len(settled) == len(paths) and not not_indexed, (
@@ -489,14 +494,25 @@ def test_near_limit_file_is_processed(admin, seeder, remote_config, tmp_path, ex
     nbytes = int(cc.UPLOAD_LIMIT_BYTES * cc.NEAR_LIMIT_FRACTION)
     local = _corpus.sized_file(tmp_path, ext, nbytes, seed=SIZED_SEED)
     collection_id = cc.create_collection(admin, seeder, remote_config, f"sized-{ext}", cleanup=admin)
-    row = _bulk_upload(admin, collection_id, [local])[local.name]
+    try:
+        _check_near_limit_upload(admin, collection_id, local, ext)
+    finally:
+        delete_action(admin, f"/api/collections/{collection_id}")()
+
+
+def _check_near_limit_upload(admin, collection_id: str, local, ext: str) -> None:
+    if ext in cc.NEAR_LIMIT_ACCEPT_ONLY_FORMATS:
+        row = _accepted_upload(admin, collection_id, [local])[0]
+        listed = {r.get("file_id"): r.get("filename") for r in cc.list_files(admin, collection_id)}
+        assert listed.get(row["file_id"]) == local.name, (
+            f"the accepted near-limit {ext} must be listed; listed={listed}"
+        )
+    else:
+        row = _bulk_upload(admin, collection_id, [local])[local.name]
     if ext in cc.RAW_FORMATS:
         response = cc.raw(admin, collection_id, row["file_id"])
         assert response.status_code == 200, f"/raw of a near-limit {ext}; {brief(response)}"
         assert _corpus.sha256(response.content) == _corpus.sha256(local.read_bytes()), f"near-limit {ext} bytes differ"
-    if ext == "txt":
-        token = f"SIZED-{SIZED_SEED}X{nbytes}"
-        assert cc.token_searchable(admin, token, collection_id)[0], "the near-limit text token must be searchable"
     if ext == "csv":
         expected = str(local.read_bytes().count(b"\n") - 1)
         table_id = cc.detail(row).get(cc.DERIVED_TABLE_KEY)

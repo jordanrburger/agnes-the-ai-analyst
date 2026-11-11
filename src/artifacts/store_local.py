@@ -280,6 +280,24 @@ class LocalDiskObjectStore:
             while chunk := handle.read(chunk_size):
                 yield chunk
 
+    def iter_range(
+        self, key: str, start: int, end_inclusive: int, chunk_size: int = _READ_CHUNK_BYTES
+    ) -> Iterator[bytes]:
+        if start < 0 or end_inclusive < start:
+            raise ValueError("invalid byte range")
+        handle = self._open(key)
+        if handle is None:
+            raise KeyError(key)
+        with handle:
+            handle.seek(start)
+            remaining = end_inclusive - start + 1
+            while remaining > 0:
+                chunk = handle.read(min(chunk_size, remaining))
+                if not chunk:
+                    return
+                remaining -= len(chunk)
+                yield chunk
+
     def last_modified(self, key: str) -> datetime | None:
         segments, name = self._locate(key)
         with self._directory(segments) as parent:

@@ -275,13 +275,7 @@ class JobsPgRepository:
                     # never retry the insert (retrying would just re-lose to
                     # the same false guard, or worse, race the new holder).
                     return None
-                # Lost the INSERT race: another transaction holds a
-                # queued/running row for this key (NULL keys never
-                # conflict — the partial index excludes them — so this
-                # only happens when idempotency_key is not None). Look up
-                # the winner's row to return it unchanged.
-                assert idempotency_key is not None
-                row = select_live_job_by_key(conn, idempotency_key)
+                row = select_live_job_by_key(conn, idempotency_key) if idempotency_key is not None else None
                 if row is not None:
                     deduped = True
                     break
@@ -298,8 +292,8 @@ class JobsPgRepository:
                 if attempt > max_fallback_retries:
                     raise RuntimeError(
                         f"enqueue: exhausted {max_fallback_retries} fallback retries for "
-                        f"idempotency_key={idempotency_key!r} — repeated concurrent churn "
-                        "on this key prevented both insert and lookup from succeeding"
+                        f"kind={kind!r} idempotency_key={idempotency_key!r} — repeated concurrent "
+                        "churn prevented both insert and lookup from succeeding"
                     )
                 row = _try_insert(conn)
                 # If this retry succeeds, `row` is a fresh insert (RETURNING

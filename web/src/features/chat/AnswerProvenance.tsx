@@ -17,7 +17,6 @@ import { claimRefOf, type Citations } from './citation'
 import { FactsScopeLine } from './FactsScopeLine'
 import { factsScopeOf } from './factsScope'
 import type { ChatMessage, ToolPart } from './model'
-import { messageText } from './segments'
 import { SOURCE_ICONS } from './sourceIcons'
 import {
   assumptionsOf,
@@ -33,6 +32,7 @@ import {
   SOURCES_VISIBLE,
   UNVERIFIED_TITLE,
 } from './sources'
+import { pluralize } from '../../patterns/pluralize'
 
 export const AnswerProvenance = ({
   message,
@@ -47,10 +47,7 @@ export const AnswerProvenance = ({
   const scope = factsScopeOf(message.parts)
   const steps = trailSteps(message.parts.filter((p): p is ToolPart => p.type === 'tool'))
   const claims = mergeClaims(message.sources?.claims ?? [], derivedClaims(steps))
-  const show = showsSourcesRow(
-    { declared: message.sources?.declared ?? false, claims },
-    messageText(message.parts),
-  )
+  const show = showsSourcesRow(claims)
   if (!show.sources && !show.assumptions && !scope) return null
   const assumptions = assumptionsOf(claims)
   const judged = judgedCount(assumptions)
@@ -58,7 +55,7 @@ export const AnswerProvenance = ({
     <ChatFootToggles>
       <ChatFootToggle
         icon={<Lightbulb aria-hidden />}
-        label={assumptions.length === 1 ? '1 assumption' : `${assumptions.length} assumptions`}
+        label={pluralize(assumptions.length, 'assumption')}
         note={judged > 0 ? `${judged} on own judgment` : undefined}
         noteTitle={JUDGMENT_TITLE}
         open={assumptionsOpen}
@@ -86,14 +83,9 @@ export const AnswerProvenance = ({
         },
       }
     })
-    const sourcesLabel =
-      entries.length === 0 ? '' : entries.length === 1 ? '1 source' : `${entries.length} sources`
+    const sourcesLabel = entries.length === 0 ? '' : pluralize(entries.length, 'source')
     const assumptionsLabel =
-      assumptions.length === 0
-        ? ''
-        : assumptions.length === 1
-          ? '1 assumption'
-          : `${assumptions.length} assumptions`
+      assumptions.length === 0 ? '' : pluralize(assumptions.length, 'assumption')
     const unchecked = entries.filter(({ verdict }) => verdict === 'unverified')
     const used = entries.filter(({ verdict }) => verdict === 'verified')
     const named = entries.filter(({ verdict }) => verdict === 'neutral')
@@ -114,7 +106,7 @@ export const AnswerProvenance = ({
       <ChatAnswerFoot
         row={
           <ChatFootToggles>
-            {!show.sources && !show.assumptions ? null : sourcesLabel || assumptionsLabel ? (
+            {!show.sources && !show.assumptions ? null : (
               <ChatFootHover
                 icon={sourcesLabel ? <Database aria-hidden /> : <Lightbulb aria-hidden />}
                 label={sourcesLabel || assumptionsLabel}
@@ -147,8 +139,6 @@ export const AnswerProvenance = ({
                   />
                 )}
               </ChatFootHover>
-            ) : (
-              <span className="chat-foot-toggle chat-foot-toggle--static">No sources named</span>
             )}
           </ChatFootToggles>
         }
@@ -164,7 +154,6 @@ export const AnswerProvenance = ({
           {show.sources && (
             <AnswerSources
               label="Sources"
-              emptyLabel="none declared"
               visibleCount={SOURCES_VISIBLE}
               verifiedStyle={next ? 'quiet' : undefined}
               trailing={next ? toggles : undefined}

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Badge, Button, Checkbox, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { ListSearch, LongList, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
+import { mcpDisplayNamesOn } from '../mcp-sources/displayName'
 import type { Group } from '../mcp-sources/types'
 import {
   AUTH_METHODS,
@@ -12,6 +13,7 @@ import {
   type McpDraft,
 } from './draft'
 import { Segmented } from '../../patterns/Segmented'
+import { pluralize } from '../../patterns/pluralize'
 
 const GROUPS = { one: 'group', other: 'groups' }
 const TOOLS = { one: 'tool', other: 'tools' }
@@ -95,6 +97,7 @@ function ConnectionSection({
   pending,
 }: Pick<SourceFormProps, 'draft' | 'onChange' | 'pending'>) {
   const stdio = draft.transport === 'stdio'
+  const displayNames = mcpDisplayNamesOn()
   return (
     <BuilderSection
       number={1}
@@ -102,11 +105,19 @@ function ConnectionSection({
       summary={draft.name || (stdio ? draft.command : draft.url) || 'not set yet'}
       defaultOpen
     >
-      <Field id="mcp-name" label="Name" hint="what it is called in the source list">
+      <Field
+        id="mcp-name"
+        label={displayNames ? 'Display name' : 'Name'}
+        hint={
+          displayNames
+            ? 'what people see in Agnes; the technical name is made from it when the source is added'
+            : 'what it is called in the source list'
+        }
+      >
         <TextInput
           id="mcp-name"
           value={draft.name}
-          placeholder="acme_crm"
+          placeholder={displayNames ? 'Acme CRM' : 'acme_crm'}
           disabled={pending}
           onValueChange={(name) => onChange({ ...draft, name })}
         />
@@ -372,9 +383,9 @@ function AccessSection({
     .filter((id) => !groupIds.includes(id))
     .map((id) => groups?.find((group) => group.id === id)?.name ?? id)
   const summary = groupIds.length
-    ? `${groupIds.length} ${groupIds.length === 1 ? 'group' : 'groups'}`
+    ? pluralize(groupIds.length, 'group')
     : partial.length
-      ? `${partial.length} ${partial.length === 1 ? 'group' : 'groups'} with some tools`
+      ? `${pluralize(partial.length, 'group')} with some tools`
       : signsInPerUser(draft)
         ? 'everyone'
         : 'admins only'
@@ -428,7 +439,7 @@ function AccessSection({
                         </Button>
                       }
                     >
-                      {group.member_count} {group.member_count === 1 ? 'member' : 'members'}
+                      {pluralize(group.member_count, 'member')}
                     </BuilderItem>
                   )
                 })

@@ -3,6 +3,8 @@ uncaught into a search request (#2151)."""
 
 from __future__ import annotations
 
+import pytest
+
 
 class _BoomModel:
     """A loaded model whose ``encode`` fails at inference time — the class
@@ -91,3 +93,62 @@ def test_embed_texts_success_path_unaffected(monkeypatch):
     out = embeddings.embed_texts(["a", "b"])
     assert out == [[0.0] * embeddings.EMBED_DIM, [1.0] * embeddings.EMBED_DIM]
     assert embeddings.embedding_capability() is True
+
+
+def test_the_model_is_built_once_under_the_load_lock(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from src.ingest import embeddings
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=object))
+
+    held = []
+
+    def construct(_cls):
+        held.append(embeddings._model_lock.locked())
+        return object()
+
+    monkeypatch.setattr(embeddings, "_model", None)
+    monkeypatch.setattr(embeddings, "_construct_model", construct)
+    first = embeddings._load_model()
+
+    assert embeddings._load_model() is first
+    assert held == [True]
+
+
+def test_encodes_hold_the_lock_only_on_mps(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.ingest import embeddings
+
+    held = []
+
+    class _Model:
+        def __init__(self, device_type):
+            self.device = SimpleNamespace(type=device_type)
+
+        def encode(self, texts, **_kwargs):
+            held.append(embeddings._mps_encode_lock.locked())
+            return [[0.0] for _ in texts]
+
+    for device_type in ("mps", "cpu"):
+        monkeypatch.setattr(embeddings, "_model", _Model(device_type))
+        embeddings.embed_texts(["hi"])
+
+    assert held == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("cpu_max", "cpu_count", "threads"),
+    [("800000 100000", 32, 4), ("200000 100000", 32, 1), ("1600000 100000", 32, 4), ("max 100000", 6, 3), (None, 2, 1)],
+)
+def test_encode_threads_take_half_the_container_cpus_up_to_four(tmp_path, monkeypatch, cpu_max, cpu_count, threads):
+    from src.ingest import embeddings
+
+    cpu_file = tmp_path / "cpu.max"
+    if cpu_max is not None:
+        cpu_file.write_text(cpu_max + "\n")
+    monkeypatch.setattr(embeddings, "_CGROUP_CPU_MAX", cpu_file)
+    monkeypatch.setattr(embeddings.os, "cpu_count", lambda: cpu_count)
+    assert embeddings.encode_threads() == threads

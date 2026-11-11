@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { StatusTone } from '../../patterns'
 import { DECISIONS_PATH } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type DecisionRequest = components['schemas']['DecisionRequestOut']
 export type DecisionRequestList = components['schemas']['DecisionRequestListOut']
@@ -28,6 +29,14 @@ export function decideRequestPath(id: string): string {
 export function newRequestPath(openQuestionId?: string): string {
   const path = `${REQUESTS_PATH}/new`
   return openQuestionId ? `${path}?open_question=${encodeURIComponent(openQuestionId)}` : path
+}
+
+export function askedByText(name: string | null | undefined, votes: number, you = false): string {
+  const others = Math.max(votes - 1, 0)
+  const who = you ? 'You' : name
+  if (!who) return pluralize(votes, 'person', 'people')
+  if (others === 0) return who
+  return `${who} and ${pluralize(others, 'other')}`
 }
 
 export interface RequestListParams {
@@ -83,6 +92,28 @@ export function decisionRequestsApi(api: ApiClient) {
 
 export type DecisionRequestsClient = ReturnType<typeof decisionRequestsApi>
 
+export async function listVisibleRequests(
+  client: DecisionRequestsClient,
+  scopes: readonly RequestScope[],
+  statuses: readonly RequestStatusFilter[],
+  q: string | undefined,
+  maxPages = Number.POSITIVE_INFINITY,
+): Promise<DecisionRequest[]> {
+  const found = new Map<string, DecisionRequest>()
+  for (const scope of scopes) {
+    for (const status of statuses) {
+      let offset = 0
+      for (let page = 0; page < maxPages; page += 1) {
+        const result = await client.list({ scope, status, q, offset })
+        for (const item of result.items) found.set(item.id, item)
+        if (!result.has_more || result.items.length === 0) break
+        offset += result.items.length
+      }
+    }
+  }
+  return [...found.values()]
+}
+
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft',
   open: 'Open',
@@ -125,24 +156,24 @@ const ERROR_TEXT: Record<string, string> = {
   memory_conflict_target_not_active:
     'The memory item is no longer active, so the change cannot be applied. Reload the request.',
   memory_conflict_not_a_curator:
-    'The change touches a memory domain you do not decide for, so an admin has to decide it.',
+    'The change touches a memory area you do not decide for, so an admin has to decide it.',
   request_not_found: 'This request does not exist or you cannot see it.',
   not_open: 'This request is no longer open.',
   not_a_draft: 'This request is not a draft any more.',
   not_the_requester: 'Only the person who asked can do that.',
   decision_rights_required:
-    'You do not hold decision rights for this request’s domain (requests without one need an admin).',
+    'You do not hold decision rights for this request’s area (requests without one need an admin).',
   decision_pending: 'A decision for this request is waiting for its decider to confirm it.',
   decision_not_found: 'That decision does not exist or you cannot see it.',
   decision_not_active: 'That decision is no longer binding, so it cannot answer the request.',
   admin_required: 'Only an admin can do that.',
-  unknown_domain: 'That domain no longer exists. Pick another one.',
+  unknown_domain: 'That area no longer exists. Pick another one.',
   rate_limited: 'You have asked for several decisions in the last minute. Try again shortly.',
   empty_question: 'Write the question you need decided.',
   question_not_found: 'That open question no longer exists.',
   unknown_decider: 'No active person has that user id.',
   decider_lacks_decision_rights:
-    'The person you named does not hold decision rights for this request’s domain.',
+    'The person you named does not hold decision rights for this request’s area.',
 }
 
 export function requestErrorText(error: unknown): string {

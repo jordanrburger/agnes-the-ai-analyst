@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
+import { readClipboardText } from '../../patterns/useCopy'
 import type { components } from '../../api/schema'
 
 export type ContributedSkill = components['schemas']['ContributedSkillResponse']
@@ -51,7 +52,7 @@ export function skillFromFragment(location: Location, history: History): string 
 
 export async function skillFromClipboard(): Promise<{ text: string; blocked: boolean }> {
   try {
-    return { text: await navigator.clipboard.readText(), blocked: false }
+    return { text: await readClipboardText(), blocked: false }
   } catch {
     return { text: '', blocked: true }
   }

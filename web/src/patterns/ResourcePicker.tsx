@@ -8,6 +8,7 @@ import { KindGlyph, type KindGlyphName } from './KindGlyph'
 import { ListSearch, LongList } from './LongList'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { StateView } from './StateView'
+import { pluralize } from './pluralize'
 
 export interface PickerItem {
   id: string
@@ -37,6 +38,7 @@ export interface ResourcePickerProps {
   kinds: readonly PickerKind[]
   noun?: { one: string; other: string }
   unavailable?: (item: PickerItem) => string | null
+  held?: (item: PickerItem) => boolean
   footer?: ReactNode
   submitLabel: (count: number) => string
   busyLabel?: string
@@ -125,6 +127,7 @@ export function ResourcePicker({
   kinds,
   noun = ITEMS,
   unavailable,
+  held,
   footer,
   submitLabel,
   busyLabel = 'Saving…',
@@ -283,7 +286,9 @@ export function ResourcePicker({
             <li key={pickerKey(item)}>
               <Checkbox
                 id={`pick-${pickerKey(item)}`}
-                checked={chosenKeys.has(pickerKey(item))}
+                checked={
+                  chosenKeys.has(pickerKey(item)) || (Boolean(reason) && held?.(item) === true)
+                }
                 disabled={Boolean(reason) || busy}
                 description={[item.meta, reason].filter(Boolean).join(' · ') || undefined}
                 onCheckedChange={(checked) => toggle(item, checked === true)}
@@ -393,5 +398,5 @@ export function ResourcePicker({
 }
 
 function count(n: number, noun: { one: string; other: string }) {
-  return `${n} ${n === 1 ? noun.one : noun.other}`
+  return pluralize(n, noun.one, noun.other)
 }

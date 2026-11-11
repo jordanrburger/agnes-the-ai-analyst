@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 
 class ArtifactAgentContentGrantsPgRepository:
@@ -42,7 +42,7 @@ class ArtifactAgentContentGrantsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "INSERT INTO artifact_agent_content_grants (artifact_id, agent_id, granted_by) SELECT id, CAST(:agent AS varchar), CAST(:by AS varchar) FROM artifacts WHERE id = :id AND owner_user_id = :by AND status <> 'trashed' ON CONFLICT (artifact_id, agent_id) DO UPDATE SET granted_by = EXCLUDED.granted_by, created_at = now() RETURNING *"
+                        "INSERT INTO artifact_agent_content_grants (artifact_id, agent_id, granted_by) SELECT id, CAST(:agent AS varchar), CAST(:by AS varchar) FROM artifacts WHERE id = :id AND owner_user_id = :by AND status <> 'trashed' AND import_state IS NULL ON CONFLICT (artifact_id, agent_id) DO UPDATE SET granted_by = EXCLUDED.granted_by, created_at = now() RETURNING *"
                     ),
                     {"id": artifact_id, "agent": agent_id, "by": granted_by},
                 )
@@ -62,3 +62,11 @@ class ArtifactAgentContentGrantsPgRepository:
                 ),
                 {"id": artifact_id, "agent": agent_id, "by": granted_by},
             )
+
+    def delete_granted_by_in(self, conn: Connection, artifact_id: str, granted_by: str) -> int:
+        return int(
+            conn.execute(
+                sa.text("DELETE FROM artifact_agent_content_grants WHERE artifact_id = :id AND granted_by = :by"),
+                {"id": artifact_id, "by": granted_by},
+            ).rowcount
+        )

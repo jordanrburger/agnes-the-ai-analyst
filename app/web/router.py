@@ -6,7 +6,7 @@ Replicates all Flask webapp routes with DuckDB-backed data.
 import logging
 import os
 import re
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -40,6 +40,7 @@ from app.instance_config import (
     get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_knowledge_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
     get_news_enabled,
@@ -64,19 +65,13 @@ from app.library_page import (  # noqa: F401
 from app.library_page import data_apps_nav_enabled as _data_apps_nav_enabled
 from app.web import vocabulary
 from app.web.chrome_state import (
-    admin_nav_attention,
-    admin_nav_attention_hints,
     admin_nav_holder_entries,
-    admin_nav_rights,
-    admin_nav_user,
-    admin_setup_rail,
+    admin_nav_visible_sections,
     compute_can_chat,
-    journey_rail,
     rail_capabilities,
 )
 from app.web.csrf import WEB_CSRF_COOKIE
 from app.web.dev_preview import dev_preview_enabled, dev_preview_tokens, resolve_dev_preview
-from app.web.library_index import humanbytes
 from app.web.look import look_mode, look_next
 from app.web.nav_availability import (
     company_decisions_available,
@@ -86,12 +81,10 @@ from app.web.nav_availability import (
     personal_agent_conversation_agent_id,
     workflows_available,
 )
-from app.web.route_helpers import detail_back, show_unverified_trust, svg_scope
 from app.web.shell_templates import _SilentUndefined, templates
 from app.web.static_assets import static_url
 from app.web.tls_trust import read_agnes_ca_pem
 from src.corporate_memory.delivery import delivery_enabled
-from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 
 
 def _resolved_home_route() -> str:
@@ -116,40 +109,6 @@ class _SafeEncoder(_json.JSONEncoder):
 
 
 templates.env.policies["json.dumps_function"] = lambda obj, **kw: _json.dumps(obj, cls=_SafeEncoder, **kw)
-
-
-templates.env.filters["humanbytes"] = humanbytes
-
-
-def _utc_minute(value: "datetime | str | None") -> str:
-    if not value:
-        return ""
-    try:
-        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
-    except ValueError:
-        return str(value)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-
-
-templates.env.filters["utc_minute"] = _utc_minute
-
-
-def _store_display_name(name: str | None) -> str:
-    """Strip the archive-rename suffix from a store entity's display
-    name so admin queue / my-stack / detail templates show the
-    original label instead of the internal `__archived__<epoch>`
-    marker. Safe on plain (non-archived) names — no-op."""
-    from src.store_naming import strip_archive_suffix
-
-    return strip_archive_suffix(name or "")
-
-
-templates.env.filters["store_display_name"] = _store_display_name
-
-
-templates.env.filters["svg_scope"] = svg_scope
 
 
 def _issue_screenshot_blocked_paths() -> list[str]:
@@ -216,6 +175,12 @@ def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
     return {**counts, "label": bell_label(counts)}
 
 
+def _app_usage_nav_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("open_counts")) and _data_apps_nav_enabled()
+
+
 def _cant_answer_reports_available() -> bool:
     from app.web.spa import _cant_answer_reports_available as available
 
@@ -225,10 +190,7 @@ def _cant_answer_reports_available() -> bool:
         return False
 
 
-templates.env.globals["admin_setup_rail"] = admin_setup_rail
-templates.env.globals["journey_rail"] = journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
-templates.env.globals["home_dashboard_enabled"] = get_home_dashboard_enabled
 templates.env.globals["look_mode"] = look_mode
 templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
 templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
@@ -243,17 +205,15 @@ def _look_next_global(ctx) -> bool:
 templates.env.globals["look_next"] = _look_next_global
 
 
+@jinja2.pass_context
+def _home_dashboard_global(ctx) -> bool:
+    return get_home_dashboard_enabled(ctx.get("request"))
+
+
+templates.env.globals["home_dashboard_enabled"] = _home_dashboard_global
+
+
 templates.env.globals["onboarding_enabled"] = onboarding_enabled
-
-
-def _is_paper_theme() -> bool:
-    try:
-        return get_instance_theme() == "paper"
-    except Exception:
-        return False
-
-
-templates.env.globals["is_paper"] = _is_paper_theme
 
 
 @jinja2.pass_context
@@ -287,9 +247,18 @@ def _view_as_state(ctx) -> dict | None:
     csrf_token = ""
     if isinstance(request, Request):
         csrf_token = request.cookies.get(WEB_CSRF_COOKIE, "")
+    target_name = ""
+    try:
+        from src.repositories import users_repo
+
+        target = users_repo().get_by_id(ticket.target_user_id) or {}
+        target_name = str(target.get("name") or "")
+    except Exception:
+        logger.debug("view-as banner: target name unresolved", exc_info=True)
     return {
         "viewer_email": ticket.viewer_email,
         "target_email": ticket.target_email,
+        "target_name": target_name if target_name and target_name != ticket.target_email else "",
         "target_user_id": ticket.target_user_id,
         "csrf_token": csrf_token,
     }
@@ -298,53 +267,12 @@ def _view_as_state(ctx) -> dict | None:
 templates.env.globals["view_as_state"] = _view_as_state
 
 
-# Grouped /admin sidebar (issue #896 follow-up mock) — data + active-state
-# resolver registered as globals (like `static_url`/`is_paper` above) so
-# `_admin_nav.html` (included from base_admin.html / base_admin_page.html)
-# resolves them regardless of which context builder the enclosing page uses.
-from app.web.admin_nav import (
-    ADMIN_NAV_DOCS,
-    ADMIN_NAV_HOME,
-    ADMIN_NAV_SECTIONS,
-    resolve_active_href,
-    resolve_active_section_key,
-    resolve_home_active,
-    resolve_section_tabs,
-    visible_sections,
-)
+from app.web.admin_nav import ADMIN_NAV_HOME
 
 vocabulary.install(templates.env)
-templates.env.globals["admin_nav_sections"] = ADMIN_NAV_SECTIONS
-templates.env.globals["admin_nav_docs"] = ADMIN_NAV_DOCS
 templates.env.globals["admin_nav_home"] = ADMIN_NAV_HOME
-templates.env.globals["admin_nav_active_href"] = resolve_active_href
-templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_key
-templates.env.globals["admin_nav_home_active"] = resolve_home_active
-
-
-@jinja2.pass_context
-def _admin_nav_visible_sections(ctx) -> list[dict]:
-    rights = admin_nav_rights(admin_nav_user(ctx))
-    return visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
-
-
-templates.env.globals["admin_nav_visible_sections"] = _admin_nav_visible_sections
+templates.env.globals["admin_nav_visible_sections"] = admin_nav_visible_sections
 templates.env.globals["admin_nav_holder_entries"] = admin_nav_holder_entries
-templates.env.globals["admin_nav_attention"] = admin_nav_attention
-templates.env.globals["admin_nav_attention_hints"] = admin_nav_attention_hints
-
-
-def _admin_nav_labelled() -> bool:
-    try:
-        from app.services.improvement_waiting import one_count_on
-
-        return one_count_on()
-    except Exception:
-        logger.warning("rail: admin attention labels unavailable", exc_info=True)
-        return False
-
-
-templates.env.globals["admin_nav_labelled"] = _admin_nav_labelled
 
 
 @jinja2.pass_context
@@ -354,7 +282,7 @@ def _agent_avatar_looks_json(ctx) -> str:
 
         session = ctx.get("session")
         user = session.get("user") if session else None
-        if not user or not avatars_enabled():
+        if not user or not get_agent_profiles_enabled() or not avatars_enabled():
             return ""
         from app.auth.view_as import active_ticket
 
@@ -366,33 +294,19 @@ def _agent_avatar_looks_json(ctx) -> str:
 
 
 templates.env.globals["agent_avatar_looks_json"] = _agent_avatar_looks_json
-# Tier two — the per-section tab strip (`_admin_tabs.html`). A global for the
-# same reason the rest are: the partial is included from a page's own content
-# block, so it must resolve regardless of which context builder that page uses.
-templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 
 
 def _embedded_view(request: Any) -> dict[str, Any] | None:
-    from app.middleware.frame_embedding import embedded_page, pane_patterns
+    from app.middleware.frame_embedding import QUIET_REQUESTS, embedded_page, pane_patterns
 
     scope = getattr(request, "scope", None)
     page = embedded_page(scope) if isinstance(scope, dict) else None
     if page is None:
         return None
-    return {"section": page.section, "pane": pane_patterns(page)}
+    return {"section": page.section, "pane": pane_patterns(page), "quiet": list(QUIET_REQUESTS)}
 
 
 templates.env.globals["embedded_view"] = _embedded_view
-
-
-templates.env.globals["show_unverified_trust_enabled"] = show_unverified_trust
-
-
-templates.env.globals["detail_back"] = detail_back
-# The Keboola semantic-layer writer source(s) (`src.semantic.keboola_sources`)
-# — pre- and post-flat-table-cutover — so a template badge/filter matches both
-# without hard-coding the retired literal.
-templates.env.globals["keboola_semantic_layer_sources"] = KEBOOLA_SEMANTIC_LAYER_SOURCES
 
 
 class _FlexDict(dict):
@@ -533,6 +447,8 @@ def _config_proxy() -> type:
     skipped it (the studio pages regressed on exactly this).
     """
 
+    from app.auth.group_sources import google_config
+
     class ConfigProxy:
         INSTANCE_NAME = get_instance_name()
         INSTANCE_SUBTITLE = get_instance_subtitle()
@@ -575,8 +491,8 @@ def _config_proxy() -> type:
         # strips the prefix and `@domain` for the big line, keeps the
         # full email as subtitle). Read at template render time so an
         # operator can flip these via env without an image rebuild.
-        AGNES_GOOGLE_GROUP_PREFIX = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "")
-        AGNES_GROUP_ADMIN_EMAIL = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "")
+        AGNES_GOOGLE_GROUP_PREFIX = google_config.active().group_prefix
+        AGNES_GROUP_ADMIN_EMAIL = google_config.active().admin_group
 
         @staticmethod
         def theme_overrides():
@@ -713,6 +629,13 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     return {"href": f"/chat?session={quote(raw)}", "label": "Conversation"}
 
 
+def _curator_work_in_knowledge(user: dict) -> bool:
+    from app.instance_config import get_knowledge_enabled
+    from src.corporate_memory.curation import metric_owner_scope
+
+    return get_knowledge_enabled() and not metric_owner_scope(user)
+
+
 def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
     if not user:
         return None
@@ -730,6 +653,8 @@ def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
         if not curator_tools_on() or is_admin_session(user):
             return None
         if memory_review_reachable(user):
+            if _curator_work_in_knowledge(user):
+                return None
             curated = frozenset(explicit_curated_domain_ids(user))
             count = cached_count(f"curator_ready:{user['id']}", lambda: ready_count(open_memory_proposals(), curated))
             return {"ready": count or 0}
@@ -831,6 +756,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
+        "can_app_usage": _app_usage_nav_enabled(),
         **rail_capabilities(user),
         "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": personal_agent_conversation_agent_id(user),
@@ -860,7 +786,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
         "can_company_decisions": company_decisions_available(),
-        "can_workflows": workflows_available(),
+        "can_workflows": workflows_available(user),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -874,6 +800,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # duplicate these. Set here (not only in _build_context), same
         # reasoning as `rail_library_bands` above.
         "named_browse_destinations": get_named_browse_destinations_enabled(),
+        "knowledge_enabled": get_knowledge_enabled(),
         # Same `config` object as _build_context — templates read
         # config.INSTANCE_NAME in <title> blocks and the header logo, which
         # rendered empty on _chrome_ctx pages ("Studio — " title).

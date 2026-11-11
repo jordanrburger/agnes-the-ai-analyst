@@ -44,7 +44,8 @@ async def llms_txt(
 
     server_url = str(request.base_url).rstrip("/")
     agent = request.query_params.get("agent", "").strip().lower() or None
-    body = resolve_llms_txt(conn, server_url=server_url, agent=agent)
+    skills = request.query_params.get("skills") == "1"
+    body = resolve_llms_txt(conn, server_url=server_url, agent=agent, skills=skills)
     return PlainTextResponse(
         body,
         media_type="text/plain; charset=utf-8",

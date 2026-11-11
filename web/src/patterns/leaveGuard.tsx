@@ -32,17 +32,28 @@ const DEFAULT_COPY: LeaveCopy = {
   confirmLabel: 'Leave',
 }
 
+export type FormHost = 'DialogShell' | 'SidePanel' | 'PanelSteps' | 'FormPage' | 'BuilderShell'
+
+export function hostedIn(host: FormHost): FormHost {
+  return host
+}
+
 export function LeaveGuard({
   dirty,
   tabParam,
+  samePage = false,
   copy = DEFAULT_COPY,
 }: {
   dirty: boolean
   tabParam?: string
+  samePage?: boolean
   copy?: LeaveCopy
 }) {
   const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => dirty && !onlyTabChanged(current, next, tabParam),
+    shouldBlockFn: ({ current, next }) =>
+      dirty &&
+      !(samePage && current.pathname === next.pathname) &&
+      !onlyTabChanged(current, next, tabParam),
     enableBeforeUnload: () => dirty,
     withResolver: true,
   })

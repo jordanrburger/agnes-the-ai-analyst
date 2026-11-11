@@ -301,12 +301,19 @@ def test_a_filing_in_flight_does_not_link_a_report_reassigned_away(env):
     assert issue_triage_repo().get(row["id"])["responder_id"] == "default"
 
 
-def test_a_restricted_report_stays_out_of_a_queue_without_the_right(env):
+def test_a_restricted_report_goes_to_the_coordinators_and_never_to_a_team_without_the_right(env):
+    from src.issue_triage import REASON_RESTRICTED
+
     row = _triaged(env, page_url="https://agnes.example.com/admin/sessions/alice")
 
     assert _queue_ids(env, env["member"]) == set()
     assert _get(env, f"/api/issues/{row['id']}", env["member"]).status_code == 404
-    assert _get(env, f"/api/issues/{row['id']}", env["admin_token"]).json()["triage"]["responder"]["id"] == "data"
+    triage = _get(env, f"/api/issues/{row['id']}", env["admin_token"]).json()["triage"]
+    assert triage["responder"]["id"] == "default"
+    assert triage["moves"][-1]["reason"] == REASON_RESTRICTED
+    assert "data" not in {r["id"] for r in triage["reassign_to"]}
+    refused = _reassign(env, row["id"], env["admin_token"], to="data", reason="numbers", version=triage["version"])
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "responder_cannot_see")
 
 
 @pytest.mark.parametrize("off", ["issue_responders", "issue_triage"])
@@ -1269,3 +1276,166 @@ def test_a_ticket_filed_while_the_report_was_marked_a_duplicate_is_withdrawn(env
     assert [(op, p["key"], p["reason"]) for op, p in sent] == [
         ("withdraw", "SUP-1", f"Duplicate of #{original['number']}: same")
     ]
+
+
+def _await(env, issue_id: str, token: str, **body):
+    return env["client"].post(f"/api/issues/{issue_id}/awaiting-reporter", json=body, headers=auth(token))
+
+
+def _items(user_id: str, kind: str) -> list[dict]:
+    from src.repositories import notifications_inbox_repo
+
+    return [r for r in notifications_inbox_repo().list_for_user(user_id, limit=50) if r["kind"] == kind]
+
+
+def _awaiting_items(user_id: str) -> list[str]:
+    from app.notifications import needs_you
+
+    rows = _items(user_id, "issue_awaiting_reply")
+    assert all(needs_you(r) == (r["resolved_at"] is None) for r in rows)
+    return [r["body"] for r in rows]
+
+
+def _open_awaiting(user_id: str) -> int:
+    return sum(1 for r in _items(user_id, "issue_awaiting_reply") if r["resolved_at"] is None)
+
+
+def _bodies(user_id: str, kind: str) -> list[str]:
+    return sorted(r["body"] for r in _items(user_id, kind))
+
+
+def test_a_responder_marks_a_report_waiting_on_its_reporter_and_a_reply_reopens_it(env):
+    env["flags"]["issue_awaiting_reporter"] = True
+    row = _triaged(env)
+    member, reporter = env["member"], env["analyst_token"]
+    assert _get(env, f"/api/issues/{row['id']}", member).json()["awaiting_reporter"] == "mark"
+    assert _get(env, f"/api/issues/{row['id']}", reporter).json()["awaiting_reporter"] is None
+
+    version = _version(env, row["id"], member)
+    assert _await(env, row["id"], reporter, version=version).status_code == 404
+    stale = _await(env, row["id"], member, version=version + 1)
+    assert (stale.status_code, stale.json()["detail"]["error"]) == (409, "changed_meanwhile")
+
+    marked = _await(env, row["id"], member, version=version)
+    assert (marked.status_code, marked.json()["status"]) == (200, "awaiting_customer"), marked.text
+    again = _await(env, row["id"], member, version=version)
+    assert (again.status_code, again.json()["detail"]["error"]) == (409, "already_awaiting")
+    assert _get(env, f"/api/issues/{row['id']}", member).json()["awaiting_reporter"] == "undo"
+    assert _awaiting_items("analyst1") == [f"Waiting for your reply · #{row['number']}"]
+
+    assert _open_awaiting("analyst1") == 1
+
+    undone = _await(env, row["id"], member, version=version, waiting=False)
+    assert (undone.status_code, undone.json()["status"]) == (200, "open")
+    assert len(_awaiting_items("analyst1")) == 1
+    assert [r["resolution"] for r in _items("analyst1", "issue_awaiting_reply")] == ["No longer waiting"]
+
+    assert _await(env, row["id"], env["admin_token"], version=version).status_code == 200
+    assert len(_awaiting_items("analyst1")) == 2
+    add_comment(env["client"], row["id"], member, "any news?")
+    assert repo().get(row["id"])["status"] == "awaiting_customer"
+    assert _open_awaiting("analyst1") == 1
+    add_comment(env["client"], row["id"], reporter, "here is the detail")
+    assert repo().get(row["id"])["status"] == "open"
+    assert _open_awaiting("analyst1") == 0
+    assert "Replied" in {r["resolution"] for r in _items("analyst1", "issue_awaiting_reply")}
+
+    moves = _get(env, f"/api/issues/{row['id']}", member).json()["triage"]["moves"]
+    assert [(m["move"], m["actor"]) for m in moves[-4:]] == [
+        ("await_reporter", "member@test.com"),
+        ("await_undone", "member@test.com"),
+        ("await_reporter", "admin@test.com"),
+        ("reporter_replied", "analyst@test.com"),
+    ]
+
+
+def test_the_support_tracker_keeps_the_status_of_a_report_it_holds(env):
+    env["flags"]["issue_awaiting_reporter"] = True
+    admin = env["admin_token"]
+    row = _triaged(env)
+    version = _version(env, row["id"], env["member"])
+    assert _await(env, row["id"], env["member"], version=version).status_code == 200
+
+    sent = _reassign(env, row["id"], env["member"], to="support", reason="Agnes bug", version=version)
+    assert sent.status_code == 200, sent.text
+    held = repo().get(row["id"])
+    assert (held["status"], held["external_key"]) == ("open", "SUP-1")
+    assert _open_awaiting("analyst1") == 0
+    assert _get(env, f"/api/issues/{row['id']}", admin).json()["awaiting_reporter"] is None
+    refused = env["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=auth(admin))
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "externally_managed")
+
+    untriaged = file_report(env["client"], env["analyst_token"])
+    pending = env["client"].post(f"/api/admin/issues/{untriaged['id']}/awaiting-reporter", json={}, headers=auth(admin))
+    assert (pending.status_code, pending.json()["detail"]["error"]) == (409, "externally_managed")
+
+    applied = repo().apply_external_change(
+        row["id"],
+        status="awaiting_customer",
+        external_category=None,
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+        external_key="SUP-1",
+    )
+    assert applied["applied"], applied
+    add_comment(env["client"], row["id"], env["analyst_token"], "here you go")
+    assert repo().get(row["id"])["status"] == "awaiting_customer"
+    assert _open_awaiting("analyst1") == 0
+    add_comment(env["client"], row["id"], admin, "checking with support")
+    assert _bodies("analyst1", "issue_support_reply") == []
+
+    env["flags"]["issue_awaiting_reporter"] = False
+    off = env["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=auth(admin))
+    assert (off.status_code, off.json()["detail"]["error"]) == (404, "not_found")
+
+
+def test_a_staff_reply_and_a_resolve_inside_agnes_tell_the_reporter_and_participants_never_the_actor(env):
+    env["flags"]["issue_participants"] = True
+    people = _people(1)
+    row = _triaged(env)
+    n = row["number"]
+    _invite(env, row["id"], env["analyst_token"], "dup0@test.com")
+    _invite(env, row["id"], env["analyst_token"], "member@test.com")
+
+    replies = [
+        add_comment(env["client"], row["id"], env["member"], "on it"),
+        add_comment(env["client"], row["id"], env["admin_token"], "seen"),
+        add_comment(env["client"], row["id"], env["analyst_token"], "thanks"),
+        add_comment(env["client"], row["id"], people["dup0"], "noted"),
+    ]
+    assert [(c["author_kind"], c["author_team"]) for c in replies] == [
+        ("admin", "Data team"),
+        ("admin", "Data team"),
+        ("reporter", None),
+        ("participant", None),
+    ]
+    thread = _get(env, f"/api/issues/{row['id']}", env["analyst_token"]).json()["comments"]
+    assert [c["author_team"] for c in thread] == ["Data team", "Data team", None, None]
+
+    version = _version(env, row["id"], env["member"])
+    resolved = env["client"].post(
+        f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(env["member"])
+    )
+    assert resolved.status_code == 200, resolved.text
+
+    news = [f"New reply · #{n}", f"New reply · #{n}", f"Resolved · #{n}"]
+    assert _bodies("analyst1", "issue_support_reply") == sorted(news)
+    assert _bodies("dup0", "issue_participant") == sorted([*news, f"You were added to this report · #{n}"])
+    assert _bodies("member1", "issue_participant") == [f"New reply · #{n}", f"You were added to this report · #{n}"]
+
+
+def test_a_participant_who_leaves_a_waiting_report_loses_its_waiting_item(env):
+    env["flags"]["issue_awaiting_reporter"] = True
+    env["flags"]["issue_participants"] = True
+    people = _people(1)
+    row = _triaged(env)
+    _invite(env, row["id"], env["analyst_token"], "dup0@test.com")
+    assert _await(env, row["id"], env["member"], version=_version(env, row["id"], env["member"])).status_code == 200
+    assert (_open_awaiting("analyst1"), _open_awaiting("dup0")) == (1, 1)
+
+    left = env["client"].delete(f"/api/issues/{row['id']}/participants/me", headers=auth(people["dup0"]))
+    assert left.status_code == 204, left.text
+    assert (_open_awaiting("analyst1"), _open_awaiting("dup0")) == (1, 0)
+
+    _invite(env, row["id"], env["analyst_token"], "dup0@test.com")
+    assert (_open_awaiting("analyst1"), _open_awaiting("dup0")) == (1, 1)

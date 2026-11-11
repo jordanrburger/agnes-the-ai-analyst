@@ -12,6 +12,7 @@ from typing import Protocol
 import httpx
 
 from scripts.bench_memory import agnes
+from scripts.bench_memory.budget import BudgetExceeded
 from scripts.eval.records import RunRecord, TokenCounts
 from src.llm_pricing import aggregate_cost_usd
 
@@ -21,6 +22,8 @@ RUN_KINDS = ("relay", "answer")
 JUDGE_KINDS = ("judge",)
 SPEND_FILE = "spend.jsonl"
 ROUND_LOCK_FILE = ".run_eval.lock"
+STACK_READ_MISSES = 4
+ZERO_SPEND_READS = 3
 
 
 class SpendGuard(Protocol):
@@ -69,6 +72,44 @@ def round_lock(runs_dir: Path, round_id: str) -> Iterator[None]:
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+def stack_spend(admin: agnes.Admin) -> tuple[float, int]:
+    params = {"window": "all", "by": "workload"}
+    totals = admin.request("GET", "/api/admin/telemetry/llm-cost", params=params).json()["totals"]
+    return float(totals["cost_usd"]), int(totals["calls"])
+
+
+@dataclass
+class StackMeter:
+    admin: agnes.Admin
+    observe: Callable[[float], None]
+    start_usd: float
+    start_calls: int
+    trust_zero: bool = False
+    misses: int = 0
+    zero_reads: int = 0
+    last_calls: int = 0
+
+    def read(self) -> None:
+        try:
+            usd, calls = stack_spend(self.admin)
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            self.misses += 1
+            if self.misses >= STACK_READ_MISSES:
+                raise BudgetExceeded(f"stack spend unreadable {self.misses} times in a row: {exc!r}") from exc
+            return
+        self.misses = 0
+        self.start_usd, self.start_calls = min(self.start_usd, usd), min(self.start_calls, calls)
+        spent, new_calls = usd - self.start_usd, calls - self.start_calls
+        if spent > 0:
+            self.zero_reads = 0
+        elif new_calls > self.last_calls and not self.trust_zero:
+            self.zero_reads += 1
+            if self.zero_reads >= ZERO_SPEND_READS:
+                raise BudgetExceeded(f"{new_calls} stack calls recorded at $0, so its spend cannot be trusted")
+        self.last_calls = new_calls
+        self.observe(round(spent, 6))
+
+
 def anthropic_cost_usd(record: RunRecord, model: str) -> float:
     t = record.tokens
     return aggregate_cost_usd(
@@ -90,20 +131,38 @@ class AgnesLedger:
     answer_model: str
     budget: SpendGuard
     sleep: Callable[[float], None] = time.sleep
-    pending: list[tuple[RunRecord, float]] = field(default_factory=list)
+    clock: Callable[[], float] = time.monotonic
+    pending: list[tuple[RunRecord, float, float]] = field(default_factory=list)
     finished_at: float = 0.0
 
     def hold(self, record: RunRecord, estimate: float) -> None:
-        self.pending.append((record, estimate))
-        self.finished_at = time.monotonic()
+        self.finished_at = self.clock()
+        self.pending.append((record, estimate, self.finished_at))
 
-    def settle(self) -> list[RunRecord]:
+    def _settle_each(
+        self, pending: Sequence[tuple[RunRecord, float, float]], keep: Callable[[RunRecord], None] | None
+    ) -> list[RunRecord]:
+        out = []
+        for record, estimate, _ in pending:
+            settled = self._settle_one(record, estimate)
+            if keep is not None:
+                keep(settled)
+            out.append(settled)
+        return out
+
+    def settle_ready(self, keep: Callable[[RunRecord], None] | None = None) -> list[RunRecord]:
+        cutoff = self.clock() - agnes.LEDGER_FLUSH_S
+        ready = [p for p in self.pending if p[2] <= cutoff]
+        self.pending = [p for p in self.pending if p[2] > cutoff]
+        return self._settle_each(ready, keep)
+
+    def settle(self, keep: Callable[[RunRecord], None] | None = None) -> list[RunRecord]:
         if not self.pending:
             return []
-        if any((r.raw or {}).get("session_id") for r, _ in self.pending):
-            self.sleep(max(0.0, agnes.LEDGER_FLUSH_S - (time.monotonic() - self.finished_at)))
+        if any((r.raw or {}).get("session_id") for r, _, _ in self.pending):
+            self.sleep(max(0.0, agnes.LEDGER_FLUSH_S - (self.clock() - self.finished_at)))
         pending, self.pending = self.pending, []
-        return [self._settle_one(record, estimate) for record, estimate in pending]
+        return self._settle_each(pending, keep)
 
     def _charge_estimate(self, record: RunRecord, estimate: float, problem: str) -> RunRecord:
         self.budget.settle("relay", estimate, estimate)

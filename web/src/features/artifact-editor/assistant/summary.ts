@@ -3,6 +3,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { serializeContent } from '../document'
+import { MATH_NODES } from '../mathNodes'
 import { emphasisNodes } from './emphasis'
 
 let documentCharLimit = 16000
@@ -37,7 +38,7 @@ function scrub(text: string): string {
   return text.replace(WEB_ADDRESS, '')
 }
 
-const INLINE: ReadonlySet<string> = new Set(['text', 'image', 'hardBreak'])
+const INLINE: ReadonlySet<string> = new Set(['text', 'image', 'hardBreak', 'mathInline'])
 
 function rawOf(node: JSONContent): string {
   const type = String(node.type)
@@ -45,6 +46,7 @@ function rawOf(node: JSONContent): string {
   if (type === 'text') return isCode(node) ? '' : String(node.text ?? '')
   if (type === 'image') return imageAlt(node)
   if (type === 'hardBreak') return ' '
+  if (type === 'mathInline' || type === 'mathBlock') return String(node.attrs?.raw ?? '')
   const children = node.content ?? []
   if (children.every((child) => INLINE.has(String(child.type)))) return children.map(rawOf).join('')
   return children
@@ -87,7 +89,7 @@ function visible(node: JSONContent, separator = ' '): JSONContent[] {
 
 export function documentText(editor: Editor): DocumentText {
   const content = (editor.getJSON().content ?? []).flatMap((node) => visible(node))
-  const text = serializeContent(editor, { type: 'doc', content })
+  const text = serializeContent(editor, { type: 'doc', content }, false)
   if (!text.trim()) return { ok: false, reason: NOTHING_TO_SUMMARIZE }
   if (Array.from(text).length > documentCharLimit) return { ok: false, reason: TOO_LONG }
   return { ok: true, text }
@@ -125,7 +127,7 @@ export function excludedParts(doc: PmNode): ExcludedPart[] {
 
 export function documentSnapshot(editor: Editor): DocumentSnapshot {
   const content = (editor.getJSON().content ?? []).flatMap((node) => visible(node, ' | '))
-  const text = serializeContent(editor, { type: 'doc', content })
+  const text = serializeContent(editor, { type: 'doc', content }, false)
   return { text: text.trim() ? text : '', excluded: excludedParts(editor.state.doc) }
 }
 
@@ -136,6 +138,8 @@ export function hasSummarizableText(doc: PmNode): boolean {
     if (node.isText) {
       if (node.text?.trim() && !node.marks.some((mark) => mark.type.name === 'code')) found = true
     } else if (node.type.name === 'image' && String(node.attrs.alt ?? '').trim()) {
+      found = true
+    } else if (MATH_NODES.has(node.type.name) && String(node.attrs.raw ?? '').trim()) {
       found = true
     }
     return true

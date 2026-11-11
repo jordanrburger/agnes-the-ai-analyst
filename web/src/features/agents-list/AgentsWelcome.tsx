@@ -1,7 +1,8 @@
 import { AppLink } from '../../patterns'
 import { Button, ButtonInline, Textarea, Label } from '@keboola/design'
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { AgentTemplate } from './api'
 import { writeBuilderBrief } from './builderBrief'
 
@@ -58,11 +59,16 @@ export function AgentsWelcome({
   const titled = shownGroups.length > 1
   const Title = variant === 'page' ? 'h1' : 'h2'
 
+  const [handedOff, setHandedOff] = useState(false)
+  useEffect(() => {
+    if (handedOff) window.location.assign(BLANK_AGENT_HREF)
+  }, [handedOff])
+
   const draft = (e: FormEvent) => {
     e.preventDefault()
     if (!brief.trim()) return
     writeBuilderBrief(brief)
-    window.location.assign(BLANK_AGENT_HREF)
+    setHandedOff(true)
   }
 
   return (
@@ -94,6 +100,7 @@ export function AgentsWelcome({
       </ul>
 
       <form className="agents-welcome__ask" onSubmit={draft}>
+        <LeaveGuard dirty={brief.trim() !== '' && !handedOff} />
         <Label htmlFor={briefId} className="agents-welcome__label">
           Describe a job
         </Label>

@@ -111,6 +111,7 @@ import {
   type TablePick,
 } from './tablePicks'
 import type { DataSource, RegisterTableBody, RegisteredTable, RegistryRow } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 type Family = 'keboola' | 'bigquery' | 'snowflake' | 'databricks' | 'sharepoint' | 'csv' | 'jira'
 type Choice = Family | `project:${string}`
@@ -218,7 +219,7 @@ function bundleLabel(plan: Plan | null): string {
   const added = plan?.existing.length ?? 0
   if (made === 0 && added === 0) return 'Continue'
   const parts = [
-    made > 0 ? `Create ${made === 1 ? '1 package' : `${made} packages`}` : '',
+    made > 0 ? `Create ${pluralize(made, 'package')}` : '',
     added > 0 ? `${made > 0 ? 'add' : 'Add'} to ${added} existing` : '',
   ].filter(Boolean)
   return `${parts.join(' · ')} & continue`
@@ -227,7 +228,7 @@ function bundleLabel(plan: Plan | null): string {
 function tablesCount(source: DataSource | undefined): string {
   const n = source?.tables?.count ?? 0
   if (n === 0) return 'No tables yet'
-  return `${n} ${n === 1 ? 'table' : 'tables'}`
+  return pluralize(n, 'table')
 }
 
 function GuideCsv({ brand, uploadsShared }: { brand: string; uploadsShared: boolean }) {
@@ -770,7 +771,7 @@ export function AddSourcePanel({
       (taken) =>
         takenText(
           taken,
-          `Register ${taken.length === 1 ? 'it' : 'them'} from Tables with another name, or remove the row.`,
+          `Register ${pluralWord(taken.length, 'it', 'them')} from Tables with another name, or remove the row.`,
         ),
     )
   }
@@ -796,7 +797,7 @@ export function AddSourcePanel({
       (taken) =>
         takenText(
           taken,
-          `Register ${taken.length === 1 ? 'it' : 'them'} from Tables with another name, or leave ${taken.length === 1 ? 'it' : 'them'} out.`,
+          `Register ${pluralWord(taken.length, 'it', 'them')} from Tables with another name, or leave ${pluralWord(taken.length, 'it', 'them')} out.`,
         ),
     )
   }
@@ -823,7 +824,7 @@ export function AddSourcePanel({
       (taken) =>
         takenText(
           taken,
-          `Register ${taken.length === 1 ? 'it' : 'them'} from Tables with another name, or remove the row.`,
+          `Register ${pluralWord(taken.length, 'it', 'them')} from Tables with another name, or remove the row.`,
         ),
     )
   }
@@ -1155,7 +1156,7 @@ export function AddSourcePanel({
           <Note tone="neutral">
             {browsable.length === 0
               ? `${tokenless === 1 ? 'A Keboola project is' : `${tokenless} Keboola projects are`} registered but no token is stored, so their tables cannot be listed. Add a token on the source first.`
-              : `${tokenless} other Keboola ${tokenless === 1 ? 'project still needs' : 'projects still need'} a token.`}
+              : `${tokenless} other Keboola ${pluralWord(tokenless, 'project still needs', 'projects still need')} a token.`}
           </Note>
         )}
       </>
@@ -1283,7 +1284,7 @@ export function AddSourcePanel({
               ? hasEarlier
                 ? 'Continue'
                 : 'Register & continue'
-              : `Register ${newCount === 1 ? '1 table' : `${newCount} tables`} & continue`,
+              : `Register ${pluralize(newCount, 'table')} & continue`,
           busyLabel: 'Registering…',
           validate: register,
           alternative: {

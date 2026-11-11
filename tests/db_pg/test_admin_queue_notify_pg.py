@@ -393,9 +393,14 @@ def test_outcomes_of_the_other_queues_name_who_decided(env):
     shr = env.share()
     sug = env.suggestion()
     iss, _ = env.issue()
+    by_tracker, _ = env.issue()
     env.run()
     env.sql("UPDATE store_entities SET verification_state = 'verified', verified_by = 'admin1' WHERE id = :id", id=ver)
     env.sql("UPDATE share_requests SET status = 'rejected', decided_by = 'admin1' WHERE id = :id", id=shr)
+    env.sql(
+        "UPDATE issue_reports SET status = 'resolved', external_resolved_by = 'Automation' WHERE id = :id",
+        id=by_tracker,
+    )
     env.sql(
         "UPDATE authoring_suggestions SET status = 'approved', resolved_by = 'admin@test.com' WHERE id = :id", id=sug
     )
@@ -427,6 +432,7 @@ def test_outcomes_of_the_other_queues_name_who_decided(env):
     assert env.item_row(admin, "agent_share_requests", shr)["resolution"] == "Declined by Admin"
     assert env.item_row(admin, "studio_suggestions", sug)["resolution"] == "Approved by Admin"
     assert env.item_row(admin, "issue_reports", iss)["resolution"] == "Resolved by Admin"
+    assert "Automation" in env.item_row(admin, "issue_reports", by_tracker)["resolution"]
 
 
 def test_a_decision_keeps_the_id_of_the_admin_who_made_it(env):
@@ -978,20 +984,21 @@ def test_a_rolled_up_queue_is_one_item_that_comes_back_only_when_it_grows(env):
     env.run()
     admin = env.admins[0]
     row = env.backlog_row(admin, "source_gaps")
-    assert (row["title"], row["url"], row["target_type"]) == (queue.title(2), queue.url, "source_gaps")
+    assert (row["title"], row["body"]) == queue.text(2)
+    assert (row["url"], row["target_type"]) == (queue.url, "source_gaps")
     assert env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS), sorted(aqn.ROLLED_UP_QUEUE_KEYS))["needs_you"] == 2
     env.inbox.mark_read(admin, row["id"])
 
     env.sql("UPDATE improvement_proposals SET status = 'rejected' WHERE id = :id", id=first)
     env.run()
     row = env.backlog_row(admin, "source_gaps")
-    assert row["title"] == queue.title(1)
+    assert (row["title"], row["body"]) == queue.text(1)
     assert row["read_at"] is not None
 
     env.gap()
     env.run()
     row = env.backlog_row(admin, "source_gaps")
-    assert row["title"] == queue.title(2)
+    assert (row["title"], row["body"]) == queue.text(2)
     assert row["read_at"] is None
 
     env.sql("UPDATE improvement_proposals SET status = 'rejected' WHERE target_kind = 'source_gap'")

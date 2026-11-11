@@ -30,3 +30,10 @@ export function sendMagicLink(api: ApiClient, body: { email: string; next: strin
     }),
   )
 }
+
+export function confirmMagicLink(
+  api: ApiClient,
+  body: { email: string; token: string; next: string },
+) {
+  return unwrap(api.POST('/auth/email/verify/confirm', { body }))
+}

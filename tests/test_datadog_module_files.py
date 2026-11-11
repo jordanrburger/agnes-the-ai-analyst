@@ -269,6 +269,9 @@ def test_postgres_check_carries_the_deployment_identity_on_every_series():
     # placeholder must survive the Terraform render for agnes-datadog-pg-role.sh
     # to substitute on the host.
     assert inst["password"] == "@@DD_PG_PASSWORD@@"
+    assert inst["exclude_hostname"] is True, (
+        "the side-car's container IP is the same on every VM, so a series attributed to it mixes instances"
+    )
 
 
 def test_postgres_template_is_terraform_rendered_from_the_same_tags_as_datadog_yaml():

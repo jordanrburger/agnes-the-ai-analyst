@@ -1,3 +1,4 @@
+import { AppLink } from '../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -65,7 +66,7 @@ function McpConnectRoute() {
         <StateView
           state="not_found"
           message="Connecting an editor is turned off on this instance."
-          action={<a href="/">Back to home</a>}
+          action={<AppLink href="/">Back to home</AppLink>}
         />
       }
     />

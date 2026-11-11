@@ -29,7 +29,7 @@ import typer
 
 from cli import issue_status_filter
 from cli.api_paths import encode_segment
-from cli.client import api_delete, api_get, api_post, api_put
+from cli.client import api_delete, api_get, api_post, api_put, error_detail_object
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
 from cli.issue_render import header_line as _header_line
@@ -284,7 +284,7 @@ def show_issue(
         # `author_display_name` first — a synced comment has no local
         # identity, so the other two are None and this printed "None".
         _who = c.get("author_display_name") or c.get("author_email") or c.get("author_id") or "—"
-        typer.echo(f"[{c.get('author_kind')}] {_who} {c.get('created_at')}")
+        typer.echo(f"[{c.get('author_team') or c.get('author_kind')}] {_who} {c.get('created_at')}")
         typer.echo(f"  {c.get('body')}")
 
 
@@ -355,6 +355,31 @@ def resolve_assigned(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
     typer.echo(f"Resolved: #{row.get('number')} by {row.get('resolved_by')}")
+
+
+@issue_app.command("await-reporter")
+def await_reporter_assigned(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    version: int = typer.Option(..., "--version", help="The report's triage version, from: agnes issue show --json"),
+    undo: bool = typer.Option(False, "--undo", help="Stop waiting and reopen it"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Mark a report assigned to you as waiting on its reporter, or reopen it."""
+    resp = api_post(
+        f"{_ISSUES_PATH}/{_ref(issue_id)}/awaiting-reporter", json={"waiting": not undo, "version": version}
+    )
+    if resp.status_code == 404:
+        detail = error_detail_object(resp)
+        if isinstance(detail, dict) and detail.get("error") == "not_found":
+            typer.echo(detail.get("message", "Not available on this instance."), err=True)
+            raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"#{row.get('number')}: {'open' if undo else 'waiting on the reporter'}")
 
 
 @issue_app.command("reassign")

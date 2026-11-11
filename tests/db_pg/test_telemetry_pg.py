@@ -181,7 +181,6 @@ def _ins_audit(conn, *, action, resource, bytes_scanned, ts):
 def test_summary_query_telemetry_pg(tel_engine):
     from datetime import timedelta
     from src.repositories.usage_pg import UsagePgRepository
-    import sqlalchemy as sa
 
     now = datetime.now(timezone.utc)
     with tel_engine.begin() as conn:
@@ -251,3 +250,20 @@ def test_summary_query_telemetry_empty_window_pg(tel_engine):
     assert out["remote_queries"] == 0
     assert out["local_queries"] == 0
     assert out["snapshot_creates"] == 0
+
+
+@pytest.mark.timeout(30)
+def test_usage_export_gives_up_at_its_timeout_while_the_table_is_locked(tel_engine):
+    import time
+
+    import sqlalchemy as sa
+
+    from src.repositories.usage_pg import UsagePgRepository
+
+    repo = UsagePgRepository(tel_engine)
+    with tel_engine.begin() as holder:
+        holder.execute(sa.text("LOCK TABLE usage_events IN ACCESS EXCLUSIVE MODE"))
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            repo.export_events({}, timeout_ms=1000)
+        assert time.monotonic() - started < 5

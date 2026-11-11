@@ -7,7 +7,6 @@ asserts the row is skipped (no SQL run, error recorded) while valid
 sibling rows in the same registry continue to process.
 """
 
-from unittest.mock import MagicMock
 
 import pytest
 

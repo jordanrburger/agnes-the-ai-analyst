@@ -447,7 +447,8 @@ class TestMetricsRBAC:
 
         resp = client.get("/api/metrics/finance/orders_total2", headers=_auth(analyst_token))
         assert resp.status_code == 403
-        assert "orders_tbl2" in resp.json()["detail"]
+        detail = resp.json()["detail"]
+        assert "finance/orders_total2" in detail and "orders_tbl2" not in detail
 
     def test_analyst_with_grant_sees_metric(self, seeded_client):
         client, admin_token, analyst_token = seeded_client

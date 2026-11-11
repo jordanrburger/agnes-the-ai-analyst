@@ -33,7 +33,12 @@ export function agentBuilderApi(api: ApiClient) {
       return parseAgent(
         await unwrap(
           api.POST('/api/v1/agents', {
-            body: { ...rest, name, ...(templateId ? { template_entity_id: templateId } : {}) },
+            body: {
+              ...rest,
+              name,
+              created_via: 'builder',
+              ...(templateId ? { template_entity_id: templateId } : {}),
+            },
           }),
         ),
       )

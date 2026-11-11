@@ -3,6 +3,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
+
 
 @pytest.fixture
 def web_client(tmp_path, monkeypatch, shared_app):
@@ -279,7 +281,8 @@ class TestUnauthenticatedHtmlRedirects:
         conn.close()
         resp = web_client.post(
             "/auth/password/login/web",
-            data={"email": f"{uid}@test.com", "password": password, "next": hostile_next},
+            data={"email": f"{uid}@test.com", "password": password, "next": hostile_next, "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
             follow_redirects=False,
         )
         assert resp.status_code == 302

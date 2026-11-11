@@ -2,7 +2,7 @@ import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { ChevronLeftIcon, Maximize2Icon, Minimize2Icon } from '@keboola/design/icons'
-import { AppLink, dateTime, Note, relativeAgo, STATUS_WORDS } from '../../patterns'
+import { AppLink, dateTime, FactList, Note, relativeAgo, STATUS_WORDS } from '../../patterns'
 import { useAsideWidth } from '../../patterns/AsideWidth'
 import { ProseBlock } from '../../patterns/ProseView'
 import type { ScheduleRow } from '../agent-schedules/types'
@@ -10,6 +10,7 @@ import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { fixesConnection, plainError } from '../agents-list/errors'
 import { duration, isFailed, runStuck } from '../agents-list/RunDrawer'
 import { Transcript } from '../agents-list/Transcript'
+import { reviewFacts } from '../agents-list/review'
 import { elapsed } from '../agents-list/when'
 import { conversationApi } from './api'
 import { sectionFix } from './SchedulesList'
@@ -60,6 +61,7 @@ export function RunDetail({
   const failed = isFailed(run.status)
   const error = failed ? plainError(run.error_message, run.error_code) : null
   const took = duration(run.duration_ms)
+  const review = run.review ? reviewFacts(run.review, duration(run.review.duration_ms)) : []
   const issue = fixesConnection(error) ? schedule?.connection_issues[0] : undefined
   const known = issue ? null : sectionFix(run.fix)
   const retryHelps = !issue && !known && error?.cause !== 'ai_setup'
@@ -79,6 +81,15 @@ export function RunDetail({
       {transcriptOpen ? 'Hide transcript' : 'Show transcript'}
     </ButtonInline>
   )
+  const chat =
+    run.session_id && !run.content_withheld
+      ? `/chat?session=${encodeURIComponent(run.session_id)}`
+      : null
+  const continueInChat = chat ? (
+    <ButtonInline variant="link" asChild>
+      <AppLink href={chat}>Continue in chat</AppLink>
+    </ButtonInline>
+  ) : null
   const headline = card.data?.headline ?? reported.headline
   const findings = card.data?.body ?? card.data?.summary ?? null
   const files = card.data?.files ?? []
@@ -131,27 +142,30 @@ export function RunDetail({
         </ul>
       ) : null}
       {facts ? (
-        <p className="agent-panel-run__facts-line">
-          {[
-            runTone(reported).label,
-            took ?? (run.status === 'running' && run.started_at ? elapsed(run.started_at) : null),
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
-      ) : (
-        <dl className="agent-panel-run__facts">
-          <div>
-            <dt>Status</dt>
-            <dd>{runTone(reported).label}</dd>
-          </div>
-          {took || (run.status === 'running' && run.started_at) ? (
-            <div>
-              <dt>Duration</dt>
-              <dd>{took ?? elapsed(run.started_at!)}</dd>
-            </div>
+        <>
+          <p className="agent-panel-run__facts-line">
+            {[
+              runTone(reported).label,
+              took ?? (run.status === 'running' && run.started_at ? elapsed(run.started_at) : null),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          {review.length > 0 ? (
+            <FactList layout="columns" label="Review of its answer" facts={review} />
           ) : null}
-        </dl>
+        </>
+      ) : (
+        <FactList
+          layout="columns"
+          facts={[
+            { label: 'Status', value: runTone(reported).label },
+            ...(took || (run.status === 'running' && run.started_at)
+              ? [{ label: 'Duration', value: took ?? elapsed(run.started_at!) }]
+              : []),
+            ...review,
+          ]}
+        />
       )}
       {failed && facts ? (
         <div className="agent-panel-run__fixes">
@@ -172,6 +186,7 @@ export function RunDetail({
               Run again
             </ButtonInline>
           ) : null}
+          {continueInChat}
           {transcriptToggle}
         </div>
       ) : failed ? (
@@ -213,10 +228,16 @@ export function RunDetail({
       ) : null}
       {facts ? (
         failed ? null : (
-          <div className="agent-panel-run__fixes">{transcriptToggle}</div>
+          <div className="agent-panel-run__fixes">
+            {continueInChat}
+            {transcriptToggle}
+          </div>
         )
       ) : (
-        <h4 className="agent-panel-run__heading">Transcript</h4>
+        <>
+          {continueInChat ? <div className="agent-panel-run__fixes">{continueInChat}</div> : null}
+          <h4 className="agent-panel-run__heading">Transcript</h4>
+        </>
       )}
       {facts && !transcriptOpen ? null : run.content_withheld ? (
         <p className="run-transcript__notice">Its conversation is private to whoever ran it.</p>

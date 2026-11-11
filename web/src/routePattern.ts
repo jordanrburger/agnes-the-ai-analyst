@@ -50,15 +50,23 @@ export function templateParams(
   return params
 }
 
+export function isServerPath(pathname: string, serverPath: string): boolean {
+  return decodeEscapes(pathname) === serverPath
+}
+
+const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true })
+
+function decodeEscapes(path: string): string {
+  return path.replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
+    UTF8.decode(Uint8Array.from(run.slice(1).split('%'), (hex) => parseInt(hex, 16))),
+  )
+}
+
 export type ServerRoute = {
   path: string
   spa: boolean
   literal_siblings?: string[]
   chrome?: 'admin' | 'app' | 'bare'
-}
-
-export function clientNavigation(bootstrap: { client_navigation?: boolean }): boolean {
-  return bootstrap.client_navigation === true
 }
 
 // Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a
@@ -84,15 +92,9 @@ export function serverRouteFor<R extends ServerRoute>(routes: R[], path: string)
   )
 }
 
-export function shellKey(routes: ServerRoute[], path: string, navigation: boolean): string {
-  if (!navigation) return shellSection(path)
+export function shellKey(routes: ServerRoute[], path: string): string {
   const chrome = serverRouteFor(routes, path.split('?')[0] ?? path)?.chrome ?? 'app'
   return chrome === 'admin' ? 'app' : chrome
-}
-
-export function shellSection(path: string): string {
-  const parts = (path.split('?')[0] ?? '').split('/').filter(Boolean)
-  return (parts[0] === 'admin' ? parts.slice(0, 2) : parts.slice(0, 1)).join('/')
 }
 
 export function leavesShell(
@@ -100,13 +102,9 @@ export function leavesShell(
   currentRoute: string,
   href: string,
   embedded: boolean,
-  navigation = false,
 ): boolean {
   if (!href.startsWith('/') || href.startsWith('//')) return true
   const pathname = href.split(/[?#]/)[0] ?? href
   if (!servedAsSpa(routes, pathname)) return true
-  return (
-    !embedded &&
-    shellKey(routes, pathname, navigation) !== shellKey(routes, currentRoute, navigation)
-  )
+  return !embedded && shellKey(routes, pathname) !== shellKey(routes, currentRoute)
 }

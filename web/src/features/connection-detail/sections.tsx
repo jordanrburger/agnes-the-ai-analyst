@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button } from '@keboola/design'
 import {
   IndexBody,
@@ -98,7 +99,7 @@ export function headerSignIn(
       status,
       primaryAction: (
         <Button asChild>
-          <a href={SIGN_IN_HREF}>{state.action}</a>
+          <AppLink href={SIGN_IN_HREF}>{state.action}</AppLink>
         </Button>
       ),
     }
@@ -107,7 +108,7 @@ export function headerSignIn(
     status,
     secondaryAction: (
       <Button asChild variant="secondary">
-        <a href={SIGN_IN_HREF}>{state.action}</a>
+        <AppLink href={SIGN_IN_HREF}>{state.action}</AppLink>
       </Button>
     ),
   }

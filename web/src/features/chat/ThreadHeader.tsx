@@ -23,6 +23,7 @@ export const ThreadHeader = ({
   presence,
   menu,
   secondaryAction,
+  panelToggle,
   onOpenAgent,
   titleOpensAgent = false,
   showChip = true,
@@ -37,6 +38,7 @@ export const ThreadHeader = ({
   presence?: ReactNode
   menu: OverflowMenuItem[]
   secondaryAction?: ReactNode
+  panelToggle?: ReactNode
   onOpenAgent?: (() => void) | null
   titleOpensAgent?: boolean
   showChip?: boolean
@@ -88,5 +90,6 @@ export const ThreadHeader = ({
     }
     actions={secondaryAction}
     menu={menu}
+    panelToggle={panelToggle}
   />
 )

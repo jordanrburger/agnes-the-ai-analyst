@@ -1,3 +1,4 @@
+import { pluralize } from '../../patterns/pluralize'
 export const PREVIEW_NOUN = 'The preview'
 
 export interface ErrorExtra {
@@ -117,7 +118,7 @@ export function errorCopy(
   if (/^rate_limited$/i.test(k)) {
     const wait = Math.ceil(Number(extra?.retry_after_seconds))
     return wait >= 1
-      ? `You are sending messages too quickly. Wait ${wait} ${wait === 1 ? 'second' : 'seconds'} and try again.`
+      ? `You are sending messages too quickly. Wait ${pluralize(wait, 'second')} and try again.`
       : 'You are sending messages too quickly. Wait a moment and try again.'
   }
   if (/run_budget_exhausted/i.test(both))

@@ -5,6 +5,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.source_anchors import not_anchor_sql
+
 _NAMED = """
     named AS (
         SELECT DISTINCT c.corpus_file_id AS file_id, c.fact_id AS node_id
@@ -77,7 +79,7 @@ class GraphAliasProvenancePgRepository:
     def _collections(self, conn: Any, corpus_ids: list[str] | None) -> list[str]:
         if corpus_ids is not None:
             return sorted(set(corpus_ids))
-        return sorted(conn.execute(sa.text("SELECT id FROM file_corpora")).scalars().all())
+        return sorted(conn.execute(sa.text(f"SELECT id FROM file_corpora WHERE {not_anchor_sql('id')}")).scalars().all())
 
     def _rebuild_one(self, conn: Any, corpus_id: str, dry_run: bool) -> tuple[int, int]:
         params = {"cid": corpus_id}

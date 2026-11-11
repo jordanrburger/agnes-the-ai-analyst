@@ -17,12 +17,12 @@ for its `Depends(...)`-bound routes.
 
 from __future__ import annotations
 
-
 import pytest
 
 from app.api import artifacts
 from app.artifacts.access import human_id
 from app.web import spa
+from tests._page_refusal import closed_guard, refused_with
 from tests.artifacts.fakes import FakeObjectStore
 from tests.test_artifacts_api import FakeArtifactsRepo, FakeCommentsRepo, _fake_require_level
 
@@ -155,12 +155,13 @@ def test_artifacts_page_renders_and_uses_artifact_noun(web_client, owner_headers
     assert "artifact artifact" not in r.text.lower()
 
 
-def test_artifacts_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
+@pytest.mark.parametrize("path", ["/artifacts", "/artifacts/does-not-matter", "/me/artifact-watches"])
+def test_artifacts_pages_are_switched_off_while_artifacts_are_off(
+    web_client, owner_headers, fake_config, monkeypatch, path
+):
     fake_config["enabled"] = False
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
-    r = web_client.get("/artifacts", headers=owner_headers, follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == "/"
+    assert closed_guard(web_client, path, headers=owner_headers) == "artifacts"
 
 
 @pytest.mark.parametrize("place", ["design-systems", "content-systems"])
@@ -173,13 +174,6 @@ def test_the_systems_galleries_redirect_to_their_artifacts_tab(web_client, owner
 # ---------------------------------------------------------------------------
 # /artifacts/{id}
 # ---------------------------------------------------------------------------
-def test_artifact_detail_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
-    fake_config["enabled"] = False
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
-    r = web_client.get("/artifacts/does-not-matter", headers=owner_headers, follow_redirects=False)
-    assert r.status_code == 302
-
-
 def test_artifact_detail_page_404_not_403_for_no_access(
     web_client, viewer_headers, fake_service, fake_repo, monkeypatch
 ):
@@ -197,8 +191,7 @@ def test_artifact_detail_page_404_not_403_for_no_access(
         password=None,
         design_system_ref=None,
     )
-    r = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers)
-    assert r.status_code == 404
+    assert refused_with(web_client, f"/artifacts/{pub['id']}", headers=viewer_headers) == 404
 
 
 # ---------------------------------------------------------------------------
@@ -266,13 +259,6 @@ def test_cadence_is_a_select_that_keeps_a_non_standard_value(web_client, owner_h
 # ---------------------------------------------------------------------------
 # Readers' watches — the Watch panel and the /me/artifact-watches page
 # ---------------------------------------------------------------------------
-
-
-def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config):
-    fake_config["enabled"] = False
-    r = web_client.get("/me/artifact-watches", headers=viewer_headers, follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == "/"
 
 
 def test_my_watches_page_serves_the_spa_shell(web_client, viewer_headers, monkeypatch):
@@ -419,7 +405,7 @@ def test_content_system_detail_serves_the_spa_shell(web_client, owner_headers, m
 
 def test_content_system_detail_unknown_is_404(web_client, owner_headers, monkeypatch):
     monkeypatch.setitem(spa.GUARDS, "artifacts", lambda: True)
-    assert web_client.get("/artifacts/content-systems/no-such-thing", headers=owner_headers).status_code == 404
+    assert refused_with(web_client, "/artifacts/content-systems/no-such-thing", headers=owner_headers) == 404
 
 
 def test_detail_page_share_panel_offers_public_only_while_links_are_allowed(

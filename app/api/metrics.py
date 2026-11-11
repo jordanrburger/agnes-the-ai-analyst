@@ -20,7 +20,7 @@ from src.metric_yaml import (
     is_directory_import_location,
     split_upload_name,
 )
-from src.rbac import get_accessible_tables, table_not_in_stack_message
+from src.rbac import get_accessible_tables
 from src.repositories import (
     metric_repo,
     table_registry_repo,
@@ -100,6 +100,10 @@ def _first_inaccessible_table(metric: dict, allowed: Optional[set]) -> Optional[
         if table_id is None or table_id not in allowed:
             return table_id or name
     return None
+
+
+def metric_not_shared_message(metric_id: str) -> str:
+    return f"Metric '{metric_id}' reads data that is not shared with you. Ask an admin to share it with one of your groups."
 
 
 MANUAL_SOURCE = "manual"
@@ -205,9 +209,9 @@ async def get_metric(
 ):
     """Get a single metric definition by ID.
 
-    RBAC-gated (#953): 404 if the metric doesn't exist; 403 (using the
-    standard ``table_not_in_stack_message``) if it exists but the caller
-    lacks access to (any of) its table(s).
+    RBAC-gated (#953): 404 if the metric doesn't exist; 403
+    (``metric_not_shared_message``, naming only the metric id) if it exists
+    but the caller lacks access to (any of) its table(s).
     """
     repo = metric_repo()
     metric = repo.get(metric_id)
@@ -216,9 +220,8 @@ async def get_metric(
 
     accessible_ids = get_accessible_tables(user, conn)
     allowed = None if accessible_ids is None else set(accessible_ids)
-    denial_id = _first_inaccessible_table(metric, allowed)
-    if denial_id is not None:
-        raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id, user, conn))
+    if _first_inaccessible_table(metric, allowed) is not None:
+        raise HTTPException(status_code=403, detail=metric_not_shared_message(metric_id))
     from app.instance_config import get_metric_governance_enabled
 
     if not get_metric_governance_enabled():
@@ -280,6 +283,9 @@ async def delete_metric(
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Metric '{metric_id}' not found")
     _drop_governance(metric_id, user)
+    from src.record_route import forget_source_record
+
+    forget_source_record("metric", metric_id)
 
 
 def _drop_governance(metric_id: str, user: dict) -> None:

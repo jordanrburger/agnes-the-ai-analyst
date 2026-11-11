@@ -284,7 +284,7 @@ function keysOf(
     case 'access':
       return [accessShort(row) ?? UNKNOWN]
     case 'edited':
-      return [editedBucket(row.updated_at, now)]
+      return [editedBucket(row.effective_updated_at ?? row.updated_at, now)]
     case 'tags':
       return row.my_tags && row.my_tags.length > 0 ? [...row.my_tags] : [NO_TAGS]
     default:

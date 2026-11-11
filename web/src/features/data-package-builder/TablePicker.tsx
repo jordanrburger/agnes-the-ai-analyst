@@ -76,6 +76,7 @@ export function TablePicker({ open, tables, chosen, onAdd, onDismiss, onLeave }:
         },
       ]}
       unavailable={(item) => (chosen.includes(item.id) ? 'Already in this package' : null)}
+      held={(item) => chosen.includes(item.id)}
       empty="No source to draw from yet. Register tables in Tables first."
       submitLabel={(n) => (n > 1 ? `Add ${n} tables` : 'Add table')}
       onSubmit={(picked) => onAdd(picked.map((item) => item.id))}

@@ -12,10 +12,12 @@ import {
 import type { PolicyClient } from './policyApi'
 import { personaOf, previewTable } from './policyModel'
 import { errorText } from './register'
-import { plural } from './model'
+
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 function count(n: number | null | undefined): string {
-  return typeof n === 'number' ? n.toLocaleString('en-US') : '—'
+  return typeof n === 'number' ? formatNumber(n) : '—'
 }
 
 export function PolicyPreview({
@@ -105,7 +107,7 @@ export function PolicyPreview({
                 caption={[
                   `${count(single.data?.rows_visible)} of ${count(single.data?.rows_total)} rows visible`,
                   table.dropped > 0
-                    ? `${plural(table.dropped, 'sample row', 'sample rows')} hidden from them, struck through below`
+                    ? `${pluralize(table.dropped, 'sample row', 'sample rows')} hidden from them, struck through below`
                     : null,
                   hidden.length > 0 ? `Hidden columns: ${hidden.join(', ')}` : null,
                 ]
@@ -162,7 +164,7 @@ export function PolicyPreview({
         {all.data?.mapping_warning ? <Note tone="warn">{all.data.mapping_warning}</Note> : null}
         {seesAll.length > 0 ? (
           <Note tone="warn">
-            {`${seesAll.map((g) => g.group).join(', ')} ${seesAll.length === 1 ? 'sees' : 'see'} every row. Check the policy has an ELSE branch if that isn't intended.`}
+            {`${seesAll.map((g) => g.group).join(', ')} ${pluralWord(seesAll.length, 'sees', 'see')} every row. Check the policy has an ELSE branch if that isn't intended.`}
           </Note>
         ) : null}
         {all.data && !all.data.mapping_warning ? (

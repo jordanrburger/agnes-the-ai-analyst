@@ -31,6 +31,7 @@ import {
 } from './requests'
 import { SEVERITIES, SEVERITY_LABEL } from './reviewModel'
 import { SeverityPill } from './SeverityPill'
+import { pluralize } from '../../patterns/pluralize'
 
 const WAITING_OVER = 'More than 2 days'
 const EVERYONE = 'Everyone'
@@ -176,7 +177,7 @@ export function RequestList({
     groupRequests(rows, display.group, now)?.map((g) => ({
       key: g.key,
       label: g.severity ? <SeverityPill severity={g.severity} /> : g.label,
-      countLabel: <span>{`${g.rows.length} ${g.rows.length === 1 ? 'request' : 'requests'}`}</span>,
+      countLabel: <span>{pluralize(g.rows.length, 'request')}</span>,
       rows: g.rows,
     }))
   return (

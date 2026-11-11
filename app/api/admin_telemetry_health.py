@@ -189,13 +189,23 @@ class RejectedToken(BaseModel):
     user_email: str | None
     reason: str
     reason_text: str
+    scheme: str | None
+    user_agent: str | None
+    user_agents: int
     requests: int
     first_seen_at: datetime
     last_seen_at: datetime
 
 
+class RejectedReason(BaseModel):
+    reason: str
+    reason_text: str
+    requests: int
+
+
 class RejectedTokens(BaseModel):
     tokens: list[RejectedToken]
+    by_reason: list[RejectedReason]
     identified_requests: int
     anonymous_requests: int
 

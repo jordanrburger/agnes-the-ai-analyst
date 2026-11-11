@@ -31,8 +31,6 @@ name: Devin clean verdict approves eligible PRs
 # and never re-reviews a merge of `main` into a branch, since the PR's diff
 # does not change.
 #
-# Safety: nothing is checked out; the step only calls the GitHub API.
-#
 # Who may hold the approving credential is the whole game. `workflow_dispatch`
 # can be pointed at ANY ref, and a guard inside this file cannot stop someone
 # dispatching a modified copy from their own branch — so the credential must
@@ -86,6 +84,12 @@ jobs:
     # only to jobs that got the environment.
     environment: devin-bridge
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
       - name: Approve eligible PRs on Devin's verdict, dismiss on issues
         env:
           GH_TOKEN: ${{ secrets.DEVIN_BRIDGE_TOKEN || github.token }}
@@ -103,6 +107,7 @@ jobs:
           BRIDGE_RUN_ID: ${{ github.run_id }}
           BRIDGE_RUN_ATTEMPT: ${{ github.run_attempt }}
           BRIDGE_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          RENUMBER_BOT_ID: ${{ vars.MIGRATION_RENUMBER_BOT_USER_ID }}
         run: |
           set -euo pipefail
           owner=${REPO%/*}; name=${REPO#*/}
@@ -134,7 +139,7 @@ jobs:
           # GraphQL logins carry no "[bot]" suffix; __typename tells User from Bot.
           # Reviews are NOT fetched here: per candidate PR they come from the REST
           # endpoint, paginated, so no window can hide a verdict or an approval.
-          fields='number isDraft headRefOid baseRefName author { login __typename ... on Bot { id databaseId } } headRepository { nameWithOwner databaseId }'
+          fields='number isDraft headRefOid headRefName baseRefName author { login __typename ... on Bot { id databaseId } } headRepository { nameWithOwner databaseId }'
           # One compact JSON object per line (`@json`); `gh api --jq` prints strings raw.
           if [ -n "$ONLY_PR" ]; then
             prs=$(gh api graphql -f owner="$owner" -f name="$name" -F number="$ONLY_PR" -f query="
@@ -374,6 +379,12 @@ jobs:
               if [ -n "$ours" ]; then live_head=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha' 2>/dev/null || true); fi
               if [[ "$live_head" =~ ^[0-9a-f]{40}$ ]] && [ "$live_head" != "$head" ]; then
                 echo "#$n: head moved past ${head:0:9} during this run; the next run decides"
+              elif [ -n "$ours" ] && [ "$runtime" != "true" ] && [ -n "$RENUMBER_BOT_ID" ] \
+                   && ! printf '%s' "$verdict" | grep -Eq "$issues_re" \
+                   && GH_TOKEN="$ACTIONS_TOKEN" python3 -m scripts.ci.renumber_proven --repo "$REPO" \
+                        --branch "$(jq -r '.headRefName' <<<"$pr")" --head "$head" --bot-id "$RENUMBER_BOT_ID" \
+                        --main-branch "$default_branch" --approved "$ours_commit" >/dev/null; then
+                echo "#$n: head ${head:0:9} is the migration-renumber bot's merge of main onto approved ${ours_commit:0:9}; kept our approval $ours"
               elif [ -n "$ours" ] && { [ -z "$analysed_at" ] || [ "$ours_commit" != "$head" ] || printf '%s' "$verdict" | grep -Eq "$issues_re"; }; then
                 gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
                   -f message="Dismissed: Devin has not analysed the head ${head:0:9} clean yet. It re-approves once Devin has." >/dev/null

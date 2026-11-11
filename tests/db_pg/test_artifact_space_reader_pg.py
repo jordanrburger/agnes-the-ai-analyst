@@ -54,8 +54,11 @@ def _change(svc, principal, state, members):
     )
 
 
-def test_atomic_curation_rejects_stale_legacy_changes_and_preserves_noops(space):
+@pytest.mark.parametrize("status", ["draft", "final"])
+def test_atomic_curation_rejects_stale_legacy_changes_and_preserves_noops(space, status):
     svc, principal = space
+    with svc.repo.engine.begin() as conn:
+        conn.execute(sa.update(Artifact).where(Artifact.id == "space").values(status=status))
     before = svc.curation(user=principal, artifact_id="space")
     svc.put_member(user=principal, artifact_id="space", member_artifact_id="visible")
     current = svc.curation(user=principal, artifact_id="space")
@@ -75,6 +78,7 @@ def test_atomic_curation_rejects_stale_legacy_changes_and_preserves_noops(space)
     assert _change(svc, principal, changed, changed["members"])["revision"] == changed["revision"]
     svc.remove_member(user=principal, artifact_id="space", member_artifact_id="visible")
     assert svc.curation(user=principal, artifact_id="space")["revision"] == changed["revision"] + 1
+    assert svc.artifacts.get("space")["status"] == status
 
 
 @pytest.mark.parametrize("unavailable", ["revoked", "trashed"])
@@ -715,3 +719,13 @@ def test_map_depth_boundary_page_continuation_is_reachable(space, monkeypatch, t
     assert boundary["has_more"] is terminal_space
     if terminal_space:
         assert urlsplit(boundary["explore_url"]).path == f"/p/share-{ids[-1]}/map"
+
+
+def test_members_are_never_editable_for_a_non_person_principal(space):
+    svc, principal = space
+    svc.put_member(user=principal, artifact_id="space", member_artifact_id="visible")
+    agent_rows, _ = svc.list_members(user=principal, artifact_id="space")
+    assert [row["id"] for row in agent_rows] == ["visible"] and agent_rows[0]["can_edit"] is False
+    person = {"id": "curator", "email": "curator@example.com", "is_admin": False}
+    person_rows, _ = svc.list_members(user=person, artifact_id="space")
+    assert person_rows[0]["can_edit"] is True

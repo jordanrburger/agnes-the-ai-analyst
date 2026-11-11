@@ -1,5 +1,7 @@
 import { ButtonInline, SearchInput } from '@keboola/design'
 import { useRef, useState, type ReactNode } from 'react'
+import { pluralWord } from './pluralize'
+import { formatNumber } from './numberFormat'
 
 export interface ListSearchProps {
   count: number
@@ -11,13 +13,13 @@ export interface ListSearchProps {
 }
 
 export function ListSearch({ count, noun, value, onChange, placeholder, id }: ListSearchProps) {
-  const plural = count === 1 ? noun.one : noun.other
+  const plural = pluralWord(count, noun.one, noun.other)
   return (
     <SearchInput
       id={id}
       type="search"
       className="list-search"
-      placeholder={placeholder ?? `Search ${count.toLocaleString('en-US')} ${plural}`}
+      placeholder={placeholder ?? `Search ${formatNumber(count)} ${plural}`}
       aria-label={`Search ${plural}`}
       autoComplete="off"
       value={value}
@@ -65,12 +67,12 @@ export function LongList<T>({
   const found = searching ? rows.filter((row) => matches(row, term.trim())) : rows
   const capped = !showAll && !searching && found.length > initialCount
   const visible = capped ? found.slice(0, initialCount) : found
-  const plural = rows.length === 1 ? noun.one : noun.other
+  const plural = pluralWord(rows.length, noun.one, noun.other)
   return (
     <div className="long-list" ref={top}>
       {searching && controlled && (
         <span className="long-list__count long-list__count--inline" role="status">
-          {found.length.toLocaleString('en-US')} of {rows.length.toLocaleString('en-US')}
+          {formatNumber(found.length)} of {formatNumber(rows.length)}
         </span>
       )}
       {!controlled && (rows.length > searchFrom || searching) && (
@@ -78,7 +80,7 @@ export function LongList<T>({
           <SearchInput
             type="search"
             className="long-list__search"
-            placeholder={`Search ${rows.length.toLocaleString('en-US')} ${plural}`}
+            placeholder={`Search ${formatNumber(rows.length)} ${plural}`}
             aria-label={`Search ${plural}`}
             autoComplete="off"
             value={term}
@@ -87,9 +89,7 @@ export function LongList<T>({
             onValueChange={setTerm}
           />
           <span className="long-list__count" role="status">
-            {searching
-              ? `${found.length.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')}`
-              : ''}
+            {searching ? `${formatNumber(found.length)} of ${formatNumber(rows.length)}` : ''}
           </span>
         </div>
       )}
@@ -105,7 +105,7 @@ export function LongList<T>({
             }}
           >
             {capped
-              ? `Show all ${rows.length.toLocaleString('en-US')} ${plural}`
+              ? `Show all ${formatNumber(rows.length)} ${plural}`
               : `Show the first ${initialCount}`}
           </ButtonInline>
         </div>

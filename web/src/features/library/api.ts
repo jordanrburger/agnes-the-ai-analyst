@@ -94,13 +94,14 @@ export function libraryApi(api: ApiClient) {
     createCollection: async (name: string): Promise<CreatedCollection> =>
       (await unwrap(api.POST('/api/collections', { body: { name } }))) as CreatedCollection,
     uploadFiles: async (collectionId: string, files: File[]): Promise<{ rejected: boolean }> => {
-      const { error, response } = await api.POST('/api/collections/{collection_id}/files', {
+      const result = await api.POST('/api/collections/{collection_id}/files', {
         params: { path: { collection_id: collectionId } },
         body: { files: files as unknown as string[] },
         bodySerializer: () => formBody({ files }),
       })
-      if (error !== undefined && response.status !== 422) throw new Error(`HTTP ${response.status}`)
-      return { rejected: response.status === 422 }
+      const rejected = result.response.status === 422
+      if (!rejected) await unwrap(Promise.resolve(result))
+      return { rejected }
     },
     moveFile: async (sourceId: string, fileId: string, targetId: string): Promise<void> => {
       await unwrap(

@@ -226,9 +226,9 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
                   to Authenticate.
                 </li>
                 <li>
-                  Not listed? Click <strong>Add custom connector</strong>, paste the connector URL
-                  and click <strong>Add</strong>. {brand} isn't in the directory, so don't search
-                  for it there.
+                  Not listed? Click <strong>Add custom connector</strong>, name it{' '}
+                  <strong>{brand}</strong>, paste the connector URL and click <strong>Add</strong>.{' '}
+                  {brand} isn't in the directory, so don't search for it there.
                 </li>
               </ol>
               <TeamPlanNote brand={brand} url={url} />
@@ -264,8 +264,8 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
                   skip to Authenticate.
                 </li>
                 <li>
-                  Not listed? Choose <strong>Add custom connector</strong>, paste the connector URL
-                  and confirm.
+                  Not listed? Choose <strong>Add custom connector</strong>, name it{' '}
+                  <strong>{brand}</strong>, paste the connector URL and confirm.
                 </li>
               </ol>
               <TeamPlanNote brand={brand} url={url} />

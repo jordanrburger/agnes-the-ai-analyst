@@ -15,7 +15,7 @@ from app.auth.access import can_access, require_admin, require_agent_profiles_en
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.pat_resolver import agent_id_from_request
 from app.chat import channel_turns
-from app.chat.manager import get_current_chat_manager
+from app.chat.manager import get_current_chat_manager, is_blank_message
 from app.cursor import check_limit
 from app.resource_types import ResourceType
 from src.agent_runnable import runnable_agent_ids
@@ -24,6 +24,7 @@ from src.chat_channels import config as channel_config
 from src.chat_channels import mentions as person_mentions
 from src.chat_channels import rules
 from src.chat_channels.capabilities import CHANNEL_ENGINE_PROVIDERS
+from src.chat_channels.collaborative import member_note_subject
 from src.repositories import agents_repo, chat_channel_repo, users_repo
 from src.repositories import chat_channels_pg as pg
 from src.request_memo import request_memo_scope
@@ -34,6 +35,7 @@ DISABLED_CODE = "chat_channels_disabled"
 
 ADMISSION_STATUS = {
     "chat_channels_disabled": 404,
+    "channel_shared_context_disabled": 404,
     "channel_not_found": 404,
     "not_a_member": 404,
     "mention_requires_agent_access": 403,
@@ -113,11 +115,21 @@ class ChatChannelScopeItemIn(BaseModel):
     id: str = Field(min_length=1, max_length=400)
 
 
+class ChatChannelCopyFromIn(BaseModel):
+    channel_id: str = Field(min_length=1, max_length=200)
+    own_contributions: bool = False
+    policy: bool = False
+    members: bool = False
+    consent: bool = False
+
+
 class ChatChannelCreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=400)
     description: str = Field(default="", max_length=channel_config.DESCRIPTION_MAX_CHARS)
     agent: str = Field(min_length=1, max_length=200)
     scope: list[ChatChannelScopeItemIn] = Field(default_factory=list, max_length=200)
+    context_mode: Literal["floor", "contributed"] = "floor"
+    copy_from: ChatChannelCopyFromIn | None = None
 
     @field_validator("name")
     @classmethod
@@ -214,6 +226,12 @@ class ChatChannelOut(BaseModel):
     viewer_user_id: str | None = None
     can_ask_agent: bool | None = None
     ask_agent_refusal: str | None = None
+    context_mode: str = "floor"
+    copied: dict[str, Any] | None = None
+    kind: str | None = None
+    main_thread_id: str | None = None
+    artifact_id: str | None = None
+    source_conversation_id: str | None = None
 
 
 class ChatChannelListOut(BaseModel):
@@ -272,11 +290,39 @@ class ChatChannelThreadOut(BaseModel):
     turn: ChatChannelTurnOut | None = None
     read_seq: int = 0
     unread: int = 0
+    member_session_user_id: str | None = None
 
 
 class ChatChannelThreadListOut(BaseModel):
     source: Literal["server"] = "server"
     data: list[ChatChannelThreadOut]
+
+
+class ChatChannelUsedContributionOut(BaseModel):
+    id: str
+    kind: str
+    title: str
+    contributed_by_user_id: str
+    contributed_by_name: str | None = None
+    status: str
+
+
+class ChatChannelToolCallOut(BaseModel):
+    id: str
+    tool: str
+    contribution_id: str | None = None
+    contribution_title: str | None = None
+    contributed_by_user_id: str | None = None
+    contributed_by_name: str | None = None
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    result_summary: str | None = None
+    status: str
+    guard_rails: list[str] = Field(default_factory=list)
+    blocked_by: str | None = None
+    classifier_decision: str | None = None
+    classifier_reason: str | None = None
+    question_id: str | None = None
+    created_at: datetime
 
 
 class ChatChannelMessageOut(BaseModel):
@@ -289,9 +335,16 @@ class ChatChannelMessageOut(BaseModel):
     agent_id: str | None = None
     agent_name: str | None = None
     body: str
+    subject_name: str | None = None
     mentions_agent: bool
     turn_id: str | None = None
     created_at: datetime
+    contributions_used: list[ChatChannelUsedContributionOut] | None = None
+    tool_calls: list[ChatChannelToolCallOut] | None = None
+    imported_from_conversation_id: str | None = None
+    from_thread_id: str | None = None
+    on_behalf_of_user_id: str | None = None
+    reply_to_message_id: str | None = None
 
 
 class ChatChannelMessageListOut(BaseModel):
@@ -343,6 +396,7 @@ class ChatChannelRailChannelOut(BaseModel):
     blocked: bool
     sealed: bool
     mentioned: bool = False
+    kind: str | None = None
     agent_channel: bool = False
 
 
@@ -449,6 +503,11 @@ def _channel_view(channel: dict, *, role: str | None = None, **extra: Any) -> di
         "created_at": channel["created_at"],
         "archived_at": channel["archived_at"],
         "role": role,
+        "context_mode": channel.get("context_mode") or "floor",
+        "kind": channel.get("kind"),
+        "main_thread_id": channel.get("main_thread_id"),
+        "artifact_id": channel.get("artifact_id"),
+        "source_conversation_id": channel.get("source_conversation_id"),
         **_agent_summary(channel["agent_id"]),
         **extra,
     }
@@ -489,6 +548,7 @@ def _thread_view(thread: dict, turn: dict | None = None, read_seq: int | None = 
         "turn": _turn_view(turn),
         "read_seq": read,
         "unread": last_seq - read,
+        "member_session_user_id": thread.get("member_session_user_id"),
     }
 
 
@@ -498,6 +558,7 @@ def _read_seqs(user_id: str, thread_ids: list[str]) -> dict[str, int]:
 
 def _message_view(message: dict, names: dict[str, str | None], agent_names: dict[str, str] | None = None) -> dict:
     agent_id = message.get("agent_id")
+    subject = member_note_subject(message["body"]) if message["author_kind"] == "system" else None
     return {
         "id": message["id"],
         "thread_id": message["thread_id"],
@@ -508,9 +569,14 @@ def _message_view(message: dict, names: dict[str, str | None], agent_names: dict
         "agent_id": agent_id,
         "agent_name": (agent_names or {}).get(agent_id) if agent_id else None,
         "body": message["body"],
+        "subject_name": names.get(subject) if subject else None,
         "mentions_agent": bool(message["mentions_agent"]),
         "turn_id": message["turn_id"],
         "created_at": message["created_at"],
+        "imported_from_conversation_id": message.get("imported_from_conversation_id"),
+        "from_thread_id": message.get("from_thread_id"),
+        "on_behalf_of_user_id": message.get("on_behalf_of_user_id"),
+        "reply_to_message_id": message.get("reply_to_message_id"),
     }
 
 
@@ -571,10 +637,20 @@ def _require_role(member: dict, *roles: str) -> None:
         raise _error(403, "channel_role_required", required=sorted(roles))
 
 
+def _thread_visible(thread: dict, user_id: str) -> bool:
+    owner = thread.get("member_session_user_id")
+    return not owner or owner == user_id
+
+
+def _turn_visible(turn: dict, user_id: str) -> bool:
+    thread = chat_channel_repo().get_thread(turn["thread_id"])
+    return thread is not None and _thread_visible(thread, user_id)
+
+
 def _thread_ctx(thread_id: str, user: dict, *, require_readable: bool = True) -> tuple[dict, dict, dict, list[dict]]:
     repo = chat_channel_repo()
     thread = repo.get_thread(thread_id)
-    if thread is None:
+    if thread is None or not _thread_visible(thread, user["id"]):
         raise _error(404, "thread_not_found")
     try:
         channel, member, items = _channel_ctx(thread["channel_id"], user, require_readable=require_readable)
@@ -658,6 +734,7 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
                 "mentioned": readable and mentions_by_channel.get(channel["id"], 0) > 0,
                 "blocked": blocked,
                 "sealed": sealed,
+                "kind": channel.get("kind"),
                 "agent_channel": channel["id"] in agent_channel_ids,
             }
         )
@@ -694,6 +771,12 @@ def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -
     """Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`). An empty scope is allowed: the agent then uses no table or collection in the channel."""
     from src.agent_scope_intersection import resolve_agent_authority
 
+    if body.context_mode == "contributed":
+        if not channel_config.shared_context_enabled():
+            raise _error(404, "channel_shared_context_disabled")
+        if body.scope:
+            raise _error(422, "scope_not_used_in_contributed_mode")
+    source = _copy_source(body, user)
     agent = agents_repo().get_runnable_by_slug(user["id"], body.agent)
     if agent is None or agent.get("deleted_at") is not None:
         raise _error(404, "agent_not_found")
@@ -719,14 +802,16 @@ def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -
         agent_id=agent["id"],
         created_by_user_id=user["id"],
         scope_items=items,
+        context_mode=body.context_mode,
     )
     _audit(
         user,
         "chat_channel.create",
         f"chat_channel:{channel['id']}",
-        {"agent_id": agent["id"], "scope_items": len(items)},
+        {"agent_id": agent["id"], "scope_items": len(items), "context_mode": body.context_mode},
     )
-    return _channel_view(channel, role=pg.ROLE_OWNER)
+    copied = _copy_into(channel, source, body.copy_from, user) if source is not None else None
+    return _channel_view(channel, role=pg.ROLE_OWNER, copied=copied)
 
 
 @router.get("/chat-channels/{channel_id}", response_model=ChatChannelOut)
@@ -774,6 +859,8 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
     if body.name is None and body.description is None and body.archived is None:
         raise _error(422, "nothing_to_update")
     repo = chat_channel_repo()
+    if body.archived:
+        _end_session_artifact_access(channel)
     try:
         if body.name is not None or body.description is not None:
             channel = repo.update_channel(channel_id, name=body.name, description=body.description)
@@ -789,7 +876,7 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
 
 @router.delete("/chat-channels/{channel_id}", status_code=204)
 def delete_channel(channel_id: str, user: dict = Depends(_person)) -> Response:
-    """Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only)."""
+    """Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only). A Collaborative Session's members lose the editor access it gave them to its artifact first (`503 artifact_access_not_revoked` when that fails: the channel is kept, and retrying finishes the job)."""
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER)
     _erase_channel(channel_id)
@@ -797,8 +884,23 @@ def delete_channel(channel_id: str, user: dict = Depends(_person)) -> Response:
     return Response(status_code=204)
 
 
+def _end_session_artifact_access(channel: dict) -> None:
+    from src.chat_channels.collaborative import CollaborativeError, revoke_artifact_access_of_members
+    from src.chat_channels.contributions import is_collaborative
+
+    if not is_collaborative(channel):
+        return
+    try:
+        revoke_artifact_access_of_members(channel)
+    except CollaborativeError as exc:
+        raise _error(exc.status, exc.code, **exc.detail) from exc
+
+
 def _erase_channel(channel_id: str) -> None:
     repo = chat_channel_repo()
+    channel = repo.get_channel(channel_id)
+    if channel is not None:
+        _end_session_artifact_access(channel)
     running = repo.running_turns(channel_id=channel_id)
     seat_ids = repo.delete_channel(channel_id)
     channel_turns.schedule_revocation(
@@ -830,8 +932,12 @@ def list_members(channel_id: str, user: dict = Depends(_person)) -> dict:
 @router.post("/chat-channels/{channel_id}/members", response_model=ChatChannelMemberOut, status_code=201)
 def add_member(channel_id: str, body: ChatChannelAddMemberBody, user: dict = Depends(_person)) -> dict:
     """Add one person by email (owners and managers; only owners add owners). The person must exist, be active, hold chat access and reach every item of the channel's scope now: `422 member_lacks_scope` names the missing items, `422 member_lacks_chat` and `422 user_not_found` say why not. `409 member_limit_reached` at the configured maximum."""
+    from src.chat_channels.contributions import is_collaborative
+
     channel, member, items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER, pg.ROLE_MANAGER)
+    if is_collaborative(channel):
+        raise _error(409, "collaborative_session_needs_invitation")
     if body.role == pg.ROLE_OWNER and member["role"] != pg.ROLE_OWNER:
         raise _error(403, "channel_role_required", required=[pg.ROLE_OWNER])
     if channel["archived_at"] is not None:
@@ -904,7 +1010,10 @@ def set_member_role(
 
 @router.delete("/chat-channels/{channel_id}/members/{member_user_id}", status_code=204)
 def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_person)) -> Response:
-    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. `409 last_owner` when the last owner would go."""
+    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their harness stops first and their editor access to the session's artifact ends too, and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. If that editor access cannot be removed, someone removing another member gets `503 artifact_access_not_revoked`: the member stays with their harness stopped, and retrying finishes it. A person leaving themselves still leaves, and the audit row records `artifact_access_revoke_failed: true`. `409 last_owner` when the last owner would go."""
+    from src.chat_channels.collaborative import CollaborativeError, note_member_gone, revoke_artifact_access
+    from src.chat_channels.contributions import is_collaborative
+
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     leaving = member_user_id == user["id"]
     if not leaving:
@@ -912,20 +1021,211 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
         target = chat_channel_repo().get_member(channel_id, member_user_id)
         if target is not None and target["role"] == pg.ROLE_OWNER and member["role"] != pg.ROLE_OWNER:
             raise _error(403, "channel_role_required", required=[pg.ROLE_OWNER])
+    collaborative = is_collaborative(_channel)
+    revoked = False
+    ended_first = 0
+    if collaborative and not leaving:
+        ended_first = _end_contributions_of(_channel, member_user_id, user)
+        try:
+            revoked = revoke_artifact_access(_channel, member_user_id)
+        except CollaborativeError as exc:
+            raise _error(exc.status, exc.code, **exc.detail) from exc
     try:
         cancelled = chat_channel_repo().remove_member(channel_id, member_user_id)
     except pg.MemberNotFound as exc:
         raise _error(404, "member_not_found") from exc
     except pg.LastOwner as exc:
         raise _error(409, "last_owner") from exc
-    channel_turns.schedule_revocation(cancelled)
+    ended = ended_first
+    try:
+        channel_turns.schedule_revocation(cancelled)
+        ended += _end_contributions_of(_channel, member_user_id, user)
+    except Exception:
+        if not leaving:
+            raise
+        logger.warning("channel %s: follow-up after %s left failed", channel_id, member_user_id, exc_info=True)
+    revoke_failed = False
+    if collaborative and leaving:
+        try:
+            revoked = revoke_artifact_access(_channel, member_user_id)
+        except CollaborativeError:
+            revoke_failed = True
+            logger.warning("channel %s: %s left but keeps editor access to its artifact", channel_id, member_user_id)
+    if collaborative:
+        note_member_gone(_channel, member_user_id, left=leaving)
     _audit(
         user,
         "chat_channel.member_remove",
         f"chat_channel:{channel_id}",
-        {"member_user_id": member_user_id, "left": leaving, "cancelled_turns": len(cancelled)},
+        {
+            "member_user_id": member_user_id,
+            "left": leaving,
+            "cancelled_turns": len(cancelled),
+            "withdrawn_contributions": ended,
+            "artifact_access_revoked": revoked,
+            "artifact_access_revoke_failed": revoke_failed,
+        },
     )
     return Response(status_code=204)
+
+
+def _copy_source(body: ChatChannelCreateBody, user: dict) -> dict | None:
+    from src.chat_channels.contributions import is_contributed
+
+    copy = body.copy_from
+    if copy is None:
+        return None
+    if body.context_mode != "contributed":
+        raise _error(422, "copy_from_requires_contributed_mode")
+    source = chat_channel_repo().get_channel(copy.channel_id)
+    if source is None or rules.channel_member(copy.channel_id, user["id"]) is None:
+        raise _error(404, "channel_not_found", id=copy.channel_id)
+    if not is_contributed(source):
+        raise _error(409, "channel_not_contributed", id=copy.channel_id)
+    if copy.own_contributions and not copy.consent:
+        raise _error(422, "contribution_consent_required")
+    return source
+
+
+def _copy_into(channel: dict, source: dict, copy: ChatChannelCopyFromIn, user: dict) -> dict:
+    from app.api.chat_channel_contributions import copy_own_contributions
+    from src.repositories import chat_channel_contributions_repo
+
+    repo = chat_channel_repo()
+    report: dict[str, Any] = {"from_channel_id": source["id"], "policy": False, "members_added": 0, "contributions": 0}
+    if copy.policy:
+        policy = chat_channel_contributions_repo().get_policy(source["id"])
+        chat_channel_contributions_repo().put_policy(
+            channel["id"],
+            allowed_kinds=policy.get("allowed_kinds"),
+            contributors=policy.get("contributors") or "members",
+            approval_required=bool(policy.get("approval_required")),
+            updated_by_user_id=user["id"],
+        )
+        report["policy"] = True
+    if copy.members:
+        for member in repo.list_members(source["id"]):
+            if member["user_id"] == user["id"]:
+                continue
+            if not rules.user_is_active(member["user_id"]) or not can_access(
+                member["user_id"], ResourceType.CHAT.value, "chat", None
+            ):
+                continue
+            try:
+                repo.add_member(
+                    channel["id"],
+                    member["user_id"],
+                    role=member["role"],
+                    added_by_user_id=user["id"],
+                    max_members=channel_config.max_members(),
+                )
+            except pg.MemberLimitReached:
+                break
+            _audit(
+                user,
+                "chat_channel.member_add",
+                f"chat_channel:{channel['id']}",
+                {"member_user_id": member["user_id"], "role": member["role"], "copied_from": source["id"]},
+            )
+            report["members_added"] += 1
+    if copy.own_contributions:
+        owner = repo.get_member(channel["id"], user["id"])
+        try:
+            report["contributions"] = len(
+                copy_own_contributions(channel, owner, user, source["id"], None, consent=copy.consent)
+            )
+        except HTTPException as exc:
+            report["contributions_refused"] = exc.detail
+    return report
+
+
+def _end_contributions_of(channel: dict, member_user_id: str, user: dict) -> int:
+    from src.chat_channels.contributions import REASON_LEFT, is_contributed
+    from src.repositories import chat_channel_contributions_repo
+
+    if not is_contributed(channel):
+        return 0
+    ended = chat_channel_contributions_repo().end_for_contributor(
+        channel["id"], member_user_id, reason=REASON_LEFT, by_user_id=user["id"]
+    )
+    for row in ended:
+        _audit(
+            user,
+            "chat_channel.contribution_withdraw",
+            f"chat_channel:{channel['id']}",
+            {"contribution_id": row["id"], "kind": row["kind"], "reason": REASON_LEFT},
+        )
+    return len(ended)
+
+
+def _tool_calls(channel: dict, page: list[dict], viewer_id: str) -> dict[str, list[dict]]:
+    from src.chat_channels.contributions import is_contributed
+    from src.repositories import chat_channel_contributions_repo
+
+    if not is_contributed(channel):
+        return {}
+    turn_ids = [m["turn_id"] for m in page if m.get("author_kind") == "agent" and m.get("turn_id")]
+    if not turn_ids:
+        return {}
+    repo = chat_channel_contributions_repo()
+    calls = repo.tool_calls_for_turns(turn_ids)
+    if not calls:
+        return {}
+    rows = {c["id"]: c for c in repo.list_for_channel(channel["id"], include_ended=True)}
+    names = _names({c["contributor_user_id"] for cs in calls.values() for c in cs if c.get("contributor_user_id")})
+    out: dict[str, list[dict]] = {}
+    for turn_id, items in calls.items():
+        out[turn_id] = [
+            {
+                "id": c["id"],
+                "tool": c["tool"],
+                "contribution_id": c.get("contribution_id"),
+                "contribution_title": (rows.get(c.get("contribution_id") or "") or {}).get("title"),
+                "contributed_by_user_id": c.get("contributor_user_id"),
+                "contributed_by_name": names.get(c.get("contributor_user_id") or ""),
+                "arguments": (c.get("arguments") or {}) if c.get("contributor_user_id") in (None, viewer_id) else {},
+                "result_summary": c.get("result_summary") if c.get("contributor_user_id") in (None, viewer_id) else None,
+                "status": c["status"],
+                "guard_rails": list(c.get("guard_rails") or []),
+                "blocked_by": c.get("blocked_by"),
+                "classifier_decision": c.get("classifier_decision"),
+                "classifier_reason": c.get("classifier_reason"),
+                "question_id": c.get("question_id"),
+                "created_at": c["created_at"],
+            }
+            for c in items
+        ]
+    return out
+
+
+def _used_contributions(channel: dict, page: list[dict]) -> dict[str, list[dict]]:
+    from src.chat_channels.contributions import is_contributed
+    from src.repositories import chat_channel_contributions_repo
+
+    if not is_contributed(channel):
+        return {}
+    turn_ids = [m["turn_id"] for m in page if m.get("author_kind") == "agent" and m.get("turn_id")]
+    if not turn_ids:
+        return {}
+    repo = chat_channel_contributions_repo()
+    uses = repo.uses_for_turns(turn_ids)
+    rows = {c["id"]: c for c in repo.list_for_channel(channel["id"], include_ended=True)}
+    names = _names({c["contributed_by_user_id"] for c in rows.values()})
+    out: dict[str, list[dict]] = {}
+    for turn_id, ids in uses.items():
+        out[turn_id] = [
+            {
+                "id": cid,
+                "kind": rows[cid]["kind"],
+                "title": rows[cid]["title"],
+                "contributed_by_user_id": rows[cid]["contributed_by_user_id"],
+                "contributed_by_name": names.get(rows[cid]["contributed_by_user_id"]),
+                "status": rows[cid]["status"],
+            }
+            for cid in ids
+            if cid in rows
+        ]
+    return out
 
 
 @router.get("/chat-channels/{channel_id}/scope", response_model=ChatChannelScopeOut)
@@ -957,7 +1257,9 @@ def list_threads(channel_id: str, include_closed: bool = False, user: dict = Dep
     """The channel's threads, most recently active first. Closed threads only with `include_closed`."""
     _channel_ctx(channel_id, user, require_readable=True)
     repo = chat_channel_repo()
-    threads = repo.list_threads(channel_id, include_closed=include_closed)
+    threads = [
+        t for t in repo.list_threads(channel_id, include_closed=include_closed) if _thread_visible(t, user["id"])
+    ]
     reads = _read_seqs(user["id"], [t["id"] for t in threads])
     running = repo.running_turns_for_threads([t["id"] for t in threads])
     data = [_thread_view(t, running.get(t["id"]), reads.get(t["id"], 0)) for t in threads]
@@ -966,8 +1268,12 @@ def list_threads(channel_id: str, include_closed: bool = False, user: dict = Dep
 
 @router.post("/chat-channels/{channel_id}/threads", response_model=ChatChannelThreadOut, status_code=201)
 def create_thread(channel_id: str, body: ChatChannelCreateThreadBody, user: dict = Depends(_person)) -> dict:
-    """Open a thread in the channel (any member). `409 thread_limit_reached` at the configured number of open threads."""
-    _channel_ctx(channel_id, user, require_readable=True)
+    """Open a thread in the channel (any member). `409 thread_limit_reached` at the configured number of open threads. A Collaborative Session has only its main session and one member session per member: `409 collaborative_session_threads_fixed`."""
+    channel, _member, _items = _channel_ctx(channel_id, user, require_readable=True)
+    from src.chat_channels.contributions import is_collaborative
+
+    if is_collaborative(channel):
+        raise _error(409, "collaborative_session_threads_fixed")
     try:
         thread = chat_channel_repo().create_thread(
             channel_id,
@@ -996,10 +1302,18 @@ def get_thread(thread_id: str, user: dict = Depends(_person)) -> dict:
 
 @router.patch("/chat-channel-threads/{thread_id}", response_model=ChatChannelThreadOut)
 def update_thread(thread_id: str, body: ChatChannelUpdateThreadBody, user: dict = Depends(_person)) -> dict:
-    """Rename, close or reopen a thread (any member). `409 turn_running` while the agent is answering in it, `409 thread_limit_reached` when reopening would pass the open-thread limit."""
-    thread, _channel, _member, _items = _thread_ctx(thread_id, user)
+    """Rename, close or reopen a thread (any member). `409 turn_running` while the agent is answering in it, `409 thread_limit_reached` when reopening would pass the open-thread limit. In a Collaborative Session a member session is changed only by its member and the main session only by an owner or manager: `403 channel_role_required`."""
+    thread, channel, member, _items = _thread_ctx(thread_id, user)
     if body.title is None and body.closed is None:
         raise _error(422, "nothing_to_update")
+    from src.chat_channels.contributions import is_collaborative
+
+    if is_collaborative(channel):
+        owner = thread.get("member_session_user_id")
+        if owner and owner != user["id"]:
+            raise _error(403, "channel_role_required", required=["member_session_owner"])
+        if not owner and member["role"] not in (pg.ROLE_OWNER, pg.ROLE_MANAGER):
+            raise _error(403, "channel_role_required", required=[pg.ROLE_OWNER, pg.ROLE_MANAGER])
     try:
         updated = chat_channel_repo().update_thread(
             thread_id,
@@ -1029,7 +1343,7 @@ def update_thread(thread_id: str, body: ChatChannelUpdateThreadBody, user: dict 
 
 @router.get("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelMessageListOut)
 def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: dict = Depends(_person)) -> dict:
-    """One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`) that carry no content. `limit` is 1 to 200."""
+    """One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`, `member_joined:<user_id>`, `member_left:<user_id>`, `member_removed:<user_id>`) that carry no content; a member note's `subject_name` names the person it is about. A message imported from the conversation a Collaborative Session was promoted from carries `imported_from_conversation_id`. In `tool_calls`, a call to another member's item shows no `arguments` or `result_summary`: only that member reads them. `limit` is 1 to 200."""
     check_limit(limit, channel_config.MAX_PAGE_SIZE)
     if limit < 1 or after_seq < 0:
         raise HTTPException(
@@ -1043,12 +1357,23 @@ def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: di
     rows = repo.list_messages(thread_id, after_seq=after_seq, limit=limit + 1)
     more = len(rows) > limit
     page = rows[:limit]
-    names = _names({m["author_user_id"] for m in page if m["author_user_id"]})
+    names = _names(
+        {m["author_user_id"] for m in page if m["author_user_id"]}
+        | {s for m in page if m["author_kind"] == "system" and (s := member_note_subject(m["body"]))}
+    )
     agent_names = _agent_names({m["agent_id"] for m in page if m.get("agent_id")})
     last_seq = max(int(thread["message_seq"]), int(page[-1]["seq"]) if page else 0)
+    used = _used_contributions(channel, page)
+    calls = _tool_calls(channel, page, user["id"])
+    views = [_message_view(m, names, agent_names) for m in page]
+    for view in views:
+        if view["author_kind"] == "agent" and view["turn_id"] in used:
+            view["contributions_used"] = used[view["turn_id"]]
+        if view["author_kind"] == "agent" and view["turn_id"] in calls:
+            view["tool_calls"] = calls[view["turn_id"]]
     return {
         "source": "server",
-        "data": [_message_view(m, names, agent_names) for m in page],
+        "data": views,
         "has_more": more,
         "next_after_seq": int(page[-1]["seq"]) if more and page else None,
         "last_seq": last_seq,
@@ -1152,12 +1477,33 @@ def _notify_mentioned(user: dict, channel: dict, thread: dict, stored: dict, rec
         )
 
 
+def _refuse_main_session_post(thread: dict, channel: dict, user: dict) -> None:
+    from src.chat_channels.contributions import is_collaborative
+    from src.chat_channels.member_sessions import session_threads
+
+    if not is_collaborative(channel) or thread["id"] != channel.get("main_thread_id"):
+        return
+    _main, members = session_threads(channel)
+    own = members.get(user["id"])
+    raise _error(
+        409,
+        "main_session_agents_only",
+        member_session_thread_id=own["id"] if own else None,
+    )
+
+
 def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) -> tuple[dict, dict, bool]:
     thread, channel, _member, _items = _thread_ctx(thread_id, user)
+    owner_id = thread.get("member_session_user_id")
+    if owner_id and owner_id != user["id"]:
+        raise _error(403, "member_session_not_yours", member_user_id=owner_id)
+    _refuse_main_session_post(thread, channel, user)
     agent = agents_repo().get_by_id(channel["agent_id"]) or {}
     mentions = mention_flag or _mentions(text, agent.get("slug"))
 
-    resolve_mentions = _mention_resolver(text, user["id"], agent.get("slug"), channel)
+    resolve_mentions = _mention_resolver(
+        "" if thread.get("member_session_user_id") else text, user["id"], agent.get("slug"), channel
+    )
 
     def precheck(_channel: dict, _thread_row: dict, current: list[dict]) -> None:
         if all(m["user_id"] != user["id"] for m in current):
@@ -1256,9 +1602,9 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
 
 @router.post("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelPostedMessageOut, status_code=201)
 async def post_message(thread_id: str, body: ChatChannelPostMessageBody, user: dict = Depends(_person)) -> dict:
-    """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`. `@<handle>` of another current member (their email's local part, or the full email when two members share it) is a person mention: it is stored on the message and notifies that member once, never starts an agent turn, and an @ that names a non-member or yourself stays plain text."""
+    """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`. A member session of a Collaborative Session is written only by its member: anyone else gets `403 member_session_not_yours` with `member_user_id`, and nothing is stored. The main session of a Collaborative Session is written only by agents: a person gets `409 main_session_agents_only` with `member_session_thread_id`, their own member session to write in instead, and nothing is stored. `@<handle>` of another current member (their email's local part, or the full email when two members share it) is a person mention: it is stored on the message and notifies that member once, never starts an agent turn, and an @ that names a non-member or yourself stays plain text."""
     text = body.text.strip()
-    if not text:
+    if is_blank_message(text):
         raise _error(422, "message_empty")
     if len(text) > channel_config.message_max_chars():
         raise _error(422, "message_too_long", limit=channel_config.message_max_chars())
@@ -1296,7 +1642,7 @@ def _actor_cap_inputs(manager: Any, user: dict) -> tuple[int, int]:
 def get_turn(turn_id: str, user: dict = Depends(_person)) -> dict:
     """One agent turn: its status (`running`, `done`, `failed`, `cancelled`, `refused`), who started it and, when it did not finish, the typed reason. Never any content."""
     turn = chat_channel_repo().get_turn(turn_id)
-    if turn is None:
+    if turn is None or not _turn_visible(turn, user["id"]):
         raise _error(404, "turn_not_found")
     try:
         _channel_ctx(turn["channel_id"], user, require_readable=True)
@@ -1312,7 +1658,7 @@ def stop_turn(turn_id: str, user: dict = Depends(_person)) -> dict:
     """Stop a running turn (the person who started it, owners and managers). Nothing it produced is published."""
     repo = chat_channel_repo()
     turn = repo.get_turn(turn_id)
-    if turn is None:
+    if turn is None or not _turn_visible(turn, user["id"]):
         raise _error(404, "turn_not_found")
     try:
         _channel, member, _items = _channel_ctx(turn["channel_id"], user, require_readable=False)
@@ -1413,6 +1759,9 @@ def admin_list_channels(include_archived: bool = True, limit: int = 200, _admin:
 @admin_router.post("/chat-channels/{channel_id}/archive", response_model=ChatChannelAdminOut)
 def admin_archive_channel(channel_id: str, admin: dict = Depends(require_admin)) -> dict:
     """Archive a channel (admins): it becomes read-only and its running turn is cancelled."""
+    existing = chat_channel_repo().get_channel(channel_id)
+    if existing is not None:
+        _end_session_artifact_access(existing)
     try:
         channel, cancelled = chat_channel_repo().archive_channel(channel_id)
     except pg.ChannelNotFound as exc:

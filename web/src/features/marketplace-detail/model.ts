@@ -7,6 +7,7 @@ import type {
   PluginDetail,
   Telemetry,
 } from './types'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const OWNER_TODO = 'owner_todo'
 
@@ -17,9 +18,7 @@ export function coverWidth(url: string, width: number): string {
 
 export function compactNumber(n: number): string {
   if (!n) return '0'
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
-  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`
-  return String(n)
+  return formatNumber(n, { compact: true, digits: 1 })
 }
 
 function num(value: unknown): number {

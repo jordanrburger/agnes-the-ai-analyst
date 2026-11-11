@@ -412,9 +412,11 @@ def create_user_identity(
     pacer.wait()
     admin_set = secrets.token_urlsafe(32)
     api.expect("POST", f"/api/users/{user_id}/set-password", json_body={"password": admin_set}, ok=(204,))
+    csrf = secrets.token_urlsafe(32)
     signed_in = httpx.post(
         f"{api.base_url}/auth/password/login/web",
-        data={"email": email, "password": admin_set},
+        data={"email": email, "password": admin_set, "csrf_token": csrf},
+        headers={"Cookie": f"web_csrf={csrf}"},
         timeout=30.0,
         follow_redirects=False,
     )
@@ -427,6 +429,7 @@ def create_user_identity(
     confirm = httpx.post(
         f"{api.base_url}/auth/password/reset/confirm",
         data={"email": email, "token": reset_token, "password": password, "confirm_password": password},
+        headers={"Cookie": f"web_csrf={csrf}", "X-CSRF-Token": csrf},
         timeout=30.0,
         follow_redirects=False,
     )

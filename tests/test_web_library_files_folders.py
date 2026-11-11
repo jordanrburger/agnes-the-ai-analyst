@@ -18,6 +18,8 @@ import io
 
 import pytest
 
+from tests._page_refusal import refused_with
+
 
 @pytest.fixture(autouse=True)
 def _rail_layout(monkeypatch):
@@ -106,10 +108,10 @@ def test_file_detail_404s_for_wrong_collection_and_unknown_file(seeded_app):
     fid = _files(seeded_app, col["id"], tok)[0]["file_id"]
 
     c = seeded_app["client"]
-    assert c.get(f"/library/{other['slug']}/f/{fid}", headers=_auth(tok)).status_code == 404
-    assert c.get(f"/library/{col['slug']}/f/cf_nope", headers=_auth(tok)).status_code == 404
+    assert refused_with(c, f"/library/{other['slug']}/f/{fid}", headers=_auth(tok)) == 404
+    assert refused_with(c, f"/library/{col['slug']}/f/cf_nope", headers=_auth(tok)) == 404
     # Someone with no access to the parent gets 404, not 403.
-    assert c.get(f"/library/{col['slug']}/f/{fid}", headers=_auth(seeded_app["analyst_token"])).status_code == 404
+    assert refused_with(c, f"/library/{col['slug']}/f/{fid}", headers=_auth(seeded_app["analyst_token"])) == 404
 
 
 def test_a_single_file_can_be_shared_without_its_folder(seeded_app):

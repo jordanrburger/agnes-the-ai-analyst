@@ -47,6 +47,7 @@ export interface ConnectionCardProps {
   status: { tone: ConnectionTone; text: string }
   statusNote?: string
   onTested?: (result: { ok: boolean; text: string }) => void
+  outdated?: boolean
   facts?: { label: string; value: ReactNode }[]
   fields?: ConnectionField[]
   keyField?: ConnectionKey
@@ -134,6 +135,7 @@ export function ConnectionCard({
   status,
   statusNote,
   onTested,
+  outdated,
   facts,
   fields,
   keyField,
@@ -160,6 +162,10 @@ export function ConnectionCard({
   useEffect(() => {
     if (needsFixing && !touched.current) setOpen(true)
   }, [needsFixing])
+
+  useEffect(() => {
+    if (outdated) setTested(null)
+  }, [outdated])
 
   useEffect(() => {
     if (window.location.hash === `#${id}`) setOpen(true)

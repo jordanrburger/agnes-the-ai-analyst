@@ -44,10 +44,13 @@ def _grant_to_analyst(corpus_id: str) -> None:
 
 
 _LIBRARY_ROUTES = [
-    pytest.param("GET", "/library/{slug}", None, id="library-collection-page"),
     pytest.param("GET", "/api/library/collections/{slug}/facts", None, id="library-collection-facts"),
-    pytest.param("GET", "/library/{slug}/f/{file}", None, id="library-file-page"),
     pytest.param("GET", "/api/library/collections/{slug}/files/{file}/graph", None, id="library-file-graph"),
+]
+
+_LIBRARY_PAGES = [
+    pytest.param("/library/{slug}", id="library-collection-page"),
+    pytest.param("/library/{slug}/f/{file}", id="library-file-page"),
 ]
 
 _ROUTES = [
@@ -84,6 +87,45 @@ def _hit_and_miss(seeded_app, col, fid, method, template, body, headers):
     )
 
 
+def _page_answer(seeded_app, template, slug, file, headers):
+    c = seeded_app["client"]
+    path = template.format(slug=slug, file=file)
+    refusal = c.get("/api/page-data/refusal", params={"path": path}, headers=headers)
+    assert refusal.status_code == 200, refusal.text
+    error = refusal.json()["error"]
+    document = _answer(c.get(path, headers=headers, follow_redirects=False), slug, file)
+    return error and {key: value for key, value in error.items() if key != "request_id"}, document
+
+
+def _restrict_to_unshared_principal(seeded_app) -> None:
+    from app.auth.dependencies import get_current_user
+    from app.auth.session_principal import SessionPrincipal
+
+    principal = SessionPrincipal("chat_oracle", ["analyst1"], ["analyst@test.com"], {"collection": frozenset()})
+    seeded_app["client"].app.dependency_overrides[get_current_user] = lambda: principal
+
+
+@pytest.mark.parametrize("template", _LIBRARY_PAGES)
+def test_library_page_does_not_tell_missing_from_unreadable(seeded_app, template):
+    col, fid = _admin_collection_with_file(seeded_app)
+    headers = _auth(seeded_app["analyst_token"])
+    existing = _page_answer(seeded_app, template, col["slug"], fid, headers)
+    missing = _page_answer(seeded_app, template, _MISSING_SLUG, _MISSING_FILE, headers)
+    assert existing[0] and existing[0]["code"] == 404, existing[0]
+    assert existing == missing
+
+
+@pytest.mark.parametrize("template", _LIBRARY_PAGES)
+def test_library_page_refusal_hides_existence_from_restricted_principal(seeded_app, template):
+    col, fid = _admin_collection_with_file(seeded_app)
+    _restrict_to_unshared_principal(seeded_app)
+    headers = _auth(seeded_app["admin_token"])
+    existing, _ = _page_answer(seeded_app, template, col["slug"], fid, headers)
+    missing, _ = _page_answer(seeded_app, template, _MISSING_SLUG, _MISSING_FILE, headers)
+    assert existing and existing["code"] == 404, existing
+    assert existing == missing
+
+
 @pytest.mark.parametrize(("method", "template", "body"), _ROUTES)
 def test_non_reader_cannot_tell_missing_from_forbidden(seeded_app, method, template, body):
     col, fid = _admin_collection_with_file(seeded_app)
@@ -98,12 +140,8 @@ def test_non_reader_cannot_tell_missing_from_forbidden(seeded_app, method, templ
     [*_LIBRARY_ROUTES, pytest.param("DELETE", "/api/collections/{id}", None, id="collection-delete")],
 )
 def test_restricted_principal_cannot_tell_missing_from_existing(seeded_app, method, template, body):
-    from app.auth.dependencies import get_current_user
-    from app.auth.session_principal import SessionPrincipal
-
     col, fid = _admin_collection_with_file(seeded_app)
-    principal = SessionPrincipal("chat_oracle", ["analyst1"], ["analyst@test.com"], {"collection": frozenset()})
-    seeded_app["client"].app.dependency_overrides[get_current_user] = lambda: principal
+    _restrict_to_unshared_principal(seeded_app)
     headers = _auth(seeded_app["admin_token"])
     hit, existing, missing = _hit_and_miss(seeded_app, col, fid, method, template, body, headers)
     assert hit.status_code in (403, 404), hit.text

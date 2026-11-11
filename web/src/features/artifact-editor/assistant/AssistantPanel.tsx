@@ -29,7 +29,7 @@ import {
   Timestamp,
   type ComposerHandle,
 } from '../../../patterns'
-import { toast } from '../../../patterns/toast'
+import { copyText } from '../../../patterns/useCopy'
 import type { EditorSlotContext } from '../slots'
 import { readSelection } from './selection'
 import { slideBreaksShown } from './slides'
@@ -41,6 +41,7 @@ import {
   type DiagramProposal,
   type TranscriptEntry,
 } from './store'
+import { pluralize } from '../../../patterns/pluralize'
 
 const CHIP_CHARS = 90
 const CONTEXT_CHARS = 80
@@ -56,14 +57,11 @@ function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length
 }
 
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.success('Copied to the clipboard')
-  } catch {
-    toast.error('Could not copy. Select the text above and copy it by hand.')
-  }
-}
+const copyProposal = (text: string) =>
+  copyText(text, {
+    copied: 'Copied to the clipboard',
+    failed: 'Could not copy. Select the text above and copy it by hand.',
+  })
 
 const COST_NOTE_AFTER_S = 20
 
@@ -570,7 +568,7 @@ export function AssistantPanel({
   } else if (reading.ok) {
     const flat = chipText(reading.text)
     const shown = flat.length > CONTEXT_CHARS ? `${flat.slice(0, CONTEXT_CHARS)}…` : flat
-    contextLine = `On “${shown}” (${words} ${words === 1 ? 'word' : 'words'})`
+    contextLine = `On “${shown}” (${pluralize(words, 'word')})`
   }
 
   const label = summarizing
@@ -814,7 +812,7 @@ export function AssistantPanel({
                       variant={state.canInsertBelow ? 'secondary' : 'primary'}
                       size="small"
                       onClick={() => {
-                        void copyText(state.proposal ?? '')
+                        void copyProposal(state.proposal ?? '')
                         focusInput()
                       }}
                     >
@@ -924,10 +922,8 @@ export function AssistantPanel({
           {state.phase === 'slides' && state.slides && (
             <>
               <span style={{ fontSize: 13 }}>
-                Agnes marked{' '}
-                {state.slides.breaks === 1 ? '1 page break' : `${state.slides.breaks} page breaks`}{' '}
-                in the document, which makes {state.slides.slides} slides. Accepting also switches
-                the page to Slides.
+                Agnes marked {pluralize(state.slides.breaks, 'page break')} in the document, which
+                makes {state.slides.slides} slides. Accepting also switches the page to Slides.
               </span>
               {!breaksShown && !state.applyNote && (
                 <Note tone="warn">The document changed, so these page breaks no longer fit.</Note>

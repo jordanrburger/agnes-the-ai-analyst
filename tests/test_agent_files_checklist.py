@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -98,7 +99,7 @@ def test_neither_the_agent_owner_nor_an_admin_sees_a_grantees_files(env, who):
     )
     assert download.status_code == 404
     assert _mint(env, GRANTEE_SESSION, "outputs/deck.pptx", token=token).status_code == 404
-    with pytest.raises(Exception):
+    with pytest.raises(httpx.HTTPStatusError):
         env["call_tool"]("agent_session_files", as_token=token, session_id=GRANTEE_SESSION)
 
 

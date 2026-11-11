@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
-from app.auth.super_admin import guard_protected_account, require_super_admin
+from app.auth.super_admin import guard_protected_account, require_super_admin_not_agent_token
 from app.resource_types import ResourceType
 from app.services.agent_share_preview import SharePreview, build_share_preview
 from app.services.admin_agents_inventory import (
@@ -46,7 +46,7 @@ from app.services.admin_agents_inventory import (
 )
 from src.agent_tool_preflight import ToolsetOut, resolve_agent_toolset
 from src.audit_helpers import log_safe
-from src.repositories import access_token_repo, agent_webhooks_repo, agents_repo, resource_grants_repo, users_repo
+from src.repositories import access_token_repo, agents_repo, resource_grants_repo, users_repo
 from src.service_accounts import is_system_identity
 
 logger = logging.getLogger(__name__)
@@ -324,7 +324,7 @@ def _notify_new_owner(agent: dict[str, Any], new_owner_id: str, admin_id: str) -
 
 @router.post("/{agent_id}/transfer-ownership", response_model=AdminAgentTransferred)
 def admin_transfer_agent(
-    agent_id: str, body: AdminAgentTransferRequest, user: dict = Depends(require_super_admin)
+    agent_id: str, body: AdminAgentTransferRequest, user: dict = Depends(require_super_admin_not_agent_token)
 ) -> dict[str, Any]:
     """Hand an agent to another active person.
 
@@ -374,17 +374,15 @@ def admin_transfer_agent(
         or agents_repo().get_by_slug(new_owner_id, slug, include_deleted=True) is not None
     ):
         slug = _unique_slug(slug, new_owner_id)
+    live = [
+        t for t in access_token_repo().list_for_agent(agent_id, include_revoked=False) or [] if not pat_is_expired(t)
+    ]
     try:
         moved = agents_repo().transfer_owner(agent_id, from_user_id=old_owner_id, to_user_id=new_owner_id, slug=slug)
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         moved = False
     if not moved:
         raise _transfer_refusal(409, "agent_changed", "the agent changed while it was being transferred — try again")
-    agent_webhooks_repo().delete_for_agent(agent_id)
-
-    tokens = access_token_repo()
-    live = [t for t in tokens.list_for_agent(agent_id, include_revoked=False) or [] if not pat_is_expired(t)]
-    tokens.revoke_for_agent(agent_id)
     shared_groups = {
         str(g["group_id"])
         for g in resource_grants_repo().list_all(resource_type=ResourceType.AGENT.value)

@@ -265,6 +265,25 @@ def test_enqueue_require_sql_false_wins_over_a_live_dedup_match_on_both_backends
     assert matches[0]["id"] == first["id"]
 
 
+def test_enqueue_retries_when_the_guard_flips_true_between_insert_and_recheck(pg_engine_at_head, monkeypatch):
+    """Replays the 2026-10-30 production AssertionError: a keyless enqueue
+    whose ``require_sql`` guard was false for the INSERT and true by the
+    recheck (a worker claimed the queued projection in between). The guard
+    now allows the job, so the insert is retried instead of asserting on a
+    missing idempotency key."""
+    import sqlalchemy as sa
+
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("CREATE SEQUENCE guard_flip_seq"))
+
+    row = repo.enqueue("client-session-projection", {"session_id": "s1"}, require_sql="nextval('guard_flip_seq') > 1")
+
+    assert row is not None
+    assert row["deduped"] is False
+    assert [j["id"] for j in repo.list(kind="client-session-projection")] == [row["id"]]
+
+
 def test_list_filters_by_status(repo):
     repo.enqueue("a", {})
     repo.enqueue("b", {})

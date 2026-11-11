@@ -303,6 +303,7 @@ COVERED: frozenset[str] = frozenset(
         # under its own registry name, no `policied_from_sql` wrap needed.
         "app/api/attachments.py::download_attachment",
         "app/api/attachments.py::_row_visible_under_access_policy",
+        "src/organisation_list.py::list_rows",
     }
 )
 
@@ -313,6 +314,41 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "cli/commands/admin_autodoc.py::autodoc_tables": (
+        "operator-run CLI with no principal; it sends stored sample rows to an LLM for a description everyone sees, "
+        "so _skip_reason skips every table with a policy before its profile is read"
+    ),
+    "app/api/knowledge_topics.py::_definitions": (
+        "asks only which tables a caller may read, to decide which metric definitions Brain shows them; it reads no "
+        "row, column or value, and returns definition names and synonyms only"
+    ),
+    "app/services/home_metric_numbers.py::_allowed": (
+        "asks only which tables a caller may read, to decide which metrics the Home dialog offers; it reads no row, "
+        "column or value, and the metric's value is read through run_catalog_query, which applies the policies"
+    ),
+    "app/api/semantic_models.py::semantic_auto_draft_sweep": (
+        "asks only whether the semantic-drafter identity may read each uncovered table, to skip the ones it cannot; "
+        "it reads no row, column or value, never drafts a table with a policy (draftable), and the drafting session "
+        "it starts queries through the policied paths"
+    ),
+    "src/semantic_drafter_access.py::drafter_access": (
+        "asks only whether the semantic-drafter identity may read each uncovered table, to list the ones it cannot "
+        "for admins; it returns table ids and package names and reads no row, column or value"
+    ),
+    "src/source_anchors.py::_table_reader": (
+        "turns the caller's accessible table ids into the table anchors whose graph claims they may use; it returns "
+        "table ids only and reads no row, column or value. A table anchor says only 'may read this table': table "
+        "rows stay out of the graph, so a row filter or column mask has nothing to apply to"
+    ),
+    "src/organisation_list.py::may_read_table": (
+        "answers one yes or no for the whole Entity List: whether the caller may read the list table. Its callers "
+        "refuse a table that carries an access policy or is internal first, so no row filter or column mask is ever "
+        "bypassed; it returns no row, column or value"
+    ),
+    "src/source_anchors.py::_metric_reader": (
+        "mirrors the metric API's rule from the caller's accessible table ids and each metric's declared table names: "
+        "it returns metric ids only and reads no row, column or value. Only a metric's display name enters the graph"
+    ),
     "app/api/cant_answer.py::_readable_tables": (
         "checks that each table a Can't-Answer Report names is registered and that the calling credential may "
         "read it, and refuses the report otherwise; it returns table ids only and reads no row, column or value"
@@ -366,7 +402,7 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "comparing registry ids against the caller's grants and stack; it returns a table id and package ids "
         "and names only and reads or returns no row, column or value"
     ),
-    "src/table_retirement.py::retired_refusal": (
+    "src/table_retirement.py::retired_denial": (
         "builds the refusal for a retired table and checks whether the caller may read its successor, so the "
         "message names the successor only to a caller who can read it; it returns table ids and the admin's "
         "note and reads or returns no row, column or value"
@@ -692,15 +728,6 @@ EXEMPT: frozenset[str] = frozenset(
         "app/api/sync.py::_run_sync",
         # ── issue #2147 backlog item 5: the expanded scan roots
         # (services/, app/worker/, app/chat/, cli/, src/) ────────────────
-        # `agnes admin autodoc-tables` -- a local, operator-run typer CLI
-        # command with no HTTP layer, no principal, and no RBAC gate at all
-        # (the operator already has direct filesystem/DB access to the
-        # instance). It reads `profile_repo()`'s stored sample rows/stats to
-        # ask an LLM for a description -- the same admin-authoring posture
-        # as `app/api/admin.py::_policy_builder_describe`/
-        # `policy_builder_columns` above, just reached from the CLI instead
-        # of the admin web UI.
-        "cli/commands/admin_autodoc.py::autodoc_tables",
         # `agnes snapshot create` -- client-side CLI, runs on the ANALYST'S
         # OWN machine. Fetches through `/api/v2/scan` (COVERED,
         # `app/api/v2_scan.py::run_scan`) first; this function only writes

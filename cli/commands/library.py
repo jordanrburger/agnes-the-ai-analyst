@@ -67,7 +67,7 @@ def _unwrap_typed_error(exc: V2ClientError) -> tuple[str, str, str | None]:
     return code, message, reason
 
 
-def _render_typed_error(
+def render_typed_error(
     exc: V2ClientError | AuthError,
     *,
     as_json: bool,
@@ -224,7 +224,7 @@ def library_list(
     try:
         body = api_get_json("/api/library", **params)
     except (V2ClientError, AuthError) as exc:
-        _render_typed_error(exc, as_json=as_json)
+        render_typed_error(exc, as_json=as_json)
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -280,7 +280,7 @@ def library_show(
     try:
         body = api_get_json(f"/api/library/{encode_segment(kind)}/{encode_path_value(item_id)}")
     except (V2ClientError, AuthError) as exc:
-        _render_typed_error(exc, as_json=as_json)
+        render_typed_error(exc, as_json=as_json)
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -335,7 +335,7 @@ def _membership(kind: str, item_id: str, *, adding: bool, as_json: bool) -> None
     try:
         body = api_post_json(path, {}) if adding else api_delete(path)
     except (V2ClientError, AuthError) as exc:
-        _render_typed_error(exc, as_json=as_json)
+        render_typed_error(exc, as_json=as_json)
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -495,12 +495,12 @@ def library_upload(
         except (V2ClientError, AuthError) as exc:
             slug = _collection_slug_conflict(exc) if isinstance(exc, V2ClientError) and exc.status_code == 409 else None
             if slug is not None:
-                _render_typed_error(
+                render_typed_error(
                     exc,
                     as_json=as_json,
                     override=("collection_name_conflict", collection_name_conflict_hint(title, slug), "slug_conflict"),
                 )
-            _render_typed_error(exc, as_json=as_json)
+            render_typed_error(exc, as_json=as_json)
 
         try:
             api_post_multipart(
@@ -510,7 +510,7 @@ def library_upload(
         except (V2ClientError, AuthError) as exc:
             if not (isinstance(exc, V2ClientError) and exc.status_code == 422):
                 cleanup_ok = _cleanup_orphan_collection(collection["id"])
-                _render_typed_error(exc, as_json=as_json, cleanup=(collection["id"], cleanup_ok))
+                render_typed_error(exc, as_json=as_json, cleanup=(collection["id"], cleanup_ok))
             # 422: one or more files were rejected but the collection exists —
             # same as the web modal. Fall through to the normal success path so
             # the caller sees the row (and, via `detail.files`, the rejected

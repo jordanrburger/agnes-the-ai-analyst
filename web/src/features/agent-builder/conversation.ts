@@ -1,4 +1,5 @@
 import { STOCK_GREETING, type Surfaces, type WorkingCopy } from './model'
+import { pluralWord } from '../../patterns/pluralize'
 
 export const MAX_MSG_CHARS = 20000
 export const MAX_HISTORY = 40
@@ -541,7 +542,7 @@ export function diffShape(diff: LineDiff | null): string {
   const bits = [diff.removed ? `−${diff.removed}` : '', diff.added ? `+${diff.added}` : ''].filter(
     Boolean,
   )
-  return `${bits.join(' ')} ${diff.removed + diff.added === 1 ? 'line' : 'lines'}`
+  return `${bits.join(' ')} ${pluralWord(diff.removed + diff.added, 'line')}`
 }
 
 export type DiffLine = { kind: DiffRow['kind'] | 'gap'; text: string }

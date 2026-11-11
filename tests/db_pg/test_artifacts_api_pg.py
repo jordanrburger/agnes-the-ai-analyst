@@ -115,6 +115,33 @@ def test_going_public_with_a_password_never_leaves_the_link_open(state_backend, 
     body = locked.json()
     assert body["visibility"] == "public" and body["has_password"] is True and body["password_active"] is True
 
+
+@pytest.mark.pg_only
+def test_a_saved_daily_version_limit_is_used_by_the_next_publish(state_backend, seeded_app_both, monkeypatch):
+    monkeypatch.delenv("STATE_DIR", raising=False)
+    monkeypatch.setattr(
+        "src.artifacts.code_review.probe_model",
+        lambda model: {"ok": True, "provider": "anthropic", "model": model, "latency_ms": 1, "detail": "ok"},
+    )
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    admin = _auth(seeded_app_both["admin_token"])
+
+    def save(cap):
+        patch = {"sections": {"artifacts": {"limits": {"max_versions_per_day": cap}}}}
+        r = c.post("/api/admin/server-config", json=patch, headers=admin)
+        assert r.status_code == 200, r.text
+
+    save(1)
+    pub = c.post("/api/artifacts", json={"markdown": "# v1\n\nhello"}, headers=tok).json()
+    body = {"markdown": "# v1\n\nhello world", "base_version": 1}
+    refused = c.post(f"/api/artifacts/{pub['id']}/versions", json=body, headers=tok)
+    assert refused.status_code == 429, refused.text
+    assert refused.json()["detail"]["error"] == "quota_exceeded"
+    save(5)
+    accepted = c.post(f"/api/artifacts/{pub['id']}/versions", json=body, headers=tok)
+    assert accepted.status_code == 201, accepted.text
+
+
 @pytest.mark.pg_only
 def test_version_submit_promote_and_diff(state_backend, seeded_app_both):
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
@@ -688,6 +715,9 @@ def test_routes_no_other_test_reaches_answer_through_their_response_models(state
     assert body["summary"]["total"] == 1 and body["summary"]["by_version"] == {"1": 1}
     assert body["recent"][0]["user_id"] == "analyst1" and body["recent"][0]["source"] == "page"
     assert body["readers"][0]["kind"] == "user" and body["readers"][0]["opens"] == 1
+    visits = c.get(f"{base}/visits", headers=tok)
+    assert visits.status_code == 200, visits.text
+    assert visits.json() == {"visits": [], "total": 0, "limit": 50, "offset": 0}
 
     ds = c.post("/api/design-systems", json={"slug": "typed", "name": "Typed"}, headers=tok).json()
     renamed = c.put(f"/api/design-systems/{ds['slug']}", json={"name": "Renamed"}, headers=tok)
@@ -968,5 +998,47 @@ def test_knowledge_bundle_lists_what_the_budget_cut(state_backend, seeded_app_bo
     cut = {o["section"]: o for o in bundle["omitted"]}
     assert cut["comments.open"]["reason"] == "budget"
     assert cut["comments.open"]["count"] == 4 - len(bundle["comments"]["open"])
-    assert cut["comments.open"]["mcp"] == f'artifact_comments(artifact_id="{aid}", status="open")'
+    assert cut["comments.open"]["mcp"] == f'artifact_comments(artifact_id="{aid}", status="open", all_pages=True)'
     assert len(c.get(f"/api/artifacts/{aid}/knowledge", headers=tok).json()["comments"]["open"]) == 4
+
+
+@pytest.mark.pg_only
+def test_knowledge_pages_carry_the_canonical_id_and_kind(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _knowledge_on(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
+    page = c.post(f"/api/artifacts/{pub['id']}/pages", json={"title": "Notes", "markdown": "More"}, headers=tok).json()
+    body = c.get(f"/api/artifacts/{pub['id']}/knowledge", headers=tok)
+    assert body.status_code == 200, body.text
+    items = body.json()["pages"]["data"]
+    assert [(p["id"], p["kind"]) for p in items] == [("home", "home"), (page["id"], "page")]
+    assert items[0]["canonical_id"].startswith("ap_") and items[1]["canonical_id"] == page["id"]
+
+
+@pytest.mark.pg_only
+def test_creating_an_html_page_carries_the_publish_notices(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from app import switches
+
+    real = switches.switch_value
+    on = {"artifact_knowledge_spaces", "artifact_space_reader"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+    seen: list[tuple[str | None, str]] = []
+
+    def notices(html, artifact):
+        seen.append((html, artifact["id"]))
+        return [{"code": "embeds_google_hidden", "message": "hidden"}]
+
+    monkeypatch.setattr("app.api.artifact_pages.publish_notices", notices)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
+    html = "<html><body>page</body></html>"
+    created = c.post(
+        f"/api/artifacts/{pub['id']}/pages",
+        json={"title": "Page", "html": html, "markdown_source": "# Page\n\nThe page body."},
+        headers=tok,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["notices"] == [{"code": "embeds_google_hidden", "message": "hidden"}]
+    assert seen == [(html, pub["id"])]

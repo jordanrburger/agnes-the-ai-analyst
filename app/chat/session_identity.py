@@ -82,14 +82,14 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
     try:
         from app.auth.session_principal import AgentPrincipal
         from src.agent_action_policy import is_action_mode_session
-        from src.agent_scope_intersection import agent_is_passthrough, resolve_caller_authority
+        from src.agent_scope_intersection import resolve_caller_authority
         from src.repositories import agents_repo, users_repo
 
         agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             return None
         action_mode = is_action_mode_session(session)
-        if not action_mode and agent_is_passthrough(agent) and str(owner.get("id")) == str(agent.get("owner_user_id")):
+        if _rides_owner_identity(session, agent, owner):
             return owner
         agent_owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
         if agent_owner is None:
@@ -109,6 +109,37 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
         return None
 
 
+def _rides_owner_identity(session: Any, agent: dict[str, Any], owner: dict[str, Any]) -> bool:
+    from src.agent_action_policy import is_action_mode_session
+    from src.agent_scope_intersection import agent_is_passthrough
+
+    return (
+        not is_action_mode_session(session)
+        and agent_is_passthrough(agent)
+        and str(owner.get("id")) == str(agent.get("owner_user_id"))
+    )
+
+
+def session_narrows_the_caller(session: Any, owner: dict[str, Any] | None) -> bool:
+    if session is None or owner is None:
+        return False
+    if getattr(session, "is_co_session", False):
+        return True
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
+        return False
+    try:
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
+        if agent is None or agent.get("deleted_at") is not None:
+            return True
+        return not _rides_owner_identity(session, agent, owner)
+    except Exception:
+        logger.warning("session identity: agent narrowing failed — resolving to nothing", exc_info=True)
+        return True
+
+
 def narrows_the_caller(principal: Any, owner: dict[str, Any] | None) -> bool:
     """Does :func:`content_principal`'s answer restrict what ``owner`` holds?
 
@@ -118,3 +149,20 @@ def narrows_the_caller(principal: Any, owner: dict[str, Any] | None) -> bool:
     stack on exactly the path that could not identify the session.
     """
     return principal is not owner
+
+
+def narrowed_reader(session: Any) -> tuple[bool, Any]:
+    import duckdb
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.repositories import users_repo
+
+    try:
+        owner = users_repo().get_by_email(session.user_email)
+    except (duckdb.Error, SQLAlchemyError):
+        logger.warning("session identity: owner lookup failed — resolving to nothing", exc_info=True)
+        return False, None
+    principal = content_principal(session, owner)
+    if not narrows_the_caller(principal, owner):
+        return True, None
+    return principal is not None, principal

@@ -1,7 +1,8 @@
-import { Button, CopyField, TextInput, TooltipProvider, copyToClipboard } from '@keboola/design'
+import { Button, CopyField, TextInput, TooltipProvider } from '@keboola/design'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ResultDialog } from './ResultDialog'
 import { StateView } from './StateView'
+import { copyObtained, copyText } from './useCopy'
 
 export interface CopyShownValueProps {
   label: string
@@ -66,25 +67,6 @@ function CopyShownValue({
 
 type ObtainState = 'idle' | 'pending' | 'copied' | 'obtain_failed' | 'copy_failed'
 
-function writeWithinGesture(obtained: Promise<string>): Promise<void> {
-  const clipboard = navigator.clipboard
-  const writeText = () => obtained.then(copyToClipboard)
-  if (!clipboard || typeof ClipboardItem === 'undefined' || typeof clipboard.write !== 'function') {
-    return writeText()
-  }
-  try {
-    const blob = obtained.then((text) => new Blob([text], { type: 'text/plain' }))
-    blob.catch(() => undefined)
-    return clipboard.write([new ClipboardItem({ 'text/plain': blob })]).catch(writeText)
-  } catch {
-    return writeText()
-  }
-}
-
-function writeNow(text: string): Promise<void> {
-  return copyToClipboard(text)
-}
-
 function CopyObtainedValue({
   label,
   obtain,
@@ -119,9 +101,8 @@ function CopyObtainedValue({
 
   const copyHeld = (text: string) => {
     busy.current = true
-    writeNow(text).then(
-      () => settle('copied'),
-      () => settle('copy_failed'),
+    void copyText(text, { copied: null, failed: null }).then((copied) =>
+      settle(copied ? 'copied' : 'copy_failed'),
     )
   }
 
@@ -144,10 +125,10 @@ function CopyObtainedValue({
     } catch (error) {
       obtained = Promise.reject(error)
     }
-    const written = writeWithinGesture(obtained)
-    Promise.allSettled([obtained, written]).then(([got, wrote]) => {
+    const written = copyObtained(obtained, { copied: null, failed: null })
+    void Promise.allSettled([obtained, written]).then(([got, wrote]) => {
       if (got.status === 'rejected') settle('obtain_failed')
-      else settle(wrote.status === 'fulfilled' ? 'copied' : 'copy_failed')
+      else settle(wrote.status === 'fulfilled' && wrote.value ? 'copied' : 'copy_failed')
     })
   }
 

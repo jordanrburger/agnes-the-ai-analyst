@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from tests._page_refusal import refused_with
 from tests.db_pg._parity_sweep_util import build_seeded_client
 from tests.metric_governance_helpers import enable_metric_governance
 
@@ -449,8 +450,8 @@ def test_duckdb_catalog_answers_with_unavailable_approval(tmp_path, monkeypatch,
 def test_metric_page_lookup_follows_the_api_readability(approvals_env):
     client, admin_token, analyst_token = approvals_env
     assert client.get(f"/metric-catalog/{METRIC_ID}", headers=_h(admin_token)).status_code == 200
-    assert client.get(f"/metric-catalog/{METRIC_ID}", headers=_h(analyst_token)).status_code == 404
-    assert client.get("/metric-catalog/no/such", headers=_h(admin_token)).status_code == 404
+    assert refused_with(client, f"/metric-catalog/{METRIC_ID}", headers=_h(analyst_token)) == 404
+    assert refused_with(client, "/metric-catalog/no/such", headers=_h(admin_token)) == 404
 
 
 def test_refresh_on_open_policy_is_owner_or_admin_only_and_never_touches_the_approval(approvals_env):

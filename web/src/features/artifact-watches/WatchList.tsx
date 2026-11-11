@@ -1,5 +1,6 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
+import { humanError } from '../../api/errorMessages'
 import {
   AppLink,
   ListRow,
@@ -75,7 +76,7 @@ function WatchRow({
       toast.success('Stopped watching')
       onChanged()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
+      toast.error(humanError(e))
     } finally {
       setBusy(false)
     }

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -13,6 +13,7 @@ from app.api.data_apps import (
     _feature_gate,
     _get_db,
     _get_row_or_404,
+    _revoke_job_credentials,
     _revoke_service_token,
     _runner,
     delete_data_app,
@@ -21,11 +22,13 @@ from app.api.data_apps import (
 )
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
-from app.auth.super_admin import require_super_admin
+from app.auth.super_admin import require_super_admin_not_agent_token
+from app.switches import switch_value
 from src.audit_helpers import log_safe
-from src.data_apps.identity import data_identity_of
+from src.data_apps import alerts as app_alerts
+from src.data_apps.identity import data_identity_of, service_account_of
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
-from src.data_apps.usage import counts_every_open
+from src.data_apps.usage import MAX_DAYS, counts_every_open
 from src.repositories import (
     RequiresPostgresBackend,
     data_app_collaborators_repo,
@@ -59,12 +62,14 @@ class AdminAppRow(BaseModel):
     usage_tracking: bool = False
     opens_total: int | None = None
     opens_unique: int | None = None
+    last_opened_at: datetime | None = None
     tables: int = 0
 
 
 class AdminUsageResponse(BaseModel):
     apps: list[AdminAppRow]
     total: int
+    days: int | None = None
 
 
 class TransferRequest(BaseModel):
@@ -165,7 +170,9 @@ def _notify_transfer(app: dict, previous_id: str, new_id: str, admin: dict) -> N
             {
                 "kind": "data_app_transferred",
                 "title": name,
-                "body": row_body("Now yours, redeploy it to start it", by),
+                "body": row_body(
+                    "Now yours" if service_account_of(app) is not None else "Now yours, redeploy it to start it", by
+                ),
                 "url": f"/apps/detail/{app['slug']}",
                 "event_key": f"data_app_transferred:{app['id']}:{new_id}:{stamp}",
                 "target_type": "data_app",
@@ -192,8 +199,14 @@ def _list_apps() -> list[dict]:
 
 
 @router.get("/usage", response_model=AdminUsageResponse)
-def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageResponse:
+def admin_data_apps_usage(
+    days: int | None = Query(default=None, ge=1, le=MAX_DAYS),
+    _admin: dict = Depends(require_admin),
+) -> AdminUsageResponse:
     _feature_gate()
+    if not switch_value("open_counts"):
+        days = None
+    since = None if days is None else datetime.now(UTC).date() - timedelta(days=days - 1)
     rows = _list_apps()
     emails = _owner_emails(rows)
     every_open = counts_every_open()
@@ -202,7 +215,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
     else:
         counted = {r["id"] for r in rows if r.get("usage_tracking")}
     try:
-        totals = data_app_usage_repo().totals(list(counted), every_open=every_open)
+        totals = data_app_usage_repo().totals(list(counted), every_open=every_open, since=since)
     except RequiresPostgresBackend:
         totals = {}
     table_counts = _table_counts()
@@ -225,6 +238,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
                 usage_tracking=bool(r.get("usage_tracking")),
                 opens_total=None if found is None else found.get("opens", 0),
                 opens_unique=None if found is None else found.get("unique", 0),
+                last_opened_at=None if found is None else _aware(found.get("last_opened_at")),
                 tables=table_counts.get(r["id"], 0),
             )
         )
@@ -232,14 +246,14 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
     log_safe(
         user_id=_admin["id"], action="data_app.admin_apps_read", resource="data_app:*", params={"count": len(apps)}
     )
-    return AdminUsageResponse(apps=apps, total=len(apps))
+    return AdminUsageResponse(apps=apps, total=len(apps), days=days)
 
 
 @router.post("/{slug}/transfer-ownership", response_model=TransferResponse)
 def transfer_data_app_ownership(
     slug: str,
     payload: TransferRequest,
-    admin: dict = Depends(require_super_admin),
+    admin: dict = Depends(require_super_admin_not_agent_token),
 ) -> TransferResponse:
     _feature_gate()
     row = _get_row_or_404(slug)
@@ -271,6 +285,7 @@ def transfer_data_app_ownership(
     holder = require_op_lease(slug)
     try:
         moved = data_apps_repo().transfer_owner(row["id"], new_id)
+        app_alerts.on_owner_changed(row["id"], by_user_id=admin["id"])
         try:
             collaborators = data_app_collaborators_repo()
             keep = [
@@ -281,13 +296,15 @@ def transfer_data_app_ownership(
             collaborators.replace_for_app(row["id"], keep, admin["id"])
         except RequiresPostgresBackend:
             pass
-        _revoke_service_token(row)
-        data_apps_repo().update(row["id"], service_token_id="")
-        try:
-            _runner().stop(slug, "recreate")
-        except (RunnerUnavailable, RunnerError):
-            logger.warning("transfer: runner stop failed for %s (continuing)", slug)
-        data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
+        if service_account_of(row) is None:
+            _revoke_service_token(row)
+            data_apps_repo().update(row["id"], service_token_id="")
+            _revoke_job_credentials(row)
+            try:
+                _runner().stop(slug, "recreate")
+            except (RunnerUnavailable, RunnerError):
+                logger.warning("transfer: runner stop failed for %s (continuing)", slug)
+            data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
         for draft in data_apps_repo().list_drafts(row["id"]):
             _revoke_service_token(draft)
             data_apps_repo().update(draft["id"], service_token_id="")
@@ -321,7 +338,7 @@ def transfer_data_app_ownership(
         previous_owner_email=str(previous),
         new_owner_email=str(target.get("email") or email),
         drafts_moved=max(0, moved - 1),
-        redeploy_required=True,
+        redeploy_required=service_account_of(row) is None,
         new_owner_can_deploy=can_deploy,
         notice=notice,
     )
@@ -416,3 +433,59 @@ async def collect_idle_data_apps(
         tables_deleted=tables_deleted,
         tables_kept=tables_kept,
     )
+
+
+class AutoscalingRunResponse(BaseModel):
+    ran: bool
+    reason: str | None = None
+    run_id: str | None = None
+    mode: str | None = None
+    evaluated: int = 0
+    actions: int = 0
+    applied: int = 0
+    notified: int = 0
+
+
+@router.post("/autoscaling/passes", response_model=AutoscalingRunResponse)
+async def run_autoscaling(admin: dict = Depends(require_admin)) -> AutoscalingRunResponse:
+    from src.data_apps import autoscaling_run
+
+    _feature_gate()
+    result = await run_in_threadpool(autoscaling_run.run_once)
+    return AutoscalingRunResponse(**result)
+
+
+class ScalingDecision(BaseModel):
+    slug: str
+    run_id: str
+    created_at: datetime
+    mode: str
+    criticality: int
+    classification: str
+    action: str
+    reason: str
+    from_size: str
+    to_size: str | None = None
+    applied: bool
+    signals: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScalingDecisionsResponse(BaseModel):
+    decisions: list[ScalingDecision]
+    total: int
+
+
+@router.get("/autoscaling/decisions", response_model=ScalingDecisionsResponse)
+async def list_autoscaling_decisions(
+    app: str | None = Query(None, description="Only this app's slug"),
+    limit: int = Query(100, ge=1, le=500),
+    admin: dict = Depends(require_admin),
+) -> ScalingDecisionsResponse:
+    from src.repositories import data_app_scaling_decisions_repo
+
+    _feature_gate()
+    if not switch_value("data_app_autoscaling"):
+        raise HTTPException(status_code=404, detail="Autoscaling is not enabled on this instance")
+    rows = await run_in_threadpool(lambda: data_app_scaling_decisions_repo().list(app_slug=app, limit=limit))
+    decisions = [ScalingDecision(**{k: v for k, v in row.items() if k not in ("id", "app_id")}) for row in rows]
+    return ScalingDecisionsResponse(decisions=decisions, total=len(decisions))

@@ -38,6 +38,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
 logger = logging.getLogger(__name__)
 
 #: Header copy for an action card, replacing the engine's "This tool is not
@@ -115,6 +117,24 @@ def _yes_no(value: Any) -> str | None:
     if isinstance(value, bool):
         return "Yes" if value else "No"
     return None
+
+
+def _as_bool(value: Any) -> bool | None:
+    if value is None:
+        return None
+    try:
+        return TypeAdapter(bool).validate_python(value)
+    except ValidationError:
+        return None
+
+
+def _as_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return TypeAdapter(int).validate_python(value)
+    except ValidationError:
+        return None
 
 
 def _list(value: Any) -> list[str]:
@@ -618,29 +638,37 @@ _DATA_MODE = {
 }
 
 
+_DATA_SETTING_NAMES = (
+    "data_mode",
+    "data_identity_user_id",
+    "refresh_min_interval_s",
+    "remote_allowed",
+    "public_snapshot_allowed",
+)
+
+
 def _data_settings(ctx: _Ctx) -> None:
     _resolve(ctx)
-    names = (
-        "data_mode",
-        "data_identity_user_id",
-        "refresh_min_interval_s",
-        "remote_allowed",
-        "public_snapshot_allowed",
-    )
-    changing = any(ctx.has(n) for n in names)
+    changing = any(ctx.has(n) for n in _DATA_SETTING_NAMES)
     ctx.strong("change the live-data settings" if changing else "read the live-data settings")
     ctx.text(" of ")
     ctx.target()
-    mode = ctx.get("data_mode")
+    _data_settings_facts(ctx, ctx.get, "Live data")
+
+
+def _data_settings_facts(ctx: _Ctx, get: Callable[[str], Any], mode_label: str) -> None:
+    mode = get("data_mode")
     if mode is not None:
-        ctx.fact("Live data", _pick(_DATA_MODE, mode) or _raw(mode))
-    ctx.fact("Queries run as", _user_label(ctx, ctx.get("data_identity_user_id")))
-    interval = _int(ctx.get("refresh_min_interval_s"))
+        ctx.fact(mode_label, _pick(_DATA_MODE, mode) or _raw(mode))
+    ctx.fact("Queries run as", _user_label(ctx, get("data_identity_user_id")))
+    interval = _as_int(get("refresh_min_interval_s"))
     if interval is not None:
         ctx.fact("Minimum time between refreshes", _duration(interval))
-    ctx.fact("May query tables that aren't stored on this server", _yes_no(ctx.get("remote_allowed")))
-    ctx.fact("People on the public link see the data", _yes_no(ctx.get("public_snapshot_allowed")))
-    if ctx.args.get("public_snapshot_allowed") is True:
+    remote = _as_bool(get("remote_allowed"))
+    ctx.fact("May query tables that aren't stored on this server", None if remote is None else _yes_no(remote))
+    public = _as_bool(get("public_snapshot_allowed"))
+    ctx.fact("People on the public link see the data", None if public is None else _yes_no(public))
+    if public is True:
         ctx.warn("People who open the public link without signing in will see this data.")
 
 
@@ -782,6 +810,11 @@ def _decision_fields(ctx: _Ctx) -> None:
     if name and account:
         ctx.fact("Linked account", account)
     ctx.fact("Decided on", _str(ctx.get("decided_at")))
+    ctx.fact("Page", _str(ctx.get("page_id")))
+    if ctx.get("clear_page") is True:
+        ctx.fact("Removes the page", "yes")
+    if ctx.get("clear_version") is True:
+        ctx.fact("Removes the revision", "yes")
     n = _int(ctx.get("version_number"))
     ctx.fact("Version", str(n) if n is not None else None)
     threads = _list(ctx.get("source_thread_ids"))
@@ -1075,6 +1108,7 @@ _WEBHOOK_EVENTS = {
     "version": "a new version is published",
     "comment": "a comment is added or changed",
     "expiry": "its expiry reminder is due",
+    "engagement": "a measured visit ends",
 }
 #: What a webhook sends when the call names no events (the tool's default).
 _WEBHOOK_DEFAULT_EVENTS = ["read", "version", "comment"]
@@ -1202,6 +1236,17 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    settings = ctx.get("data_settings")
+    if isinstance(settings, str):
+        try:
+            settings = json.loads(settings)
+        except ValueError:
+            settings = None
+    if isinstance(settings, dict) and settings:
+        _data_settings_facts(ctx, settings.get, "Live data runs")
+        for key in sorted(set(settings) - set(_DATA_SETTING_NAMES), key=str):
+            ctx.fact(f"Not a live-data setting: {key}", _raw(settings[key]))
+            ctx.refuse(f"{key} is not a live-data setting, so the create will be refused")
     declared = ctx.get("actions")
     if isinstance(declared, list) and declared:
         for position, action in enumerate(declared[:8], start=1):
@@ -1221,6 +1266,7 @@ def _create(ctx: _Ctx) -> None:
     ctx.fact("Summary", _str(ctx.get("summary")))
     keywords = _list(ctx.get("keywords"))
     ctx.fact("Keywords", _names(keywords) if keywords else None)
+    _properties_fact(ctx)
     html, markdown = ctx.get("html"), ctx.get("markdown")
     source = ctx.get("markdown_source")
     if isinstance(markdown, str) and markdown:
@@ -1458,7 +1504,10 @@ def _page_target(ctx: _Ctx, action: str) -> None:
     ctx.text(" in ")
     ctx.target()
     page_id = ctx.get("page_id")
-    ctx.fact("Page", "Homepage" if page_id == "home" else _str(page_id))
+    from src.artifacts.pages import home_page_id
+
+    is_home = page_id == "home" or (ctx.artifact is not None and page_id == home_page_id(str(ctx.artifact["id"])))
+    ctx.fact("Page", "Homepage" if is_home else _str(page_id))
 
 
 def _page_content(ctx: _Ctx) -> None:
@@ -1476,13 +1525,34 @@ def _page_content(ctx: _Ctx) -> None:
         ctx.refuse("supply Markdown or HTML with a meaningful Markdown companion")
 
 
+def _properties_fact(ctx: _Ctx) -> None:
+    properties = ctx.get("properties")
+    if not isinstance(properties, dict):
+        return
+    text = json.dumps(properties, sort_keys=True, ensure_ascii=False, default=str)
+    ctx.fact("Properties", text[:500] + (" [truncated]" if len(text) > 500 else "") if properties else "Cleared")
+
+
+def _page_metadata(ctx: _Ctx) -> None:
+    _properties_fact(ctx)
+    ctx.fact("Summary", _str(ctx.get("summary")))
+    keywords = ctx.get("keywords")
+    if isinstance(keywords, list):
+        ctx.fact("Keywords", _names(_list(keywords)) if _list(keywords) else "None")
+
+
 def _page_create(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("create a page")
     ctx.text(" in ")
     ctx.target()
     _page_content(ctx)
+    _page_metadata(ctx)
     ctx.note("The page shares its parent artifact's access permissions and has its own version history.")
+    parent = ctx.get("parent_page_id")
+    if parent is not None:
+        ctx.fact("Parent page", "Top level" if parent == "home" else _str(parent))
+    ctx.fact("Reserved page id", _str(ctx.get("page_id")))
 
 
 def _page_publish(ctx: _Ctx) -> None:
@@ -1491,7 +1561,39 @@ def _page_publish(ctx: _Ctx) -> None:
     base = _int(ctx.get("base_version"))
     ctx.fact("Based on page version", str(base) if base is not None else None)
     ctx.fact("Version note", _str(ctx.get("note")))
+    _page_metadata(ctx)
     ctx.note("A stale base version is refused so a newer page revision is not overwritten.")
+
+
+def _section_replace(ctx: _Ctx) -> None:
+    _page_target(ctx, "replace one section of a page")
+    ctx.fact("Section", _str(ctx.get("section_id")))
+    ctx.fact("New page title", _str(ctx.get("title")))
+    read_hash = _str(ctx.get("expected_sha256"))
+    ctx.fact("Section as read", read_hash[:12] if read_hash else None)
+    ctx.get("idempotency_key")
+    markdown = ctx.get("markdown")
+    if isinstance(markdown, str) and markdown.strip():
+        ctx.body = _excerpt(markdown, "markdown", "The new section text")
+    else:
+        ctx.refuse("supply the new section text")
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on page version", str(base) if base is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    _page_metadata(ctx)
+    ctx.note("Everything outside the section is kept as it is. A section that changed since it was read is refused.")
+
+
+def _convert_media(ctx: _Ctx) -> None:
+    _page_target(ctx, "move the inline media of a page into stored assets")
+    ctx.get("idempotency_key")
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on page version", str(base) if base is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    ctx.note(
+        "Inline images and media are stored as assets and the page is published as one new revision. "
+        "Earlier revisions keep their inline media, so storage grows first. A stale base version is refused."
+    )
 
 
 def _page_trash(ctx: _Ctx) -> None:
@@ -1501,9 +1603,28 @@ def _page_trash(ctx: _Ctx) -> None:
     )
 
 
+def _page_move(ctx: _Ctx) -> None:
+    _page_target(ctx, "move a page")
+    parent = ctx.get("parent_page_id")
+    ctx.fact("New parent page", "Top level" if parent in (None, "home") else _str(parent))
+    position = ctx.get("position")
+    if isinstance(position, int) and not isinstance(position, bool):
+        ctx.fact("Position among siblings", str(position))
+    ctx.note("Only the page's place in the tree changes; its identity, content and version history stay.")
+
+
 def _page_restore(ctx: _Ctx) -> None:
     _page_target(ctx, "restore a page")
     ctx.note("The page returns with its existing identity and version history.")
+
+
+def _asset_delete(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("delete an unused asset")
+    ctx.text(" of ")
+    ctx.target()
+    ctx.fact("Asset", _str(ctx.get("sha256")))
+    ctx.note("An asset no page uses is deleted after the grace period; one a page uses is refused.")
 
 
 def _space_set(ctx: _Ctx) -> None:
@@ -1593,8 +1714,12 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "workflow_update": ("Save a new workflow version", _workflow_update),
     "artifact_page_create": ("Create an artifact page", _page_create),
     "artifact_page_publish": ("Publish a page version", _page_publish),
+    "artifact_page_section_replace": ("Replace a page section", _section_replace),
+    "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
+    "artifact_page_move": ("Move a page in the tree", _page_move),
+    "artifact_asset_delete": ("Delete an unused asset", _asset_delete),
     "artifact_space_curate": ("Curate a Space", _space_curate),
     "artifact_space_set": ("Change Space status", _space_set),
     "artifact_space_member_add": ("Add or reposition a Space member", _space_member_add),

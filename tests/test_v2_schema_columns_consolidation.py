@@ -4,8 +4,7 @@ bigquery_query() call on cache miss, down from two pre-#155.
 Counts via a side-effect tracker on the mocked DuckDB session.
 """
 
-from unittest.mock import MagicMock, patch
-import pytest
+from unittest.mock import MagicMock
 
 
 def _mock_duckdb_session_returning(rows):

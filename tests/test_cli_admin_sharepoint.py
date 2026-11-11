@@ -1833,7 +1833,7 @@ class TestRuns:
         simulate the interrupt, and the command must exit 0, not crash."""
         with (
             patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, _FLEET_BODY)) as mock_get,
-            patch("cli.commands.admin_sharepoint.time.sleep", side_effect=[None, KeyboardInterrupt()]),
+            patch("cli.commands.admin_sharepoint.time", sleep=MagicMock(side_effect=[None, KeyboardInterrupt()])),
         ):
             result = runner.invoke(app, ["admin", "sharepoint", "runs", "--watch"])
         assert result.exit_code == 0, result.output
@@ -2724,3 +2724,11 @@ def test_server_error_is_rendered_through_fail(helper, status, detail, args, exp
         result = runner.invoke(app, ["admin", "sharepoint", *shlex.split(args)])
     assert result.exit_code == 1
     assert expected in result.output
+
+
+def test_server_hint_is_printed_after_a_structured_refusal():
+    detail = {"error": "graph_disabled", "hint": "Turn on graph.enabled."}
+    with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(404, {"detail": detail})):
+        result = runner.invoke(app, ["admin", "sharepoint", "facts-prune-excluded", "conn1"])
+    assert result.exit_code == 1
+    assert "graph.enabled" in result.output

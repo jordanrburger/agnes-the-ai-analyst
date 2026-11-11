@@ -126,6 +126,33 @@ describe('agentDayRows', () => {
   })
 
   it.each([
+    { id: 'one reason', second: 'Keboola: 504 Gateway Timeout.', sharedReason: true },
+    { id: 'different reasons', second: 'The model stayed busy.', sharedReason: false },
+  ])('says how many schedules failed for one agent: $id', ({ second, sharedReason }) => {
+    const failing = (id: string, message: string) =>
+      schedule({
+        id,
+        attention_count: 1,
+        attention_summary: {
+          last_at: '2026-10-21T07:00:00Z',
+          last_status: 'failed',
+          all_failed: true,
+          last_error_code: 'source_timeout',
+          last_message: message,
+        } as ScheduleRow['attention_summary'],
+      })
+    const [row] = agentDayRows(
+      summary({
+        agents: [agent({ failed: true })],
+        schedules: [failing('a', 'Keboola: 504 Gateway Timeout.'), failing('b', second)],
+      }),
+    )
+    expect(row?.sub).toMatch(/^2\b/)
+    expect(row?.sub?.includes('·')).toBe(sharedReason)
+    expect(row?.action.href).toBe('/agents?open=agent-1')
+  })
+
+  it.each([
     {
       id: 'mapped label',
       fix: { kind: 'section', label: 'Allow the tool it needed' },
@@ -392,7 +419,7 @@ describe('personalSuggestions', () => {
       ...over,
     }) as HomePin
 
-  it('asks about the latest report and a moving number in plain words, and never repeats a chat', () => {
+  it('asks about the latest report and a moving number in plain words, skips a change from a base under 5, and never repeats a chat', () => {
     const moving = pin({
       last_value: {
         name: 'open_tickets',
@@ -403,9 +430,22 @@ describe('personalSuggestions', () => {
         truncated: false,
       } as HomePin['last_value'],
     })
+    const tiny = pin({
+      id: 'p2',
+      query_name: 'escalations',
+      query_description: 'Escalations',
+      last_value: {
+        name: 'escalations',
+        mode: 'viewer',
+        columns: ['value', 'previous', 'good'],
+        rows: [[3, 1, 'down']],
+        row_count: 1,
+        truncated: false,
+      } as HomePin['last_value'],
+    })
     const [report] = agentResults([reported('r1', '2026-10-21T06:00:00Z')], NOW)
     const out = personalSuggestions({
-      pins: [moving],
+      pins: [tiny, moving],
       results: report ? [report] : [],
       chats: [
         { id: 'junk', title: 'helllo', message_count: 2, last_message_at: '2026-10-21T08:00:00Z' },
@@ -420,7 +460,7 @@ describe('personalSuggestions', () => {
       now: NOW,
     })
     expect(out.map((s) => [s.label, s.reason, s.tone])).toEqual([
-      ['Why is open tickets up 26%?', 'Your number · Open tickets', 'bad'],
+      ['Why did open tickets go up 26%?', 'Your number · Open tickets', 'bad'],
       [
         'What’s behind “Revenue is 2% ahead” in the Morning variance scan report?',
         'From Morning variance scan',
@@ -500,16 +540,23 @@ describe('personalSuggestions', () => {
   })
 
   it('words a number question the way a person would ask it', () => {
-    expect(numberQuestion('Revenue this month', '8.0% vs previous', 'up')).toBe(
-      'Why is revenue this month up 8%?',
+    expect(numberQuestion('Revenue this month', { size: { amount: 8, unit: '%' } }, 'up')).toBe(
+      'Why did revenue this month go up 8%?',
     )
-    expect(numberQuestion('Gross margin', '0.7 pt vs previous period', 'up')).toBe(
-      'Why is gross margin up 0.7 pt?',
+    expect(numberQuestion('Gross margin', { size: { amount: 0.7, unit: 'pt' } }, 'up')).toBe(
+      'Why did gross margin go up 0.7 pt?',
     )
-    expect(numberQuestion('Invoices sent vs target', '14% under target', 'down')).toBe(
-      'Why is invoices sent 14% under target?',
+    expect(
+      numberQuestion(
+        'Invoices sent vs target',
+        { against: 'target', size: { amount: 14, unit: '%' } },
+        'down',
+      ),
+    ).toBe('Why did invoices sent come in 14% under target?')
+    expect(numberQuestion('MRR', {}, 'down')).toBe('Why did MRR go down?')
+    expect(numberQuestion('Your questions', { size: { amount: 210, unit: '%' } }, 'up')).toBe(
+      'Why did your questions go up 210%?',
     )
-    expect(numberQuestion('MRR', '+€2K vs previous', 'down')).toBe('Why is MRR down?')
   })
 
   it('keeps the same order for a whole day and shuffles it the next', () => {
@@ -577,7 +624,13 @@ describe('figureChange', () => {
         fig('4 invoices became overdue (31,200 EUR).'),
         fig('3 invoices became overdue (22,800 EUR).'),
       ),
-    ).toEqual({ movement: 'up', tone: 'neutral', text: '37% vs last report', short: '+37%' })
+    ).toMatchObject({
+      movement: 'up',
+      tone: 'neutral',
+      text: '37% vs last report',
+      short: '+37%',
+      size: { unit: '%' },
+    })
     expect(figureChange(fig('Margin is 31,200 EUR.'), fig('Churn is 4%.'))).toBeUndefined()
     expect(figureChange(fig('14 open tickets.'), { headline: null, figure: null })).toBeUndefined()
   })

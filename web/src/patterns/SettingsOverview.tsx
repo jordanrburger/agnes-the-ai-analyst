@@ -9,7 +9,6 @@ import {
   AppLink,
   AreaNav,
   HistoryList,
-  plural,
   RestartBanner,
   SearchBox,
   SearchResults,
@@ -22,6 +21,7 @@ import {
   type SettingsSearch,
 } from './settingsParts'
 import './patterns.css'
+import { pluralize } from './pluralize'
 
 export interface AttentionItem {
   id: string
@@ -122,7 +122,7 @@ function OverviewBody<T>({
       <SectionCard
         id="history"
         title="All changes"
-        meta={entries && filtered ? `${plural(shown.length, 'change')} match` : 'Newest first'}
+        meta={entries && filtered ? `${pluralize(shown.length, 'change')} match` : 'Newest first'}
       >
         <div className="settings__filters">
           <Select
@@ -177,7 +177,7 @@ function OverviewBody<T>({
             <HistoryList entries={shown} />
           ) : (
             <p className="settings__hint">
-              No changes match these filters in the latest {plural(entries.length, 'change')}.
+              No changes match these filters in the latest {pluralize(entries.length, 'change')}.
             </p>
           )
         ) : (
@@ -197,7 +197,7 @@ function OverviewBody<T>({
             loadState.checks !== 'ready'
               ? undefined
               : [
-                  issues.length ? plural(issues.length, 'problem') : '',
+                  issues.length ? pluralize(issues.length, 'problem') : '',
                   toSetUp ? `${toSetUp} to set up` : '',
                 ]
                   .filter(Boolean)

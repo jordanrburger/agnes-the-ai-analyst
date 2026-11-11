@@ -112,5 +112,7 @@ def add_related(repo: Any, user: Any, source: dict, ref: str, created_by: str | 
 
 
 def remove_related(repo: Any, source: dict, target_id: str) -> None:
+    if repo.get(target_id) is None:
+        raise ArtifactError("link_not_found", 404, "these artifacts are not linked as related")
     if not repo.remove_related_links(source["id"], target_id):
         raise ArtifactError("link_not_found", 404, "these artifacts are not linked as related")

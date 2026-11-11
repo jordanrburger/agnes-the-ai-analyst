@@ -106,6 +106,53 @@ def test_workspace_prompt_also_settles_the_spelling_convention():
     assert "organize" in template and "artifact" in template
 
 
+def test_a_scoped_agents_workspace_prompt_lists_only_its_own_collections(spawn_env, monkeypatch):
+    import duckdb
+
+    from src.repositories import agents_repo, file_corpora_repo, users_repo
+
+    mgr, repo = spawn_env
+    users_repo().create(id="u-scope", email="scope@example.com", name="Scope")
+    corpora = file_corpora_repo()
+    in_scope = corpora.create(name="In scope", slug="in-scope", description=None, created_by="u-scope")
+    out_of_scope = corpora.create(name="Out of scope", slug="out-of-scope", description=None, created_by="u-scope")
+    plain, scoped = str(uuid.uuid4()), str(uuid.uuid4())
+    agents_repo().create(id=plain, owner_user_id="u-scope", name="Plain", slug="plain")
+    agents_repo().create(id=scoped, owner_user_id="u-scope", name="Scoped", slug="scoped", tables_mode="selected")
+    agents_repo().set_scope(scoped, [("collection", in_scope)])
+
+    def _prompt(agent_id):
+        session = repo.create_session(user_email="scope@example.com", surface=_surface_web(), agent_id=agent_id)
+        return mgr._workdir_mgr.agent_workspace_prompt_override(session, agents_repo().get_by_id(agent_id))
+
+    assert _prompt(plain) is None
+    scoped_prompt = _prompt(scoped)
+    assert f"(`{in_scope}`)" in scoped_prompt
+    assert f"(`{out_of_scope}`)" not in scoped_prompt
+
+    def _lookup_down(_email):
+        raise duckdb.Error("lookup down")
+
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: type("Down", (), {"get_by_email": staticmethod(_lookup_down)})()
+    )
+    fallback = _prompt(scoped)
+    assert fallback is not None
+    assert f"(`{in_scope}`)" not in fallback
+    assert f"(`{out_of_scope}`)" not in fallback
+
+
+@pytest.mark.parametrize(
+    ("graph_withheld", "narrowed", "overridden"),
+    [(False, False, False), (True, False, True), (False, True, True), (True, True, True)],
+)
+def test_workspace_prompt_override_truth_table(monkeypatch, graph_withheld, narrowed, overridden):
+    monkeypatch.setattr(agent_profile, "_facts_rails_enabled", lambda: True)
+    row = _agent_row(graph_mode="none" if graph_withheld else "all")
+    out = agent_profile.workspace_prompt_override(row, lambda: "# rendered\n", narrowed=narrowed)
+    assert (out is not None) is overridden
+
+
 def _seed_retail_model():
     from src.repositories import semantic_model_repo
 
@@ -811,8 +858,6 @@ def test_the_visible_hint_names_the_same_formats():
     hint = picker_hint("image", "document")
     for label in ("PPTX", "RTF", "PDF", "PNG", "MD"):
         assert label in hint, f"{label} accepted but not named under the drop zone"
-
-
 
 
 def test_a_jpeg_is_never_described_as_unsupported():

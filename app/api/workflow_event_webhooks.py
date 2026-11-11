@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.api.workflows import require_workflows_enabled
+from app.api.workflows import require_workflows_surface
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
@@ -22,7 +22,7 @@ def require_artifacts(user: Any = Depends(get_current_user)) -> None:
     pub_access.ensure_artifacts_enabled()
 
 
-router = APIRouter(tags=["workflows"], dependencies=[Depends(require_artifacts), Depends(require_workflows_enabled)])
+router = APIRouter(tags=["workflows"], dependencies=[Depends(require_artifacts), Depends(require_workflows_surface)])
 
 _require_manage = require_artifact_level("manage")
 

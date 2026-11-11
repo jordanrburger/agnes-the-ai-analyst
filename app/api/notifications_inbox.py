@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_or_user_pat
@@ -180,10 +180,10 @@ def list_notifications(
     return NotificationList(items=[_item(r, user["id"]) for r in rows], next_cursor=next_cursor)
 
 
-def _needs_you_extras_on() -> bool:
+def _needs_you_extras_on(request: Request) -> bool:
     from app.instance_config import get_agents_inbox_next_enabled, get_home_dashboard_enabled
 
-    return get_home_dashboard_enabled() or get_agents_inbox_next_enabled()
+    return get_home_dashboard_enabled(request) or get_agents_inbox_next_enabled()
 
 
 def _cached_admin_signals(user: dict) -> int | None:
@@ -195,7 +195,7 @@ def _cached_admin_signals(user: dict) -> int | None:
 
 
 @router.get("/unread-count", response_model=UnreadCount, response_model_exclude_none=True)
-def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
+def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
     """What the bell shows.
 
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
@@ -207,7 +207,7 @@ def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> U
     so this poll never runs them itself.
     """
     counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
-    extras = _needs_you_extras_on()
+    extras = _needs_you_extras_on(request)
     return UnreadCount(
         count=counts["unread"],
         needs_you=counts["needs_you"],

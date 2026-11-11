@@ -34,6 +34,8 @@ from src.session_analysis.topic_findings import (
     NodeStats,
     evaluate,
     reconcile,
+    reconcile_repeat,
+    repeats_topic,
 )
 
 FINDINGS_KIND = "session-topic-findings"
@@ -58,17 +60,21 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
         since = now - timedelta(days=cfg.window_days)
         baseline = Baseline(**findings.baseline(since=since, until=now))
         holding: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
+        stats: dict[str, NodeStats] = {}
+        parents: dict[str, str | None] = {}
         for level in FINDING_LEVELS:
             signals = findings.signal_stats(level=level, since=since, until=now)
             for row in taxonomy.node_health(level=level, since=since, until=now):
                 if row["status"] != "active":
                     continue
-                for kind, metrics in evaluate(
-                    _stats(level, row, signals.get(row["node_id"], {})), baseline, cfg
-                ).items():
-                    holding[(row["node_id"], kind)] = (level, metrics)
+                node_id = row["node_id"]
+                stats[node_id] = _stats(level, row, signals.get(node_id, {}))
+                parents[node_id] = row.get("parent_id")
+                for kind, metrics in evaluate(stats[node_id], baseline, cfg).items():
+                    holding[(node_id, kind)] = (level, metrics)
         last_run = _last_run(now)
-        outcome = _apply(findings, holding, cfg=cfg, since=since, now=now, last_run=last_run)
+        repeats = _repeats(holding, stats, parents)
+        outcome = _apply(findings, holding, repeats=repeats, cfg=cfg, since=since, now=now, last_run=last_run)
         agent_cfg = get_agent_findings_config()
         if agent_cfg is not None:
             outcome["agents"] = _run_agents(
@@ -198,10 +204,26 @@ def _stats(level: str, row: dict[str, Any], signals: dict[str, int]) -> NodeStat
     )
 
 
+def _repeats(
+    holding: dict[tuple[str, str], tuple[str, dict[str, Any]]],
+    stats: dict[str, NodeStats],
+    parents: dict[str, str | None],
+) -> set[tuple[str, str]]:
+    repeats: set[tuple[str, str]] = set()
+    for (node_id, kind), (level, _metrics) in holding.items():
+        parent = parents.get(node_id)
+        if level != "topic" or parent is None or (parent, kind) not in holding:
+            continue
+        if repeats_topic(stats[parent], stats[node_id], kind):
+            repeats.add((parent, kind))
+    return repeats
+
+
 def _apply(
     findings: Any,
     holding: dict[tuple[str, str], tuple[str, dict[str, Any]]],
     *,
+    repeats: set[tuple[str, str]],
     cfg: FindingThresholds,
     since: datetime,
     now: datetime,
@@ -214,7 +236,11 @@ def _apply(
         if kind not in FINDING_KINDS:
             continue
         current = latest.get(key)
-        action = reconcile(current, holds=key in holding, now=now, window_days=cfg.window_days, last_run=last_run)
+        action = (
+            reconcile_repeat(current)
+            if key in repeats
+            else reconcile(current, holds=key in holding, now=now, window_days=cfg.window_days, last_run=last_run)
+        )
         if action == "resolve" and current is not None:
             findings.resolve(current["id"], now=now)
             counts["resolved"] += 1

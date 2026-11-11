@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 import { ConfirmAction } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
+import { humanError } from '../../api/errorMessages'
 
 export function TransferSection({
   client,
@@ -51,7 +52,7 @@ export function TransferSection({
         confirmLabel="Transfer"
         tone="danger"
         busy={transfer.isPending}
-        error={transfer.error ? transfer.error.message : undefined}
+        error={transfer.error ? humanError(transfer.error) : undefined}
         onCancel={() => setConfirming(false)}
         onConfirm={() => transfer.mutate()}
       />

@@ -168,16 +168,8 @@ class TestRefetchDryRun:
         )
         assert resp.status_code == 200, resp.text
         data = resp.json()
-        # On the keyless-DWD branch, fetch_user_groups returns [] on missing
-        # subject (legacy fail-soft as empty list); on the prefix-mapping
-        # branch it returns None. Tolerate either — endpoint reports
-        # soft_failed=True when None, False+empty list when [].
-        if data["soft_failed"]:
-            assert data["fetched"] == []
-        else:
-            # Real path returned [] — also a valid shape; assert no writes
-            # happened by virtue of applied=False + DB snapshot below.
-            assert data["fetched"] == []
+        assert data["soft_failed"] is True
+        assert data["fetched"] == []
         assert data["applied"] is False
 
     def test_403_without_csrf_token(self, fresh_db, monkeypatch):

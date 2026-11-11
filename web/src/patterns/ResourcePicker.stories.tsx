@@ -85,6 +85,7 @@ function TierFooter() {
 export const GrantAcrossKinds: Story = {
   args: {
     unavailable: (item) => (item.id === 'p2' ? 'Already granted' : null),
+    held: (item) => item.id === 'p2',
     footer: <TierFooter />,
   },
 }

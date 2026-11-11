@@ -21,6 +21,9 @@ from fastapi.testclient import TestClient
 
 from app.auth.token_hash import hash_token
 from src.db import get_system_db
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
+
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
 
 
 def _audit_rows(action):
@@ -87,7 +90,8 @@ class TestSignInIsRecorded:
         set a session cookie without leaving a trace."""
         resp = client.post(
             "/auth/password/login/web",
-            data={"email": "pw@test.com", "password": "testpass123"},
+            data={"email": "pw@test.com", "password": "testpass123", "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
             follow_redirects=False,
         )
         assert resp.status_code == 302, resp.text
@@ -119,7 +123,8 @@ class TestSignInIsRecorded:
         failure branch too."""
         resp = client.post(
             "/auth/password/login/web",
-            data={"email": "pw@test.com", "password": "wrong"},
+            data={"email": "pw@test.com", "password": "wrong", "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
             follow_redirects=False,
         )
         assert resp.status_code == 302
@@ -198,6 +203,7 @@ class TestInviteLifecycleIsRecorded:
                 "name": "Invitee",
             },
             follow_redirects=False,
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code in (200, 302, 303), resp.text
 
@@ -219,6 +225,7 @@ class TestInviteLifecycleIsRecorded:
                 "confirm_password": "reset-new-pass-1",
             },
             follow_redirects=False,
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         # A rejected reset re-renders the form with 200; only the redirect
         # means the password was actually changed and the cookie set.

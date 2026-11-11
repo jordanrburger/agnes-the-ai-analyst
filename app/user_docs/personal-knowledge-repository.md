@@ -86,7 +86,7 @@ When your organization turns this on, {{ brand }} also reads your repository int
 - **Only about you.** A statement about someone else, such as "Jana is on leave in November", is left out; "The user covers Jana's accounts in November" is about you and is kept.
 - **Your setting decides.** A check keeps only a fact about you that is not sensitive; an instruction, such as "Always answer in French", or a sensitive statement is left out. Under **Save automatically** a kept note is saved and you see "Remembered" with Undo; under **Ask before saving** it waits for you on your notes page. With memory about you turned off, nothing is read.
 - **They follow your pages.** When you delete a page, move it into a Local-Only Path, or change it so it no longer says what a note says, that note is retired. A page you mark private keeps its notes, which stay yours alone.
-- **They stay with you.** These notes reach only your own conversations that are yours alone, on your default agent or an agent you own, which makes such a conversation private the way a repository read does. A Slack direct message, a shared conversation and someone else's agent never receive them, they cannot be shared with an agent, and nothing suggests them as knowledge for everyone. You can suggest a saved one yourself only when its page is labelled normal and its front matter says `federation_scope: org`; if the page turns private later, a suggestion still waiting for review is taken back.
+- **They stay with you.** These notes reach only your own conversations that are yours alone, on your default agent or an agent you own, which makes such a conversation private the way a repository read does. A Slack direct message, a shared conversation and someone else's agent never receive them, they cannot be shared with an agent, and nothing suggests them as knowledge for everyone. You can suggest a saved one yourself only when its page is labelled normal and its effective sharing scope is the whole organisation: its front matter says `federation_scope: org`, sharing is turned on in your vault, and its folder may be shared that widely (people notes and meeting notes may not); if the page turns private later, a suggestion still waiting for review is taken back.
 
 To read the pages you have not changed since, start the first import yourself:
 
@@ -117,6 +117,10 @@ git -c http.extraHeader="X-Agnes-Lease-Token: <token>" -c http.extraHeader="X-Ag
 - **When someone else holds it,** taking it answers `repository_lease_held` and names the holder, for example your laptop, and until when.
 - **A lease runs out** after 20 minutes unless its holder renews it (`agnes knowledge-repo lease renew --token <token>`; your organization may set another length). Once it has run out, another place may take it over. A push with a lease that ran out, was given back or was taken over is refused with `repository_lease_lost`: take the lease again and fetch before you write.
 - **A stuck lease,** for example after a laptop died mid-run, is freed with `agnes knowledge-repo lease release --force`. The old holder can then never push again. Admins cannot free or take your lease.
+
+## Sharing part of it
+
+When your organization turns this on, you can open a folder or a note to named colleagues, from Scout on your laptop. They then [read it as notes shared with them](/documentation/shared-with-me), and {{ brand }} records which notes they were shown. Admins reading the audit log can see those note paths, never the notes themselves. Private notes, your Local-Only Paths, your people notes, your daily action items and your session logs are never shared, whatever folder they sit in.
 
 ## What else to know
 

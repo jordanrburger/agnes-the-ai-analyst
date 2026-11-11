@@ -19,7 +19,6 @@ jobs:
     permissions:
       contents: read
     env:
-      GH_TOKEN: ${{ secrets.TEST_MAINTENANCE_BOT_PR_TOKEN }}
       BRANCH: ${{ github.ref_name }}
       ALLOWED_DIRS: "tests/ connectors/*/tests/"
       ALLOWED_FILES: "scripts/ci/selection_rules.json scripts/dev/impacted_tests.py"
@@ -59,12 +58,19 @@ jobs:
             fi
           done
 
+      - name: Mint the pull request token
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TEST_MAINTENANCE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TEST_MAINTENANCE_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+          permission-contents: read
+
       - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error title=Test maintenance PR::secret TEST_MAINTENANCE_BOT_PR_TOKEN is not set"
-            exit 1
-          fi
           if [ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')" ]; then
             echo "a PR for $BRANCH is already open"
             exit 0

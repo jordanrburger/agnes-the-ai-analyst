@@ -252,12 +252,16 @@ describe('AdminSyncPage', () => {
 
   it('reports a failed load with the legacy toast copy', async () => {
     mount({ 'GET /api/admin/registry': () => json({ detail: 'boom' }, 500) })
-    await toastShown('Failed to load tables: HTTP 500')
+    await toastShown(
+      'Failed to load tables: Something went wrong on the server. Reload the page and try again.',
+    )
   })
 
   it('shows the failed state instead of loading when the first registry read fails', async () => {
     const view = mount({ 'GET /api/admin/registry': () => json({ detail: 'boom' }, 500) })
-    await toastShown('Failed to load tables: HTTP 500')
+    await toastShown(
+      'Failed to load tables: Something went wrong on the server. Reload the page and try again.',
+    )
     await within(view.container).findByText('Failed to load tables: HTTP 500')
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
   })
@@ -276,7 +280,9 @@ describe('AdminSyncPage', () => {
     })
     await screen.findByText('orders')
     await vi.advanceTimersByTimeAsync(3000)
-    await toastShown('Failed to load tables: HTTP 500')
+    await toastShown(
+      'Failed to load tables: Something went wrong on the server. Reload the page and try again.',
+    )
     expect(within(view.container).queryByText('Failed to load tables: HTTP 500')).toBeNull()
     expect(screen.getByText('orders')).toBeInTheDocument()
     expect(screen.getByText('kpis_remote')).toBeInTheDocument()

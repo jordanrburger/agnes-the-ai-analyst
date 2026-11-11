@@ -945,20 +945,10 @@ def _aggregate_events(
     group_by_day: bool,
     bare_index: BareNameIndex | None = None,
 ):
-    """Walk raw event rows and produce aggregated buckets.
-
-    ``events_rows`` shape: (day, user_id, is_error, skill_name, subagent_type,
-    command_name, event_type). When ``group_by_day=True`` returns rows keyed
-    by (day, source, type, parent_plugin, name) — for daily fact. Else
-    aggregates across the whole window (source, type, parent_plugin, name).
-
-    Plugin-level aggregation (type='plugin' rows) is added by walking the
-    child results once and grouping by parent.
-    """
     # Bucket: key -> dict(count, users:set, errors)
     leaf: dict[tuple, dict] = {}
     for row in events_rows:
-        day, uid, is_err, sk, sa, cm, etype = row
+        day, uid, sk, sa, cm, etype, invocations, errors = row
         attributed = _attribute_event(curated_plugins, flea_entities, flea_plugins, sk, sa, cm, etype, bare_index)
         if attributed is None:
             continue
@@ -968,11 +958,10 @@ def _aggregate_events(
         else:
             key = (source, type_, parent, name)
         b = leaf.setdefault(key, {"count": 0, "users": set(), "errors": 0})
-        b["count"] += 1
+        b["count"] += invocations
         if uid:
             b["users"].add(uid)
-        if is_err:
-            b["errors"] += 1
+        b["errors"] += errors
 
     # Plugin-level rollup: curated AND flea invocations get a parent row,
     # summing the children. distinct_users at plugin level recomputed across

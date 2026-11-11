@@ -130,7 +130,10 @@ describe('AdminChatPage', () => {
   it('reports a failed list request', async () => {
     mount({ 'GET /admin/chat': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    await toastShown('Failed to load chat sessions: boom', 'error')
+    await toastShown(
+      'Failed to load chat sessions: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 
   it('kills a session after the legacy confirmation', async () => {
@@ -165,7 +168,9 @@ describe('AdminChatPage', () => {
     await userEvent.click(within(rowOf('chat-1')).getByRole('button', { name: 'Kill' }))
     const dialog = screen.getByRole('dialog', { name: 'Kill session?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Kill session' }))
-    await screen.findByText('Kill failed: chat_disabled')
+    await screen.findByText(
+      'Kill failed: Something went wrong on the server. Reload the page and try again.',
+    )
   })
 
   it('tails a session into the side panel over the ticketed WebSocket', async () => {

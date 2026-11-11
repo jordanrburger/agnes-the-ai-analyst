@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import type { components } from '../../api/schema'
+import { irreversible, unwrap } from '../../api/errors'
 import {
   parseAgentFacts,
   type AgentFacts,
@@ -21,6 +22,8 @@ import {
 } from './autonomyModel'
 
 export const RUNS_PAGE = 20
+
+export type AgentApprovalLevel = components['schemas']['AgentApprovalLevel']
 
 export function autonomyApi(api: ApiClient) {
   const slugPath = (slug: string) => ({ params: { path: { slug } } })
@@ -47,7 +50,7 @@ export function autonomyApi(api: ApiClient) {
         }),
       ),
     rotateTrigger: (slug: string, id: string): Promise<TriggerWithSecret> =>
-      unwrap(
+      irreversible(
         api.POST('/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret', {
           params: { path: { slug, trigger_id: id } },
         }),
@@ -60,6 +63,18 @@ export function autonomyApi(api: ApiClient) {
           }),
         )
       ).data,
+    myApprovalLevel: (agentId: string): Promise<AgentApprovalLevel> =>
+      unwrap(api.GET('/api/me/preferences/approval-level/agents/{agent_id}', idPath(agentId))),
+    setMyApprovalLevel: (
+      agentId: string,
+      level: AgentApprovalLevel['level'],
+    ): Promise<AgentApprovalLevel> =>
+      unwrap(
+        api.PUT('/api/me/preferences/approval-level/agents/{agent_id}', {
+          ...idPath(agentId),
+          body: { level },
+        }),
+      ),
     approvals: (agentId: string): Promise<Approvals> =>
       unwrap(api.GET('/api/v1/agents/{agent_id}/tool-approvals', idPath(agentId))),
     saveApprovals: (agentId: string, approvals: string[]): Promise<Approvals> =>
@@ -77,11 +92,22 @@ export function autonomyApi(api: ApiClient) {
       ref: string,
       value: string,
       repos: string[],
+      githubApp?: Record<string, unknown>,
     ): Promise<unknown> =>
       unwrap(
         api.PUT('/api/v1/agents/{agent_id}/credentials/{kind}/{ref}', {
           params: { path: { agent_id: agentId, kind, ref } },
-          body: { value, ...(kind === 'git' ? { config: { allowed_repos: repos } } : {}) },
+          body: {
+            value,
+            ...(kind === 'git'
+              ? {
+                  config: {
+                    allowed_repos: repos,
+                    ...(githubApp ? { github_app: githubApp } : {}),
+                  },
+                }
+              : {}),
+          },
         }),
       ),
     removeCredential: (agentId: string, kind: string, ref: string): Promise<unknown> =>

@@ -70,7 +70,7 @@ def test_the_job_flags_a_failing_topic_and_an_admin_reads_and_dismisses_it(world
     assert _run() == {
         "status": "ok",
         "baseline_conversations": 15,
-        "opened": 3,
+        "opened": 2,
         "held": 0,
         "resolved": 0,
     }
@@ -87,7 +87,7 @@ def test_the_job_flags_a_failing_topic_and_an_admin_reads_and_dismisses_it(world
 
     w = World(get_engine())
     w.conversation("inv9", cluster=1, user="u9", ok=False, failure="misunderstanding", days_ago=0)
-    assert _run(NOW + timedelta(days=1))["held"] == 3
+    assert _run(NOW + timedelta(days=1))["held"] == 2
     held = next(f for f in client.get(ROOT, headers=admin).json()["findings"] if f["id"] == low["id"])
     assert (held["metrics"], held["evidence"]) == (low["metrics"], low["evidence"])
     assert held["window_end"] > low["window_end"]
@@ -97,9 +97,33 @@ def test_the_job_flags_a_failing_topic_and_an_admin_reads_and_dismisses_it(world
     assert client.post(f"{ROOT}/missing/dismiss", headers=admin).status_code == 404
 
     later = _run(NOW + timedelta(days=60))
-    assert (later["opened"], later["resolved"]) == (0, 2)
+    assert (later["opened"], later["resolved"]) == (0, 1)
     statuses = {f["kind"]: f["status"] for f in client.get(ROOT, headers=admin).json()["findings"]}
     assert statuses == {"low_success": "dismissed", "recurring_missing_knowledge": "resolved"}
+
+
+def test_a_category_finding_that_repeats_its_topic_is_not_kept(world):
+    from src.db_pg import get_engine
+    from src.repositories import session_topic_findings_repo
+
+    client, admin = world["client"], _auth(world["admin_token"])
+    repo = session_topic_findings_repo()
+    window = {"window_start": NOW - timedelta(days=30), "window_end": NOW, "metrics": {}, "evidence": [], "now": NOW}
+    double = repo.open(node_id="billing", kind="recurring_missing_knowledge", **window)
+    assert _run()["resolved"] == 1
+    assert repo.get(double)["status"] == "resolved"
+
+    categories = client.get(ROOT, params={"level": "category", "status": ["open"]}, headers=admin).json()
+    assert categories["findings"] == []
+
+    w = World(get_engine())
+    w.ordinal = 10
+    w.conversation("fc-extra", cluster=2, user="u4", days_ago=0)
+    w.signal("fc-extra", "knowledge_missing")
+    apart = _run(NOW + timedelta(days=1))
+    assert apart["opened"] == 1
+    opened = client.get(ROOT, params={"level": "category", "status": ["open"]}, headers=admin).json()["findings"]
+    assert [(f["node_id"], f["kind"]) for f in opened] == [("billing", "recurring_missing_knowledge")]
 
 
 def test_a_non_admin_cannot_read_or_dismiss_findings_and_nobody_can_while_off(world, monkeypatch):
@@ -133,8 +157,8 @@ def test_the_agent_tool_returns_findings_without_the_conversations_behind_them(w
 
     findings = result["findings"]
     assert {f["kind"] for f in findings["open"]} == {"low_success", "recurring_missing_knowledge"}
-    assert findings["counts"]["open"] == {"low_success": 1, "recurring_missing_knowledge": 2}
-    assert {(f["level"], f["node_id"]) for f in findings["open"]} == {("topic", "invoices"), ("category", "billing")}
+    assert findings["counts"]["open"] == {"low_success": 1, "recurring_missing_knowledge": 1}
+    assert {(f["level"], f["node_id"]) for f in findings["open"]} == {("topic", "invoices")}
     text = repr(result)
     leaked = ("inv0", "inv1", "inv2", "fc0", "evidence", "metrics", "u1")
     assert not any(re.search(rf"(?<![0-9a-f]){key}(?![0-9a-f])", text) for key in leaked)

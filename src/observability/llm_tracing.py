@@ -217,7 +217,7 @@ def trace_generation(
                 kind="generation",
                 context=context,
                 provider=provider,
-                upstream=provider,
+                upstream=context.named_provider or provider,
                 model_requested=model,
                 model_response=capture.model_response,
                 usage=capture.usage(),

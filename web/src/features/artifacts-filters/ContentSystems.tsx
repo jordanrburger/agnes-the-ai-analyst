@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, Modal, Tooltip } from '@keboola/design'
 import { Info, Maximize2, X } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
@@ -72,7 +73,7 @@ export function ContentSystemCard({
     <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
         <h3 className="tw:text-base tw:font-semibold" style={{ margin: 0 }}>
-          <a
+          <AppLink
             href={contentSystemHref(row)}
             aria-current={selected ? 'true' : undefined}
             data-row-title={contentSystemSel(row)}
@@ -86,7 +87,7 @@ export function ContentSystemCard({
             style={{ textDecoration: 'none' }}
           >
             {row.title}
-          </a>
+          </AppLink>
         </h3>
         {row.kind !== 'starter' && <Badge color="gray-inverse">From the Store</Badge>}
       </div>
@@ -225,7 +226,7 @@ export function withLinks(
     if (!target) continue
     parts.push(text.slice(last, match.index))
     parts.push(
-      <a
+      <AppLink
         key={match.index}
         href={`/artifacts?view=systems&sel=${encodeURIComponent(contentSystemSel(target))}`}
         onClick={(event) => {
@@ -236,7 +237,7 @@ export function withLinks(
         style={{ color: T.link }}
       >
         {target.title}
-      </a>,
+      </AppLink>,
     )
     last = match.index + match[0].length
   }
@@ -280,9 +281,9 @@ export function ContentSystemDetails({
           <span className="tw:flex tw:items-center tw:gap-1">
             <Tooltip tooltip={guideLabel} triggerAsChild>
               <Button asChild variant="invisible" size="small">
-                <a href={contentSystemHref(row)} aria-label={guideLabel}>
+                <AppLink href={contentSystemHref(row)} aria-label={guideLabel}>
                   <Maximize2 aria-hidden size={16} />
-                </a>
+                </AppLink>
               </Button>
             </Tooltip>
             {!inSheet && (
@@ -371,9 +372,9 @@ export function ContentSystemDetails({
           </ul>
         </section>
       )}
-      <a href={contentSystemHref(row)} className="tw:text-sm" style={{ color: T.link }}>
+      <AppLink href={contentSystemHref(row)} className="tw:text-sm" style={{ color: T.link }}>
         {guideLabel}
-      </a>
+      </AppLink>
     </div>
   )
 }
@@ -421,10 +422,10 @@ export function SystemsExplainerButton() {
                 style={{ background: T.surfaceDim }}
               >
                 <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
-                  {'href' in layer ? (
-                    <a href={layer.href} style={{ color: T.link }}>
+                  {'href' in layer && layer.href ? (
+                    <AppLink href={layer.href} style={{ color: T.link }}>
                       {layer.title}
-                    </a>
+                    </AppLink>
                   ) : (
                     layer.title
                   )}

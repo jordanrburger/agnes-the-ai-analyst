@@ -187,6 +187,22 @@ class TestIncr:
         assert backend.kv_get("c8") is None
 
 
+    def test_permits_are_used_one_each_and_never_go_negative(self, backend, advance_clock):
+        assert backend.permit_take("p1") is False
+        assert backend.permit_add("p1", ttl_s=60) == 1
+        assert backend.permit_add("p1", ttl_s=60) == 2
+        assert backend.permit_take("p1") is True
+        assert backend.permit_take("p1") is True
+        assert backend.permit_take("p1") is False
+        assert backend.permit_add("p1", ttl_s=60) == 1
+        advance_clock(50)
+        assert backend.permit_add("p1", ttl_s=60) == 2
+        advance_clock(50)
+        assert backend.permit_take("p1") is True
+        advance_clock(11)
+        assert backend.permit_take("p1") is False
+
+
 class TestLease:
     def test_acquire_is_exclusive(self, backend):
         assert backend.lease_acquire("l2", "holder-a", ttl_s=60) is True

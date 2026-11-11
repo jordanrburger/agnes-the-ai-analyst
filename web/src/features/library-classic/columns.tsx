@@ -25,6 +25,7 @@ import { McpIcon, mcpLogoSrc } from '../mcp-sources/McpIcon'
 import { accessLabel, accessProps, canMakePrivate, inReview, ownerLine } from './sharing'
 import { isChild, isFolder, isMovable, signInState, type Entry, type ViewId } from './types'
 import { formatAbsolute } from '../../patterns/timeFormat'
+import { pluralize } from '../../patterns/pluralize'
 
 type FieldId =
   | 'kind'
@@ -404,6 +405,9 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
 
 const AGENTS_COLUMN_WIDTH = '160px'
 
+const shownOnly = (covered: ReadonlySet<string>, shown: ReadonlySet<string>) =>
+  new Set([...covered].filter((key) => shown.has(key)))
+
 export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
   const present = ctx.fields.filter((key): key is FieldId => {
     const field = FIELD_COLUMNS[key as FieldId]
@@ -415,7 +419,9 @@ export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
       id: 'name',
       header: 'Name',
       className: 'tw:w-full',
-      cell: (entry) => <NameCell entry={entry} ctx={ctx} covered={covered} />,
+      cell: (entry, shown) => (
+        <NameCell entry={entry} ctx={ctx} covered={shownOnly(covered, shown)} />
+      ),
     },
   ]
   for (const key of FIELD_ORDER) {
@@ -477,7 +483,7 @@ export function cardKind(entry: Entry): string {
   }
   if (entry.section.key === 'plugin') {
     const n = entry.page.skill_count
-    return n ? `Bundle of ${n} ${n === 1 ? 'skill' : 'skills'}` : 'Bundle of skills'
+    return n ? `Bundle of ${pluralize(n, 'skill')}` : 'Bundle of skills'
   }
   return kindText(entry)
 }
@@ -549,7 +555,9 @@ function CardFooter({ entry, ctx }: { entry: Entry; ctx: ColumnContext }) {
             <WhoMark who={who} />
           </span>
         )}
-        <span className="tw:min-w-0 tw:truncate">{who}</span>
+        <span className="tw:min-w-0 tw:truncate" title={who}>
+          {who}
+        </span>
         {trust && (
           <span className="tw:inline-flex tw:shrink-0">
             <AuthorTrust level={trust} />

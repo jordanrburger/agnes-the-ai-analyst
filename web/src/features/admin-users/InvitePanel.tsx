@@ -1,8 +1,9 @@
 import { Button, Checkbox, FormGroup, Label, SearchInput, TextInput } from '@keboola/design'
 import { useState } from 'react'
 import { Note, PanelSteps, StateView } from '../../patterns'
-import { foldAccents, plural } from './format'
+import { foldAccents } from './format'
 import type { AdminGroup } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const SEARCH_THRESHOLD = 6
 const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+$/
@@ -30,7 +31,7 @@ function isPickable(group: AdminGroup): boolean {
 
 function groupSub(group: AdminGroup): string {
   if (group.name === 'Admin') return 'everything on this instance, no grant required'
-  return group.description || plural(group.member_count ?? 0, 'member', 'members')
+  return group.description || pluralize(group.member_count ?? 0, 'member', 'members')
 }
 
 function matches(group: AdminGroup, term: string): boolean {
@@ -190,7 +191,7 @@ export function InvitePanel({
               >
                 {group.name}
                 {group.name !== 'Admin' &&
-                  ` · ${plural(group.grant_count ?? 0, 'resource', 'resources')}`}
+                  ` · ${pluralize(group.grant_count ?? 0, 'resource', 'resources')}`}
               </Checkbox>
             </li>
           ))}

@@ -537,3 +537,29 @@ def test_junit_files_merge_and_outcomes_are_listed_per_node(tmp_path):
     second.write_text('<testsuites><testcase classname="tests.remote.test_cli" name="t"/></testsuites>')
     merged = summ.parse_junit_files([first, second])
     assert summ.outcomes_by_node(merged) == {"test_cli.py::t": ["failed", "passed"]}
+
+
+junit_tools = _load("rc_junit_tools_under_test", "scripts/rc/junit_tools.py")
+
+
+def test_failed_node_ids_are_pytest_ids_without_repeats(tmp_path):
+    first = tmp_path / "a.xml"
+    second = tmp_path / "b.xml"
+    first.write_text(JUNIT)
+    second.write_text(JUNIT)
+    ids = junit_tools.failed_node_ids([first, second])
+    assert "tests/remote/test_smoke.py::test_health" in ids
+    assert "tests/remote/test_smoke.py::test_version" not in ids
+    assert len(ids) == len(set(ids))
+
+
+def test_merged_junit_keeps_every_case_of_every_pass(tmp_path):
+    first = tmp_path / "a.xml"
+    second = tmp_path / "b.xml"
+    first.write_text(JUNIT)
+    second.write_text(JUNIT)
+    merged = tmp_path / "merged.xml"
+    count = junit_tools.merge([first, second], merged)
+    cases = summ.parse_junit(merged)
+    assert count == len(cases) == 2 * len(summ.parse_junit(first))
+    assert summ.outcomes_by_node(cases)["test_smoke.py::test_health"] == ["failed", "failed"]

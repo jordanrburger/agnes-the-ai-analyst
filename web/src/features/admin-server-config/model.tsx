@@ -1,4 +1,5 @@
 import { formatTimestamp } from '../../patterns'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
   settingAnchor,
@@ -12,7 +13,13 @@ import {
   type SettingKind,
   type SettingValue,
 } from '../../patterns/settingsParts'
-import type { ApiSetting, HistoryResponse, OverviewResponse, SettingsResponse } from './api'
+import type {
+  ApiSetting,
+  HistoryResponse,
+  OverviewResponse,
+  SaveResponse,
+  SettingsResponse,
+} from './api'
 import {
   ALIAS_OPTIONS,
   CARD_COPY,
@@ -232,7 +239,7 @@ export function signinNames(methods: string[]): string {
 
 export function areaNotices(overview: OverviewResponse | undefined, area: string) {
   const notes: { id: string; tone: 'bad' | 'warn'; text: string }[] = attentionItems(overview)
-    .filter((a) => a.href.startsWith(`${BASE}/${area}#card-`))
+    .filter((a) => a.tone !== 'bad' && a.href.startsWith(`${BASE}/${area}#card-`))
     .map(({ id, tone, text }) => ({ id, tone, text }))
   const chat = overview?.areas.chat?.summary ?? ''
   if (area === 'chat' && chat.includes('its own AI key'))
@@ -248,7 +255,8 @@ export function warningFor(
   overview: OverviewResponse | undefined,
   key: string,
 ): string | undefined {
-  return overview?.attention.find((a) => a.target === key)?.text
+  const texts = (overview?.attention ?? []).filter((a) => a.target === key).map((a) => a.text)
+  return texts.length ? texts.join(' ') : undefined
 }
 
 export function setupSteps(overview: OverviewResponse | undefined): SetupStep[] {
@@ -345,4 +353,17 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
       kind: 'connection' as const,
     },
   ]
+}
+
+export function savedMessage(
+  count: number,
+  result: Pick<SaveResponse, 'sections_effect' | 'restart_targets'>,
+): string {
+  const saved = `Saved ${pluralize(count, 'change')}.`
+  const restart = Object.values(result.sections_effect ?? {}).some((e) => e !== 'live')
+  if (!restart) return saved
+  const applies = pluralWord(count, 'It applies', 'Some apply')
+  return result.restart_targets.length
+    ? `${saved} ${applies} after Agnes restarts.`
+    : `${saved} ${applies} only after whoever runs the server restarts it.`
 }

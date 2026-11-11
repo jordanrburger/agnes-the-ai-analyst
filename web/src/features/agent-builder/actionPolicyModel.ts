@@ -1,4 +1,5 @@
 import type { ActionTool } from './moreApi'
+import { pluralize } from '../../patterns/pluralize'
 
 export type Scalar = string | number | boolean
 export type ArgKind = 'enum' | 'string' | 'integer' | 'number' | 'boolean'
@@ -227,7 +228,7 @@ export const policySummary = (view: PolicyView | null, failed: boolean): string 
   if (failed) return 'Unavailable'
   if (!view) return '…'
   const n = Object.values(view.on).filter(Boolean).length
-  return n ? `${n} ${n === 1 ? 'tool' : 'tools'}` : 'Off'
+  return n ? pluralize(n, 'tool') : 'Off'
 }
 
 export function updateModel(

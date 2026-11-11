@@ -22,10 +22,12 @@ Every id below is the literal acceptance test named in the spec
 from __future__ import annotations
 
 import io
+import json
 import secrets
 from pathlib import Path
 
 import pytest
+from connectors.sharepoint.facts_extraction import parse_streams
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
 
@@ -612,6 +614,20 @@ def test_meaningfulness_floor_accepts(pg_env, repo, text, node_id, quote):
     report = repo.ingest_batch(nodes=[_node(node_id, doc_id, quote)])
     assert report["claims_written"] == 1
     assert report["claims_rejected"] == []
+
+
+def test_parsed_table_row_and_heading_quotes_become_claims_at_ingest(pg_env, repo):
+    doc_id = _seed_ready_doc(pg_env, text="# Pricing\n\n| Client | Seats |\n| Acme | 1,200 |")
+    raw = [("client:acme", "| Acme | 1,200 |"), ("topic:pricing", "# Pricing")]
+    reply = "NODES\n" + "\n".join(json.dumps(_node(node_id, doc_id, quote)) for node_id, quote in raw)
+    nodes, _edges, _errors = parse_streams(reply)
+
+    report = repo.ingest_batch(nodes=nodes)
+
+    assert report["claims_written"] == 2
+    assert report["claims_rejected"] == []
+    untrimmed = repo.ingest_batch(nodes=[_node("client:acme", doc_id, "| Acme | 1,200 |")])
+    assert [r["reason"] for r in untrimmed["claims_rejected"]] == ["quote_not_meaningful"]
 
 
 def test_meaningfulness_gate_also_closes_the_identity_path(pg_env, repo):

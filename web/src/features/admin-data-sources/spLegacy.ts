@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { pluralize } from '../../patterns/pluralize'
 
 export type SplitApplyBody = components['schemas']['SplitApplyBody']
 export type ConsolidateBody = components['schemas']['ConsolidateCollectionsBody']
@@ -8,7 +9,6 @@ const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 export interface CollectionChoice {
   collectionId: string
@@ -116,8 +116,8 @@ export function looseFilesText(files: readonly string[], covered: boolean): stri
   if (files.length === 0) return null
   const shown = files.slice(0, 10).join(', ') + (files.length > 10 ? ', …' : '')
   return covered
-    ? `${plural(files.length, 'document')} sit directly at a drive root — covered by the remainder shard at crawl time: ${shown}`
-    : `${plural(files.length, 'document')} sit directly at the drive root and will not be covered by any part: ${shown}`
+    ? `${pluralize(files.length, 'document')} sit directly at a drive root — covered by the remainder shard at crawl time: ${shown}`
+    : `${pluralize(files.length, 'document')} sit directly at the drive root and will not be covered by any part: ${shown}`
 }
 
 export interface ConsolidateForm {
@@ -159,18 +159,18 @@ export function consolidatePreview(raw: unknown): ConsolidatePreview {
   const problems: string[] = []
   if (mirrored.length)
     problems.push(
-      `${plural(mirrored.length, 'collection')} contain a mirrored scope — Execute would be refused.`,
+      `${pluralize(mirrored.length, 'collection')} contain a mirrored scope — Execute would be refused.`,
     )
   if (blocking.length)
     problems.push(
-      `${plural(blocking.length, 'collection')} still shared with another, unrelated connection — Execute would be refused.`,
+      `${pluralize(blocking.length, 'collection')} still shared with another, unrelated connection — Execute would be refused.`,
     )
   if (running.length)
     problems.push(
-      `${plural(running.length, 'connection')} in this family have a crawl queued or running (${running.join(', ')}) — Execute would be refused.`,
+      `${pluralize(running.length, 'connection')} in this family have a crawl queued or running (${running.join(', ')}) — Execute would be refused.`,
     )
   return {
-    summary: `Would fold ${plural(sources.length, 'collection')} (${plural(files, 'document')} total)${connections.length > 1 ? ` across ${connections.length} connections` : ''} into ${targetLabel}.`,
+    summary: `Would fold ${pluralize(sources.length, 'collection')} (${pluralize(files, 'document')} total)${connections.length > 1 ? ` across ${connections.length} connections` : ''} into ${targetLabel}.`,
     problems,
     sources: sources.length,
   }
@@ -194,13 +194,13 @@ export function mergePreview(raw: unknown, name: string): MergePreview {
     }
   if (blocking.length)
     return {
-      text: `${plural(blocking.length, 'scope collection')} still shared with a connection outside this merge — merging would be refused.`,
+      text: `${pluralize(blocking.length, 'scope collection')} still shared with a connection outside this merge — merging would be refused.`,
       siblings: siblings.length,
       ok: false,
     }
   const scopes = siblings.reduce<number>((sum, s) => sum + num(rec(s).scopes_moved), 0)
   return {
-    text: `This will fold ${plural(siblings.length, 'sibling connection')} (${plural(scopes, 'scope')} total) into "${name}", carrying over their crawl and claim extraction progress. This cannot be undone.`,
+    text: `This will fold ${pluralize(siblings.length, 'sibling connection')} (${pluralize(scopes, 'scope')} total) into "${name}", carrying over their crawl and claim extraction progress. This cannot be undone.`,
     siblings: siblings.length,
     ok: true,
   }

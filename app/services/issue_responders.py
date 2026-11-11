@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -68,6 +68,28 @@ def tracker_refusal(row: Mapping[str, Any]) -> str | None:
     return None
 
 
+def sees_report(responder: Responder, row: Mapping[str, Any]) -> bool:
+    from src.issue_privacy import issue_right
+
+    right = issue_right(row)
+    if right is None or responder.kind != "group" or responder.id == DEFAULT_RESPONDER_ID:
+        return True
+    return next(_holders(responder.group_id, row), None) is not None
+
+
+def _holders(group_id: str | None, row: Mapping[str, Any]) -> Iterator[str]:
+    if not group_id:
+        return
+    from src.issue_participants import may_see
+    from src.repositories import user_group_members_repo
+    from src.service_accounts import is_person
+
+    for member in user_group_members_repo().list_members_for_group(group_id):
+        member_id = str(member["id"])
+        if member.get("active") is not False and is_person(member) and may_see(row, member_id):
+            yield member_id
+
+
 def reassign_choices(
     rubric: Rubric, row: Mapping[str, Any], current_id: str | None, *, retry_tracker: bool = False
 ) -> list[Responder]:
@@ -77,6 +99,7 @@ def reassign_choices(
         for r in live_targets(rubric)
         if (r.id != current_id or (retry_tracker and r.kind == "support_tracker"))
         and (r.kind != "support_tracker" or tracker_ok)
+        and sees_report(r, row)
     ]
 
 
@@ -276,27 +299,10 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
 
 
 def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
-    if not group_id:
-        return []
-    from app.auth.super_admin import holds_right
-    from app.resource_types import ResourceType
-    from src.issue_privacy import issue_right
-    from src.repositories import user_group_members_repo
-    from src.service_accounts import is_person
-
-    right = issue_right(row)
     from app.notifications import admin_recipients
 
     admins = {str(r["id"]) for r in admin_recipients()}
-    out: list[str] = []
-    for member in user_group_members_repo().list_members_for_group(group_id):
-        member_id = str(member["id"])
-        if member.get("active") is False or not is_person(member) or member_id in admins:
-            continue
-        if right is not None and not holds_right(member_id, ResourceType(right)):
-            continue
-        out.append(member_id)
-    return out
+    return [member_id for member_id in _holders(group_id, row) if member_id not in admins]
 
 
 def _payload(row: Mapping[str, Any], responder: Responder, version: int) -> dict[str, Any]:

@@ -76,8 +76,8 @@ class World:
 
     def conversation(self, thread, *, topic, succeeded, used_item, source="chat"):
         self._exec(
-            "INSERT INTO session_facets (source, thread_id, conversation_end, extracted_at, model, prompt_version, "
-            "task_succeeded) VALUES (:source, :th, :end, :end, 'm', 3, :ok)",
+            "INSERT INTO session_facets (source, thread_id, conversation_start, conversation_end, extracted_at, model, "
+            "prompt_version, task_succeeded) VALUES (:source, :th, :end, :end, :end, 'm', 3, :ok)",
             source=source,
             th=thread,
             end=NOW - timedelta(days=2),
@@ -310,3 +310,114 @@ def test_pipeline_counts_an_open_proposal_once_however_many_signal_kinds_back_it
         t=NOW - timedelta(days=1),
     )
     assert pipeline(days=7, now=NOW, config={})["proposals_open"] == 2
+
+
+def test_honest_numbers_agree_flag_worse_nodes_and_split_automatic_decisions(w):
+    from src.corporate_memory.impact import compute_impact
+
+    w.taxonomy()
+    w.topic_run({1: "bench questions", 3: "invoices"})
+    for i in range(10):
+        w.conversation(f"with{i}", topic=1, succeeded=i < 3, used_item=True)
+        w.conversation(f"without{i}", topic=1, succeeded=i < 9, used_item=False)
+    w.conversation("small", topic=3, succeeded=True, used_item=True)
+    w.conversation("small-without", topic=3, succeeded=False, used_item=False)
+    w._exec(
+        "INSERT INTO memory_item_revisions (id, item_id, revision, title, statement, scope) "
+        "VALUES ('m_used-1', 'm_used', 1, 'Fiscal year starts in April', 's', 'all')"
+    )
+    w._exec(
+        "INSERT INTO memory_items (id, status, current_revision, provenance) "
+        "VALUES ('m_searched', 'active', 1, 'proposal')"
+    )
+    w._exec(
+        "INSERT INTO memory_item_usage (source, thread_id, item_id, revision, kind, first_seen_at) "
+        "VALUES ('chat', 'with0', 'm_searched', 1, 'retrieved', :t)",
+        t=NOW - timedelta(days=40),
+    )
+    w._exec(
+        "INSERT INTO session_topic_findings (id, node_id, kind, window_start, window_end, metrics, status, "
+        "detected_at, updated_at) VALUES ('f1', 'reporting', 'repeated_teaching', :s, :t, "
+        "CAST(:m AS jsonb), 'open', :t, :t)",
+        s=NOW - timedelta(days=30),
+        t=NOW - timedelta(days=1),
+        m=json.dumps({"teaching_signals": 9, "multiple": 2.22}),
+    )
+    for status, decision in (("applied", "auto"), ("applied", "auto"), ("applied", "review"), ("rejected", "auto")):
+        w.proposal(status=status)
+        w._exec("UPDATE improvement_proposals SET policy_decision = :d WHERE id = :id", d=decision, id=f"p{w.n}")
+
+    plain = compute_impact(days=14, now=NOW)
+    assert "honest_numbers" not in plain and "comparable" not in plain["categories"][0]
+    body = compute_impact(days=14, now=NOW, honest=True, findings_on=True)
+    assert (body["conversations_attributed"], body["items_delivered"], body["items_reached"]) == (11, 1, 2)
+    assert (body["proposals_applied"], body["proposals_applied_auto"], body["proposals_rejected_auto"]) == (3, 2, 1)
+    category = {n["node_id"]: n for n in body["categories"]}
+    assert (category["reporting"]["comparable"], category["reporting"]["worse_with_items"]) == (True, True)
+    assert category["reporting"]["findings"] == [
+        {
+            "id": "f1",
+            "node_id": "reporting",
+            "kind": "repeated_teaching",
+            "metrics": {"teaching_signals": 9, "multiple": 2.22},
+        }
+    ]
+    topic = {n["node_id"]: n for n in body["topics"]}
+    assert [f["id"] for f in topic["bench questions"]["findings"]] == ["f1"]
+    assert (category["reporting"]["items"], category["reporting"]["items_total"]) == (
+        [{"id": "m_used", "title": "Fiscal year starts in April"}],
+        1,
+    )
+    assert (category["billing"]["comparable"], category["billing"]["worse_with_items"]) == (False, False)
+    assert "findings" not in category["billing"]
+
+
+def test_an_exact_fifteen_point_gap_is_flagged():
+    from src.corporate_memory.impact import _worse
+
+    node = {"attributed": 20, "attributed_succeeded": 11, "unattributed": 10, "unattributed_succeeded": 7}
+    assert _worse(node)
+    assert not _worse({**node, "unattributed_succeeded": 6})
+
+
+def test_a_gap_that_only_the_topic_mix_makes_is_not_flagged():
+    from src.corporate_memory.impact import _holds_within_topics
+
+    def rows(topic, attributed, succeeded):
+        return [
+            {
+                "source": "chat",
+                "thread_id": f"{topic}{attributed}{i}",
+                "attributed": attributed,
+                "task_succeeded": i < succeeded,
+                "topic_id": topic,
+                "cluster_id": None,
+                "cluster_is_misc": False,
+            }
+            for i in range(10)
+        ]
+
+    hard_mostly_reached = rows("hard", True, 2) + rows("hard", True, 2) + rows("hard", False, 2)
+    easy_mostly_not = rows("easy", True, 9) + rows("easy", False, 9) + rows("easy", False, 9)
+    assert not _holds_within_topics(hard_mostly_reached + easy_mostly_not)
+    assert _holds_within_topics(rows("hard", True, 2) + rows("hard", False, 5))
+
+
+def test_judgement_counts_decisions_made_without_a_reviewer_apart(w):
+    from src.repositories import improvement_proposals_repo
+
+    for status, decision in (("applied", "auto"), ("applied", "review"), ("rejected", "withdrawn")):
+        w.proposal(status=status)
+        w._exec("UPDATE improvement_proposals SET policy_decision = :d WHERE id = :id", d=decision, id=f"p{w.n}")
+    rows = improvement_proposals_repo().judgement_since(NOW - timedelta(days=7), reader=MemoryReader.organisation())
+    assert rows == [
+        {
+            "signal_kind": "user_taught",
+            "approved_as_is": 2,
+            "approved_edited": 0,
+            "rejected": 1,
+            "open": 0,
+            "approved_auto": 1,
+            "rejected_auto": 1,
+        }
+    ]

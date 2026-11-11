@@ -18,6 +18,11 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
 - `/admin/users` — accounts: who has signed in, their groups, per-user
   detail pages (where an admin can also edit the person's display name).
 - `/admin/tokens` — API tokens (PATs) across the instance.
+- `/admin/service-accounts/{id}` — one service account (when service
+  accounts for automations is on; its name on `/admin/users` opens it): owner
+  group, purpose, its groups and grants, and its tokens with what each can do
+  and when it expires. Edit, deactivate, mint a token (read-only by default)
+  and revoke one here.
 
 ### Data
 
@@ -53,6 +58,10 @@ who receives it:
 - `/admin/access/resources` — Access by resource: every grantable thing with
   the groups that hold it; open one to change a group's tier, revoke a grant
   or share it with more groups.
+- `/admin/access/people` — Access by person: pick a person to see the groups
+  they are in and everything those groups let them use, with the group each
+  one comes through. **View as them** opens the product read-only as that
+  person; exiting returns to the same person here.
 - `/admin/access` — the groups workspace: members and grants side by side.
   A person's page (`/admin/users/<id>`) answers "what
   exactly does this user see?". The by-resource view now lives at
@@ -110,15 +119,17 @@ who receives it:
     kind of signal, and whether retrieval is on the lexical fallback.
   - Impact (`/admin/improvement/impact`, admins only): proposals created and
     approved, the share their memory checks verified, items delivered, and the
-    success rate of chat and analyst conversations that used an item beside
-    comparable ones that did not, per Conversation Theme, Category and Topic.
-  - With the `improvement_five_tabs` switch on there are five tabs: Conflicts
+    success rate of chat and analyst conversations an item reached beside ones
+    none reached (in the same Topics when topic clustering has an active run),
+    per Conversation Theme, Category and Topic. This is not a measure of effect:
+    who an item reaches isn't random.
+  - Unless the `improvement_five_tabs` switch is off there are five tabs: Conflicts
     is Review filtered on the Resolve conflict action (an Items involved
     column appears), and Loop health and Impact are one Health & impact tab
     (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
     old Conflicts and Impact paths redirect there.
   - Topic Findings (`/admin/improvement/findings`, admins only, while
-    `session_analysis.findings.enabled` is on): the Conversation Topics and
+    session analysis is on): the Conversation Topics and
     Categories a daily check found with low success, recurring missing
     knowledge or repeated teaching, open ones apart from closed ones. Dismiss
     one from its row; a finding closes itself once its condition stays clear
@@ -243,6 +254,11 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   good/bad call, with a queue fed by the analysis pipeline's own flags. A
   filter set can be saved by name and re-applied from the Saved view control.
 - `/admin/chat` — web-chat session transcripts.
+- `/admin/app-usage` — the Apps tab of the Activity center: how often each app was
+  opened, by how many different people, and when it was last opened, for a window
+  of today (since midnight UTC) to 365 days, with search, an owner and an opened filter and ordering.
+  Counts only, no names. Hidden until the app opens switch is on; answers 404 while
+  it is off.
 - `/admin/adoption` — adoption overview per user.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the

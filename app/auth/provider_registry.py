@@ -3,11 +3,8 @@
 
 ``auth.providers`` in instance.yaml (env override ``AGNES_AUTH_PROVIDERS``,
 comma-separated) narrows which login methods this instance offers. Unset =
-every available provider EXCEPT ``email``: the magic link's ``GET /auth/
-email/verify`` consumes its single-use token on the request, so a corporate
-mail scanner that opens the link before the human clicks silently burns it —
-a structural UX flaw the magic link should never be handed to a user by
-default. Every other provider (google/password/keboola/microsoft) keeps the
+every available provider EXCEPT ``email``. Every other
+provider (google/password/keboola/microsoft) keeps the
 original "offered when configured" default; an operator who wants the magic
 link back adds ``email`` to ``auth.providers`` explicitly (``**BREAKING**``:
 an instance that relied on the implicit offering must do this after

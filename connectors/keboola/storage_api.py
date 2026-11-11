@@ -31,6 +31,7 @@ Storage API reference:
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import gzip
 import io
@@ -167,6 +168,51 @@ SPILL_DIR_PREFIX = "kbc-spill-"
 # ``kbc-slice-`` (the per-call sliced-CSV download dir in ``_download_sliced``
 # below) and ``kbc-spill-`` (the DuckDB spill dirs described above).
 _SCRATCH_PREFIXES = ("kbc-export-", "kbc-slice-", SPILL_DIR_PREFIX)
+SCRATCH_OWNER_LOCK = ".owner.lock"
+
+
+@contextlib.contextmanager
+def hold_scratch_owner_lock(scratch_dir: str):
+    import fcntl
+
+    lock_path = os.path.join(scratch_dir, SCRATCH_OWNER_LOCK)
+    staged = f"{lock_path}.{os.getpid()}.tmp"
+    fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.rename(staged, lock_path)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _scratch_owner_gone(scratch_dir: str) -> bool | None:
+    import fcntl
+
+    try:
+        fd = os.open(os.path.join(scratch_dir, SCRATCH_OWNER_LOCK), os.O_RDWR)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        logger.warning(
+            "Cannot probe the owner lock of scratch dir %s, keeping it until the lock can be probed or no sync runs and it is removed by hand: %s",
+            scratch_dir,
+            e,
+        )
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        if not isinstance(e, BlockingIOError):
+            logger.warning(
+                "Cannot probe the owner lock of scratch dir %s, keeping it until the lock can be probed or no sync runs and it is removed by hand: %s",
+                scratch_dir,
+                e,
+            )
+        return False
+    finally:
+        os.close(fd)
+    return True
 
 
 def sweep_orphaned_scratch(
@@ -190,11 +236,6 @@ def sweep_orphaned_scratch(
     never runs. Without a sweep these accumulate on the data disk until it
     fills and *every* subsequent sync fails on ENOSPC — a self-reinforcing
     failure that otherwise needs a manual ``rm`` to break.
-
-    Age-gated: a dir whose mtime is within ``max_age_seconds`` is left alone
-    so a concurrent in-flight export (e.g. another container) is never swept
-    out from under itself. Threshold defaults to ``AGNES_SCRATCH_MAX_AGE_SEC``
-    (1h) — comfortably longer than any single table export.
 
     ``root`` defaults to :func:`get_temp_root`; ``None`` (AGNES_TEMP_DIR unset)
     is a no-op since the system ``/tmp`` is cleared on reboot anyway.
@@ -220,16 +261,19 @@ def sweep_orphaned_scratch(
             age = now - entry.stat().st_mtime
         except OSError:
             continue
-        if age < max_age_seconds:
+        owner_gone = _scratch_owner_gone(entry.path)
+        if owner_gone is False:
+            continue
+        if owner_gone is None and age < max_age_seconds:
             continue
         try:
             shutil.rmtree(entry.path)
             removed += 1
             logger.info(
-                "Swept orphaned scratch dir %s (age %.0fs >= %.0fs threshold)",
+                "Swept orphaned scratch dir %s (age %.0fs, %s)",
                 entry.name,
                 age,
-                max_age_seconds,
+                "owner process gone" if owner_gone else f">= {max_age_seconds:.0f}s threshold",
             )
         except OSError as e:
             logger.warning("Failed to sweep orphaned scratch %s: %s", entry.path, e)
@@ -241,22 +285,12 @@ def sweep_orphaned_scratch(
 def warn_if_scratch_survived(path: str) -> None:
     """Log a warning if a ``kbc-export-*`` staging dir is still present after
     its owning ``with tempfile.TemporaryDirectory(...)`` block exited.
-
-    Callers pass ``ignore_cleanup_errors=True`` to that context manager so a
-    cleanup failure never masks the export's real exception — but that flag
-    silently swallows the failure too, so a leaked dir was previously
-    indistinguishable from a hard-kill orphan and the only operator-visible
-    signal was the disk slowly filling (see PROD incident 2026-07-16: two
-    12 GiB dirs survived with nothing in the logs explaining why). This makes
-    that failure mode visible; :func:`sweep_orphaned_scratch` still owns
-    actual reclamation once the age threshold passes.
     """
     if os.path.isdir(path):
         logger.warning(
             "kbc-export scratch dir %s still present after TemporaryDirectory "
             "cleanup (ignore_cleanup_errors swallowed the failure) — it will "
-            "be reclaimed by the next sweep_orphaned_scratch() pass once it "
-            "ages past AGNES_SCRATCH_MAX_AGE_SEC",
+            "be reclaimed by a later sweep_orphaned_scratch() pass",
             path,
         )
 
@@ -1591,11 +1625,14 @@ class KeboolaStorageClient:
 
         header_columns = self._resolve_sliced_header_columns(table_id=table_id, export_filter=export_filter)
 
-        with tempfile.TemporaryDirectory(
-            prefix="kbc-slice-",
-            dir=get_temp_root(),
-            ignore_cleanup_errors=True,
-        ) as tmpdir:
+        with (
+            tempfile.TemporaryDirectory(
+                prefix="kbc-slice-",
+                dir=get_temp_root(),
+                ignore_cleanup_errors=True,
+            ) as tmpdir,
+            hold_scratch_owner_lock(tmpdir),
+        ):
             slice_paths: List[Path] = []
             for i, entry in enumerate(entries):
                 surl = entry.get("url")

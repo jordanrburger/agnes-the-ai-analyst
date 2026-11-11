@@ -32,9 +32,8 @@ def users(pg_engine_with_schema):
 
 
 @pytest.fixture
-def sessions_repo_bound(repo, users, monkeypatch):
+def sessions_repo_bound(repo, monkeypatch):
     monkeypatch.setattr(ingest_module, "client_sessions_repo", lambda: repo)
-    monkeypatch.setattr(ingest_module, "users_repo", lambda: users)
 
 
 def _all(name, user=PERSON):

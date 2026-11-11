@@ -33,7 +33,9 @@ from connectors.keboola.parquet_io import (
     apply_schema_to_table,
     convert_date_columns_to_date32,
     csv_to_parquet,
+    mark_timestamp_checked,
     normalise_decimal_values,
+    timestamp_reload_columns,
     warn_invalid_decimals,
     _convert_column,
 )
@@ -250,7 +252,17 @@ def _publish_empty(parquet_path: Path, schema: pa.Schema, table_id: str) -> int:
     return 0
 
 
-def extract_incremental(
+def _timestamp_marker(parquet_path: Path) -> Path:
+    return parquet_path.parent / f"{parquet_path.stem}.timestamp_checked"
+
+
+def extract_incremental(*args, **kwargs):
+    result = _extract_incremental(*args, **kwargs)
+    mark_timestamp_checked(_timestamp_marker(kwargs["parquet_path"]))
+    return result
+
+
+def _extract_incremental(
     *,
     table_config: Dict[str, Any],
     parquet_path: Path,
@@ -330,6 +342,7 @@ def extract_incremental(
                 f"refusing to merge or republish without it"
             )
         rebuild_columns = decimal_layout_mismatch(stored_schema, pyarrow_schema)
+        rebuild_columns += timestamp_reload_columns(_timestamp_marker(parquet_path), [parquet_path], pyarrow_schema)
 
     with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as tmp:
         csv_path = Path(tmp.name)
@@ -337,7 +350,7 @@ def extract_incremental(
     try:
         if rebuild_columns:
             logger.info(
-                "incremental: %s changes numeric storage layout for column(s) %s; downloading the whole table",
+                "incremental: %s changes storage layout for column(s) %s; downloading the whole table",
                 table_id,
                 rebuild_columns,
             )

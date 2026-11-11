@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { BuilderMessage } from '../../patterns'
 import { EMPTY_DRAFT, type PackageDraft } from './draft'
+import { pluralWord } from '../../patterns/pluralize'
 
 const DRAFT_KEY = 'agnes_pkg_builder_draft_v1'
 
@@ -83,7 +84,7 @@ export function resumeParkedPackage(parked: ParkedPackage, registry: string[]): 
 
 export function returnNote(added: number): string {
   return added > 0
-    ? `Back in your package, and the ${added === 1 ? 'table' : `${added} tables`} you just registered ${added === 1 ? 'is' : 'are'} added below.`
+    ? `Back in your package, and the ${added === 1 ? 'table' : `${added} tables`} you just registered ${pluralWord(added, 'is', 'are')} added below.`
     : 'Back in your package — nothing you typed was lost. Nothing new was registered, so there is nothing to add yet.'
 }
 

@@ -36,7 +36,6 @@ background path is a no-op and the self-heal keeps its in-process cooldown.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -51,9 +50,6 @@ logger = logging.getLogger(__name__)
 # new one. Fixed on purpose (no config knob): it bounds how long a Workspace
 # removal keeps granting access in Agnes.
 RESYNC_INTERVAL_SECONDS = 15 * 60
-
-_SUBJECT_ENV = "GOOGLE_ADMIN_SDK_SUBJECT"
-_MOCK_ENV = "GOOGLE_ADMIN_SDK_MOCK_GROUPS"
 
 _lock = threading.Lock()
 # user_id -> monotonic time before which this process will not schedule again.
@@ -110,7 +106,9 @@ def _process_state(source: str) -> tuple[dict[str, float], set[str]]:
 
 def google_sync_configured() -> bool:
     """Same gate the on-denial self-heal has always used."""
-    return _SUBJECT_ENV in os.environ or _MOCK_ENV in os.environ
+    from app.auth.group_sources import google_config
+
+    return google_config.load().enabled
 
 
 def _get_executor(source: str = GOOGLE_SOURCE) -> ThreadPoolExecutor:
@@ -361,8 +359,15 @@ def write_snapshot(user_id: str, group_ids: list[str], fetch_started_at: datetim
     On Postgres the write is refused (returns ``False``) when a snapshot whose
     fetch started later is already applied — last fetch wins, whichever of the
     four callers wrote it. ``fetch_started_at is None`` only on DuckDB, where
-    it is the plain replace it always was.
+    it is the plain replace it always was. Refused as well once an admin has
+    turned the managed source off, so a fetch in flight at that moment cannot
+    write memberships back after the purge.
     """
+    from app.auth.group_sources import google_config
+
+    cfg = google_config.load()
+    if cfg.managed and not cfg.enabled:
+        return False
     if fetch_started_at is None:
         from src.repositories import user_group_members_repo
 
@@ -399,6 +404,8 @@ def _google_apply(user_id: str, email: str) -> str:
     from app.auth.group_sync import apply_user_groups
 
     result = apply_user_groups(user_id, email, None, clear_on_denied=True)
+    if result.user_gone:
+        return "user_gone"
     if result.applied:
         return "applied"
     if result.superseded:
@@ -424,7 +431,7 @@ def _google_spec() -> SourceSpec:
         ineligible_outcome="not_google",
         apply=_google_apply,
         synced_names=_google_sync_names,
-        audited_outcomes=frozenset({"applied", "denied"}),
+        audited_outcomes=frozenset({"applied", "denied", "user_gone"}),
         audit_params=lambda trigger, added, removed, outcome: {
             "trigger": trigger,
             "added": added,

@@ -22,7 +22,7 @@ SYSTEM_PROMPT = (
     "to do. Write in the language of the document unless the request says otherwise. Answer as JSON: `summary` is "
     "the Markdown to put at the top of the document, written the way the request asks (by default one short "
     "paragraph); `reply` is a short plain-text note saying what you wrote. Write Markdown only: never raw HTML, "
-    "front matter, footnotes or diagram blocks; write links only as [text](address), never as reference-style links or <angle-bracket> addresses. A link may only use a web address that the person wrote in the "
+    "front matter, footnotes or diagram blocks; formulas are supported: write one as $...$ inline or $$...$$ on its own lines, and keep a currency amount as plain text or write it as \\$5; write links only as [text](address), never as reference-style links or <angle-bracket> addresses. A link may only use a web address that the person wrote in the "
     "request or that the document already links to. If the request cannot be answered with a summary, put your "
     "answer in `reply` and leave `summary` empty."
 )
@@ -100,7 +100,7 @@ def _parse(result: Any, *, known: set[str], person: str, slides: bool) -> tuple[
     reply = result.get("reply")
     if not isinstance(reply, str):
         raise ProposalRejected("the model did not answer in the expected shape")
-    reply = reply.strip()[: core.MAX_REPLY_CHARS]
+    reply = core.clip_reply(reply)
     summary = validate_summary(result.get("summary"), known=known, person=person, slides=slides)
     if not summary and not reply:
         raise ProposalRejected("the model returned no answer")

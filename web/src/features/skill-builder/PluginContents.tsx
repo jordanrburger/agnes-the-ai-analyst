@@ -5,8 +5,9 @@ import { Segmented } from '../../patterns/Segmented'
 import { DropZone } from './DropZone'
 import { FieldProblem } from './FieldProblem'
 import { FileCard } from './FileCard'
-import { MAX_BUNDLE_BYTES, fmtSize, type PluginSource } from './model'
+import { MAX_BUNDLE_BYTES, type PluginSource } from './model'
 import { fieldId, type SkillBuilder } from './useSkillBuilder'
+import { formatBytes } from '../../patterns/numberFormat'
 
 export function PluginContents({ builder }: { builder: SkillBuilder }) {
   const { draft, bundle, problems, setPluginSource, takeFile, askRemoveFile } = builder
@@ -82,14 +83,14 @@ export function PluginContents({ builder }: { builder: SkillBuilder }) {
           {bundle ? (
             <FileCard
               name={bundle.name}
-              meta={`${fmtSize(bundle.size)} · ready to check`}
+              meta={`${formatBytes(bundle.size)} · ready to check`}
               onRemove={askRemoveFile}
               onReplace={takeFile}
             />
           ) : (
             <DropZone
               lead="Drop the plugin .zip here"
-              notes={[`.zip · up to ${fmtSize(MAX_BUNDLE_BYTES)}`]}
+              notes={[`.zip · up to ${formatBytes(MAX_BUNDLE_BYTES)}`]}
               onFile={takeFile}
             />
           )}

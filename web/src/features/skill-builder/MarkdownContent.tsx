@@ -6,9 +6,10 @@ import { HintedField } from './HintedField'
 import { FieldProblem } from './FieldProblem'
 import { problemText } from './problemText'
 import { FileCard } from './FileCard'
-import { MAX_MD_BYTES, bodyCount, filePreview, fmtSize, lineCount, type BodyMode } from './model'
+import { MAX_MD_BYTES, bodyCount, filePreview, lineCount, type BodyMode } from './model'
 import { TYPES } from './types'
 import { fieldId, type SkillBuilder } from './useSkillBuilder'
+import { formatBytes } from '../../patterns/numberFormat'
 
 export function MarkdownContent({ builder }: { builder: SkillBuilder }) {
   const { type, draft, floors, problems, edit, setBodyMode, takeFile, askRemoveFile } = builder
@@ -36,7 +37,7 @@ export function MarkdownContent({ builder }: { builder: SkillBuilder }) {
           <>
             <FileCard
               name={source.name}
-              meta={`${fmtSize(source.size)} · ${lineCount(draft.body)}${source.edited ? ' · edited here' : ''}`}
+              meta={`${formatBytes(source.size)} · ${lineCount(draft.body)}${source.edited ? ' · edited here' : ''}`}
               preview={filePreview(draft.body)}
               onRemove={askRemoveFile}
               onReplace={takeFile}
@@ -55,7 +56,7 @@ export function MarkdownContent({ builder }: { builder: SkillBuilder }) {
               lead="Drop your .md file here"
               notes={[
                 'A name / description frontmatter block fills in step 1 for you.',
-                `.md, .markdown or .txt · up to ${fmtSize(MAX_MD_BYTES)}`,
+                `.md, .markdown or .txt · up to ${formatBytes(MAX_MD_BYTES)}`,
               ]}
               onFile={takeFile}
             />

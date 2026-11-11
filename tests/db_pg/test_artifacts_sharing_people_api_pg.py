@@ -14,6 +14,7 @@ import threading
 import pytest
 import sqlalchemy as sa
 
+from tests._page_refusal import refused_with
 from tests.artifacts.fakes import FakeObjectStore
 
 pytestmark = pytest.mark.pg_only
@@ -93,6 +94,24 @@ def test_put_users_end_state(env):
     cleared = c.put(_url(env), json={"users": []}, headers=tok)
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["users"] == []
+    assert _user_levels(env["pub"]["id"]) == {}
+
+
+def test_put_with_a_stale_share_generation_writes_nothing(env):
+    c, tok = env["c"], env["tok"]
+    seen = c.get(_url(env), headers=tok).json()["share_generation"]
+    assert (
+        c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    )
+
+    stale = c.put(_url(env), json={"users": [], "expected_share_generation": seen}, headers=tok)
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"] == "share_changed_since"
+    assert _user_levels(env["pub"]["id"]) == {"bob1": "read"}
+
+    current = c.get(_url(env), headers=tok).json()["share_generation"]
+    fresh = c.put(_url(env), json={"users": [], "expected_share_generation": current}, headers=tok)
+    assert fresh.status_code == 200, fresh.text
     assert _user_levels(env["pub"]["id"]) == {}
 
 
@@ -766,9 +785,9 @@ def test_the_spa_shell_hides_an_artifact_the_caller_cannot_read(env):
     c, tok = env["c"], env["tok"]
     pid = env["pub"]["id"]
     bob = {**_auth(create_access_token("bob1", "bob@test.com")), "Accept": "text/html"}
-    assert c.get(f"/artifacts/{pid}", headers=bob).status_code == 404
+    assert refused_with(c, f"/artifacts/{pid}", headers=bob) == 404
     owner = c.get(f"/artifacts/{pid}", headers=tok)
     assert owner.status_code == 200 and 'id="agnes-spa"' in owner.text
     r = c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok)
     assert r.status_code == 200, r.text
-    assert c.get(f"/artifacts/{pid}", headers=bob).status_code == 200
+    assert refused_with(c, f"/artifacts/{pid}", headers=bob) is None

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { Plus } from '@keboola/design/icons'
 import { createContext, useContext } from 'react'
@@ -24,7 +25,7 @@ export function NewArtifactButton() {
     )
   return (
     <Button asChild variant="primary" size="small">
-      <a href={NEW_ARTIFACT_PATH}>{label}</a>
+      <AppLink href={NEW_ARTIFACT_PATH}>{label}</AppLink>
     </Button>
   )
 }
@@ -32,7 +33,7 @@ export function NewArtifactButton() {
 export function NewReportButton() {
   return (
     <Button asChild variant="secondary" size="small">
-      <a href={NEW_REPORT_PATH}>New report</a>
+      <AppLink href={NEW_REPORT_PATH}>New report</AppLink>
     </Button>
   )
 }

@@ -35,6 +35,7 @@ import {
   startSessionStatus,
   useStatusVersion,
 } from './sessionStatus'
+import { pluralize } from '../../patterns/pluralize'
 
 export const RAIL_SESSIONS_KEY = ['chat', 'sessions'] as const
 const CHATS_OVERVIEW_KEY = ['chats', 'overview'] as const
@@ -64,6 +65,13 @@ const INDICATOR_SHAPE: Partial<Record<Indicator, string>> = {
   error: 'octagon-alert',
 }
 const EMPTY: SessionRow[] = []
+
+const SURFACE_BADGE = new Map<string, string>([
+  ['slack_dm', 'Slack'],
+  ['slack_thread', 'Slack'],
+  ['teams_dm', 'Teams'],
+  ['teams_thread', 'Teams'],
+])
 
 function storedChatsCollapsed() {
   try {
@@ -183,9 +191,9 @@ function ChatRow({
         ) : null}
         <span className="cloud-chat-list-label">{title}</span>
         {indicator ? <StatusDot indicator={indicator} onAvatar={!!avatarKind} /> : null}
-        {s.surface === 'slack_dm' || s.surface === 'slack_thread' ? (
+        {s.surface && SURFACE_BADGE.has(s.surface) ? (
           <span className="cloud-chat-surface-badge" aria-hidden="true">
-            Slack
+            {SURFACE_BADGE.get(s.surface)}
           </span>
         ) : s.unattended ? (
           <span className="chat-origin-badge" aria-hidden="true">
@@ -507,7 +515,7 @@ export function RailHistory({
                   data-attention={attentionAttr}
                   aria-label={
                     attentionCount > 0
-                      ? `Chats, ${attentionCount}${attentionCount === 1 ? ' needs' : ' need'} you`
+                      ? `Chats, ${pluralize(attentionCount, 'needs', 'need')} you`
                       : undefined
                   }
                   onClick={() => {

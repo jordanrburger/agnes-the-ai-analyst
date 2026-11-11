@@ -121,6 +121,7 @@ class WorkflowWatchPgRepository:
                 sa.text(
                     "SELECT DISTINCT w.owner_user_id FROM workflow_watch_items i "
                     "JOIN workflows w ON w.artifact_id = i.artifact_id "
+                    "JOIN artifacts a ON a.id = i.artifact_id AND a.import_state IS NULL "
                     "WHERE i.handled_at IS NULL AND i.created_at <= :cutoff AND w.owner_user_id IS NOT NULL "
                     "ORDER BY w.owner_user_id LIMIT :limit"
                 ),
@@ -130,10 +131,10 @@ class WorkflowWatchPgRepository:
 
     _ITEMS = (
         "SELECT i.run_id, i.artifact_id, i.outcome, i.created_at, i.batch_key, i.generation, r.state AS run_state, r.error, "
-        "w.paused_reason, a.title FROM workflow_watch_items i "
+        "w.paused_reason, a.title, a.status AS artifact_status FROM workflow_watch_items i "
         "JOIN workflows w ON w.artifact_id = i.artifact_id "
         "JOIN workflow_runs r ON r.id = i.run_id "
-        "LEFT JOIN artifacts a ON a.id = i.artifact_id "
+        "JOIN artifacts a ON a.id = i.artifact_id AND a.import_state IS NULL "
         "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL "
     )
 
@@ -148,6 +149,7 @@ class WorkflowWatchPgRepository:
                     sa.text(
                         "SELECT i.batch_key FROM workflow_watch_items i "
                         "JOIN workflows w ON w.artifact_id = i.artifact_id "
+                        "JOIN artifacts a ON a.id = i.artifact_id AND a.import_state IS NULL "
                         "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL AND i.batch_key IS NOT NULL "
                         "GROUP BY i.batch_key ORDER BY MAX(COALESCE(i.last_attempt_at, '-infinity'::timestamptz)), "
                         "MIN(i.created_at), i.batch_key LIMIT :n"

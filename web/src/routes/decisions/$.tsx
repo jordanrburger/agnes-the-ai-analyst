@@ -7,12 +7,24 @@ import { decisionsApi } from '../../features/decisions/api'
 import { BindingNote, ProvenanceSection, StatementSection } from '../../features/decisions/sections'
 import { statusBadge } from '../../features/decisions/status'
 import { DECISIONS_PATH, type Decision } from '../../features/decisions/types'
+import { knowledgeStatus } from '../../features/knowledge/KnowledgeStatus'
+import { decisionMark, NO_AREA } from '../../features/knowledge/decisionGroups'
+import { OpenReports } from '../../features/knowledge/OpenReports'
+import {
+  askAboutDecisionItem,
+  decisionTarget,
+  decisionWaiting,
+} from '../../features/knowledge/DecisionBody'
+import { pageActions, ReportFooter, WaitingOnYou } from '../../features/knowledge/panelParts'
+import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
+import { knowledgeOn, useKnowledgeBack } from '../../features/knowledge/tabs'
 
 export const Route = createFileRoute('/decisions/$')({
   component: DecisionDetailRoute,
 })
 
 function DecisionDetailRoute() {
+  const decisionsBack = useKnowledgeBack('decisions', DECISIONS_PATH)
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => decisionsApi(api), [api])
   const { _splat } = Route.useParams()
@@ -24,25 +36,59 @@ function DecisionDetailRoute() {
   })
 
   const actions = useDecisionActions(client, query.data, bootstrap.user.id)
+  const report = useReportOrAsk(api)
+  const reportable = knowledgeOn(bootstrap)
 
   return (
     <DetailPage<Decision>
       query={query}
       header={(row) => ({
-        eyebrow: 'Decision',
+        eyebrow: reportable ? undefined : 'Decision',
         title: row.title,
-        back: { href: DECISIONS_PATH, label: 'Decisions' },
-        status: statusBadge(row),
-        primaryAction: actions.primaryAction,
-        secondaryAction: actions.secondaryAction,
-        menu: actions.menu,
+        back: decisionsBack,
+        subtitle: reportable ? (row.domain_name ?? NO_AREA) : undefined,
+        status: reportable
+          ? knowledgeStatus(decisionMark(row, true, bootstrap.user.id))
+          : statusBadge(row),
+        ...pageActions({
+          primary: actions.primaryAction,
+          menu: actions.menu,
+          onAsk: () => askAboutDecisionItem('decision', row.title),
+          report: reportable ? report.open : undefined,
+          target: decisionTarget(row),
+          link: window.location.href,
+        }),
       })}
-      notes={(row) => <BindingNote row={row} />}
+      notes={(row) => (
+        <>
+          {reportable ? <OpenReports api={api} target={decisionTarget(row)} /> : null}
+          {reportable && decisionWaiting(row, bootstrap.user.id) ? (
+            <WaitingOnYou>{decisionWaiting(row, bootstrap.user.id)}</WaitingOnYou>
+          ) : null}
+          <BindingNote row={row} />
+        </>
+      )}
       sections={(row) => [
-        { id: 'statement', title: 'Decision', body: <StatementSection row={row} /> },
+        {
+          id: 'statement',
+          title: 'Decision',
+          body: (
+            <>
+              <StatementSection row={row} />
+              <ReportFooter
+                report={reportable ? report.open : undefined}
+                target={decisionTarget(row)}
+              />
+            </>
+          ),
+        },
       ]}
       aside={(row) => [
-        { id: 'provenance', title: 'Provenance', body: <ProvenanceSection row={row} /> },
+        {
+          id: 'details',
+          title: 'Details',
+          body: <ProvenanceSection row={row} viewerId={bootstrap.user.id} />,
+        },
       ]}
       loading="Loading decision…"
       failed={<StateView state="failed" message="Failed to load this decision." />}
@@ -51,6 +97,7 @@ function DecisionDetailRoute() {
       }
     >
       {actions.dialog}
+      {report.dialog}
     </DetailPage>
   )
 }

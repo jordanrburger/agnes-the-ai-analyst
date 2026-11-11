@@ -15,8 +15,10 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from src.grant_access_levels import validate as validate_access_level
+from src.source_anchors import refuse_anchor_grant
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
 from src.grant_scopes import normalize as normalize_scope
+from src.service_accounts import refuse_service_account_right
 
 
 # Maps resource_type string to the per-type FK column name (migration 0013).
@@ -282,6 +284,7 @@ class ResourceGrantsPgRepository:
         *,
         conn: Optional[Connection] = None,
     ) -> str:
+        refuse_anchor_grant(resource_type, resource_id)
         if resource_type == "agent":
             assert_unmanaged(resource_id)
         """Insert a new grant. Returns the assigned id.
@@ -312,6 +315,7 @@ class ResourceGrantsPgRepository:
         access_level = validate_access_level(resource_type, access_level)
         scope = normalize_scope(scope)
         group_id = self._carrier_or(group_id, scope)
+        refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         grant_id = str(uuid4())
         per_type_col = _PER_TYPE_COLUMN.get(resource_type)
 
@@ -400,6 +404,7 @@ class ResourceGrantsPgRepository:
         *,
         conn: Optional[Connection] = None,
     ) -> bool:
+        refuse_anchor_grant(resource_type, resource_id)
         if resource_type == "agent":
             assert_unmanaged(resource_id)
         """Create a grant if it does not already exist, and widen a
@@ -428,6 +433,7 @@ class ResourceGrantsPgRepository:
         """
         scope = normalize_scope(scope)
         group_id = self._carrier_or(group_id, scope)
+        refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         grant_id = str(uuid4())
         per_type_col = _PER_TYPE_COLUMN.get(resource_type)
         params: Dict[str, Any] = {

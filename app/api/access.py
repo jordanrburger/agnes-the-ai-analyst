@@ -15,7 +15,6 @@ for every mutation so an admin's group/grant changes are traceable.
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
@@ -25,7 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
-from app.auth.access import is_user_admin, require_admin
+from app.auth.access import is_user_admin, require_admin, require_admin_not_agent_token
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import (
@@ -52,6 +51,7 @@ from app.auth.super_admin import (
     protected_group_ids,
     remove_super_admin_member,
     require_super_admin,
+    require_super_admin_not_agent_token,
     super_admin_count,
     super_admin_status,
     with_listed_super_admin_membership,
@@ -84,6 +84,9 @@ from src.grant_scopes import normalize as normalize_scope
 from src.grant_sources import ACCESS_PAGE, resolve_source
 from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import section_for as grant_section
+from src.powerbi_sync.names import PREFIX as POWERBI_PREFIX
+from src.powerbi_sync.names import SYNC_CREATOR as POWERBI_SYNC_CREATOR
+from src.powerbi_sync.names import is_reserved as is_powerbi_sync_name
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -100,6 +103,7 @@ from src.repositories import (
 from src.repositories.user_groups import SystemGroupProtected
 from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
+from src.source_anchors import is_anchor_collection
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +152,11 @@ _SYNC_MANAGED_SENTINELS: dict = {
         "the Entra admin center",
     ),
     "system:okta-sync": ("okta_managed_readonly", "Okta group sync", "the Okta admin console"),
+    POWERBI_SYNC_CREATOR: (
+        "powerbi_managed_readonly",
+        "the Power BI row rules sync",
+        "Power BI; the next sync run overwrites any change made here",
+    ),
 }
 
 
@@ -185,9 +194,10 @@ def _sync_managed_reason(g: dict) -> tuple | None:
     if created_by in _SYNC_MANAGED_SENTINELS:
         return _SYNC_MANAGED_SENTINELS[created_by]
     if g.get("is_system"):
+        from app.auth.group_sources import google_config
         from src.db import SYSTEM_ADMIN_GROUP
 
-        admin_email = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip().lower()
+        admin_email = google_config.active().admin_group
         if admin_email and g.get("name") == SYSTEM_ADMIN_GROUP:
             return _SYNC_MANAGED_SENTINELS["system:google-sync"]
     return None
@@ -271,7 +281,9 @@ def _search_corpus_files(q: str, limit: int, scope: ReadScope) -> list[dict]:
     from app.resource_types import _file_meta_line, _owner_emails
     from src.repositories import corpus_files_repo, file_corpora_repo
 
-    files = corpus_files_repo().search_across_corpora(q, limit=limit, scope=scope if scope.sp_active else None)
+    files = corpus_files_repo().search_across_corpora(
+        q, limit=limit, scope=None if scope.reads_all_collections else scope
+    )
     if not files:
         return []
     corpora_repo = file_corpora_repo()
@@ -441,6 +453,7 @@ class AccessOverviewResponse(BaseModel):
     mcp_tool_grants: dict[str, dict[str, Any]]
     families: list[AccessOverviewFamily]
     account_total: int
+    grant_names: dict[str, str] = {}
 
 
 @router.get("/access-overview", response_model=AccessOverviewResponse)
@@ -763,6 +776,11 @@ def access_overview(
             key=lambda s: _family_rank[s.family],
         )
     ]
+    listed_types = {r["type_key"] for r in resources}
+    unlisted = {g["resource_type"] for g in grants} - listed_types
+    granted = {(g["resource_type"], str(g["resource_id"])) for g in grants if g["resource_type"] in unlisted}
+    shown_names = _resource_display_index(unlisted, scope) if granted else {}
+    grant_names = {f"{rt}:{rid}": shown_names[(rt, rid)]["name"] for rt, rid in granted if (rt, rid) in shown_names}
     # Section headers travel separately from the types, so a family with
     # nothing granted still renders as an empty section rather than
     # vanishing — "no capabilities yet" and "no such section" are different
@@ -794,6 +812,7 @@ def access_overview(
         # instance with no MCP sources.
         "mcp_tool_grants": _mcp_tool_grants(),
         "families": families,
+        "grant_names": grant_names,
         # Everyone's reach, at O(1) — see the `member_ids` note above. Also
         # the ceiling for any reach figure the UI prints: no set of groups
         # can reach more people than there are accounts.
@@ -839,7 +858,7 @@ class GroupResponse(BaseModel):
 
 
 class CreateGroupRequest(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=120)
     description: str | None = None
 
 
@@ -867,9 +886,10 @@ def _derive_origin(g: dict) -> str:
     cb = g.get("created_by") or ""
     name = g.get("name") or ""
     if is_system:
+        from app.auth.group_sources import google_config
         from src.db import SYSTEM_ADMIN_GROUP
 
-        admin_email = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip()
+        admin_email = google_config.active().admin_group
         if admin_email and name == SYSTEM_ADMIN_GROUP:
             return "google_sync"
         return "system"
@@ -883,7 +903,9 @@ def _derive_origin(g: dict) -> str:
 def google_group_display_name(name: str, origin: str) -> str:
     if origin != "google_sync" or not name or name in ("Admin", "Everyone"):
         return name
-    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
+    from app.auth.group_sources import google_config
+
+    prefix = google_config.active().group_prefix
     full_local = name.split("@", 1)[0]
     local = full_local
     if prefix and local.lower().startswith(prefix):
@@ -909,8 +931,9 @@ def _mapped_email(g: dict) -> str | None:
     from src.db import SYSTEM_ADMIN_GROUP
 
     if g.get("name") == SYSTEM_ADMIN_GROUP:
-        v = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip()
-        return v or None
+        from app.auth.group_sources import google_config
+
+        return google_config.active().admin_group or None
     return None
 
 
@@ -970,6 +993,14 @@ def _single_group_response(g: dict, user: dict) -> GroupResponse:
 def _reject_reserved_name(name: str) -> None:
     if is_reserved_group_name(name):
         raise HTTPException(status_code=409, detail=f"The name {name.strip()!r} is reserved for the super admin group")
+    if is_powerbi_sync_name(name):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "group_name_reserved",
+                "message": f"Names starting with {POWERBI_PREFIX!r} are reserved for groups the Power BI sync manages.",
+            },
+        )
 
 
 @router.get("/groups", response_model=list[GroupResponse])
@@ -1076,12 +1107,12 @@ async def groups_member_search(
     """
     people = users_repo().search_recent(limit=500, search=q)
     live = [u for u in people if u.get("active", True) is not False]
-    members_repo = user_group_members_repo()
+    memberships = user_group_members_repo().list_groups_with_meta_for_users([str(u["id"]) for u in live])
     per_group: dict[str, list[dict]] = {}
     for u in live:
         label = {"name": u.get("name") or "", "email": u.get("email") or ""}
-        for gid in members_repo.list_groups_for_user(str(u["id"])):
-            bucket = per_group.setdefault(str(gid), [])
+        for row in memberships[str(u["id"])]:
+            bucket = per_group.setdefault(str(row["group_id"]), [])
             if len(bucket) < 3:
                 bucket.append(label)
     return {
@@ -1225,7 +1256,7 @@ async def update_group(
 @router.delete("/groups/{group_id}", status_code=204)
 async def delete_group(
     group_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     repo = user_groups_repo()
@@ -1388,7 +1419,7 @@ async def list_members(
 async def add_member(
     group_id: str,
     payload: AddMemberRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     g = user_groups_repo().get(group_id)
@@ -1424,7 +1455,7 @@ async def add_member(
 async def remove_member(
     group_id: str,
     user_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     # Last-admin guard: refuse to remove anyone from the seeded Admin group
@@ -1570,7 +1601,7 @@ async def list_grants(
 @router.post("/grants/reconcile-everyone-scope")
 async def reconcile_everyone_scope(
     dry_run: bool = False,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
 ):
     """Finish the ``scope='everyone'`` conversion migration 0098 declined.
 
@@ -1663,10 +1694,15 @@ def _live_agent(resource_id: str) -> dict | None:
     return row if row and not row.get("deleted_at") else None
 
 
+def _grantable_corpus_file(resource_id: str) -> dict | None:
+    row = corpus_files_repo().get(resource_id)
+    return None if row is None or is_anchor_collection(str(row.get("corpus_id"))) else row
+
+
 _RESOURCE_LOOKUPS: dict[ResourceType, Callable[[str], Any]] = {
     ResourceType.AGENT: _live_agent,
     ResourceType.COLLECTION: lambda resource_id: file_corpora_repo().get(resource_id),
-    ResourceType.CORPUS_FILE: lambda resource_id: corpus_files_repo().get(resource_id),
+    ResourceType.CORPUS_FILE: _grantable_corpus_file,
     ResourceType.STORE_ENTITY: lambda resource_id: store_entities_repo().get(resource_id),
     ResourceType.MCP_SOURCE: lambda resource_id: mcp_sources_repo().get(resource_id),
     ResourceType.KNOWLEDGE_DIGEST: lambda resource_id: knowledge_digests_repo().get(resource_id),
@@ -1889,7 +1925,7 @@ def _tell_new_curators(domain_id: str, group_id: str) -> bool:
 def create_grant(
     payload: CreateGrantRequest,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     rt, scope = _check_create_grant(payload, user)
@@ -1977,7 +2013,7 @@ class UpdateGrantRequirementRequest(BaseModel):
 async def update_grant_requirement(
     grant_id: str,
     payload: UpdateGrantRequirementRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Update the ``requirement`` enum on an existing grant.
@@ -2199,7 +2235,7 @@ def _finish_delete_grant(grant_id: str, existing: dict, user: dict, conn: duckdb
 @router.delete("/grants/{grant_id}", status_code=204)
 def delete_grant(
     grant_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     existing = _check_delete_grant(grant_id, user)
@@ -2442,7 +2478,7 @@ def _write_batch_compensating(
 def batch_grants(
     payload: GrantBatchRequest,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Create and revoke several grants in one all-or-nothing request.
@@ -2634,7 +2670,7 @@ async def list_user_memberships(
 async def add_user_to_group(
     user_id: str,
     payload: AddUserToGroupRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Add a user to a group from the user-centric page.
@@ -2684,7 +2720,7 @@ async def add_user_to_group(
 async def remove_user_from_group(
     user_id: str,
     group_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Remove a user from a group from the user-centric page.
@@ -2768,7 +2804,7 @@ def list_super_admins(user: dict = Depends(require_super_admin)):
 @router.post("/super-admins", response_model=SuperAdminResponse, status_code=201)
 def add_super_admin(
     payload: AddSuperAdminRequest,
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_super_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Make an existing account a super admin. Only a super admin, and only while super admin mode is on."""
@@ -2795,7 +2831,7 @@ def add_super_admin(
 @router.delete("/super-admins/{user_id}", status_code=204)
 def remove_super_admin(
     user_id: str,
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_super_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Take the role away from a super admin added here. A listed address can only be removed in instance.yaml."""
@@ -3537,6 +3573,14 @@ def my_effective_access(
     # Names come only for grants that reach THIS caller (`grants_rows` is
     # already scoped to them), so a name never names something the caller
     # cannot see. An item that no longer resolves keeps the id-only shape.
+    for gr in grants_rows:
+        if gr["resource_type"] == ResourceType.CORPUS_FILE.value:
+            try:
+                granted_file = corpus_files_repo().get(gr["resource_id"])
+            except Exception:
+                granted_file = None
+            if granted_file:
+                scope = scope.widened_by_file_grant(granted_file["corpus_id"])
     display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}

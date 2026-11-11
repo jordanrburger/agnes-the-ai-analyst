@@ -12,6 +12,7 @@ import {
 } from '../../../features/store-lint/columns'
 import { LintToolbar } from '../../../features/store-lint/Toolbar'
 import type { LintFinding } from '../../../features/store-lint/types'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBTITLE =
   'Advisory craft findings across published skills. Findings never block publication — they flag bloat, weak triggers, and likely duplicates for authors and curators.'
@@ -75,7 +76,7 @@ function StoreLintRoute() {
   })
 
   useEffect(() => {
-    if (findings.error) toast('Failed to load findings: ' + findings.error.message, 'error')
+    if (findings.error) toast('Failed to load findings: ' + humanError(findings.error), 'error')
   }, [findings.error])
 
   const invalidateAll = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY_PREFIX })
@@ -101,7 +102,7 @@ function StoreLintRoute() {
       )
       return invalidateAll()
     },
-    onError: (e: Error) => toast('Audit failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Audit failed: ' + humanError(e), 'error'),
   })
 
   const dismiss = useMutation({
@@ -113,7 +114,7 @@ function StoreLintRoute() {
       toast('Dismissed.', 'success')
       return invalidateAll()
     },
-    onError: (e: Error) => toast('Dismiss failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Dismiss failed: ' + humanError(e), 'error'),
   })
 
   return (

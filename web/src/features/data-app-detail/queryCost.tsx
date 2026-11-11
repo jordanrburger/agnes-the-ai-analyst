@@ -13,6 +13,7 @@ import {
 import { dataAppDetailApi } from './api'
 import { QUERY_COST_QUERY_KEY } from './keys'
 import type { DataAppDetail, DataAppQueryCost, QueryCostPeriod } from './types'
+import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 
 const PERIODS: readonly TimeRangeOption<QueryCostPeriod>[] = [
   { value: 'today', label: 'Today' },
@@ -22,24 +23,13 @@ const PERIODS: readonly TimeRangeOption<QueryCostPeriod>[] = [
   { value: 'last_90_days', label: 'Last 90 days' },
 ]
 
-const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const
-
-function bytesLabel(n: number): string {
-  let value = n
-  let unit = 0
-  while (value >= 1024 && unit < UNITS.length - 1) {
-    value /= 1024
-    unit += 1
-  }
-  return `${unit === 0 ? value : value.toFixed(value >= 100 ? 0 : 1)} ${UNITS[unit]}`
-}
-
 function durationLabel(ms: number): string {
   if (ms > 0 && ms < 50) return `${Math.round(ms)} ms`
   const seconds = ms / 1000
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`
-  if (seconds < 3600) return `${(seconds / 60).toFixed(1)} min`
-  return `${(seconds / 3600).toFixed(1)} h`
+  if (seconds < 60)
+    return `${formatNumber(seconds, { digits: seconds < 10 ? 1 : 0, fixed: true })} s`
+  if (seconds < 3600) return `${formatNumber(seconds / 60, { digits: 1, fixed: true })} min`
+  return `${formatNumber(seconds / 3600, { digits: 1, fixed: true })} h`
 }
 
 function QueryCostReport({ cost }: { cost: DataAppQueryCost }) {
@@ -56,12 +46,12 @@ function QueryCostReport({ cost }: { cost: DataAppQueryCost }) {
       value: summary.queries,
       footnote: summary.failed > 0 ? `${summary.failed} failed` : 'None failed',
     },
-    { label: 'Data scanned', value: bytesLabel(summary.bytes_scanned) },
+    { label: 'Data scanned', value: formatBytes(summary.bytes_scanned) },
   ]
   if (billed) {
     tiles.push({
       label: 'Data billed',
-      value: bytesLabel(summary.bytes_billed),
+      value: formatBytes(summary.bytes_billed),
       footnote: 'What the source charged for',
     })
   }

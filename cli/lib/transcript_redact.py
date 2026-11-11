@@ -15,36 +15,15 @@ JWTs minted by `app/auth/jwt.py`, so every real token has the
 shape (rather than a generic "long token" heuristic) avoids false positives
 on git SHAs, plain base64 blobs, and ordinary prose — see
 `tests/test_transcript_redact.py`.
-
-Deliberately NOT done here: server-side scrubbing. Redacting on the way in
-is enough to satisfy the acceptance criteria (no PAT in a server-uploaded
-transcript reachable by following the setup prompt); a matching server-side
-scrub would be redundant defense-in-depth and is out of scope for this fix.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Iterator
 
-# Three dot-separated base64url segments, starting with the fixed JWT header
-# prefix (`eyJ` = base64url of `{"`). The minimum segment lengths keep this
-# from matching short, unrelated dotted tokens while still catching every
-# real Agnes-minted JWT (header/payload/signature are all well over these
-# floors in practice).
-_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
+from src.secret_redact import redact_text
 
-_SENTINEL = "[REDACTED-JWT]"
-
-
-def redact_text(s: str) -> str:
-    """Replace every JWT-shaped substring in *s* with a fixed sentinel.
-
-    Idempotent (the sentinel itself never matches the JWT pattern again) and
-    safe across multi-line input — the character class excludes newlines, so
-    a match never spans lines.
-    """
-    return _JWT_RE.sub(_SENTINEL, s)
+__all__ = ["redact_bytes", "redact_lines", "redact_text"]
 
 
 def redact_bytes(data: bytes, encoding: str = "utf-8") -> bytes:

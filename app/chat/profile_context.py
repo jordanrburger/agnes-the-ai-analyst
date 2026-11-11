@@ -212,7 +212,7 @@ def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
     """
     from fastapi import HTTPException
 
-    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.artifacts.access import at_least, resolve_agent_artifact, sandbox_read_level
     from app.chat.session_principal_guard import deny_principal
 
     # Same refusal the session route already gives a restricted principal
@@ -223,7 +223,7 @@ def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
 
     ctx = _ArtifactDiscussContext(**context)
     pub = resolve_agent_artifact(ctx.artifact_id)
-    level = agent_read_level(user, pub, ctx.artifact_id) if pub else None
+    level = sandbox_read_level(user, pub, ctx.artifact_id) if pub else None
     if pub is None or level is None or not at_least(level, "read"):
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return (

@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Note } from './Note'
 import { SkeletonBlock } from './PageSkeleton'
 import { matchesAllTerms } from './quickFilter'
+import { pluralize } from './pluralize'
 import './patterns.css'
+import { formatNumber } from './numberFormat'
 
 export interface TreeNode {
   id: string
@@ -227,10 +229,7 @@ export function TreePicker({
         ) : (
           <>
             <div className="tree-picker__found">
-              <span role="status">
-                {matches.length.toLocaleString('en-US')}{' '}
-                {matches.length === 1 ? noun.one : noun.other} found
-              </span>
+              <span role="status">{pluralize(matches.length, noun.one, noun.other)} found</span>
               {open.length > 1 && (
                 <ButtonInline
                   color="link"
@@ -239,7 +238,7 @@ export function TreePicker({
                     open.forEach((m) => toggle({ node: m.node, trail, path: m.path }, true))
                   }
                 >
-                  {`Select all ${open.length.toLocaleString('en-US')}`}
+                  {`Select all ${formatNumber(open.length)}`}
                 </ButtonInline>
               )}
             </div>

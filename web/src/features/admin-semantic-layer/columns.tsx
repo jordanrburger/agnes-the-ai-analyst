@@ -8,6 +8,7 @@ import type {
   Finding,
   Mute,
   PageContext,
+  UnreadableTable,
 } from './types'
 
 const CELL_STATUS: Record<string, { tone: StatusTone; label: string }> = {
@@ -71,6 +72,29 @@ export const FINDING_COLUMNS: Column<Finding>[] = [
 
 export function findingSearchText(row: Finding): string[] {
   return [row.check, row.subject, row.detail]
+}
+
+export function unreadableReason(row: UnreadableTable): string {
+  return row.package
+    ? `Its Data Package “${row.package.name}” is not granted to the drafter`
+    : 'It is in no Data Package'
+}
+
+export const UNREADABLE_COLUMNS: Column<UnreadableTable>[] = [
+  {
+    id: 'table',
+    header: 'Table',
+    cell: (row) => (
+      <>
+        {row.name} {row.name !== row.table_id ? <code>{row.table_id}</code> : null}
+      </>
+    ),
+  },
+  { id: 'reason', header: 'Why the sweep skips it', cell: unreadableReason },
+]
+
+export function unreadableSearchText(row: UnreadableTable): string[] {
+  return [row.name, row.table_id, row.package?.name ?? '']
 }
 
 export const MUTE_COLUMNS: Column<Mute>[] = [

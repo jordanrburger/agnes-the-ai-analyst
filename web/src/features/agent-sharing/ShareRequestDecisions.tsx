@@ -14,6 +14,7 @@ import {
 } from './requests'
 import { TemplateRequestReview } from './TemplateShareRequests'
 import { useRequestReview } from './useRequestReview'
+import { humanError } from '../../api/errorMessages'
 
 function setLinkHash(hash: string) {
   const { pathname, search } = window.location
@@ -105,7 +106,7 @@ export function ShareRequestDecisions({
   if (inventory.isPending) {
     body = <StateView state="loading" message="Loading requests…" />
   } else if (inventory.isError) {
-    body = <StateView state="failed" message={`Failed to load: ${inventory.error.message}`} />
+    body = <StateView state="failed" message={`Failed to load: ${humanError(inventory.error)}`} />
   } else if (unreadable) {
     body = (
       <Note tone="warn" id="adm-req-unreadable">

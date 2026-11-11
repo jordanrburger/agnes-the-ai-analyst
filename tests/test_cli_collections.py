@@ -284,6 +284,20 @@ def _reindex_status(state: str, **extra) -> dict:
     }
 
 
+def test_create_refusal_with_json_prints_error_and_message():
+    from cli.v2_client import V2ClientError
+
+    refusal = V2ClientError(
+        status_code=422, body={"detail": [{"loc": ["body", "name"], "msg": "String should have at most 255 characters"}]}
+    )
+    with patch("cli.commands.collections.api_post_json", side_effect=refusal):
+        r = runner.invoke(collections_app, ["create", "--name", "x" * 300, "--json"])
+
+    assert r.exit_code == 1
+    payload = json.loads(r.stdout)
+    assert payload["error"] and "name" in payload["message"]
+
+
 def test_reindex_folder_large_folder_answer_stays_json_with_json():
     from cli.v2_client import V2ClientError
 

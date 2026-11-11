@@ -30,6 +30,7 @@ import {
 } from './register'
 import { WhereFiltersEditor } from './WhereFiltersEditor'
 import type { RegisterClient } from './registerApi'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export { registryName } from './register'
 export type { PickedTable, RegisterForm, RegisterSource } from './register'
@@ -64,7 +65,7 @@ const REFRESH = [
 ]
 
 function rowsText(rows: number | null | undefined): string | undefined {
-  return typeof rows === 'number' ? `${rows.toLocaleString('en-US')} rows` : undefined
+  return typeof rows === 'number' ? `${formatNumber(rows)} rows` : undefined
 }
 
 function branch(id: string, name: string, count: number): TreeNode {

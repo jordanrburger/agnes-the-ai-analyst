@@ -27,6 +27,10 @@ _FUNCTION_UNKNOWN_LOCALLY_MESSAGE = (
     "Snowflake, Databricks) are available only in a statement that reads one of that source's registered "
     "tables; query registered views by name."
 )
+_FUNCTION_NOT_IN_DUCKDB_MESSAGE = (
+    "The function {name!r} does not exist here: this statement runs on DuckDB, which has no such function. "
+    "Functions from other SQL dialects (Snowflake, BigQuery, Databricks) are not available; rewrite it in DuckDB SQL."
+)
 
 
 @dataclass(frozen=True)
@@ -109,11 +113,12 @@ def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal
         if not function_allowed(function.name, function.kind):
             if SQL_INTROSPECTION_RE.fullmatch(function.name.lower()):
                 return _metadata_refusal()
-            if function.kind == "scalar" and not resolved and function.name.lower() not in DENIED:
+            if function.kind == "scalar" and function.name.lower() not in DENIED:
+                message = _FUNCTION_NOT_IN_DUCKDB_MESSAGE if resolved else _FUNCTION_UNKNOWN_LOCALLY_MESSAGE
                 return Refusal(
                     "sql_function_not_allowed",
                     400,
-                    _FUNCTION_UNKNOWN_LOCALLY_MESSAGE.format(name=function.name),
+                    message.format(name=function.name),
                     subject=function.name,
                 )
             return Refusal(

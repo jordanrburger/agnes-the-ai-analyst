@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -33,13 +34,26 @@ export const valueOf = (data: SettingsResponse, key: string): unknown =>
 
 export const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 
-export function Loading({ failed, what }: { failed: boolean; what: string }) {
-  return failed ? (
-    <p className="settings__error" role="alert">
-      Couldn't load {what}. Reload the page to try again.
-    </p>
-  ) : (
-    <StateView state="loading" message={`Loading ${what}…`} />
+export function Loading({
+  failed,
+  what,
+  onRetry,
+}: {
+  failed: boolean
+  what: string
+  onRetry: () => void
+}) {
+  if (!failed) return <StateView state="loading" message={`Loading ${what}…`} />
+  return (
+    <StateView
+      state="failed"
+      message={`Couldn't load ${what}.`}
+      action={
+        <Button type="button" variant="secondary" size="small" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    />
   )
 }
 
@@ -99,7 +113,8 @@ export function ConnectionTestsProvider({
       () => undefined,
     )
   }
-  if (tests.isPending) return <Loading failed={false} what="connections" />
+  if (tests.isPending)
+    return <Loading failed={false} what="connections" onRetry={() => void tests.refetch()} />
   return (
     <TestsContext.Provider value={{ results: tests.data?.results ?? {}, record }}>
       {children}
@@ -118,7 +133,11 @@ export function TrackedConnectionCard({
   config,
   adminKeys = false,
   ...given
-}: ConnectionCardProps & { ready: boolean; config?: string; adminKeys?: boolean }) {
+}: Omit<ConnectionCardProps, 'outdated'> & {
+  ready: boolean
+  config?: string
+  adminKeys?: boolean
+}) {
   const canEdit = useContext(EditContext)
   const props = canEdit ? given : { ...given, ...readOnlyView(given, adminKeys) }
   const { results, record } = useContext(TestsContext)
@@ -168,6 +187,7 @@ export function TrackedConnectionCard({
             ? `${checked(staleFailure)}. Test again to check.`
             : props.statusNote
       }
+      outdated={!current}
       onTested={(result) => {
         record(props.id, result, settings)
         props.onTested?.(result)

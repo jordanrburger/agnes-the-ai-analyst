@@ -16,7 +16,7 @@ from src.workflows.engine.executors import StepFailed
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 from tests.db_pg.test_workflows_engine_pg import _drive, _root
-from tests.db_pg.test_workflows_pg import OTHER, OWNER, _activate
+from tests.db_pg.test_workflows_pg import OTHER, OWNER, OWNER_ACTOR, _activate
 
 pytestmark = pytest.mark.pg_only
 
@@ -233,6 +233,19 @@ def test_several_failures_become_one_notification_with_the_explanation(svc, pg_e
     assert all(i["handled_at"] is not None for i in _rows(pg_engine, "SELECT * FROM workflow_watch_items"))
     assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 0}
     assert len(_inbox(pg_engine, OWNER)) == 1
+
+
+def test_a_trashed_workflow_is_not_reported_to_its_owner(svc, pg_engine, model):
+    from src.repositories import workflows_repo
+
+    saved, activation = _workflow(svc)
+    _run(activation)
+    _age_items(pg_engine)
+    workflows_repo().pause(saved["artifact_id"], "failure_threshold")
+    svc.trash(actor=OWNER_ACTOR, artifact_id=saved["artifact_id"])
+
+    assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 1, "notified": 0}
+    assert _inbox(pg_engine, OWNER) == []
 
 
 def test_the_sweep_waits_for_the_batch_window_and_queues_one_job_per_owner(svc, pg_engine):

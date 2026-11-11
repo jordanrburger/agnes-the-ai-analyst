@@ -3,14 +3,8 @@ import { useState } from 'react'
 import { ListSearch, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
 import type { Server } from './lister'
-import {
-  MAP_FIELDS,
-  emptied,
-  fullySkipped,
-  plural,
-  type FetchState,
-  type ReadResult,
-} from './model'
+import { MAP_FIELDS, emptied, fullySkipped, type FetchState, type ReadResult } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 const NOUN = { one: 'app', other: 'apps' }
 const AUTO = '__auto__'
@@ -140,10 +134,10 @@ function ReadNotes({ result }: { result: ReadResult }) {
     return (
       <Note
         tone="warn"
-        heading={`The server listed ${plural(result.skipped, 'app', 'apps')}, but none could be read.`}
+        heading={`The server listed ${pluralize(result.skipped, 'app', 'apps')}, but none could be read.`}
       >
-        {plural(result.skipped, 'row', 'rows')} could not be read — the columns did not match what
-        Agnes expects of an app (an id and a URL).
+        {pluralize(result.skipped, 'row', 'rows')} could not be read — the columns did not match
+        what Agnes expects of an app (an id and a URL).
         {result.columns.length > 0 && ` Columns offered: ${result.columns.join(', ')}.`}
         {kept && ' What is listed below was cataloged by an earlier read and left as it was.'}
       </Note>
@@ -164,8 +158,8 @@ function ReadNotes({ result }: { result: ReadResult }) {
   if (result.skipped > 0)
     return (
       <Note tone="warn">
-        {plural(result.skipped, 'row', 'rows')} could not be read — the columns did not match what
-        Agnes expects of an app.
+        {pluralize(result.skipped, 'row', 'rows')} could not be read — the columns did not match
+        what Agnes expects of an app.
       </Note>
     )
   return null

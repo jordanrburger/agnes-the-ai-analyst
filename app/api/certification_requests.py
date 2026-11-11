@@ -14,6 +14,7 @@ from app.artifacts import access as artifact_access
 from src.artifacts import certification_prefill
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
+from app.cursor import MAX_INT4
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.repositories import (
     artifacts_repo,
@@ -41,7 +42,7 @@ MAX_SUGGESTIONS = 10
 
 class OccurrenceBody(BaseModel):
     artifact_id: str = Field(min_length=1, max_length=200)
-    version_number: int | None = Field(default=None, ge=1)
+    version_number: int | None = Field(default=None, ge=1, le=MAX_INT4)
     query_name: str | None = Field(default=None, max_length=200)
     result_id: str | None = Field(default=None, max_length=200)
 

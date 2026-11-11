@@ -5,6 +5,7 @@ import { alwaysLede } from './views'
 import { isAlwaysUsed, showsAgentsColumn } from './AgentsUseIt'
 import { Button } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -84,6 +85,7 @@ import {
   type LibraryDisplay,
 } from './views'
 import { MissingMemoryNote } from '../library/MissingMemoryNote'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
 const HIGHLIGHT_MS = 6000
@@ -131,11 +133,10 @@ const DESTINATION_VIEW: Partial<Record<LibraryDestinationKey, ViewId>> = {
 }
 
 function definitionsHint(defs: NonNullable<LibraryPage['definitions']>): string {
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
   const parts = [
-    defs.model_count ? plural(defs.model_count, 'semantic model') : null,
-    plural(defs.metric_count ?? 0, 'metric'),
-    `${defs.glossary_count_label || defs.glossary_count || 0} glossary term${defs.glossary_count === 1 ? '' : 's'}`,
+    defs.model_count ? pluralize(defs.model_count, 'semantic model') : null,
+    pluralize(defs.metric_count ?? 0, 'metric'),
+    `${defs.glossary_count_label || defs.glossary_count || 0} glossary ${pluralWord(defs.glossary_count, 'term')}`,
   ].filter(Boolean)
   return parts.join(' · ')
 }
@@ -351,10 +352,10 @@ export function useLibraryPage({
   }, [uploadRequested, setDialog])
 
   const copyLink = (entry: Entry) => {
-    void navigator.clipboard
-      ?.writeText(new URL(entry.detailPath, window.location.origin).toString())
-      .then(() => toast.success('Link copied'))
-      .catch(() => toast.error('Could not copy the link'))
+    void copyText(new URL(entry.detailPath, window.location.origin).toString(), {
+      copied: 'Link copied',
+      failed: 'Could not copy the link. Open the item and copy it from the address bar.',
+    })
   }
 
   const defaultGroup = MULTI_KIND_VIEWS.has(view) ? GROUP_KIND : GROUP_NONE

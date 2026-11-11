@@ -30,13 +30,11 @@ window.addEventListener('vite:preloadError', (event) => {
 
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
-if (bootstrap.client_navigation && bootstrap.user.id)
-  watchSessionExpiry((href) => window.location.assign(href))
+if (bootstrap.user.id) watchSessionExpiry((href) => window.location.assign(href))
 const queryClient = createQueryClient()
 watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)
-if (bootstrap.client_navigation)
-  window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
+window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
 
 const mount = document.getElementById('agnes-spa')
 if (!mount) throw new Error('#agnes-spa mount point missing')

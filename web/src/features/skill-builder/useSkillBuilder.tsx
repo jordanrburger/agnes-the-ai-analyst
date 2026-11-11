@@ -22,7 +22,6 @@ import {
   accessTier,
   canPublish,
   fillFromFrontmatter,
-  fmtSize,
   isBlank,
   listWords,
   makeDraft,
@@ -46,6 +45,7 @@ import {
 import { PATCH_FIELDS, type PatchField } from './conversation'
 import { TYPES, TYPE_ORDER, type BuilderType, type Home } from './types'
 import { useSaveFlow } from './useSaveFlow'
+import { formatBytes } from '../../patterns/numberFormat'
 
 export interface Editing {
   id: string
@@ -259,9 +259,12 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
       return
     }
     if (file.size > MAX_MD_BYTES) {
-      toast.error(`That file is ${fmtSize(file.size)} — the limit is ${fmtSize(MAX_MD_BYTES)}.`, {
-        timeout: 7000,
-      })
+      toast.error(
+        `That file is ${formatBytes(file.size)} — the limit is ${formatBytes(MAX_MD_BYTES)}.`,
+        {
+          timeout: 7000,
+        },
+      )
       return
     }
     if (!confirmed && latest.current.draft.body.trim()) {
@@ -318,7 +321,7 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
     }
     if (file.size > MAX_BUNDLE_BYTES) {
       toast.error(
-        `That bundle is ${fmtSize(file.size)} — the limit is ${fmtSize(MAX_BUNDLE_BYTES)}.`,
+        `That bundle is ${formatBytes(file.size)} — the limit is ${formatBytes(MAX_BUNDLE_BYTES)}.`,
         { timeout: 7000 },
       )
       return false

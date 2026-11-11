@@ -32,7 +32,7 @@
   <div class="view-as-banner__inner">
     <span class="view-as-banner__dot" aria-hidden="true"></span>
     <span class="view-as-banner__text">
-      <strong>Viewing as {{ _va.target_email }}</strong>
+      <strong>Viewing as {{ _va.target_name or _va.target_email }}</strong>
       <span class="view-as-banner__note">Read-only — nothing you do here can change anything.</span>
     </span>
     <form class="view-as-banner__exit" method="post" action="/admin/view-as/exit" onsubmit="try{new BroadcastChannel('agnes-identity').postMessage({type:'changed'})}catch(e){}">

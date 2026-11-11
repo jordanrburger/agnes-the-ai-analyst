@@ -96,20 +96,25 @@ describe('ConnectionCard', () => {
     expect(screen.getByLabelText('Anthropic key for chat')).toHaveValue('')
   })
 
-  it('tests the connection and shows the result for this visit', async () => {
+  it('shows a test result for this visit until the settings change elsewhere', async () => {
     const run = vi.fn().mockResolvedValue({ ok: false, text: 'Keboola turned the key down.' })
-    render(
+    const card = (outdated: boolean) => (
       <ConnectionCard
         {...props({
           status: { tone: 'off', text: 'Key saved, not tested' },
           defaultOpen: true,
           test: { run },
+          outdated,
         })}
-      />,
+      />
     )
+    const { rerender } = render(card(false))
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }))
     expect(await screen.findByText(/Keboola turned the key down/)).toBeInTheDocument()
     expect(screen.getByText('Test failed')).toBeInTheDocument()
+    rerender(card(true))
+    expect(screen.getByText('Key saved, not tested')).toBeInTheDocument()
+    expect(screen.queryByText(/Keboola turned the key down/)).not.toBeInTheDocument()
   })
 
   it('blocks the test with a reason until it can run', () => {

@@ -1,0 +1,214 @@
+import { ButtonInline } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState, type ReactNode } from 'react'
+import { ApiError } from '../../../api/errors'
+import type { ConnectionTone } from '../../../patterns/ConnectionCard'
+import {
+  PROVIDER_STATUSES_QUERY_KEY,
+  providerKeyQueryKey,
+  type ProviderStatus,
+  type ServerConfigApi,
+  type SettingsResponse,
+} from '../api'
+import { Loading, text, TrackedConnectionCard, valueOf } from './shared'
+
+const ROUTING_SWITCH = 'features.llm_model_routing_enabled'
+
+const POSTGRES_ONLY =
+  'The address check and where customer data goes are available on servers that use the Postgres database.'
+const UNCHECKED = "Couldn't check where customer data goes."
+const UNCHECKED_ADDRESS =
+  "Couldn't check where customer data goes or whether the server allows its address."
+
+const needsPostgres = (err: unknown) => err instanceof ApiError && err.status === 501
+
+interface NamedProvider {
+  name: string
+  kind: string
+  models: string[]
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+export function namedProviders(data: SettingsResponse): NamedProvider[] {
+  if (valueOf(data, ROUTING_SWITCH) !== true) return []
+  const section = valueOf(data, 'ai.providers')
+  if (!isRecord(section)) return []
+  return Object.entries(section)
+    .flatMap(([name, block]) =>
+      isRecord(block)
+        ? [
+            {
+              name,
+              kind: text(block.provider).toLowerCase(),
+              models: Array.isArray(block.models) ? block.models.map(text).filter(Boolean) : [],
+            },
+          ]
+        : [],
+    )
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+function NamedProviderConnection({
+  provider,
+  status,
+  unchecked,
+  client,
+}: {
+  provider: NamedProvider
+  status: ProviderStatus | undefined
+  unchecked: ReactNode
+  client: ServerConfigApi
+}) {
+  const { name, kind, models } = provider
+  const queryClient = useQueryClient()
+  const saved = useQuery({
+    queryKey: providerKeyQueryKey(name),
+    queryFn: () => client.providerKey(name),
+  })
+  const stored = saved.data?.set ?? false
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (stored) setHeld(true)
+  }, [stored])
+  if (saved.data === undefined)
+    return (
+      <Loading
+        failed={saved.isError}
+        what={`the key of ${name}`}
+        onRetry={() => void saved.refetch()}
+      />
+    )
+  const keyless = kind === 'vertex'
+  if (keyless && !stored && !held) return null
+  const refused = status?.host_allowed === false
+  let state: { tone: ConnectionTone; text: string }
+  if (keyless) state = { tone: 'off', text: 'No key needed' }
+  else if (!stored) state = { tone: 'bad', text: 'Not set up' }
+  else if (refused) state = { tone: 'bad', text: 'Address refused' }
+  else state = { tone: 'off', text: 'Key saved, not tested' }
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
+  const notes = [
+    keyless &&
+      stored &&
+      'Agnes signs in to Google Cloud for this provider, so this saved key is never used.',
+    !keyless && !stored && 'Calls routed to this provider fail until a key is saved.',
+    refused &&
+      `The server refuses ${status?.subprocessor || 'its address'}, so calls routed to this provider fail. Whoever runs the server adds it to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.`,
+  ].filter(Boolean) as string[]
+  const lines: ReactNode[] = notes.map((n) => <p key={n}>{n}</p>)
+  if (unchecked)
+    lines.push(
+      <p key="unchecked" className="settings__hint">
+        {unchecked}
+      </p>,
+    )
+  const facts = [
+    models.length > 0 && { label: 'Models', value: models.join(', ') },
+    status?.subprocessor && { label: 'Customer data goes to', value: status.subprocessor },
+  ].filter(Boolean) as { label: string; value: string }[]
+  const loss = keyless
+    ? 'Calls routed to this provider are not affected: it signs in to Google Cloud.'
+    : 'Calls routed to this provider fail until a new key is added.'
+  return (
+    <TrackedConnectionCard
+      id={`card-ai-provider-${name}`}
+      ready={stored || keyless}
+      title={name}
+      about={
+        keyless
+          ? 'Named provider. Calls routed to its models run in the Google Cloud project it names, so it needs no key.'
+          : 'Named provider. Calls routed to its models use its own key, never the AI key.'
+      }
+      status={state}
+      statusNote={state.text === 'Key saved, not tested' ? "can't be tested from here" : undefined}
+      note={lines.length ? lines : undefined}
+      facts={facts}
+      keyField={
+        keyless && !stored
+          ? undefined
+          : {
+              label: `${name} key`,
+              stored,
+              hint: keyless
+                ? undefined
+                : 'A new key applies from the next call routed to this provider.',
+              onSave: async (value) => {
+                await client.setProviderKey(name, value)
+                await refresh()
+                return 'Saved. Calls routed to this provider use it from their next call.'
+              },
+              onRemove: stored
+                ? async () => {
+                    await client.removeProviderKey(name)
+                    await refresh()
+                    return `Removed. ${loss}`
+                  }
+                : undefined,
+              removeNote: loss,
+            }
+      }
+    />
+  )
+}
+
+function NamedProviderCards({
+  providers,
+  client,
+}: {
+  providers: NamedProvider[]
+  client: ServerConfigApi
+}) {
+  const statuses = useQuery({
+    queryKey: PROVIDER_STATUSES_QUERY_KEY,
+    queryFn: client.providerStatuses,
+    retry: false,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  })
+  const [retrying, setRetrying] = useState(false)
+  const retry = () => {
+    setRetrying(true)
+    void statuses.refetch().finally(() => setRetrying(false))
+  }
+  const unchecked = (p: NamedProvider): ReactNode => {
+    if (statuses.data?.[p.name]) return undefined
+    if (statuses.isPending && !retrying) return undefined
+    if (statuses.isError && needsPostgres(statuses.error)) return POSTGRES_ONLY
+    return (
+      <>
+        {p.kind === 'openai_compat' ? UNCHECKED_ADDRESS : UNCHECKED}{' '}
+        <ButtonInline disabled={retrying} onClick={retry}>
+          {retrying ? 'Checking…' : 'Try again'}
+        </ButtonInline>
+      </>
+    )
+  }
+  return (
+    <>
+      {providers.map((p) => (
+        <NamedProviderConnection
+          key={p.name}
+          provider={p}
+          status={statuses.data?.[p.name]}
+          unchecked={unchecked(p)}
+          client={client}
+        />
+      ))}
+    </>
+  )
+}
+
+export function NamedProviderConnections({
+  data,
+  client,
+}: {
+  data: SettingsResponse
+  client: ServerConfigApi
+}) {
+  const providers = namedProviders(data)
+  if (!providers.length) return null
+  return <NamedProviderCards providers={providers} client={client} />
+}

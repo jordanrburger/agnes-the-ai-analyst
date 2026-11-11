@@ -106,6 +106,28 @@ class PolicyIdentityUnresolvable(Exception):
     refused, never silently treated as passthrough or bound to a guess.
     """
 
+    def detail(self) -> dict[str, Any]:
+        return {"reason": "policy_identity_unresolvable"}
+
+
+class PolicyLinkedIdentityRequired(PolicyIdentityUnresolvable):
+    MESSAGE = "This table's access rule only serves people whose Agnes account is linked to their SSO identity."
+    FIX = "Sign in to Agnes with SSO once to link your account, then try again."
+
+    def __init__(self, table_id: str, required_identity: str) -> None:
+        self.table_id = table_id
+        self.required_identity = required_identity
+        super().__init__(f"{self.MESSAGE} {self.FIX}")
+
+    def detail(self) -> dict[str, Any]:
+        return {
+            "reason": "policy_requires_linked_identity",
+            "table": self.table_id,
+            "required_identity": self.required_identity,
+            "message": self.MESSAGE,
+            "fix": self.FIX,
+        }
+
 
 class PolicyMappingEmpty(Exception):
     """A ``policy_mapping`` table (§15) a policy joins against has zero
@@ -171,27 +193,6 @@ class PolicyAmbiguousTable(PolicyError):
 
 
 def assert_unique_output_columns(column_names, table_id: str) -> None:
-    """Fail closed when a POLICIED read produced duplicate output column names.
-
-    A masking policy authored as ``SELECT * EXCLUDE (national_id), md5(email)
-    AS email`` yields TWO columns literally named ``email`` — the star's own
-    *plaintext* copy first, the masked one second. DuckDB permits this; the
-    plaintext then leaks (raw positional column lists in ``/api/query``, or
-    ``pandas.to_dict`` silently renaming the *second* dup to ``email_1`` so
-    ``row['email']`` returns the plaintext). ``probe_policy`` rejects such a
-    policy at save time, but only once the base table has a resolvable schema
-    — a policy attached BEFORE the table syncs slips through and leaks once
-    data arrives. This read-path guard closes that gap unconditionally.
-
-    Callers MUST invoke this only for a policied read (``policied_table_ids``
-    non-empty / ``relation.policied``), on the RAW executed column names,
-    BEFORE any pandas conversion (pandas dedups the names, hiding the
-    collision). A legitimate non-policied query that returns same-named
-    columns (e.g. a self-join) is deliberately untouched.
-
-    Comparison is case-insensitive because DuckDB resolves column names that
-    way, so ``email`` and ``Email`` would collide at read time.
-    """
     seen: set[str] = set()
     for name in column_names or []:
         key = str(name).lower()
@@ -265,6 +266,7 @@ def policied_relation(table_id: str, principal, *, dialect: str = "duckdb") -> P
         return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=resolved_id)
+    _require_linked_identity(row, user_id)
     referenced, pattern_positioned = _policy_variable_usage(policy_sql, table_id=resolved_id)
 
     # §6.3 — an identity value may never be MATCHED AS A PATTERN: no
@@ -613,6 +615,14 @@ def _resolve_identity(principal, *, table_id: str):
         f"table {table_id!r} has a per-user access policy; the caller has no "
         f"identity this resolver recognizes ({type(principal).__name__})"
     )
+
+
+def _require_linked_identity(row: dict, user_id: str | None) -> None:
+    from src.policy_required_identity import user_has_required_identity
+
+    required = row.get("access_policy_required_identity")
+    if required and not user_has_required_identity(user_id, required):
+        raise PolicyLinkedIdentityRequired(row["id"], required)
 
 
 def _live_groups(user_id: str | None) -> list[str]:
@@ -1623,9 +1633,14 @@ def policy_mapping_statuses(
 # ---------------------------------------------------------------------------
 
 
-def policy_cache_identity(principal, *, table_id: str) -> tuple[str | None, str | None, tuple[str, ...], bool]:
+def policy_cache_identity(
+    principal, *, table_id: str, row: dict | None = None
+) -> tuple[str | None, str | None, tuple[str, ...], bool]:
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=table_id)
-    return (user_id, user_email, tuple(sorted(live_groups())), is_admin_bypass(principal))
+    bypass = is_admin_bypass(principal)
+    if not bypass:
+        _require_linked_identity(row if row is not None else _resolve_table_row(table_id), user_id)
+    return (user_id, user_email, tuple(sorted(live_groups())), bypass)
 
 
 # ---------------------------------------------------------------------------
@@ -1675,6 +1690,6 @@ def policy_fingerprint(table_id: str, principal) -> str | None:
     if is_admin_bypass(principal):
         return None
 
-    _, user_email, groups, _ = policy_cache_identity(principal, table_id=row["id"])
+    _, user_email, groups, _ = policy_cache_identity(principal, table_id=row["id"], row=row)
     digest_input = f"{policy_sql}|{user_email!r}|{sorted(groups)!r}"
     return hashlib.sha256(digest_input.encode()).hexdigest()

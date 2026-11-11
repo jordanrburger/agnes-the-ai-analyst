@@ -47,6 +47,7 @@ import {
   type TelemetryWindow,
   type UsageQuery,
 } from './api'
+import { formatBytes, formatPercent, formatUsd as dollars } from '../../patterns/numberFormat'
 
 const EVENTS = { one: 'event', other: 'events' }
 
@@ -122,18 +123,6 @@ const GROUP_TITLES: Record<GroupBy, string> = {
   raw: 'Raw events',
 }
 
-export function formatBytes(value: number | null | undefined): string {
-  let n = Number(value) || 0
-  if (n < 1024) return `${n} B`
-  const units = ['KB', 'MB', 'GB', 'TB', 'PB']
-  let i = -1
-  do {
-    n /= 1024
-    i++
-  } while (n >= 1024 && i < units.length - 1)
-  return `${n.toFixed(1)} ${units[i]}`
-}
-
 function count(value: number | null | undefined): string {
   return value == null ? '—' : formatCount(value)
 }
@@ -171,7 +160,7 @@ function kpiTiles(
     },
     {
       label: 'Error rate',
-      value: `${(kpis.error_rate * 100).toFixed(2)}%`,
+      value: `${formatPercent(kpis.error_rate, { digits: 2, fixed: true })}`,
       footnote: `${count(kpis.errors)} of ${count(kpis.events_total)} tool events`,
       href: hrefFor({ only_errors: filters.only_errors ? undefined : '1' }),
       current: filters.only_errors === true,
@@ -339,7 +328,7 @@ const QUERY_COLUMNS: Column<QueryTableRow>[] = [
   { id: 'failed', header: 'Failed', cell: (row) => count(row.failed) },
   { id: 'remote', header: 'Remote', cell: (row) => count(row.remote) },
   { id: 'local', header: 'Local', cell: (row) => count(row.local) },
-  { id: 'scan', header: 'Scan bytes', cell: (row) => formatBytes(row.scan_bytes) },
+  { id: 'scan', header: 'Scan bytes', cell: (row) => formatBytes(row.scan_bytes ?? 0) },
 ]
 
 function QueryTelemetryTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
@@ -355,7 +344,7 @@ function QueryTelemetryTable({ api, window }: { api: ApiClient; window: Telemetr
         <FactStrip
           label="Query totals"
           facts={[
-            { label: 'Scanned', value: formatBytes(data.total_scan_bytes) },
+            { label: 'Scanned', value: formatBytes(data.total_scan_bytes ?? 0) },
             { label: 'Remote queries', value: count(data.remote_queries) },
             { label: 'Local queries', value: count(data.local_queries) },
             { label: 'Snapshots', value: count(data.snapshot_creates) },
@@ -406,9 +395,11 @@ const LLM_COLUMNS: Column<LlmGroup>[] = [
     id: 'share',
     header: 'Cached %',
     cell: (row) =>
-      row.cached_input_share == null ? 'n/a' : `${(row.cached_input_share * 100).toFixed(1)}%`,
+      row.cached_input_share == null
+        ? 'n/a'
+        : `${formatPercent(row.cached_input_share, { digits: 1, fixed: true })}`,
   },
-  { id: 'cost', header: 'Cost (USD)', cell: (row) => `$${(row.cost_usd ?? 0).toFixed(4)}` },
+  { id: 'cost', header: 'Cost (USD)', cell: (row) => dollars(row.cost_usd ?? 0, 4) },
   { id: 'priced', header: 'Priced as', cell: (row) => (row.priced_models ?? []).join(', ') },
 ]
 
@@ -427,7 +418,7 @@ function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
         <FactStrip
           label="LLM cost totals"
           facts={[
-            { label: 'Spend', value: `$${(totals.cost_usd ?? 0).toFixed(4)}` },
+            { label: 'Spend', value: dollars(totals.cost_usd ?? 0, 4) },
             { label: 'Calls', value: count(totals.calls) },
             { label: 'Failed calls', value: count(totals.failed_calls) },
           ]}

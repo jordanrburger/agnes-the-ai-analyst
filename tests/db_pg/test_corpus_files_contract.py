@@ -328,7 +328,7 @@ def test_duplicate_path_rejected_by_unique_index(repo):
         storage_path="/p/a.md",
         path="docs/a.md",
     )
-    with pytest.raises(Exception):
+    with pytest.raises((duckdb.ConstraintException, sa.exc.IntegrityError)):
         repo.add(
             corpus_id=CORPUS_ID,
             filename="a-again.md",

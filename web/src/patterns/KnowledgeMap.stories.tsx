@@ -48,7 +48,7 @@ const meta = {
   args: {
     label: 'Map of what Agnes knows',
     title: 'What Agnes knows',
-    meta: '17 entities and 16 relationships found in the documents you can read.',
+    meta: '17 entities and 16 relationships found in the sources you can read.',
     nodes,
     links,
     groups,
@@ -101,7 +101,7 @@ const manyLinks: KnowledgeMapLink[] = manyNodes.flatMap((node, at) =>
 
 export const ManyEntities: Story = {
   args: {
-    meta: `${manyNodes.length} entities and ${manyLinks.length} relationships found in the documents you can read.`,
+    meta: `${manyNodes.length} entities and ${manyLinks.length} relationships found in the sources you can read.`,
     nodes: manyNodes,
     links: manyLinks,
     groups: MANY_GROUPS.map(({ key, label, share }) => ({ key, label, count: share })),
@@ -156,6 +156,24 @@ export const RingsInPanel: Story = {
 }
 
 export const Loading: Story = { args: { loading: true } }
+
+export const Failed: Story = {
+  args: {
+    nodes: [],
+    links: [],
+    groups: [],
+    failed: 'The map could not be loaded. Reload the page to try again.',
+  },
+}
+
+export const Blocked: Story = {
+  args: {
+    nodes: [],
+    links: [],
+    groups: [],
+    blocked: "The map isn't available in this mode. Leave it to see yours.",
+  },
+}
 
 export const Collapsed: Story = { args: { collapsed: true, onCollapsedChange: () => undefined } }
 

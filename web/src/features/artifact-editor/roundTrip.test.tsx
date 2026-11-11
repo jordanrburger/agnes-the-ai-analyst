@@ -12,7 +12,9 @@ import { blockRows, changesOf, codeHunks, compile, segments, splitBlocks } from 
 import { editorExtensions } from './extensions'
 import { detectMode, withMode } from './frontMatter'
 import { locateQuote } from './highlight'
-import { KEPT, MODES, REFUSED } from './roundTrip.corpus'
+import { KEPT, MATH_CORPUS, MODES, REFUSED } from './roundTrip.corpus'
+import { texOf } from './math'
+import { blocksNumbering, insideOrderedAt } from './mathNodes'
 
 type Opened = { refusal: string } | { editor: Editor; frontMatter: string }
 
@@ -49,6 +51,260 @@ describe('what the editor writes back', () => {
     expect(written).toBe(output)
     for (const part of verbatim ?? []) expect(written).toContain(part)
     expect(save(written)).toBe(written)
+  })
+
+  it.each(MATH_CORPUS)(
+    'reads formulas in $name as the server does',
+    ({ source, inline, display }) => {
+      const editor = new Editor({
+        extensions: editorExtensions(),
+        content: source,
+        contentType: 'markdown',
+      })
+      const found: { inline: string[]; display: string[] } = { inline: [], display: [] }
+      editor.state.doc.descendants((node) => {
+        if (node.type.name !== 'mathInline' && node.type.name !== 'mathBlock') return true
+        const { tex, display: isDisplay } = texOf(String(node.attrs.raw))
+        found[isDisplay ? 'display' : 'inline'].push(tex)
+        return true
+      })
+      editor.destroy()
+      expect(found.inline).toEqual(inline)
+      expect(found.display).toEqual(display)
+    },
+  )
+
+  it('keeps an unchanged formula byte for byte when a neighbouring paragraph is edited', () => {
+    const written = save('Intro\n\nUse $a\\_b$ and \\(x\\_1\\) here\n', (editor) => {
+      editor.commands.insertContentAt(1, 'New ')
+    })
+    expect(written).toContain('New Intro')
+    expect(written).toContain('$a\\_b$')
+    expect(written).toContain('\\(x\\_1\\)')
+  })
+
+  it.each([
+    ['https://example.com/$x$\n', 'https://example.com/$x$'],
+    ['<https://example.com/$x$>\n', 'https://example.com/$x$'],
+    ['see https://example.com/a$x$b ok\n', 'https://example.com/a$x$b'],
+    ['www.example.com/$x$\n', '$x$'],
+    ['HTTPS://example.com/$x$\n', 'HTTPS://example.com/$x$'],
+  ])('opens %j without leaking a placeholder', (source, kept) => {
+    const written = save(source)
+    expect(written).toContain(kept)
+    expect(written).not.toMatch(/[⁂]/)
+  })
+
+  it('does not reuse placeholders between two documents opened one after the other', () => {
+    const first = save('$x$ and $y$\n')
+    const second = save('⁂0⁂ and ⁂abcdefghijkl0⁂\n')
+    expect(first).toBe('$x$ and $y$\n')
+    expect(second).toBe('⁂0⁂ and ⁂abcdefghijkl0⁂\n')
+  })
+
+  it('keeps the own indentation of a formula inside a bullet item', () => {
+    const opened = open('- $$\n    x\n  $$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(serializeBody(opened.editor)).toBe('- $$\n    x\n  $$\n')
+    opened.editor.destroy()
+  })
+
+  it('opens a numbered-list display formula as plain text and writes it back byte for byte, save after save', () => {
+    const input = '1. item\n\n   $$\n   x\n   $$\n'
+    const opened = open(input)
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(written).not.toContain('\\$')
+    expect(written).toBe(input)
+    expect(save(written)).toBe(written)
+  })
+
+  it.each([
+    '1. item\n   ```\n   x\n   1. command\n   y\n   ```\n2. next\n',
+    '1. item\n   - sub\n    ```\n    x\n    y\n    ```\n2. next\n',
+    '1. item\n   - sub\n    ~~~\n    x\n    y\n    ~~~\n2. next\n',
+    '1. item\n   - sub\n    ```\n    x\n    y\n2. next\n',
+    '1. item\n   1. sub\n\n   ```\n   x\n   y\n   ```\n2. next\n',
+    '    1. item\n    ```\n    x\n    1. command\n    y\n    ```\n2. next\n',
+  ])('refuses a numbered list with a fence that the library reads differently: %j', (input) => {
+    const opened = open(input)
+    expect('refusal' in opened).toBe(true)
+    if ('editor' in opened) opened.editor.destroy()
+  })
+
+  it('applies the numbered-list fallback only to that formula, not to the same text elsewhere', () => {
+    const opened = open('1. item\n\n   $$\n   x\n   $$\n\nElsewhere $$ x $$ here\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const found: string[] = []
+    opened.editor.state.doc.descendants((node) => {
+      if (node.type.name.startsWith('math'))
+        found.push(`${node.type.name}:${String(node.attrs.raw)}`)
+      return true
+    })
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(found).toEqual(['mathInline:$$ x $$'])
+    expect(written).toContain('Elsewhere $$ x $$ here')
+    expect(written).not.toContain('\\$')
+  })
+
+  it('treats a display formula under any list nesting with a numbered ancestor as plain text', () => {
+    for (const source of [
+      '1. item\n\n   - nested\n\n     $$\n     x\n     $$\n',
+      '- item\n\n  1. nested\n\n     $$\n     x\n     $$\n',
+      '1. item\n\n   \\[\n   x\n   \\]\n',
+      '1. item\n\n   > $$\n   > x\n   > $$\n',
+    ]) {
+      const opened = open(source)
+      if ('refusal' in opened) throw new Error(`${source}: ${opened.refusal}`)
+      expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+      expect(serializeBody(opened.editor)).not.toContain('\\$')
+      opened.editor.destroy()
+    }
+  })
+
+  it('keeps escaped dollars escaped in a list without a numbered item', () => {
+    const opened = open('- item\n\n  \\$\\$\n  x\n  \\$\\$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(written).toContain('\\$\\$')
+    expect(save(written)).toBe(written)
+  })
+
+  it('escapes dollars written right after a link, not only inside it', () => {
+    const opened = open('[http://e.test/](https://other.test)\\$x\\$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(written).toContain('\\$x\\$')
+    expect(save(written)).toBe(written)
+  })
+
+  it('writes a multi-line display formula on one line when its list becomes numbered', () => {
+    const opened = open('- item\n\n  $$x\n  y$$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    opened.editor.commands.setTextSelection(3)
+    opened.editor.chain().focus().toggleOrderedList().run()
+    const written = serializeBody(opened.editor)
+    expect(written).toContain('$$x y$$')
+    expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
+    opened.editor.destroy()
+    const again = open(written)
+    if ('refusal' in again) throw new Error(again.refusal)
+    const raws: string[] = []
+    again.editor.state.doc.descendants((node) => {
+      if (node.type.name.startsWith('math'))
+        raws.push(`${node.type.name}:${String(node.attrs.raw)}`)
+      return true
+    })
+    again.editor.destroy()
+    expect(raws).toEqual(['mathBlock:$$x y$$'])
+  })
+
+  it('does not collapse a formula with a comment and blocks numbering for it', () => {
+    const opened = open('- item\n\n  $$x %c\n  y$$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(blocksNumbering(opened.editor.state.doc, 0, opened.editor.state.doc.content.size)).toBe(
+      true,
+    )
+    opened.editor.destroy()
+    const plain = open('- item\n\n  $$x\n  y$$\n')
+    if ('refusal' in plain) throw new Error(plain.refusal)
+    expect(blocksNumbering(plain.editor.state.doc, 0, plain.editor.state.doc.content.size)).toBe(
+      false,
+    )
+    plain.editor.destroy()
+  })
+
+  it('marks a whitespace-only change inside a formula as an edit and saves it', () => {
+    const opened = open('$$\nx %c\n+y\n$$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const before = contentKey(opened.editor)
+    opened.editor.commands.command(({ tr }) => {
+      tr.setNodeMarkup(0, undefined, { raw: '$$\nx %c +y\n$$' })
+      return true
+    })
+    expect(contentKey(opened.editor)).not.toBe(before)
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(written).toBe('$$\nx %c +y\n$$\n')
+    const again = open(written)
+    if ('refusal' in again) throw new Error(again.refusal)
+    const raws: string[] = []
+    again.editor.state.doc.descendants((node) => {
+      if (node.type.name === 'mathBlock') raws.push(String(node.attrs.raw))
+      return true
+    })
+    again.editor.destroy()
+    expect(raws).toEqual(['$$\nx %c +y\n$$'])
+  })
+
+  it('knows when a position sits in a list that has numbered items', () => {
+    const where = (source: string, text: string) => {
+      const editor = new Editor({
+        extensions: editorExtensions(),
+        content: source,
+        contentType: 'markdown',
+      })
+      let found = false
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text?.includes(text)) found = insideOrderedAt(editor.state.doc, pos)
+        return true
+      })
+      editor.destroy()
+      return found
+    }
+    expect(where('1. item\n', 'item')).toBe(true)
+    expect(where('- item\n\n  1. nested\n', 'item')).toBe(true)
+    expect(where('- item\n', 'item')).toBe(false)
+    expect(where('plain\n', 'plain')).toBe(false)
+  })
+
+  it('keeps the marks around a formula, not only the formula', () => {
+    const opened = open('**$x$** and [$y$](http://e.test)\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const marks: string[][] = []
+    opened.editor.state.doc.descendants((node) => {
+      if (node.type.name === 'mathInline') marks.push(node.marks.map((mark) => mark.type.name))
+      return true
+    })
+    opened.editor.destroy()
+    expect(marks).toEqual([['bold'], ['link']])
+  })
+
+  it('opens an indented code block holding a formula without changing it', () => {
+    const opened = open('    $a$\n')
+    expect('refusal' in opened).toBe(false)
+    if ('editor' in opened) {
+      expect(serializeBody(opened.editor)).not.toContain('\\$')
+      opened.editor.destroy()
+    }
+  })
+
+  it('keeps \\mid and \\vert in a table cell', () => {
+    const written = save('| m |\n| --- |\n| $a\\mid b$ |\n| $\\vert x \\vert$ |\n')
+    expect(written).toContain('$a\\mid b$')
+    expect(written).toContain('$\\vert x \\vert$')
+    expect(save(written)).toBe(written)
+  })
+
+  it('writes a typed dollar pair as an escaped pair so it stays text', () => {
+    const written = save('Start\n', (editor) => {
+      editor.commands.insertContentAt(editor.state.doc.content.size - 1, ' pay $x$ now')
+    })
+    expect(written).toBe('Start pay \\$x\\$ now\n')
+  })
+
+  it('opens a document with a blank line inside dollars as plain text', () => {
+    const opened = open('$$\na\n\n\nb\n$$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+    opened.editor.destroy()
   })
 
   it.each(REFUSED)('refuses a document with $name before anything is saved', ({ input }) => {

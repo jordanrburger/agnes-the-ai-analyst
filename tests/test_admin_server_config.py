@@ -633,6 +633,27 @@ class TestPostServerConfigDailyBackupRetention:
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
 
+class TestPostServerConfigBackupSchedules:
+    @pytest.mark.parametrize(
+        "patch",
+        [
+            {"full_restore_schedule": "Sun 19:00:00\nExecStart=/bin/evil"},
+            {"daily_schedule": "x" * 65},
+            {"daily_schedule": 3},
+            {"quick_check_skip_table_data": "corpus_chunks; drop table users"},
+        ],
+    )
+    def test_a_value_the_host_job_must_not_receive_is_refused(self, seeded_app, tmp_path, monkeypatch, patch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"backup": patch}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+
+
 class TestPostServerConfigGraphLibraryReadTimeout:
     @pytest.mark.parametrize("bad", [0, -1, 2_147_484, 2.5, "lots", True])
     def test_a_value_the_library_reads_would_refuse_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):

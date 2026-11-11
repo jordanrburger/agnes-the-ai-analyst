@@ -344,11 +344,12 @@ class ShadowGate(WrapperToolset[None]):
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[None], tool: ToolsetTool[None]
     ) -> Any:
-        from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES
+        from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES, SHARED_KNOWLEDGE_TOOL_NAMES
         from app.chat.tool_runtime_turn import unattended_refusal
 
         state = self.state
-        if not (tool.tool_def.metadata or {}).get("read_only") or name in KNOWLEDGE_REPOSITORY_TOOL_NAMES:
+        refused = KNOWLEDGE_REPOSITORY_TOOL_NAMES | SHARED_KNOWLEDGE_TOOL_NAMES
+        if not (tool.tool_def.metadata or {}).get("read_only") or name in refused:
             state.write_attempts += 1
             raise ToolFailed(unattended_refusal(name))
         if state.tool_calls >= state.limits.max_tool_calls:

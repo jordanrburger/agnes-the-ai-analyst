@@ -11,7 +11,7 @@ import {
 import { StateView } from '../../patterns/StateView'
 import { adminUsersApi } from '../../features/admin-users/api'
 import { LinkDialog } from '../../features/admin-users/dialogs'
-import { refusalText } from '../../features/admin-users/refusals'
+import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
 import type { AdminUser, LinkResult } from '../../features/admin-users/types'
 import { adminUserDetailApi } from '../../features/admin-user-detail/api'
 import { HeaderAction } from '../../features/admin-user-detail/HeaderAction'
@@ -24,6 +24,9 @@ import {
 } from '../../features/admin-user-detail/sections'
 import type { Membership, UserToken } from '../../features/admin-user-detail/types'
 import { LibraryPreviewBody, libraryPreviewMeta } from '../../features/admin-user-detail/library'
+import { humanError } from '../../api/errorMessages'
+import { serviceAccountApi } from '../../features/admin-service-account/api'
+import { BoundAppsWarning, useBoundApps } from '../../features/admin-service-account/dialogs'
 
 export const Route = createFileRoute('/admin/users_/$user_id')({
   remountDeps: ({ params }) => params.user_id,
@@ -48,6 +51,9 @@ function AdminUserDetailRoute() {
   const now = Date.now()
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const accounts = useMemo(() => serviceAccountApi(api), [api])
+  const endsAccount = confirm?.kind === 'deactivate' || confirm?.kind === 'delete'
+  const boundApps = useBoundApps(accounts.boundApps, endsAccount ? user_id : null)
   const [renaming, setRenaming] = useState(false)
   const [link, setLink] = useState<LinkResult | null>(null)
   const [sessionsOffset, setSessionsOffset] = useState(0)
@@ -130,15 +136,23 @@ function AdminUserDetailRoute() {
     },
   })
 
+  const [syncGroupsMessage, setSyncGroupsMessage] = useState<string | null>(null)
   const remove = useMutation({
-    mutationFn: () => users.remove(user_id),
+    mutationFn: (withSyncGroups: boolean) => users.remove(user_id, withSyncGroups),
     onSuccess: () => {
       toast('Person deleted', 'success')
       setConfirm(null)
+      setSyncGroupsMessage(null)
       void queryClient.invalidateQueries({ queryKey: ['admin-users'] })
       return navigate({ to: '/admin/users' })
     },
-    onError: failed,
+    onError: (e: Error, withSyncGroups) => {
+      setConfirm(null)
+      setSyncGroupsMessage(null)
+      const syncGroups = withSyncGroups ? null : syncGroupsRefusal(e)
+      if (syncGroups) setSyncGroupsMessage(syncGroups)
+      else failed(e)
+    },
   })
 
   const rename = useMutation({
@@ -197,7 +211,7 @@ function AdminUserDetailRoute() {
       }
       window.location.assign(redirect)
     },
-    onError: (e: Error) => toast(`Could not open a page as them: ${e.message}`, 'error'),
+    onError: (e: Error) => toast(`Could not open a page as them: ${humanError(e)}`, 'error'),
   })
 
   const menuFor = (user: AdminUser): OverflowMenuItem[] => [
@@ -355,15 +369,33 @@ function AdminUserDetailRoute() {
         }
         busyLabel="Working…"
         busy={confirmBusy}
+        confirmDisabled={boundApps.blocked}
         tone={confirm?.kind === 'reset' ? 'primary' : 'danger'}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
           if (confirm?.kind === 'deactivate') setActive.mutate(false)
-          else if (confirm?.kind === 'delete') remove.mutate()
+          else if (confirm?.kind === 'delete') remove.mutate(false)
           else if (confirm?.kind === 'reset') resetPassword.mutate()
           else if (confirm?.kind === 'remove-group') removeGroup.mutate(confirm.membership)
           else if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
         }}
+      >
+        {endsAccount && (
+          <BoundAppsWarning
+            bound={boundApps}
+            action={confirm?.kind === 'delete' ? 'Deleting' : 'Deactivating'}
+          />
+        )}
+      </ConfirmAction>
+      <ConfirmAction
+        open={syncGroupsMessage !== null}
+        title="Delete its Power BI sync groups too?"
+        body={syncGroupsMessage ?? undefined}
+        confirmLabel="Delete account and groups"
+        tone="danger"
+        busy={remove.isPending}
+        onCancel={() => setSyncGroupsMessage(null)}
+        onConfirm={() => remove.mutate(true)}
       />
     </DetailPage>
   )

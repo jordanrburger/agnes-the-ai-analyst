@@ -127,6 +127,41 @@ class RedisCoordinationBackend(CoordinationBackend):
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis incr failed: {exc}") from exc
 
+    def permit_add(self, key: str, *, ttl_s: int) -> int:
+        try:
+            pipe = self._client.pipeline(transaction=True)
+            pipe.incrby(key, 1)
+            pipe.expire(key, ttl_s)
+            held, _ = pipe.execute()
+            return int(held)
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis permit_add failed: {exc}") from exc
+
+    def permit_take(self, key: str) -> bool:
+        try:
+            with self._client.pipeline() as pipe:
+                for _ in range(_MAX_CAS_RETRIES):
+                    try:
+                        pipe.watch(key)
+                        raw = pipe.get(key)
+                        if raw is None or int(raw) <= 0:
+                            pipe.unwatch()
+                            return False
+                        pipe.multi()
+                        if int(raw) == 1:
+                            pipe.delete(key)
+                        else:
+                            pipe.decrby(key, 1)
+                        pipe.execute()
+                        return True
+                    except redis_lib.exceptions.WatchError:
+                        continue
+                raise CoordinationUnavailable(
+                    f"redis permit_take on {key!r} did not converge after {_MAX_CAS_RETRIES} retries"
+                )
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis permit_take failed: {exc}") from exc
+
     def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
         try:
             with self._client.pipeline() as pipe:

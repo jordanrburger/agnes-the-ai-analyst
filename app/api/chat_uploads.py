@@ -815,7 +815,7 @@ async def chat_upload(
         if columns_read_as_text:
             hint += f" {TEXT_COLUMNS_NOTE}"
         if artefact_slug:
-            hint += " Saved to your Artifacts."
+            hint += " Saved to your Library."
 
         logger.info(
             "chat_upload: user=%s kind=%s file=%s size=%d table=%s",

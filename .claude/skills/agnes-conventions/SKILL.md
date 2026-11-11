@@ -38,8 +38,8 @@ value or secret*:
   every call, never a new env var.
 - **New features ship behind a rollout switch** — a `Switch` with
   `purpose="rollout"`, `default=False`, `issue` and `introduced`, decided before
-  coding; bug and security fixes, copy, refactors, tooling, tests and docs are
-  not features (`CONTRIBUTING.md` → *New features ship behind a rollout switch*).
+  coding; bug and security fixes, copy, refactors, tooling, tests, docs and an
+  additive low-risk improvement exempted with a reason in the PR are not features (`CONTRIBUTING.md` → *New features ship behind a rollout switch*).
 
 A fifth rule, *Tests are the exception, not the default* (`CONTRIBUTING.md`), is
 guidance: no new test unless an exception applies; reviewers recommend,

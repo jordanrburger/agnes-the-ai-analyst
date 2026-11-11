@@ -1,7 +1,8 @@
 import { AppLink, IndexBody, TIER_LABEL, type Column, type IndexGroup } from '../../patterns'
-import { plural } from '../admin-users/format'
+
 import { accessHref, emptyMessage, stateOf, viaGroups, type Loaded } from './sections'
 import type { EffectiveAccess, LibraryPreview, LibraryPreviewItem, ViaGroup } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const SHOWN_UNSHARED = 12
 
@@ -104,7 +105,7 @@ export interface LibraryPreviewBodyProps {
 export function libraryPreviewMeta(preview: LibraryPreview | undefined): string | undefined {
   if (!preview) return undefined
   const count = preview.sections.reduce((n, section) => n + section.items.length, 0)
-  return plural(count, 'item', 'items')
+  return pluralize(count, 'item', 'items')
 }
 
 export function LibraryPreviewBody({ userId, preview, access, packages }: LibraryPreviewBodyProps) {

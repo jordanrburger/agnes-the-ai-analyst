@@ -144,7 +144,7 @@ agnes admin memory proposals list
 agnes admin memory signals list
 ```
 
-**MCP tools:** `knowledge_search`, `collections_list`, `collections_search`, `collection_get`, `collection_file_read`, `collection_folder_reindex`, `graph_search`, `graph_neighbors`, `graph_edges`, `graph_claims`, `graph_type_map`, `graph_facets`, `glossary_search`.
+**MCP tools:** `knowledge_search`, `collections_list`, `collections_search`, `collection_get`, `collection_file_read`, `collection_folder_reindex`, `graph_search`, `graph_neighbors`, `graph_edges`, `graph_aggregate`, `graph_claims`, `graph_type_map`, `graph_facets`, `glossary_search`.
 
 ## Extend it {#extend}
 

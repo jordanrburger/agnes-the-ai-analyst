@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Alert, Button, Link, useAppForm } from '@keboola/design'
 import { Link as RouterLink } from '@tanstack/react-router'
 import { Fragment, useState } from 'react'
@@ -100,7 +101,7 @@ export function EmailLoginPage({
           ) : null}
           <Divider />
           <Button asChild block variant="secondary">
-            <a href="/login">Back to Login</a>
+            <AppLink href="/login">Back to Login</AppLink>
           </Button>
         </>
       )}

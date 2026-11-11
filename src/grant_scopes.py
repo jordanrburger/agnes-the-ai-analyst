@@ -68,6 +68,7 @@ EVERYONE_TARGET_LABEL = "Everyone (workspace)"
 SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset(
     {
         "slack_channel",
+        "teams_channel",
         "table",
         "memory_domain",
         "memory_item",

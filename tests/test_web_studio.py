@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._page_refusal import closed_guard, refused_with
+
 
 @pytest.fixture(autouse=True)
 def studio_on(monkeypatch):
@@ -46,8 +48,7 @@ def test_studio_serves_the_spa_shell(seeded_app):
 
 def test_studio_unknown_domain_404s(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/admin/studio/nope", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 404
+    assert refused_with(c, "/admin/studio/nope", headers=_auth(seeded_app["admin_token"])) == 404
 
 
 def test_suggestions_review_page_requires_admin(seeded_app):
@@ -136,9 +137,7 @@ def test_studio_routes_redirect_when_disabled(seeded_app, monkeypatch):
     monkeypatch.setitem(spa.GUARDS, "studio", lambda: False)
     c = seeded_app["client"]
     for path in ("/admin/studio", "/admin/studio/data-package", "/admin/studio/suggestions"):
-        resp = c.get(path, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-        assert resp.status_code in (302, 307), path
-        assert resp.headers.get("location", "") == "/", path
+        assert closed_guard(c, path, headers=_auth(seeded_app["admin_token"])) == "studio", path
 
 
 def test_studio_search_entry_hidden_when_disabled(seeded_app, monkeypatch):

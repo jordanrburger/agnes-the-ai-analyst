@@ -47,6 +47,10 @@ def client(tmp_path, monkeypatch, shared_app):
     UserRepository(conn).create(id="u1", email="owner@test.com", name="Owner")
     conn.close()
 
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="demo", name="Demo", owner_user_id="u1")
+
     return TestClient(shared_app)
 
 

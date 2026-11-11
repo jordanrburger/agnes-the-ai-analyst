@@ -1,4 +1,4 @@
-import { formatSize } from './fileSize'
+import { formatBytes } from './numberFormat'
 
 export type SettingKind =
   | 'text'
@@ -218,7 +218,7 @@ function embeddedFile(value: string): { kind: string; bytes: number } | null {
 
 export function fileLabel(value: string): string | null {
   const file = embeddedFile(value)
-  return file ? `${file.kind}, ${formatSize(file.bytes)}` : null
+  return file ? `${file.kind}, ${formatBytes(file.bytes)}` : null
 }
 
 function embeddedFileLabel(value: string): string | null {

@@ -38,6 +38,11 @@ ROLE_NAMES: dict[str, str] = {
     "admin": "Admin",
 }
 
+NARROWED_ADMIN_MESSAGE = (
+    "This credential reads artifacts like any analyst, so its Admin level does not apply here. "
+    "Use a browser session or a full-surface personal token."
+)
+
 #: The grantable levels, and the role names accepted for them.
 GRANTABLE_LEVELS: tuple[str, ...] = ("read", "contribute", "manage")
 LEVEL_ALIASES: dict[str, str] = {"reader": "read", "commenter": "contribute", "editor": "manage"}
@@ -120,9 +125,17 @@ def _group_ids(user_id: str) -> list[str]:
     return sorted(_user_group_ids(user_id))
 
 
-def _read_grant_matches(artifact_id: str, group_ids: list[str]) -> bool:
-    from src.repositories import resource_grants_repo
+def _reaches_everyone(user_id: str) -> bool:
+    from app.auth.access import _reaches_everyone_scope
 
+    return _reaches_everyone_scope(user_id)
+
+
+def _read_grant_matches(artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
+    from src.repositories import artifacts_repo, resource_grants_repo
+
+    if not include_everyone:
+        return artifacts_repo().has_read_grant(artifact_id, group_ids, include_everyone=False)
     return resource_grants_repo().has_grant(group_ids, "artifact", artifact_id, include_everyone=True)
 
 
@@ -186,6 +199,8 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     through here (and ``require_artifact_level``) 404s it uniformly, and
     ``ArtifactsPgRepository.list_view`` applies the same rule to lists.
     """
+    if artifact.get("import_state"):
+        return None
     level = _live_level(user, artifact)
     if artifact.get("status") == "trashed" and level not in ("owner", "admin"):
         return None
@@ -200,30 +215,59 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
 
         repo = artifacts_repo()
     uid = human_id(user)
-    grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid))
+    reach = _reaches_everyone(uid)
+    grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid), include_everyone=reach)
     levels: dict[str, str | None] = {}
     for key, artifact in artifacts.items():
-        if artifact["owner_user_id"] == uid:
+        if artifact.get("import_state"):
+            levels[key] = None
+        elif artifact["owner_user_id"] == uid:
             levels[key] = "owner"
         elif artifact.get("status") == "trashed":
             levels[key] = None
         else:
             levels[key] = grants.get(key) or (
-                "read" if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone" else None
+                "read"
+                if reach and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone"
+                else None
             )
     return levels
 
 
+def readable_artifact_ids(user: Any) -> frozenset[str] | None:
+    from app.auth.elevation import admin_reach
+    from src.repositories import artifacts_repo
+
+    restricted = restricted_principal_scope(user)
+    if restricted is not None:
+        ids, agent_id = restricted
+        owner_id = human_id(user) if agent_id else None
+        return frozenset(artifacts_repo().live_ids_for_principal(ids, agent_id, owner_id))
+    if admin_sees_every_artifact(user) and admin_reach(user, rolling_out=True):
+        return None
+    uid = human_id(user)
+    return frozenset(
+        artifacts_repo().reachable_ids_for_user(uid, _group_ids(uid), include_everyone=_reaches_everyone(uid))
+    )
+
+
 def admin_sees_every_artifact(user: Any) -> bool:
     from app.auth.super_admin import admin_reaches_private_content
+    from src.rbac import _credential_surface
 
-    return _is_admin(user) and admin_reaches_private_content(user)
+    return _is_admin(user) and _credential_surface(user) == "all" and admin_reaches_private_content(user)
 
 
 def admin_level_withheld(user: Any) -> bool:
     from app.auth.super_admin import admin_reaches_private_content
 
     return _is_admin(user) and not admin_reaches_private_content(user)
+
+
+def admin_level_narrowed(user: Any) -> bool:
+    from src.rbac import _credential_surface
+
+    return _is_admin(user) and _credential_surface(user) != "all"
 
 
 def _insufficient_level(user: Any, required: str) -> HTTPException:
@@ -234,6 +278,11 @@ def _insufficient_level(user: Any, required: str) -> HTTPException:
             "With super admin mode on, only a super admin has the admin level on someone else's artifact. "
             "Ask its owner or a super admin.",
             required=required,
+        )
+    if admin_level_narrowed(user):
+        return HTTPException(
+            status_code=403,
+            detail={"error": "insufficient_level", "required": required, "message": NARROWED_ADMIN_MESSAGE},
         )
     return HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
 
@@ -251,10 +300,11 @@ def _person_level(user: Any, artifact: dict) -> str | None:
     if artifact["owner_user_id"] == uid:
         return "owner"
     groups = _group_ids(uid)
+    reach = _reaches_everyone(uid)
     granted = _level_for_groups(artifact["id"], groups)
-    if not granted and _read_grant_matches(artifact["id"], groups):
+    if not granted and _read_grant_matches(artifact["id"], groups, include_everyone=reach):
         granted = "read"
-    if not granted and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
+    if not granted and reach and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
         granted = "read"
     if granted == "manage":
         # A direct grant is capped at GRANTABLE_LEVELS (read/contribute/
@@ -314,6 +364,12 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
         if artifacts_config().get("external_access") != "deny":
             return "read"
     return None
+
+
+def sandbox_read_level(user: Any, artifact: dict, ref: str) -> str | None:
+    from app.chat.workspace_prompt import sandbox_reader
+
+    return agent_read_level(sandbox_reader(user) if isinstance(user, dict) else user, artifact, ref)
 
 
 def require_agent_read_level(required: str):

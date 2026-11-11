@@ -3887,7 +3887,7 @@ a.slack-badge:hover {
     width: auto;
 }
 a.app-header-logo:focus-visible {
-    outline: 2px solid var(--primary, #6366f1);
+    outline: var(--ds-focus-outline);
     outline-offset: 2px;
     border-radius: 4px;
 }
@@ -4102,7 +4102,7 @@ a.app-header-logo:focus-visible {
     color: var(--text-primary, #111827);
     box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.08));
 }
-.app-theme-toggle-btn:focus-visible { outline: 2px solid var(--ds-primary, #2ea877); outline-offset: 2px; }
+.app-theme-toggle-btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: 2px; }
 
 /* ── Admin nav dropdown — same vocabulary as user menu, scoped under nav links ── */
 .app-nav-menu { position: relative; display: inline-flex; }
@@ -6321,7 +6321,7 @@ details.section-card > summary {
 .notice__x:hover,
 .toast-x:hover { color: var(--ds-text-primary); }
 .notice__x:focus-visible,
-.toast-x:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+.toast-x:focus-visible { outline: var(--ds-focus-outline); outline-offset: 2px; }
 
 /* Tone: a light ground, a stripe down the left edge, and the glyph. Three
    quiet signals instead of one loud one — the old version repainted the
@@ -6396,7 +6396,7 @@ details.section-card > summary {
     border-radius: 8px; font-size: var(--fs-13, 13px); box-sizing: border-box;
     background: var(--surface, #fff); color: var(--text-primary, #111827);
 }
-.modal-card input:focus, .modal-card select:focus { outline: 2px solid var(--ds-primary, #6366f1); outline-offset: -1px; }
+.modal-card input:focus, .modal-card select:focus { outline: var(--ds-focus-outline); outline-offset: -1px; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 /* Preserve newlines in helper-supplied messages — native alert/confirm/
    prompt rendered \n as line breaks (e.g. bulleted error lists).

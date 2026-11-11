@@ -7,6 +7,7 @@ import { launchTourAt, telegramBot, WELCOME_TOUR } from '../features/chat/shellB
 import { AppLink } from '../patterns/AppLink'
 import { toast } from '../patterns/toast'
 import { Glyphs } from './railIcons'
+import { pluralWord } from '../patterns/pluralize'
 
 type Journey = components['schemas']['JourneyState']
 type PopoverState = 'idle' | 'open' | 'closed'
@@ -191,10 +192,6 @@ export function useRailCards(
   }
 }
 
-function plural(n: number, one: string, many: string) {
-  return n === 1 ? one : many
-}
-
 function IconBtnSvg({ children }: { children: ReactNode }) {
   return (
     <svg
@@ -227,7 +224,7 @@ export function RailFootCards({ nav, cards }: { nav: Nav; cards: RailCards }) {
 
 function SetupChainCard({ setup, cards }: { setup: NonNullable<Nav['setup']>; cards: RailCards }) {
   const popover = cards.setup
-  const hint = `${setup.remaining} ${plural(setup.remaining, 'step', 'steps')} left`
+  const hint = `${setup.remaining} ${pluralWord(setup.remaining, 'step', 'steps')} left`
   return (
     <div
       className={`rail-getstarted rail-setupchain${popover.className}`}
@@ -383,7 +380,7 @@ function GetStartedCard({ nav, cards }: { nav: Nav; cards: RailCards }) {
   const counts = knownDone === null ? null : { done: knownDone, total: stepKeys.length }
   const complete = counts ? counts.done >= counts.total : false
   const left = counts ? Math.max(counts.total - counts.done, 0) : null
-  const leftText = left === null ? undefined : `${left} ${plural(left, 'step', 'steps')} left`
+  const leftText = left === null ? undefined : `${left} ${pluralWord(left, 'step', 'steps')} left`
 
   const go = (href: string) => {
     popover.setOpen(false)

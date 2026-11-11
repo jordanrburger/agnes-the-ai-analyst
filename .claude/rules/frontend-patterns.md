@@ -99,7 +99,9 @@ a status in words, the address and key it needs (keys are write-only and never
 shown again), saving that runs the test by itself, and a Test button with a
 plain result; only a passing test may read as working. It can hold several
 keys under one status (`keyFields`), starts compact unless something needs
-fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
+fixing, and the feature's `TrackedConnectionCard` keeps the last test result
+and sets the card's `outdated` from it, which drops the result shown for the
+visit once the settings change elsewhere. Import each from its own file.
 `/admin/server-config` is the reference consumer; reach for `FormPage`
 first and these only when the settings outgrow it. Both render `SideNavPage`
 (`patterns/SideNavPage`) themselves; it is not an archetype a route can root
@@ -215,12 +217,12 @@ Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `Table`, `Label`, `Collapsible`, `Kbd`, `Separator`) — never a native
 `<select>`, `<input>`, `<button>`, `<table>`, `<textarea>`, `<label>`,
-`<details>`, `<kbd>` or `<hr>`. A link is the router's `Link` for an in-app
-path and the design-system `Link` only for an external URL (it opens a new
-tab), never a native `<a>`. Never a `.css` import, never a new `stylesheets` entry in
+`<details>`, `<kbd>` or `<hr>`. A link is `AppLink` from the patterns: an
+in-app path navigates without a reload, and an external URL, mailto, a
+download or a new-tab link falls through to the browser; never a native `<a>`.
+Never a `.css` import, never a new `stylesheets` entry in
 `web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
-enforce this, except which `Link` a destination gets: that one is the
-reviewer's call. `web/design-system-baseline.json` holds the pages that
+enforce this. `web/design-system-baseline.json` holds the pages that
 predate the rule, counts their native elements per tag, and only shrinks.
 
 ## Loading is the archetype's job
@@ -265,3 +267,5 @@ A route that genuinely cannot compose from an archetype is allowlisted in
 characters — "special" is not a reason). This is expected to stay a short
 list, on the order of three entries in total; reaching for it as the default
 answer defeats the guard.
+
+A `DetailPage` view retains its inactive form sections with `hidden` on their descriptors rather than removing them. View changes use `UrlTabs`; hidden sections do not participate in expand/collapse-all.

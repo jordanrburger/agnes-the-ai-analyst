@@ -335,7 +335,15 @@ def test_turn_outcomes_and_error_links(seeded_app_both, switch_on):
         "ORDER BY turn_id NULLS LAST",
     ).json()
 
+    daily = _query(
+        seeded_app_both,
+        token,
+        "SELECT outcome, outcome_reason, turns, turns_with_failed_calls, calls, failed_calls "
+        "FROM agnes_ops_turn_outcomes_daily",
+    ).json()
+
     assert turns["rows"] == [["t-open", "s-open", "failed", "other", 2, 1]]
+    assert daily["rows"] == [["failed", "other", 1, 1, 2, 1]]
     assert links["rows"] == [
         ["t-open", 2, 1],
         [None, None, None],

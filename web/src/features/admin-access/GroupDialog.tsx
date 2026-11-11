@@ -34,6 +34,7 @@ export function GroupDialog({
   }, [open, initial.name, initial.description])
 
   const save = async () => {
+    if (busy || name.trim() === '') return
     setBusy(true)
     setError(undefined)
     try {
@@ -70,7 +71,18 @@ export function GroupDialog({
     >
       <FormGroup>
         <Label htmlFor={nameId}>Name</Label>
-        <TextInput id={nameId} value={name} disabled={nameLocked} onValueChange={setName} />
+        <TextInput
+          id={nameId}
+          value={name}
+          disabled={nameLocked}
+          onValueChange={setName}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              void save()
+            }
+          }}
+        />
       </FormGroup>
       <FormGroup>
         <Label htmlFor={descriptionId}>Description</Label>

@@ -1,0 +1,284 @@
+import type { ArtifactDetail, ArtifactDetailApi, PageContext, ShareState, ShareTarget } from './api'
+import { reachOf, type Reach } from './access'
+import { sharingTooltip } from '../../patterns/sharing'
+
+export type SharingRole = 'read' | 'contribute' | 'manage'
+export type PasswordMode = 'keep' | 'set' | 'remove'
+export interface SharingGrant {
+  key: string
+  kind: 'person' | 'group'
+  id: string
+  name: string
+  email?: string
+  level: SharingRole
+  isEveryone: boolean
+  locked: boolean
+  foreign: boolean
+  removed: boolean
+  maxRole?: SharingRole
+}
+export interface SharingDraft {
+  audience: Reach
+  grants: SharingGrant[]
+  passwordMode: PasswordMode
+  password: string
+  hasPassword: boolean
+}
+export interface SharingSnapshot {
+  artifact: ArtifactDetail
+  context: PageContext
+  state: ShareState
+  groups: ShareTarget[]
+}
+const role = (value?: string): SharingRole =>
+  value === 'manage' || value === 'editor'
+    ? 'manage'
+    : value === 'contribute' || value === 'commenter'
+      ? 'contribute'
+      : 'read'
+export const roleRank = (value: SharingRole): number =>
+  ({ read: 0, contribute: 1, manage: 2 })[value]
+export function sharingDraft(snapshot: SharingSnapshot): SharingDraft {
+  const { artifact, context, state, groups } = snapshot
+  const ids = new Set([
+    ...(state.group_ids ?? []),
+    ...Object.keys(state.levels ?? {}),
+    ...(state.locked_groups ?? []).map((g) => g.group_id),
+  ])
+  return {
+    audience:
+      artifact.visibility === 'public' && !context.public_links
+        ? 'private'
+        : reachOf(artifact, context.public_links),
+    passwordMode: 'keep',
+    password: '',
+    hasPassword: Boolean(artifact.has_password),
+    grants: [
+      ...[...ids].map((id): SharingGrant => {
+        const target = groups.find((g) => g.id === id)
+        const known = context.shared_groups?.find((g) => g.id === id)
+        const locked = state.locked_groups?.find((g) => g.group_id === id)
+        return {
+          key: `group:${id}`,
+          kind: 'group',
+          id,
+          name: known?.name ?? target?.name ?? locked?.name ?? id,
+          level: role(state.levels?.[id] ?? known?.level),
+          isEveryone: id === 'everyone' || Boolean(known?.is_everyone ?? target?.is_everyone),
+          locked: false,
+          maxRole: !target ? role(state.levels?.[id] ?? known?.level) : undefined,
+          foreign: !target,
+          removed: false,
+        }
+      }),
+      ...(state.users ?? []).map((user): SharingGrant => ({
+        key: `person:${user.user_id}`,
+        kind: 'person',
+        id: user.user_id,
+        name: user.name || user.email || 'Unavailable account',
+        email: user.email ?? undefined,
+        level: role(user.level),
+        isEveryone: false,
+        locked: !user.email,
+        foreign: false,
+        removed: false,
+      })),
+    ],
+  }
+}
+export const grantsKey = (draft: SharingDraft): string =>
+  JSON.stringify(
+    draft.grants
+      .filter((g) => !g.removed)
+      .map((g): [string, SharingRole] => [g.key, g.level])
+      .sort((a, b) => a[0].localeCompare(b[0])),
+  )
+export const sharingDirty = (draft: SharingDraft, saved: SharingDraft): boolean =>
+  draft.audience !== saved.audience ||
+  grantsKey(draft) !== grantsKey(saved) ||
+  (draft.audience === 'public' && draft.passwordMode !== 'keep')
+export function sharingSummary(draft: SharingDraft, brand = 'this instance'): string {
+  const broad = draft.grants.some((g) => !g.removed && g.isEveryone)
+  const audience =
+    draft.audience === 'public'
+      ? sharingTooltip('public', { instanceName: brand }).replace(/\.$/, '')
+      : draft.audience === 'everyone' || broad
+        ? sharingTooltip('everyone', { instanceName: brand }).replace(/\.$/, '')
+        : draft.grants.some((g) => !g.removed)
+          ? 'You and the listed people and groups'
+          : sharingTooltip('private', { instanceName: brand }).replace(/\.$/, '')
+  const password =
+    draft.audience === 'public' &&
+    (draft.passwordMode === 'set' || (draft.passwordMode === 'keep' && draft.hasPassword))
+  return `${audience}${password ? ' · password required' : ''}${draft.audience === 'private' && broad ? ' (Everyone group still has access)' : ''}`
+}
+export const snapshotKey = (snapshot: SharingSnapshot): string =>
+  JSON.stringify([
+    grantsKey(sharingDraft(snapshot)),
+    snapshot.artifact.visibility,
+    snapshot.artifact.instance_audience,
+    snapshot.artifact.password_epoch,
+    snapshot.artifact.has_password,
+    snapshot.artifact.share_generation,
+    snapshot.context.public_links,
+    snapshot.context.is_owner,
+    snapshot.context.is_page_admin,
+  ])
+export async function readSharing(client: ArtifactDetailApi, id: string): Promise<SharingSnapshot> {
+  const [artifact, context, state, groups] = await Promise.all([
+    client.detail(id),
+    client.context(id),
+    client.shareState(id),
+    client.shareGroups(),
+  ])
+  return { artifact, context, state, groups }
+}
+export class SharingConflict extends Error {}
+export class SharingSaveFailure extends Error {
+  constructor(
+    error: unknown,
+    readonly committedAudience: Reach | undefined,
+  ) {
+    super(error instanceof Error ? error.message : 'Could not save sharing.')
+  }
+}
+export async function saveSharing(
+  client: ArtifactDetailApi,
+  baseline: SharingSnapshot,
+  draft: SharingDraft,
+): Promise<SharingSnapshot> {
+  const id = baseline.artifact.id
+  const fresh = await readSharing(client, id)
+  if (snapshotKey(fresh) !== snapshotKey(baseline))
+    throw new SharingConflict(
+      'Sharing changed elsewhere. Your draft is preserved. Cancel to load current access before editing again.',
+    )
+  if (
+    (fresh.context.level !== 'owner' && fresh.context.level !== 'admin') ||
+    fresh.artifact.trashed_at
+  )
+    throw new Error('You no longer have permission to change sharing.')
+  if (draft.audience === 'public' && !fresh.context.public_links)
+    throw new Error('Public links are turned off on this instance.')
+  if (draft.audience === 'public' && draft.passwordMode === 'set' && !draft.password.trim())
+    throw new Error('Enter a password before saving.')
+  const previous = sharingDraft(fresh)
+  for (const held of previous.grants) {
+    const wanted = draft.grants.find((g) => g.key === held.key && !g.removed)
+    if (held.locked && (!wanted || wanted.level !== held.level))
+      throw new Error('A locked grant must be preserved.')
+    if (held.foreign && wanted && roleRank(wanted.level) > roleRank(held.level))
+      throw new Error('Only an admin can raise this group’s role.')
+  }
+  const grantsChanged = grantsKey(previous) !== grantsKey(draft)
+  const peopleChanged =
+    JSON.stringify(
+      previous.grants
+        .filter((g) => g.kind === 'person')
+        .map((g): [string, SharingRole] => [g.key, g.level])
+        .sort(),
+    ) !==
+    JSON.stringify(
+      draft.grants
+        .filter((g) => g.kind === 'person' && !g.removed)
+        .map((g): [string, SharingRole] => [g.key, g.level])
+        .sort(),
+    )
+  if (peopleChanged && previous.grants.some((g) => g.kind === 'person' && !g.email))
+    throw new Error(
+      'An existing account cannot be resolved. People access cannot safely be replaced.',
+    )
+  let committedAudience: Reach | undefined
+  try {
+    if (draft.audience !== 'public' && previous.audience !== draft.audience) {
+      if (draft.audience === 'private' || fresh.artifact.visibility === 'public') {
+        await client.updateSettings(id, { instance_audience: 'shared' })
+        if (fresh.artifact.visibility !== 'public') committedAudience = 'private'
+      }
+      if (fresh.artifact.visibility === 'public') {
+        await client.setVisibility(id, 'instance')
+        committedAudience = 'private'
+      }
+    }
+    if (
+      draft.audience === 'public' &&
+      draft.passwordMode === 'set' &&
+      fresh.artifact.visibility === 'public'
+    )
+      await client.setPassword(id, draft.password)
+    if (grantsChanged) {
+      const active = draft.grants.filter((g) => !g.removed)
+      const groups = active.filter((g) => g.kind === 'group')
+      await client.setSharing(id, {
+        group_ids: groups.map((g) => g.id),
+        levels: Object.fromEntries(groups.map((g) => [g.id, g.level])),
+        remove_group_ids: previous.grants
+          .filter((g) => g.kind === 'group' && !groups.some((wanted) => wanted.id === g.id))
+          .map((g) => g.id),
+        ...(peopleChanged
+          ? {
+              users: active
+                .filter((g) => g.kind === 'person')
+                .map((g) => ({ email: g.email!, level: g.level })),
+            }
+          : {}),
+        confirm_broad_share: false,
+      })
+    }
+    if (
+      draft.audience === 'everyone' &&
+      (fresh.artifact.instance_audience !== 'everyone' || committedAudience === 'private')
+    )
+      await client.updateSettings(id, { instance_audience: 'everyone' })
+    if (draft.audience === 'public' && fresh.artifact.visibility !== 'public')
+      await client.setVisibility(
+        id,
+        'public',
+        draft.passwordMode === 'set' ? draft.password : undefined,
+      )
+    if (
+      draft.audience === 'public' &&
+      draft.passwordMode === 'remove' &&
+      fresh.artifact.has_password
+    )
+      await client.clearPassword(id)
+    return await readSharing(client, id)
+  } catch (error) {
+    throw new SharingSaveFailure(error, committedAudience)
+  }
+}
+
+export function reconcileSharing(
+  before: SharingDraft,
+  wanted: SharingDraft,
+  current: SharingDraft,
+  committedAudience?: Reach,
+): SharingDraft {
+  const grants = [...current.grants]
+  for (const next of wanted.grants) {
+    const old = before.grants.find((g) => g.key === next.key)
+    const actual = current.grants.find((g) => g.key === next.key)
+    const value = (grant: SharingGrant | undefined) =>
+      grant && !grant.removed ? grant.level : null
+    if (value(old) === value(next)) continue
+    if (value(actual) !== value(old) && value(actual) !== value(next))
+      throw new SharingConflict(
+        'A recipient’s access changed elsewhere. Your draft is preserved. Cancel to load current access before editing again.',
+      )
+    const index = grants.findIndex((g) => g.key === next.key)
+    if (index < 0) grants.push(next)
+    else grants[index] = next
+  }
+  const audience = wanted.audience === before.audience ? current.audience : wanted.audience
+  if (
+    wanted.audience !== before.audience &&
+    current.audience !== before.audience &&
+    current.audience !== wanted.audience &&
+    current.audience !== committedAudience
+  ) {
+    throw new SharingConflict(
+      'The audience changed while saving. Your draft is preserved. Cancel to load current access before editing again.',
+    )
+  }
+  return { ...wanted, audience, grants }
+}

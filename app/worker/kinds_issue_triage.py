@@ -5,18 +5,17 @@ from datetime import UTC, datetime
 from typing import Any
 
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
-from src.issue_privacy import withheld_from_sinks
 from src.issue_triage import (
     MOVE_FAILED,
     MOVE_TRIAGE,
     REASON_CLASSIFIER_FAILED,
     REASON_RESPONDER_GONE,
-    REASON_WITHHELD,
     Decision,
     classify,
     default_responder,
     load_rubric,
     resolve_responder,
+    restricted_reason,
     triage_on,
 )
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, TRIAGE_JOB_KIND, TRIAGE_RETRY_IN_SECONDS
@@ -56,8 +55,9 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
         _deliver(issue_id)
         return {"released": "triage_off"}
     confidence, move = None, MOVE_TRIAGE
-    if withheld_from_sinks(report):
-        state, responder, reason = "skipped", default_responder(rubric), REASON_WITHHELD
+    restricted = restricted_reason(report)
+    if restricted is not None:
+        state, responder, reason = "skipped", default_responder(rubric), restricted
     else:
         try:
             decision = classify(report, rubric)

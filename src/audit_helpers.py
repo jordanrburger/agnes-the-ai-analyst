@@ -45,7 +45,7 @@ CLIENT_KINDS = (
 )
 
 
-def log_safe(**kwargs) -> None:
+def log_safe(**kwargs) -> str | None:
     """``audit_repo().log(**kwargs)``, never raising.
 
     The audit trail is best-effort by policy: a failed audit write must not
@@ -57,9 +57,10 @@ def log_safe(**kwargs) -> None:
     from src.repositories import audit_repo
 
     try:
-        audit_repo().log(**kwargs)
+        return audit_repo().log(**kwargs)
     except Exception:
         logger.exception("audit_log write failed for %s; continuing", kwargs.get("action", "<unknown action>"))
+        return None
 
 
 # One scheduler rule for the whole codebase — the same predicate

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import sqlalchemy as sa
 
@@ -72,3 +75,11 @@ def read_timeout_hint(what: str, reason: str) -> Iterator[None]:
                 f"{_TIMEOUT_ADVICE[reason]}"
             )
         raise GraphQueryTimeout(message, reason=reason) from exc
+
+
+def type_map_counts(repo: Any, scope: Any) -> tuple[dict[str, int], dict[str, int]]:
+    _ = scope.cache_key
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="graph-type-map") as pool:
+        nodes = pool.submit(contextvars.copy_context().run, repo.count_visible_nodes_by_type, scope)
+        edges = pool.submit(contextvars.copy_context().run, repo.count_visible_edges_by_type, scope)
+        return nodes.result(), edges.result()

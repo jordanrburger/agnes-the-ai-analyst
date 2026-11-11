@@ -113,6 +113,7 @@ class TestValidateProfile:
             ({"max_turns": 101}, "max_turns_above_ceiling"),
             ({"tool_timeout_s": 601}, "tool_timeout_above_ceiling"),
             ({"run_budget_usd": 10.01}, "run_budget_above_ceiling"),
+            ({"run_budget_usd": 10**400}, "run_budget_above_ceiling"),
             ({"max_turns": 0}, "invalid_max_turns"),
             ({"tool_timeout_s": 0}, "invalid_tool_timeout"),
             ({"run_budget_usd": 0}, "invalid_run_budget"),

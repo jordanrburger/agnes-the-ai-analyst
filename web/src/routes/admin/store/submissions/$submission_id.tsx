@@ -20,6 +20,7 @@ import {
   mainSections,
 } from '../../../../features/store-submission-detail/sections'
 import { storeDisplayName } from '../../../../features/store-submissions/columns'
+import { humanError } from '../../../../api/errorMessages'
 
 export const Route = createFileRoute('/admin/store/submissions/$submission_id')({
   component: StoreSubmissionDetailRoute,
@@ -67,7 +68,7 @@ function StoreSubmissionDetailRoute() {
       setOverrideReason('')
       return invalidate()
     },
-    onError: (e: Error) => toast('Override failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Override failed: ' + humanError(e), 'error'),
   })
 
   const rescan = useMutation({
@@ -77,7 +78,7 @@ function StoreSubmissionDetailRoute() {
       setConfirmTarget(null)
       return invalidate()
     },
-    onError: (e: Error) => toast('Rescan failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Rescan failed: ' + humanError(e), 'error'),
   })
 
   const retry = useMutation({
@@ -87,7 +88,7 @@ function StoreSubmissionDetailRoute() {
       setConfirmTarget(null)
       return invalidate()
     },
-    onError: (e: Error) => toast('Retry failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Retry failed: ' + humanError(e), 'error'),
   })
 
   const remove = useMutation({
@@ -96,7 +97,7 @@ function StoreSubmissionDetailRoute() {
       toast('Submission deleted', 'success')
       navigate({ to: '/admin/store/submissions' })
     },
-    onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Delete failed: ' + humanError(e), 'error'),
   })
 
   return (

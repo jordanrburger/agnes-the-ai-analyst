@@ -17,10 +17,14 @@ RAW_READERS: dict[tuple[str, str], str] = {
     ("app/api/semantic_models.py", "semantic_models_bundle"): "receives rows _accessible_valid_rows made effective",
     (
         "app/web/semantic_layer_view.py",
-        "model_of",
+        "document_models",
     ): "receives rows readable_semantic_model_rows and _readable_model_for_link made effective",
     ("app/web/semantic_layer_view.py", "projected_metric_ids"): "metric ids only; annotations never change names",
     ("src/corporate_memory/source_gaps.py", "semantic_layer_names"): "model names only; annotations never change names",
+    (
+        "src/corporate_memory/source_gaps.py",
+        "defined_term_names",
+    ): "metric and glossary names only; annotations never change names",
     (
         "src/semantic/annotation_review.py",
         "_source_owned_model",

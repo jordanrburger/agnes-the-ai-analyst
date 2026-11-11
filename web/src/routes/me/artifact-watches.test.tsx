@@ -90,7 +90,7 @@ afterEach(() => {
   delete document.documentElement.dataset.look
 })
 
-function mount(overrides: Record<string, Handler> = {}, entry = PAGE) {
+function mount(overrides: Record<string, Handler> = {}, entry = PAGE, channelEdit = false) {
   handlers.set('GET /api/me/artifact-watch-channels', () => json(channelsBody()))
   handlers.set('GET /api/me/artifact-watches', () => json({ data: [WATCH] }))
   handlers.set('GET /api/v1/agents', () => json({ data: [{ id: 'a1', name: 'Watcher Ada' }] }))
@@ -105,6 +105,15 @@ function mount(overrides: Record<string, Handler> = {}, entry = PAGE) {
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PAGE,
     routes: [{ path: PAGE, spa: true }],
+    ...(channelEdit
+      ? {
+          switches: {
+            plugins_destination: false,
+            agents_inbox_next: false,
+            watch_channel_edit: true,
+          },
+        }
+      : {}),
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
   return render(
@@ -112,6 +121,11 @@ function mount(overrides: Record<string, Handler> = {}, entry = PAGE) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+}
+
+async function rowAction(user: ReturnType<typeof userEvent.setup>, channel: string, label: string) {
+  await user.click(await screen.findByRole('button', { name: `Actions for ${channel}` }))
+  await user.click(await screen.findByRole('menuitem', { name: label }))
 }
 
 describe('/me/artifact-watches', () => {
@@ -208,6 +222,51 @@ describe('/me/artifact-watches', () => {
       ),
     )
     expect(await screen.findByText('whsec_once')).toBeInTheDocument()
+  })
+
+  it('edits a URL channel behind the switch, re-asks for its header, then offers a test', async () => {
+    const user = userEvent.setup()
+    const withHeader = { ...URL_CHANNEL, auth_header_name: 'Authorization', auth_header_set: true }
+    mount(
+      {
+        'GET /api/me/artifact-watch-channels': () =>
+          json(channelsBody({ data: [AGENT_CHANNEL, withHeader] })),
+        'PATCH /api/me/artifact-watch-channels/ch-url': () => json(withHeader),
+        'POST /api/me/artifact-watch-channels/ch-url/test': () =>
+          json({ ok: true, status_code: 204, duration_ms: 9 }),
+      },
+      PAGE,
+      true,
+    )
+    await rowAction(user, 'My URL', 'Edit')
+    const dialog = await screen.findByRole('dialog', { name: 'Edit My URL' })
+    const url = within(dialog).getByRole('textbox', { name: 'Receiver URL' })
+    await user.clear(url)
+    await user.type(url, 'https://hooks.example.com/moved')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0)
+
+    await user.click(within(dialog).getByRole('radio', { name: 'Remove it' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: '/api/me/artifact-watch-channels/ch-url',
+        body: { url: 'https://hooks.example.com/moved', auth_header: null },
+      }),
+    )
+    const saved = await screen.findByRole('dialog', { name: 'Channel saved' })
+    await user.click(within(saved).getByRole('button', { name: 'Send test' }))
+    expect(await within(saved).findByText('Delivered — HTTP 204 in 9 ms')).toBeInTheDocument()
+  })
+
+  it('keeps the row buttons and offers no Edit while channel editing is off', async () => {
+    mount()
+    const urlRow = (await screen.findByText(/^My URL/)).closest('.list-row')
+    if (!(urlRow instanceof HTMLElement)) throw new Error('no URL channel row')
+    expect(within(urlRow).getByRole('button', { name: 'Test' })).toBeInTheDocument()
+    expect(within(urlRow).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Actions for My URL' })).not.toBeInTheDocument()
   })
 
   it('links back to Artifacts in the new look when opened from there', async () => {

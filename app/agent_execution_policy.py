@@ -134,7 +134,7 @@ def _positive_float(raw: Any, default: float) -> float:
         return default
     try:
         value = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return value if math.isfinite(value) and value > 0 else default
 
@@ -362,7 +362,12 @@ def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str,
 
     budget = body.get("run_budget_usd")
     if budget is not None:
-        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
+        if (
+            isinstance(budget, bool)
+            or not isinstance(budget, (int, float))
+            or (isinstance(budget, float) and not math.isfinite(budget))
+            or budget <= 0
+        ):
             raise ProfileValidationError("invalid_run_budget", "run_budget_usd must be a positive number")
         if budget < RUN_BUDGET_USD_MIN:
             raise ProfileValidationError(

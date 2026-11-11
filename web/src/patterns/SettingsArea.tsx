@@ -20,7 +20,6 @@ import {
 import {
   AppLink,
   AreaNav,
-  plural,
   RestartBanner,
   Review,
   SearchBox,
@@ -40,6 +39,7 @@ import {
   type SettingsView,
 } from './settingsParts'
 import './patterns.css'
+import { pluralize } from './pluralize'
 
 export interface SettingsAreaProps<T> {
   query: QueryLike<T>
@@ -67,7 +67,7 @@ type BodyProps<T> = Omit<SettingsAreaProps<T>, 'query' | 'loading' | 'failed'> &
 const foldId = (i: SettingItem) => `${i.group}|${i.onlyWhen?.text ?? ''}`
 
 function foldLine(items: SettingItem[]): string {
-  const n = plural(items.length, 'setting')
+  const n = pluralize(items.length, 'setting')
   const one = items.length === 1
   return `${n} only ${one ? 'applies' : 'apply'} when ${items[0]?.onlyWhen?.text ?? ''}.`
 }
@@ -321,7 +321,7 @@ function SettingsAreaBody<T>({
                 <SectionCard
                   id="advanced"
                   title="Advanced settings"
-                  meta={`${plural(advanced.length, 'setting')}. Most instances never change these.`}
+                  meta={`${pluralize(advanced.length, 'setting')}. Most instances never change these.`}
                 >
                   {groups.map((group) => {
                     const rows = advanced.filter((i) => i.group === group)
@@ -342,7 +342,7 @@ function SettingsAreaBody<T>({
                         <summary>
                           <span>{group}</span>
                           <span className="settings__hint">
-                            {plural(rows.length, 'setting')}
+                            {pluralize(rows.length, 'setting')}
                             {unsavedIn(group) && ' · unsaved'}
                           </span>
                         </summary>
@@ -394,10 +394,9 @@ function SettingsAreaBody<T>({
             <div className="settings__savebar" role="region" aria-label="Unsaved changes">
               <div className="settings__savebar-inner">
                 <span>
-                  {plural(changes.length, 'unsaved change')}
+                  {pluralize(changes.length, 'unsaved change')}
                   <span className="settings__savebar-where"> in {h.title}</span>
-                  {restartCount > 0 &&
-                    ` · ${restartCount} need${restartCount === 1 ? 's' : ''} a restart`}
+                  {restartCount > 0 && ` · ${pluralize(restartCount, 'needs', 'need')} a restart`}
                 </span>
                 <Button variant="secondary" size="small" onClick={() => setDraft({})}>
                   Discard
@@ -448,7 +447,7 @@ function SettingsAreaBody<T>({
       <ConfirmAction
         open={blocker.status === 'blocked'}
         title="Leave without saving?"
-        body={`You have ${plural(changes.length, 'unsaved change')} in ${h.title}. They are lost if you leave.`}
+        body={`You have ${pluralize(changes.length, 'unsaved change')} in ${h.title}. They are lost if you leave.`}
         confirmLabel="Leave"
         busy={false}
         tone="danger"

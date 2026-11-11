@@ -35,6 +35,7 @@ REASON_ABSENT = "not run on the baseline"
 REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
 REASON_KNOWN_PASSES_ON_BASELINE = "a known issue, but it passes on the baseline"
 REASON_OUTSIDE_KNOWN_ISSUE = "fails outside its known issue; the baseline failed only the known way"
+REASON_KNOWN_WAY_ON_RERUN = "failed outside its known issue once, failed only the known way on the re-run"
 NO_BASELINE_VERDICT = (
     "Without a baseline the run can be no better than AMBER, and the last green digest stays where it was."
 )
@@ -121,6 +122,10 @@ class Baseline:
         return sorted(path for path in self.changed if is_shared_test_code(path))
 
 
+def _intermittent(known: dict[str, Any], node_id: str) -> bool:
+    return bool(getattr(known.get(node_id), "intermittent", False))
+
+
 def test_file(node_id: str) -> str:
     return TESTS_PREFIX + node_id.split("::", 1)[0]
 
@@ -197,10 +202,10 @@ def classify(
             and test_file(case.node_id) not in baseline.changed
             and not baseline.shared_changes
         )
-        if comparable and outcome == "passed":
+        if comparable and outcome == "passed" and not _intermittent(known, case.node_id):
             verdict.failures.append(Failure(case.node_id, label, CLASS_REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE))
             continue
-        baseline_word = summ.baseline_label(outcome) if outcomes else "no baseline"
+        baseline_word = summ.baseline_label(outcome, _intermittent(known, case.node_id)) if outcomes else "no baseline"
         verdict.known_failing.append((case.node_id, label, baseline_word))
     verdict.known_passing = [(case.node_id, entry.label) for case, entry in summary.known_passing]
     if verdict.of(CLASS_REGRESSION) or verdict.unfinished:
@@ -236,9 +241,7 @@ def _failure_line(failure: Failure, limit: int) -> str:
 
 def _baseline_line(baseline: Baseline | None) -> str:
     if baseline is None:
-        return (
-            f"Baseline: no successful rc-acceptance-baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
-        )
+        return f"Baseline: no successful baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
     if baseline.cases is None:
         return (
             f"Baseline: the run {baseline.run_url} left no junit report; no failure is compared with it. "
@@ -481,6 +484,7 @@ S0, S1, S2, S3, S4 = "S0", "S1", "S2", "S3", "S4"
 READINESS = "s0/readiness.json"
 COMPARE = "s1/compare.json"
 UPGRADE_RECORD = "s2/upgrade.json"
+UPGRADE_NOT_ENABLED_NOTE = "The upgrade check is not enabled in this run: no upgrade verdict."
 PREV_NODES = "prev_release_nodes.txt"
 L2_CULPRITS = "l2-culprits.json"
 RERUN_DIR = "s4/rerun"
@@ -513,7 +517,19 @@ class FinalVerdict:
 
 
 def _stage_order(unfinished: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    return sorted(unfinished, key=lambda item: item[0])
+    ordered = sorted(unfinished, key=lambda item: item[0])
+    return [item for item in ordered if item[0] == ordered[0][0]]
+
+
+def _no_verdict(unfinished: list[tuple[str, str]], counts: dict[str, int], notes: list[str]) -> FinalVerdict:
+    ordered = _stage_order(unfinished)
+    return FinalVerdict(
+        NO_VERDICT,
+        stage_unfinished=ordered[0][0],
+        unfinished=[f"{stage}: {detail}" for stage, detail in ordered],
+        counts=counts,
+        notes=notes,
+    )
 
 
 def shard_unfinished(outcome: dict[str, Any] | None) -> str | None:
@@ -641,16 +657,14 @@ def _read_instance_shards(
 def _read_reruns(stages_dir: Path, unfinished: list[tuple[str, str]]) -> dict[str, dict[str, list[str]]]:
     reruns: dict[str, dict[str, list[str]]] = {}
     for instance in INSTANCES:
-        path = stages_dir / RERUN_DIR / instance / JUNIT
-        if not path.is_file():
-            unfinished.append((S4, f"{instance}: no re-run report for the failures of the candidate"))
-            reruns[instance] = {}
-            continue
-        try:
-            reruns[instance] = summ.outcomes_by_node(summ.parse_junit(path))
-        except summ.InputError as exc:
-            unfinished.append((S4, f"{instance}: the re-run report is unreadable ({exc})"))
-            reruns[instance] = {}
+        paths = sorted((stages_dir / RERUN_DIR / instance).glob(f"*/{JUNIT}"))
+        cases = []
+        for path in paths:
+            try:
+                cases.extend(summ.parse_junit(path))
+            except summ.InputError as exc:
+                unfinished.append((S4, f"{instance}/{path.parent.name}: the re-run report is unreadable ({exc})"))
+        reruns[instance] = summ.outcomes_by_node(cases)
     return reruns
 
 
@@ -669,14 +683,18 @@ def _classify_failure(
     baseline = [*([baseline_first[nid]] if nid in baseline_first else []), *reruns["baseline"].get(nid, [])]
     ran = [outcome for outcome in baseline if outcome in summ.BASELINE_RAN]
     baseline_passed = bool(ran) and all(outcome == "passed" for outcome in ran)
+    if nid in known and candidate_runs and all(outcome == "xfailed" for outcome in candidate_runs):
+        if baseline_passed and not _intermittent(known, nid):
+            return REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE
+        return FLAKY, REASON_KNOWN_WAY_ON_RERUN
+    if ran and not baseline_passed and nid in known and "failed" not in baseline:
+        return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     if nid not in prev_nodes and not baseline_passed:
         return NEW_COVERAGE, "the test is not in the previous release"
     if not ran:
         return NEW_COVERAGE, "not run on the baseline"
     if baseline_passed:
         return REGRESSION, ""
-    if nid in known and all(outcome in ("xfailed", "skipped") for outcome in baseline):
-        return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     return PRE_EXISTING, ""
 
 
@@ -696,12 +714,16 @@ def _group(raw: Sequence[tuple[str, Any, str]], culprits: dict[str, Any]) -> lis
     return list(grouped.values())
 
 
-def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str]) -> FinalVerdict:
+def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_enabled: bool = True) -> FinalVerdict:
     unfinished: list[tuple[str, str]] = []
     _check_s0(stages_dir, unfinished)
+    if unfinished:
+        return _no_verdict(unfinished, {}, [])
     _check_s1(stages_dir, unfinished)
-    upgrade_findings = _read_s2(stages_dir, unfinished)
+    upgrade_findings = _read_s2(stages_dir, unfinished) if upgrade_enabled else []
     known, notes = _read_known(stages_dir, unfinished)
+    if not upgrade_enabled:
+        notes = [*notes, UPGRADE_NOT_ENABLED_NOTE]
     prev_nodes = _read_prev_nodes(stages_dir, unfinished)
     candidate_cases = _read_instance_shards(stages_dir, "candidate", expected_shards, unfinished)
     baseline_cases = _read_instance_shards(stages_dir, "baseline", expected_shards, unfinished)
@@ -721,23 +743,22 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str]) -> FinalV
     if summary.new_failures and not unfinished:
         reruns = _read_reruns(stages_dir, unfinished)
     if unfinished:
-        ordered = _stage_order(unfinished)
-        return FinalVerdict(
-            NO_VERDICT,
-            stage_unfinished=ordered[0][0],
-            unfinished=[f"{stage}: {detail}" for stage, detail in ordered],
-            counts=counts,
-            notes=notes,
-        )
+        return _no_verdict(unfinished, counts, notes)
     culprits = _read_json(stages_dir / L2_CULPRITS) or {}
     baseline_first = summ.baseline_outcomes(baseline_cases)
     raw: list[tuple[str, Any, str]] = []
     for case in summary.new_failures:
-        if not reruns["candidate"].get(case.node_id):
+        missing = [
+            instance
+            for instance in INSTANCES
+            if not reruns[instance].get(case.node_id)
+            and not (instance == "baseline" and baseline_first.get(case.node_id) == "failed")
+        ]
+        if missing:
             return FinalVerdict(
                 NO_VERDICT,
                 stage_unfinished=S4,
-                unfinished=[f"{S4}: the re-run report has no result for {summ.clean(case.node_id)}"],
+                unfinished=[f"{S4}: the {missing[0]} re-run report has no result for {summ.clean(case.node_id)}"],
                 counts=counts,
                 notes=notes,
             )
@@ -747,7 +768,7 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str]) -> FinalV
         raw.append((cls, case, reason))
     known_failing: list[tuple[str, str]] = []
     for case, label in summary.known_failing:
-        if baseline_first.get(case.node_id) == "passed":
+        if baseline_first.get(case.node_id) == "passed" and not _intermittent(known, case.node_id):
             raw.append((REGRESSION, case, REASON_KNOWN_PASSES_ON_BASELINE))
         else:
             known_failing.append((case.node_id, label))
@@ -784,18 +805,28 @@ def _finding_line(finding: Finding, limit: int) -> str:
     return f"- `{summ.clean(finding.key)}`{variants}{reason}" + (f": {message}" if message else "") + culprit.rstrip()
 
 
+def tests_did_not_run(final: FinalVerdict) -> bool:
+    return final.stage_unfinished in (S0, S1)
+
+
 def heading(final: FinalVerdict, candidate: Candidate) -> str:
     tag = summ.clean(candidate.tag)
     if final.verdict == NO_VERDICT:
-        return f"Release regression {tag}: no verdict ({final.stage_unfinished})"
+        what = "the tests did not run" if tests_did_not_run(final) else "the tests did not finish"
+        return f"Release regression {tag}: {what}, no verdict ({final.stage_unfinished})"
     return f"Release regression {tag}: {final.verdict}"
+
+
+def tests_line(final: FinalVerdict) -> str:
+    if final.verdict == NO_VERDICT and tests_did_not_run(final):
+        return "not run"
+    return f"{final.counts.get('passed', 0)}/{final.counts.get('total', 0)} passed"
 
 
 def render_final_summary(
     final: FinalVerdict, candidate: Candidate, last_green: dict[str, Any] | None, *, max_items: int, max_chars: int
 ) -> str:
     more = "- … and {n} more (see the junit artifacts)"
-    counts = final.counts
     lines = [
         f"## {heading(final, candidate)}",
         "",
@@ -803,21 +834,22 @@ def render_final_summary(
             f"Candidate `{summ.clean(candidate.tag)}` · digest `{summ.clean(candidate.digest)}` · "
             f"commit `{summ.clean(candidate.commit[:12])}`"
         ),
-        f"Tests: {counts.get('passed', 0)}/{counts.get('total', 0)} passed on the candidate.",
+        f"Tests: {tests_line(final)} on the candidate.",
         "",
     ]
     if final.unfinished:
         lines += ["**Did not finish:**", "", *[f"- {summ.clean(step)}" for step in final.unfinished], ""]
-    for cls in FINDING_ORDER:
-        found = final.of(cls)
-        lines += [f"**{FINDING_TITLE[cls]}: {len(found)}**", ""]
-        if found:
-            lines += [*_capped([_finding_line(f, max_chars) for f in found], max_items, more), ""]
-    lines += [f"<details><summary><b>Known issues still failing: {len(final.known_failing)}</b></summary>", ""]
-    if final.known_failing:
-        items = [f"- `{summ.clean(nid)}` → {summ.one_line(label, max_chars)}" for nid, label in final.known_failing]
-        lines += [*_capped(items, max_items, more), ""]
-    lines += ["</details>", ""]
+    if final.verdict != NO_VERDICT:
+        for cls in FINDING_ORDER:
+            found = final.of(cls)
+            lines += [f"**{FINDING_TITLE[cls]}: {len(found)}**", ""]
+            if found:
+                lines += [*_capped([_finding_line(f, max_chars) for f in found], max_items, more), ""]
+        lines += [f"<details><summary><b>Known issues still failing: {len(final.known_failing)}</b></summary>", ""]
+        if final.known_failing:
+            items = [f"- `{summ.clean(nid)}` → {summ.one_line(label, max_chars)}" for nid, label in final.known_failing]
+            lines += [*_capped(items, max_items, more), ""]
+        lines += ["</details>", ""]
     if last_green:
         lines.append(
             f"Last green: `{summ.clean(str(last_green.get('tag', '')))}` "
@@ -839,13 +871,16 @@ def render_final_slack(
         slack.field("Candidate", f"`{_slack_text(candidate.tag)}`"),
         slack.field("Digest", f"`{_slack_text(short_digest(candidate.digest))}`"),
         slack.field("Commit", slack.link(candidate.commit_url, candidate.commit[:SHORT_HASH])),
-        slack.field("Tests", _slack_text(f"{counts.get('passed', 0)}/{counts.get('total', 0)} passed")),
-        slack.field("Regression", str(counts.get("regression", 0))),
-        slack.field("Upgrade", str(counts.get("upgrade", 0))),
-        slack.field("Pre-existing", str(counts.get("pre_existing", 0))),
-        slack.field("New coverage", str(counts.get("new_coverage", 0))),
-        slack.field("Flaky", str(counts.get("flaky", 0))),
+        slack.field("Tests", _slack_text(tests_line(final))),
     ]
+    if final.verdict != NO_VERDICT:
+        fields += [
+            slack.field("Regression", str(counts.get("regression", 0))),
+            slack.field("Upgrade", str(counts.get("upgrade", 0))),
+            slack.field("Pre-existing", str(counts.get("pre_existing", 0))),
+            slack.field("New coverage", str(counts.get("new_coverage", 0))),
+            slack.field("Flaky", str(counts.get("flaky", 0))),
+        ]
     sections: list[str] = []
     if final.unfinished:
         sections.append("*Did not finish*\n" + "\n".join(f"• {_slack_text(step)}" for step in final.unfinished))
@@ -891,6 +926,11 @@ def verdict_main(argv: Sequence[str]) -> int:
     parser.add_argument("--slack-red", required=True, type=slack.hex_colour)
     parser.add_argument("--slack-none", required=True, type=slack.hex_colour, help="#RRGGBB bar of 'no verdict'")
     parser.add_argument("--previous-last-green", type=Path)
+    parser.add_argument(
+        "--no-upgrade-check",
+        action="store_true",
+        help="S2 is not part of this run: a missing upgrade record is not unfinished",
+    )
     parser.add_argument("--max-items", required=True, type=int)
     parser.add_argument("--max-message-chars", required=True, type=int)
     parser.add_argument("--summary-out", required=True, type=Path)
@@ -910,7 +950,7 @@ def verdict_main(argv: Sequence[str]) -> int:
     colours = {GREEN: args.slack_green, AMBER: args.slack_amber, RED: args.slack_red, NO_VERDICT: args.slack_none}
     try:
         shard_ids = args.expected_shard or [shard.id for shard in shards_mod.load_shards(args.shards)]
-        final = final_verdict(args.stages_dir, expected_shards=shard_ids)
+        final = final_verdict(args.stages_dir, expected_shards=shard_ids, upgrade_enabled=not args.no_upgrade_check)
         previous = _read_json(args.previous_last_green) if args.previous_last_green else None
     except (summ.InputError, shards_mod.ShardError) as exc:
         print(f"::error::semaphore: {exc}")

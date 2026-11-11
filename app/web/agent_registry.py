@@ -45,6 +45,7 @@ class Agent:
     connect_guide: bool = False
     # /mcp-connect: the page can write a token-bearing config snippet for it.
     token_snippet: bool = False
+    switch: str | None = None
 
 
 _CLIENT_TILE_FIELDS: dict[str, dict] = {
@@ -79,6 +80,14 @@ AGENTS: tuple[Agent, ...] = (
         _icon_if_exists("cursor.ico"),
         connect_guide=True,
         token_snippet=True,
+    ),
+    Agent(
+        "grok-bot",
+        "Grok Bot",
+        "commands",
+        "The Bot runs the setup on its own computer, installs the CLI and keeps your data current there. Tick the option to have it keep your skills current too. Session sync is not part of it.",
+        None,
+        switch="grok_bot_skills",
     ),
     Agent(
         "gemini-cli",
@@ -137,6 +146,12 @@ AGENTS: tuple[Agent, ...] = (
 )
 
 AGENTS_BY_ID: dict[str, Agent] = {agent.id: agent for agent in AGENTS}
+
+
+def visible_agents() -> tuple[Agent, ...]:
+    from app.switches import switch_value
+
+    return tuple(agent for agent in AGENTS if not agent.switch or switch_value(agent.switch))
 
 
 def get_agent(agent_id: str) -> Agent | None:

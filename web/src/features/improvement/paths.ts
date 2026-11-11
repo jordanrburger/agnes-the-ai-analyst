@@ -79,6 +79,7 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
       (tab) =>
         (tab.href !== FINDINGS_PATH || topicFindingsOn(bootstrap)) &&
         (tab.href !== QUESTIONS_PATH || roles.questions) &&
+        (tab.href !== DATA_REQUESTS_PATH || dataRequestsOn(bootstrap)) &&
         !(fiveTabs && FOLDED_TABS.has(tab.href)) &&
         (tab.href === IMPROVEMENT_PATH ||
           (roles.curator &&
@@ -93,6 +94,14 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
 
 export function topicFindingsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.topic_findings === true
+}
+
+export function curatorRoutingOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.curator_routing === true
+}
+
+export function dataRequestsOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.data_requests === true
 }
 
 export function reviewCountsOn(bootstrap: Bootstrap): boolean {
@@ -110,6 +119,10 @@ export function isConflictFilter(filter: Record<string, string[]> | undefined): 
 
 export function reviewStatusOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.review_status === true
+}
+
+export function teamHintOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.team_hint === true
 }
 
 export function questionLink(origin: string, questionId: string): string {

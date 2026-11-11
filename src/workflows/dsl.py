@@ -291,7 +291,7 @@ def workflow_json_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "usd": {"type": "number", "exclusiveMinimum": 0},
+                    "usd": {"type": "number", "minimum": 0.000001, "maximum": 99999999.999999},
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
                 },

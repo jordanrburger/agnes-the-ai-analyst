@@ -110,6 +110,9 @@ def _typed_column_metadata(table_detail: Dict[str, Any]) -> Dict[str, List[Dict[
     return column_metadata
 
 
+_METADATA_FILE_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
+
+
 class KeboolaClient:
     """
     Wrapper for Keboola Storage API.
@@ -169,9 +172,16 @@ class KeboolaClient:
         """
         if self.metadata_cache_path.exists():
             try:
-                with open(self.metadata_cache_path, "r") as f:
-                    self.metadata_cache = json.load(f)
-                logger.info(f"Metadata cache loaded: {len(self.metadata_cache)} tables")
+                stat = self.metadata_cache_path.stat()
+                key = (str(self.metadata_cache_path), stat.st_mtime_ns, stat.st_size)
+                cached = _METADATA_FILE_CACHE.get(key)
+                if cached is None:
+                    with open(self.metadata_cache_path, "r") as f:
+                        cached = json.load(f)
+                    _METADATA_FILE_CACHE.clear()
+                    _METADATA_FILE_CACHE[key] = cached
+                    logger.info(f"Metadata cache loaded: {len(cached)} tables")
+                self.metadata_cache = dict(cached)
             except Exception as e:
                 logger.warning(f"Error loading metadata cache: {e}")
                 self.metadata_cache = {}
@@ -437,6 +447,15 @@ class KeboolaClient:
             )
 
         return pa.schema(fields)
+
+    def numeric_columns(self, table_id: str) -> List[str]:
+        column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})
+        columns = []
+        for col_name, col_meta_list in column_metadata.items():
+            kbc_type = self._resolve_keboola_column(col_meta_list)[0]
+            if kbc_type in DECIMAL_KBC_TYPES and pa.types.is_floating(KEBOOLA_TO_PYARROW_TYPES.get(kbc_type, pa.string())):
+                columns.append(col_name)
+        return columns
 
     def exact_decimal_columns(self, table_id: str) -> List[str]:
         column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})

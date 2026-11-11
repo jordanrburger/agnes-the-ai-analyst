@@ -54,6 +54,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts.code_review_scan import ScanResult, raw_script_tag_count, scan_html
+from src.artifacts.code_review_trusted import only_trusted_scripts, system_section, verified_scripts
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -160,7 +161,9 @@ def _repo() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def request_review(artifact_id: str, number: int, *, force: bool = False, repo: Any = None) -> bool:
+def request_review(
+    artifact_id: str, number: int, *, force: bool = False, repo: Any = None, strict: bool = False
+) -> bool:
     """Mark ``(artifact, version)`` pending and enqueue the job.
 
     Not forced, a version that already has a state is left alone — safe to
@@ -172,7 +175,12 @@ def request_review(artifact_id: str, number: int, *, force: bool = False, repo: 
     repo = repo or _repo()
     run = uuid4().hex
     if not repo.request_code_review(artifact_id, number, run=run, force=force):
-        return False
+        if not strict:
+            return False
+        version = repo.get_version(artifact_id, number) or {}
+        if version.get("code_review_state") != "pending" or not version.get("code_review_run"):
+            return False
+        run = str(version["code_review_run"])
     try:
         from src.repositories import jobs_repo
 
@@ -182,11 +190,13 @@ def request_review(artifact_id: str, number: int, *, force: bool = False, repo: 
             idempotency_key=f"{JOB_KIND}:{artifact_id}:{number}:{run}",
         )
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not enqueue a code review for %s/v%s", artifact_id, number)
     return True
 
 
-def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
+def ensure_head_reviewed(artifact: dict, repo: Any = None, *, strict: bool = False) -> None:
     """For a ``viewer`` artifact, make sure its head version is (being)
     reviewed. Called after a publish, a head change and a switch to viewer
     mode, so the check has usually finished before the first reader arrives."""
@@ -204,8 +214,10 @@ def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
             # No model spend on code whose data could not be served anyway;
             # the data routes request it lazily once the author is approved.
             return
-        request_review(str(artifact["id"]), int(head), repo=repo)
+        request_review(str(artifact["id"]), int(head), repo=repo, strict=strict)
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not request a code review for %s", artifact.get("id"))
 
 
@@ -568,7 +580,7 @@ short-lived data token on the helper's <script data-token> attribute. The rows b
 author, and must stay on the reader's screen.
 
 The page runs sandboxed: opaque origin, CSP default-src 'none', connect-src only the page's own host, \
-form-action 'none', no 'unsafe-eval', img-src only data:/blob:, frame-src 'none', allow-popups and \
+form-action 'none', no 'unsafe-eval', img-src only data:/blob:, frame-src 'none' (the one exception is a page with the embeds switch on, no live data and form responses off, outside an inert preview, which may frame two Google Sheets and Docs paths; this review is for pages with live data, which never get it), allow-popups and \
 allow-downloads on. So fetch/XHR/beacons/images cannot reach third parties, but these CAN carry data away and \
 count as leaks: assigning location/location.href/.search/.hash, location.assign/replace, window.open, \
 navigation.navigate, an <a>/<area> whose href or ping is built from data (clicked by script or left for the \
@@ -593,9 +605,17 @@ person who reads the check, saying what the code does with the live data and why
 (for an approve, where the data ends up and why it stays on the page). Keep each field under 300 characters."""
 
 
-def _prompt(chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, title: str) -> str:
+def _prompt(
+    chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, title: str, verified: frozenset[str]
+) -> str:
     notes = [f"- [{f.severity}] {f.rule} at {f.where}: {f.why}" for f in scan.findings[:40]]
-    external = ", ".join(scan.external_scripts[:20]) or "none"
+    external = (
+        ", ".join(
+            f"{src} (Agnes's own, described in your instructions)" if src in verified else src
+            for src in scan.external_scripts[:20]
+        )
+        or "none"
+    )
     what = (
         "the full HTML document"
         if mode == "html"
@@ -964,12 +984,14 @@ def run_code_review_job(payload: dict) -> dict:
 
     svc = service()
     repo = svc.repo
+    artifact = repo.get(artifact_id)
+    if artifact is None:
+        return {"status": "skipped", "reason": "artifact is gone"}
     version = repo.get_version(artifact_id, number)
     if version is None or version.get("state") != "live":
         return {"status": "skipped", "reason": "version is gone or not published"}
     if version.get("code_review_run") != run:
         return {"status": "skipped", "reason": "superseded by a newer request or an admin decision"}
-    artifact = repo.get(artifact_id) or {"id": artifact_id}
 
     def finish(state: str, findings: list[dict], *, reviewer: str | None, note: str | None) -> dict:
         written = repo.set_code_review_result(
@@ -1020,6 +1042,14 @@ def run_code_review_job(payload: dict) -> dict:
             reviewer=None,
             note="the automatic check is switched off on this instance; an admin approves each version",
         )
+    verified = verified_scripts()
+    if only_trusted_scripts(html, scan, verified):
+        return finish(
+            "approved",
+            [],
+            reviewer="scan",
+            note="the document's only scripts are Agnes's own report components, which keep the data on the page",
+        )
     try:
         extractor = _extractor(cfg)
     except ValueError:
@@ -1059,6 +1089,8 @@ def run_code_review_job(payload: dict) -> dict:
     llm_findings: list[dict] = []
     assessments: list[tuple[str, str]] = []  # (chunk verdict, its assessment)
     title = str(version.get("title") or "")
+    section = system_section(scan.external_scripts, verified)
+    system = f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
     for index, chunk in enumerate(chunks, start=1):
         remaining = deadline - time.monotonic()
         if remaining <= 1:
@@ -1066,11 +1098,13 @@ def run_code_review_job(payload: dict) -> dict:
         try:
             with llm_context(workload="artifacts", purpose="artifact_code_review", subject_id=artifact_id):
                 result = extractor.extract_json(
-                    prompt=_prompt(chunk, part=index, parts=len(chunks), mode=mode, scan=scan, title=title),
+                    prompt=_prompt(
+                        chunk, part=index, parts=len(chunks), mode=mode, scan=scan, title=title, verified=verified
+                    ),
                     max_tokens=LLM_MAX_OUTPUT_TOKENS,
                     json_schema=REVIEW_SCHEMA,
                     schema_name="artifact_code_review",
-                    system=SYSTEM_PROMPT,
+                    system=system,
                     timeout_s=remaining,
                 )
         except Exception as exc:  # noqa: BLE001 - LLMError, timeouts, transport: all fail closed

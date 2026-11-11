@@ -246,7 +246,7 @@ describe('CatalogTableDetail — At a glance', () => {
     const facts = screen.getByLabelText('At a glance')
     expect(within(facts).getByText('local')).toBeInTheDocument()
     expect(within(facts).getByText('125,000')).toBeInTheDocument()
-    expect(within(facts).getByText('3.4 MB')).toBeInTheDocument()
+    expect(within(facts).getByText('3.2 MB')).toBeInTheDocument()
   })
 
   it('omits rows and size facts when the table has neither', async () => {

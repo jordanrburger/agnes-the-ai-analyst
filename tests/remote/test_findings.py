@@ -197,9 +197,15 @@ def test_whats_new_links_resolve(analyst_a):
     response = analyst_a.get("/api/whats-new?page=1")
     assert response.status_code == 200, f"W2B-18 setup: /api/whats-new; {brief(response)}"
     base = analyst_a.base_url + "/whats-new"
+    pages = [response]
+    for number in range(2, (response.json().get("total_pages") or 1) + 1):
+        later = analyst_a.get(f"/api/whats-new?page={number}")
+        assert later.status_code == 200, f"W2B-18 setup: /api/whats-new?page={number}; {brief(later)}"
+        pages.append(later)
     html = "".join(
         entry["headline_html"] + entry["detail_html"]
-        for version in response.json()["versions"]
+        for page in pages
+        for version in page.json()["versions"]
         for section in version["sections"]
         for entry in section["entries"]
     )

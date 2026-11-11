@@ -131,7 +131,9 @@ export const ArtifactPickerDialog = ({
           return (
             <li key={row.id} className="tw:flex tw:items-center tw:justify-between tw:gap-3">
               <span className="tw:flex tw:min-w-0 tw:flex-col">
-                <span className="tw:truncate">{row.title?.trim() || 'Untitled artifact'}</span>
+                <span className="tw:truncate" title={row.title?.trim() || 'Untitled artifact'}>
+                  {row.title?.trim() || 'Untitled artifact'}
+                </span>
                 <span className="tw:text-xs tw:text-muted-foreground">{bits.join(' · ')}</span>
               </span>
               <Button

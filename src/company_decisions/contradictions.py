@@ -88,3 +88,37 @@ def propose_retirements(decision: dict[str, Any], items: Sequence[dict[str, Any]
     except Exception:
         logger.exception("retire proposals for decision %s could not be filed", decision.get("id"))
         return []
+
+
+def settled_items(user: Any, rows: Sequence[dict[str, Any]], owned: set[str] | None) -> dict[str, dict[str, Any]]:
+    try:
+        return _settled_items(user, rows, owned)
+    except Exception:
+        logger.warning("settled memory items could not be read", exc_info=True)
+        return {}
+
+
+def _settled_items(user: Any, rows: Sequence[dict[str, Any]], owned: set[str] | None) -> dict[str, dict[str, Any]]:
+    from src.corporate_memory.delivery import ITEM_ACTIVE, admits, audience_for, sharepoint_readable
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo, memory_items_repo
+
+    reader = MemoryReader.organisation()
+    targets = improvement_proposals_repo().retire_targets_by_decision([row["id"] for row in rows], reader=reader)
+    if not targets:
+        return {}
+    found = memory_items_repo().current_many([i for ids in targets.values() for i in ids], reader=reader)
+    audience = audience_for(user)
+    settled: dict[str, dict[str, Any]] = {}
+    for decision_id, item_ids in targets.items():
+        items = [found[i] for i in item_ids if i in found]
+        if owned is not None:
+            items = sharepoint_readable(
+                audience, [i for i in items if admits(audience, {**i, "status": ITEM_ACTIVE}, domain_id=None)]
+            )
+        if items:
+            settled[decision_id] = {
+                "count": len(items),
+                "items": [{"id": item["id"], "title": str(item.get("title") or "")} for item in items],
+            }
+    return settled

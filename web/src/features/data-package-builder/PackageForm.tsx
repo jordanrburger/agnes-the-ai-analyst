@@ -6,6 +6,7 @@ import type { Group, RegistryTable } from './api'
 import { GroupPicker } from './GroupPicker'
 import { MAX_QUESTIONS, STATUSES, questionList, withName, type PackageDraft } from './draft'
 import { TablePicker, tableLabel, tableMeta } from './TablePicker'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface PackageFormProps {
   draft: PackageDraft
@@ -18,7 +19,7 @@ export interface PackageFormProps {
 }
 
 function count(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
+  return pluralize(n, one, many)
 }
 
 function TextField({

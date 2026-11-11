@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Note, Timestamp } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
+import { humanError } from '../../api/errorMessages'
 
 export interface AccessRequestsSectionProps {
   client: ArtifactDetailApi
@@ -59,7 +60,7 @@ export function AccessRequestsSection({
         </div>
       ))}
       {decide.error && (
-        <Note tone="danger">Could not save the decision: {decide.error.message}</Note>
+        <Note tone="danger">Could not save the decision: {humanError(decide.error)}</Note>
       )}
     </div>
   )

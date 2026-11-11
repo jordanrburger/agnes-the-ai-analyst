@@ -20,6 +20,7 @@ import type {
   IssueParticipantEvent,
   IssueParticipants,
 } from './types'
+import { humanError } from '../../api/errorMessages'
 
 export interface IssueParticipantsPanelProps {
   reportId: string
@@ -232,7 +233,7 @@ export function useIssueParticipantsPanel(
       )
       return refresh()
     },
-    onError: (e: Error) => toast(e.message, 'error'),
+    onError: (e: Error) => toast(humanError(e), 'error'),
   })
   const remove = useMutation({
     mutationFn: (person: IssueParticipant) =>
@@ -247,7 +248,7 @@ export function useIssueParticipantsPanel(
       if (person.you) onLeft()
       return refresh()
     },
-    onError: (e: Error) => toast(e.message, 'error'),
+    onError: (e: Error) => toast(humanError(e), 'error'),
   })
   if (!detail?.participants) return null
   return (

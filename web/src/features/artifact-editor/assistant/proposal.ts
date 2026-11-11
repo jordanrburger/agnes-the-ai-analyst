@@ -164,6 +164,7 @@ const BLOCKING: ReadonlySet<EditorSlotContext['readiness']> = new Set([
   'conflict',
   'rebasing',
   'recovering',
+  'locked',
 ])
 
 export function acceptTarget(ctx: EditorSlotContext, id: string): 'applied' | 'refused' {

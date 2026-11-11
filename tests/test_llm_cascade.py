@@ -1,14 +1,23 @@
+import threading
+
 import pytest
 
 from connectors.llm import cascade as cascade_module
+from connectors.llm import fallback as fallback_module
 from connectors.llm.cascade import CascadeExtractor
 from connectors.llm.exceptions import (
+    LLMAuthError,
     LLMFormatError,
+    LLMModelNotFoundError,
+    LLMQuotaExhaustedError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
     LLMTruncatedError,
+    LLMUpstreamError,
 )
+from connectors.llm.fallback import FallbackExtractor
+from src.observability import llm_tracing, trace_generation
 
 
 class FakeExtractor:
@@ -147,3 +156,105 @@ def test_cascade_delegates_private_model():
     primary = FakeExtractor("small")
     secondary = FakeExtractor("big")
     assert CascadeExtractor(primary, secondary)._model == "small"
+
+
+class TracedExtractor(FakeExtractor):
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
+        with trace_generation(provider="anthropic", model=self._model):
+            return super().extract_json(prompt, max_tokens, json_schema, schema_name, system, **kwargs)
+
+
+def _unbuildable():
+    raise ValueError("ai.provider is required")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [LLMUpstreamError("500"), LLMModelNotFoundError("404"), LLMRateLimitError("429"), LLMQuotaExhaustedError("spent")],
+)
+def test_fallback_answers_a_failed_call_as_its_own_ledger_row(monkeypatch, error):
+    records = []
+    monkeypatch.setattr(llm_tracing, "record_call", records.append)
+    chain = TracedExtractor("small", error=error, usage={"input_tokens": 10})
+    spare = TracedExtractor("spare", answer={"a": 2}, usage={"input_tokens": 30})
+    extractor = FallbackExtractor(chain, [("broken", _unbuildable), ("spare", lambda: spare)])
+    assert call(extractor, system="rules") == {"a": 2}
+    assert [(r.model_requested, r.status, r.route_hop) for r in records] == [
+        ("small", "error", None),
+        ("spare", "ok", "fallback"),
+    ]
+    assert spare.calls[0]["system"] == "rules"
+    assert (extractor.model, extractor.last_usage) == ("spare", {"input_tokens": 40})
+
+
+@pytest.mark.parametrize("error", [LLMTimeoutError("slow"), LLMAuthError("key"), LLMFormatError("bad")])
+def test_fallback_leaves_other_failures_alone(error):
+    spare = FakeExtractor("spare", answer={"a": 2})
+    with pytest.raises(type(error)):
+        call(FallbackExtractor(FakeExtractor("small", error=error), [("spare", lambda: spare)]))
+    assert spare.calls == []
+
+
+def test_fallback_raises_timeout_when_nothing_is_left(monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(fallback_module.time, "monotonic", clock)
+    chain = FakeExtractor("small", error=LLMUpstreamError("500"), clock=clock, takes=10.0)
+    spare = FakeExtractor("spare", answer={"a": 2})
+    with pytest.raises(LLMTimeoutError) as raised:
+        call(FallbackExtractor(chain, [("spare", lambda: spare)]), timeout_s=10)
+    assert type(raised.value) is LLMTimeoutError
+    assert isinstance(raised.value.__cause__, LLMUpstreamError)
+    assert spare.calls == []
+
+
+@pytest.mark.parametrize(("error", "chain_calls"), [(LLMModelNotFoundError("404"), 1), (LLMRateLimitError("429"), 2)])
+def test_only_a_permanent_failure_sends_later_calls_straight_to_the_fallback(error, chain_calls):
+    chain = FakeExtractor("small", error=error)
+    spare = FakeExtractor("spare", answer={"a": 2})
+    extractor = FallbackExtractor(chain, [("spare", lambda: spare)])
+    call(extractor)
+    call(extractor)
+    assert (len(chain.calls), len(spare.calls)) == (chain_calls, 2)
+
+
+def test_a_failed_cascade_model_does_not_retire_the_route_model():
+    route = FakeExtractor("small", error=LLMFormatError("bad"))
+    stronger = FakeExtractor("big", error=LLMModelNotFoundError("404"))
+    spare = FakeExtractor("spare", answer={"a": 2}, usage={"input_tokens": 30})
+    extractor = FallbackExtractor(CascadeExtractor(route, stronger), [("spare", lambda: spare)])
+    call(extractor)
+    route.error, route.answer = None, {"a": 1}
+    assert call(extractor) == {"a": 1}
+    assert (len(route.calls), extractor.model) == (2, "small")
+
+
+def test_concurrent_calls_keep_their_own_answering_model_and_usage():
+    answered, other_done = threading.Event(), threading.Event()
+
+    class Chain(FakeExtractor):
+        def extract_json(self, prompt, *args, **kwargs):
+            self.error = LLMUpstreamError("500") if prompt == "a" else None
+            self.usage = {"input_tokens": 10}
+            return super().extract_json(prompt, *args, **kwargs)
+
+    spare = FakeExtractor("spare", answer={"a": 2}, usage={"input_tokens": 30})
+    extractor = FallbackExtractor(Chain("small", answer={"a": 1}), [("spare", lambda: spare)])
+    seen = {}
+
+    def first():
+        extractor.extract_json("a", 100, {"type": "object"}, "S")
+        answered.set()
+        other_done.wait(5)
+        seen["a"] = (extractor.model, extractor.last_usage_by_model)
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    answered.wait(5)
+    extractor.extract_json("b", 100, {"type": "object"}, "S")
+    seen["b"] = (extractor.model, extractor.last_usage_by_model)
+    other_done.set()
+    thread.join(5)
+    assert seen == {
+        "a": ("spare", {"small": {"input_tokens": 10}, "spare": {"input_tokens": 30}}),
+        "b": ("small", {"small": {"input_tokens": 10}}),
+    }

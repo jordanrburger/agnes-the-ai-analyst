@@ -10,6 +10,7 @@ import {
 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { IconButton } from '../../patterns'
+import { pluralWord } from '../../patterns/pluralize'
 import type { SaveStatus } from './autosave'
 import type { EditorMode } from './frontMatter'
 
@@ -23,9 +24,10 @@ const STATUS_WORDS: Record<SaveStatus['state'], string> = {
 }
 
 export function statusWord(status: SaveStatus): string {
-  return status.state === 'failed' && status.message
-    ? `Save failed: ${status.message}`
-    : STATUS_WORDS[status.state]
+  if (status.state === 'failed' && status.message) return `Save failed: ${status.message}`
+  if ((status.state === 'unsaved' || status.state === 'offline') && status.message)
+    return status.message
+  return STATUS_WORDS[status.state]
 }
 
 export function TopBar({
@@ -35,7 +37,9 @@ export function TopBar({
   mode,
   onMode,
   busy,
+  locked = false,
   panel,
+  pages = null,
   actions,
   onBack,
   onPreview,
@@ -50,7 +54,9 @@ export function TopBar({
   mode: EditorMode
   onMode: (mode: EditorMode) => void
   busy: boolean
+  locked?: boolean
   panel: { label: string; open: boolean; onToggle: () => void } | null
+  pages?: { open: boolean; count: number; onToggle: () => void } | null
   actions?: ReactNode
   onBack: () => void
   onPreview: () => void
@@ -82,6 +88,7 @@ export function TopBar({
           value={title}
           placeholder="Untitled document"
           autoComplete="off"
+          disabled={locked}
           onValueChange={onTitle}
         />
       </div>
@@ -104,6 +111,7 @@ export function TopBar({
         size="small"
         aria-label="Document type"
         value={mode}
+        disabled={locked}
         onValueChange={(next) => {
           if (next === 'document' || next === 'slides') onMode(next)
         }}
@@ -112,6 +120,21 @@ export function TopBar({
         <ToggleGroup.Item value="slides">Slides</ToggleGroup.Item>
       </ToggleGroup>
       {actions}
+      {pages && (
+        <Button
+          type="button"
+          variant={pages.open ? 'secondary' : 'invisible'}
+          aria-pressed={pages.open}
+          aria-label={
+            pages.count > 0
+              ? `Pages, ${pages.count} draft ${pluralWord(pages.count, 'page')}`
+              : 'Pages'
+          }
+          onClick={pages.onToggle}
+        >
+          Pages{pages.count > 0 ? ` (${pages.count})` : ''}
+        </Button>
+      )}
       {panel && (
         <IconButton
           label={`${panel.open ? 'Hide' : 'Show'} ${panel.label}`}

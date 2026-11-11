@@ -8,9 +8,9 @@ allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent, Monitor
 # agnes-rc-regression
 
 The deterministic part of release testing is `tests/remote/` (run from this
-repository's `rc-acceptance.yml` workflow once the fleet has deployed the candidate to the
-test instance, see `docs/RELEASING.md` § RC acceptance suite; the fleet only deploys and hands over, and the run never blocks
-anything). This skill is
+repository's `rc-regression.yml` workflow once the fleet has deployed the candidate to the
+test instance, see `docs/RELEASING.md` § Release regression; the fleet only deploys and hands over, and the run never blocks
+anything). This skill starts after that workflow's semaphore has posted, and is
 the other part: an exploratory, change-driven regression a person starts by
 hand for one release candidate. Its output is information and never blocks the
 release; the release owner reads it. The agent never labels, approves, merges
@@ -175,10 +175,10 @@ copy the token anywhere.
    `/api/admin/users/<id>/activity` for activity in the last 30 minutes. If
    another run is active, stop and ask the operator: two runs on one instance
    measure each other, and flags one run toggles break the other's checks.
-   Upstream's suites write to the same instances: nothing is written until
-   neither runs (`gh run list -R keboola/agnes-the-ai-analyst --workflow rc-acceptance.yml --status in_progress`,
-   the same for `rc-acceptance-baseline.yml` and `--status queued`). The release session
-   dispatches them first; this run starts writing after both finished. The
+   Upstream's release regression writes to the same instances: nothing is written until
+   it is not running (`gh run list -R keboola/agnes-the-ai-analyst --workflow rc-regression.yml --status in_progress`,
+   and the same with `--status queued`). The release session
+   dispatches it first; this run starts writing after it finished and its semaphore posted. The
    `rcqa-gh-<run id>-*` users a finished suite left behind are not activity;
    leave them to the release's cleanup.
 4. The guarded state is recorded on both instances before any agent writes
@@ -221,18 +221,18 @@ copy the token anywhere.
      --out $RUN/baseline/summary.md
    ```
 
-   When upstream's `rc-acceptance.yml` and `rc-acceptance-baseline.yml` both tested this
-   candidate's commit (each run's `test-commit.txt` artifact names it;
-   `rc-acceptance-baseline.yml` tests the commit it was dispatched on, so a baseline run
-   from a later `main` does not count) after both instances reached the converged
-   configuration of step 1 (convergence enables features, such as agent
-   profiles, whose tests skip without them), use their results instead of a
-   serial run of your own (several hours on a stack-scoped PAT), and run on
-   both instances the tests their selection (`RC_PYTEST_MARKERS`) leaves out
-   of `remote and not llm`; a test that cannot run is reported as blocked.
+   When upstream's `rc-regression.yml` ran for this candidate (its `rc-regression-s0` artifact
+   holds the candidate's build in `version-rc-qa.json`, and the run's inputs name the candidate's commit),
+   use its results instead of a serial run of your own (several hours on a stack-scoped PAT): download the
+   `rc-regression-*` artifacts (`gh run download <run id> -R keboola/agnes-the-ai-analyst --pattern 'rc-regression-*'`),
+   which hold one junit per instance and shard under `s3/<candidate|baseline>/<shard>/`, the re-runs under
+   `s4/rerun/`, and `rc-regression-semaphore` with the classified `result.json`. It ran the candidate's
+   tests on both instances in the converged configuration, so there is no "not compared" class. Run on both
+   instances yourself the tests its scope leaves out of `remote and not llm`
+   (`sadpath`, and anything its shards do not name); a test that cannot run is reported as blocked.
    Without a junit, recover results from
    the `-q` progress lines against
-   `pytest tests/remote -m "<the run's RC_PYTEST_MARKERS>" --collect-only -q`,
+   `pytest tests/remote -m "<the shard's markers in tests/remote/shards.yaml>" --collect-only -q`,
    with the run's environment. When the run completed (the secret scanner
    deleted its junit), re-run only the failures. When it was interrupted (a
    timeout), re-run the failures and every test with no recorded result; when
@@ -266,7 +266,9 @@ copy the token anywhere.
 - Nothing else is tested on it, except W2C's timing samples (read-only requests, including SELECT queries on /api/query, plus at most two chat turns it deletes afterwards). It exists to answer "did `<prev>` do the same?"
   for the deterministic suite and for exploratory findings, nothing more.
 - Both instances converge on `tests/remote/profiles/regression.yaml` (feature
-  switches, non-secret chat and model settings, required groups). With
+  switches, non-secret chat and model settings, required groups). The release
+  regression's S1 stage applied it to both instances; apply it yourself only when
+  that workflow did not run for this candidate. With
   `AGNES_RC_URL` and `AGNES_RC_TOKEN` set for one instance,
   `python3 scripts/rc/apply_profile.py` prints what differs and `--apply`
   writes only that, then verifies it. Locked or env-pinned switches,

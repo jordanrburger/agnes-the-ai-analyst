@@ -51,7 +51,6 @@ assert the source contract the way test_tour_rail_spotlight.py and
 test_tour_onboarding_steps.py do.
 """
 
-import re
 from pathlib import Path
 
 TOUR_JS = Path("app/web/static/js/tour.js")

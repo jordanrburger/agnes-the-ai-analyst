@@ -24,8 +24,8 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
-| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, space membership and agent content editing grants |
-| `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, or the full settings list |
+| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, links between Pages and publishing Pages that link to each other, page backlinks, space membership and agent content editing grants |
+| `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, the full settings list, or the whole-artifact ZIP export and import |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
 | `references/errors-and-limits.md` | an error code you do not recognise, or a limit you hit |
@@ -63,7 +63,30 @@ artifact. Search first:
 searches every artifact you can read (title, owner, your labels, the current
 summary and tags and the text of the current version: a hit in the
 body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
-`tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
+`tag=`, `status=`, `has_live_data=True`, `origin=` (person, agent, confluence, notion; needs the Confluence import on), page with `limit`/`offset`.
+
+Where the instance ranks search by meaning (the answer says
+`search_mode: "semantic"`), ask in the user's own words, in any language:
+the whole question works as well as a few keywords, and synonyms or another
+language still find the document. Each row then carries `best_section`
+(`heading`, the path `Title > Heading > Subheading`, and `snippet`, plus
+`page_id`/`page_title` when the match is on a Page). Treat the first five
+rows as candidates and pick by `best_section`. To read the matched passage:
+when `page_id` is set the match is on that Page, so read it with
+`artifact_page_read(artifact_id=ID, page_id=PAGE, offset=0, limit=40000)`,
+not the home document. Otherwise
+the match is in the home document: the last part of `heading` after the final
+` > ` is the heading's own text (the first part is the title); find that
+heading in the `outline` of `artifact_knowledge` when the tool is available
+and read from its offset with `artifact_read(offset=...)`. Without the tool,
+or when the path is only the title (text before the first heading), read the
+home document from offset 0 and follow `next_offset`. A `Decisions` heading can
+be recorded decisions or an authored section: check `artifact_decisions` as
+well as the text. `search_mode:
+"degraded"` means the meaning ranking was unavailable and the rows match
+words only: rephrase with the document's likely words or narrow with
+filters. `partial: true` means a stage was cut for time; the rows are still
+valid. `reranked: false` means the final re-ordering was skipped.
 
 **Start with a bounded map.** When `artifact_knowledge` is available, call
 `artifact_knowledge(artifact_id=ID, max_chars=30000)` first. Inspect
@@ -186,13 +209,36 @@ Policy blocks every external host:
   files are up to 3.5 MB each; pasting one inline bloats every version and
   can hit the size limit. The full list and recipes: `references/visualizations.md`.
 - Images and any font that is not bundled go in as `data:` URIs; `img-src`
-  accepts only `data:` and `blob:`.
+  accepts only `data:` and `blob:`. Where `artifact_knowledge_spaces` is on,
+  upload images, video and audio as artifact assets and use their
+  `agnes-asset:` markers instead (`references/knowledge-spaces.md`); the
+  CSP allows that artifact's own asset path.
 - Fonts: prefer the bundled families —
   `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans. External font stylesheets (Google
   Fonts) do not load.
 - No `fetch()` to other hosts, no storage (`localStorage`, cookies), no
-  workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes.
+  workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes of your own
+  (to embed a video, a design or a Google file use the link marker below).
 - Keep it responsive and readable in dark mode (`prefers-color-scheme`).
+
+### Embedding a video, a design or a Google file
+
+Where the instance has embeds on, mark an ordinary link and Agnes does the
+rest: `<a href="https://www.youtube.com/watch?v=ID" data-agnes-embed>Title
+you want shown</a>`. The attribute is the whole interface; do not write an
+`<iframe>`.
+
+- YouTube, Vimeo, Loom and Figma links become a card with the provider and
+  your link text as the title; the reader presses Play and the player opens
+  outside the page (a window, a new tab or a dialog in Agnes).
+- Google Sheets and Docs links (`/spreadsheets/d/ID`, `/document/d/ID`, also
+  with `/edit`, `/view`) show inline, only on a page without live data and
+  without form responses; otherwise the reader gets the link. Forms, Slides,
+  Drive and published-to-web links are not supported and stay links.
+- A marked link to anything else, the switch off, no JavaScript and an agent
+  reading the page all give a plain working link. Keep the link text
+  meaningful. The publish response may carry `notices` (for example
+  `embeds_google_hidden`): read them.
 
 ### Title, summary, tags (keywords)
 
@@ -321,9 +367,18 @@ form hand an answer to the reader's confirmation window (see *Feedback form*).
 
 **Public link with a password:** make it public, then
 `artifact_password(id, password=<the user's password>)` — never invent one
-and never repeat it back. Passwords protect public links only; Editors
+and never repeat it back. It needs at least 8 characters; if the user's is
+shorter, ask them for a longer one. Passwords protect public links only; Editors
 read without it. People outside Agnes can read a public
 link but cannot comment.
+
+**Access requests.** A signed-in person who opens a link they cannot read lands
+on the web request page and asks there; when the instance enables it, the page
+shows the owner, who the request goes to and when the artifact was last updated.
+Owners and admins answer with `agnes artifact access-requests
+list|approve|decline` or the MCP tools `artifact_access_requests` and
+`artifact_access_request_decide`. An agent cannot send an access request on
+someone's behalf.
 
 ## Versions
 
@@ -342,6 +397,13 @@ carry the complete suggested text) — see `artifact-collaboration`.
    `head_mode` is `latest`; when it is `pinned`, the newest number in
    `artifact_versions(id)` (the served head can be older, and an older base
    is refused with `409 base_not_head`). That number is your `base_version`.
+   For an HTML document, read both texts at exactly that version:
+   `artifact_read(id, version=N, representation="html")` is the page (Editors
+   only; `agnes artifact read ID --html --version N --all --raw > page.html`),
+   and `representation="source"` is its Markdown companion. If `source` comes
+   back as `source_html` the version has no companion: write one. Never
+   republish a companion as `markdown=` over an HTML page, and do not edit a
+   generated document whose owner regenerates it: comment instead.
 3. Publish with everything a version does not inherit:
 
 ```python
@@ -401,7 +463,34 @@ Other version operations: `artifact_versions(id)` (history, `may_publish`),
 summarising a change), `artifact_version_delete(id, n)` (never the head, the
 only version, or one an open passage comment quotes). An artifact keeps at most `artifacts.limits.max_live_versions`
 versions (9999 by default); at the cap a publish is refused (`retention_full`)
-until an old version is deleted.
+until an old version is deleted (documents) or an admin raises the limit in Server
+config; a page has no version delete, so only the raise applies.
+
+### Publishing on a schedule (service account)
+
+When the user wants a report that a nightly job or a CI pipeline republishes,
+do not publish it with their personal token: it stops when they leave or the
+token expires. Point them to the guide at
+`/documentation/artifact-scheduled-publishing` and keep to it:
+
+- An admin creates a service account and mints its token (365 days at most).
+  The token must not be read-only: leave **Only read data** unticked (CLI:
+  no `--scope`), or every publish is refused.
+- Publish the first version once with that token. The service account owns
+  the artifact, so it keeps working when the person who set it up leaves.
+- Each run publishes a new version of the same artifact against the newest
+  live version from `artifact_versions` (CLI: `agnes artifact update ID
+  --base-version N ...`). Never create a new artifact per run: only new
+  versions keep the reader link.
+- Before the token expires, admins get a reminder in Needs you (where
+  **Service accounts for automations** is enabled) and, in the last 7 days, the CLI writes a renewal warning to the job's log. Renewal is a
+  new token in the job's secret; the artifact and its link stay.
+- A service account does not see artifacts shared with everyone. Share what
+  the job must read or edit with a group the service account belongs to.
+- The limits are admin settings in Server config, not fixed numbers:
+  **Largest page** (`artifacts.limits.max_html_bytes`) and **Versions per
+  artifact per day** (`artifacts.limits.max_versions_per_day`). Do not quote
+  a number as final; an admin can change both.
 
 ### Feedback form
 
@@ -532,13 +621,13 @@ The full settings list and every other operation: `references/tools.md`.
 | `404 artifact_not_found` / `not_found` | You cannot open it. For a public link, read it through the reader host (`references/reader-host.md`); otherwise ask the owner to share it with the user. |
 | `403 insufficient_level` | Publishing: post a document comment instead. Commenting: ask the owner for the Commenter role. |
 | `409 finalized` | Tell the user it is final; an Editor may reopen it on request. |
-| `409 retention_full` | Ask to delete an old version, then publish. |
-| `413 too_large` | Load libraries from `/_static/` instead of inlining them; shrink embedded images. |
+| `409 retention_full` | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
+| `413 too_large` | Load libraries from `/_static/` instead of inlining them; shrink embedded images; or ask an admin to raise `artifacts.limits.max_html_bytes` in Server config. |
 | `422 invalid_queries` | Fix the queries named in the findings (`artifact-live-data`). |
 | `422 design_system_invalid` | Send `<id or slug>@<version>` of an existing version (`design_system_get`). |
 | `409 design_system_unavailable` | The base version's design system is gone; ask the user, then send a new one or `clear_design_system=true`. |
 | `400 invalid_content` | Send exactly one of `html`/`markdown`; `markdown_source` only with `html`. |
-| `429 quota_exceeded` | A per-day or per-hour limit; tell the user and retry later. |
+| `429 quota_exceeded` | A per-day or per-hour limit; tell the user and retry after the hour or day rolls over. For the daily version limit an admin can also raise it in Server config. |
 | `409 base_not_head` | Someone published since you read `base_version` (keep `require_head=True`; content-grant agents cannot opt out). Re-read `head_version`, re-apply your change, publish against it — never re-send the same call. |
 | `503 storage_failed` | Nothing was published; retry once. |
 | `503 queries_unavailable` | The base version's live-data bundle (inherited when `queries` is omitted) could not be read; nothing was published. Retry once, or send `queries`. |

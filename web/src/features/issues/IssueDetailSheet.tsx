@@ -1,3 +1,4 @@
+import { hostedIn } from '../../patterns/leaveGuard'
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   Alert,
@@ -44,6 +45,8 @@ import {
 } from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
+
+hostedIn('SidePanel')
 
 const IssueCommentEditor = lazy(() =>
   import('./IssueCommentEditor').then((module) => ({ default: module.IssueCommentEditor })),
@@ -229,7 +232,7 @@ function CommentItem({
     <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
         <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
-        <Badge variant="pill">{facet.label}</Badge>
+        <Badge variant="pill">{comment.author_team ?? facet.label}</Badge>
         <Timestamp value={comment.created_at} />
       </div>
       {comment.body ? (

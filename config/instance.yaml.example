@@ -227,12 +227,8 @@ auth:
   # providers: [google, email, password, keboola, microsoft]
   #                                 # Which login methods this instance offers.
   #                                 # Unset = every configured provider EXCEPT
-  #                                 # `email` (default) — the magic link's
-  #                                 # single-use verify link can be silently
-  #                                 # burned by a corporate mail scanner
-  #                                 # before the human clicks, so it is
-  #                                 # opt-in only: list `email` explicitly to
-  #                                 # offer it. Explicit empty list is
+  #                                 # `email` (default).
+  #                                 # Explicit empty list is
   #                                 # rejected. Excluded providers' endpoints
   #                                 # return 404. Env override:
   #                                 # AGNES_AUTH_PROVIDERS (comma-sep).
@@ -297,6 +293,24 @@ auth:
   # External SSO sign-in, Entra preset: see docs/auth-sso-entra.md.
   # sso:
   #   group_sync_enabled: false
+
+# --- Google Workspace group source, admin-managed (optional) ---
+# Used only with the google_group_source rollout switch on (off by default;
+# with it off this section is ignored and Google group sync is configured by
+# the GOOGLE_ADMIN_SDK_SUBJECT, GOOGLE_ADMIN_SDK_SA_EMAIL,
+# AGNES_GOOGLE_GROUP_PREFIX and AGNES_GROUP_ADMIN_EMAIL environment
+# variables). Set it from /admin/server-config (Access, Google card) or
+# `agnes admin group-source google`, not by hand: the source is turned on only
+# after a passing test. Once `enabled` is present these keys replace the
+# environment variables. The service-account key is never stored here; it is
+# a vault row. See docs/auth-group-sources.md.
+# group_sources:
+#   google:
+#     enabled: false              # written by Turn on / Turn off
+#     subject: ""                 # Workspace admin email impersonated through domain-wide delegation
+#     sa_email: ""                # optional; keyless path only, ignored when a key is stored
+#     group_prefix: ""            # only groups whose email starts with this are mirrored; also the sign-in gate
+#     admin_group: ""             # Workspace group email whose members also hold the Admin role
 
 # --- Security (optional) ---
 # security:
@@ -554,6 +568,7 @@ auth:
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 #   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
+#   check_fair_scoring: false     # flag give-away checks; reliable neighbours fail a proposal only by the margin
 
 # company_decisions:
 #   enabled: false
@@ -572,6 +587,8 @@ auth:
 #                                      # state, not a trail).
 #   llm_usage_days: 0                 # llm_usage rows (per-call token ledger), by created_at.
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
+#   artifact_visits_days: 365         # artifact_visits rows, by closed_at or, stranded open, last_report_at. The one trail here
+#                                      # with a non-zero default; 0 keeps them forever.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
 #   session_transcripts_days: 0       # Transcript files in the session store
@@ -625,6 +642,8 @@ auth:
 #                                    # that list. Off (default): Apps keeps its page.
 #   plugins_destination_enabled: true    # A Plugins page for skills, plugins and
 #                                    # connections. Off (default): they stay in Library.
+#   knowledge_enabled: true          # A Knowledge page for definitions, decisions and
+#                                    # memory; Library keeps data and files. Off by default.
 #   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
 #                                    # Today digest of agent runs. Off by default.
 #
@@ -1206,6 +1225,13 @@ ai:
 materialize:
   lock_ttl_seconds: 86400
 
+disk_guard:
+  floor_gib: 2
+  floor_pct: 10
+  transient_backoff_minutes: ["5", "15", "60"]
+  max_wait_minutes: 60
+  alert_reminder_hours: 24
+
 # --- Rolling state-DB recovery snapshot (optional) ---
 # system.duckdb.pre-migrate is captured once per migration transition and
 # never refreshed afterwards, so it goes stale within hours of normal
@@ -1315,11 +1341,25 @@ chat:
   # window): pause (default) keeps the session resumable; kill tears the
   # sandbox down immediately.
   # on_detach: pause
-  # Agent harness driving the in-sandbox session. "claude-code" is the
-  # only approved engine today; the id exists as the extension seam
-  # (app/chat/harness.py) so an alternative can plug in behind the same
-  # frame protocol. Unknown values refuse chat at boot.
   harness: "claude-code"
+  copilot:
+    routing:
+      max_changes: 8
+      light:
+        model: "claude-haiku-5-5"
+        reasoning_effort: "low"
+      standard:
+        model: "claude-sonnet-5-5"
+        reasoning_effort: "medium"
+      heavy:
+        model: "claude-opus-5-5"
+        reasoning_effort: "high"
+    conversation:
+      model: "claude-sonnet-5-5"
+      reasoning_effort: "low"
+    work:
+      model: "claude-opus-5-5"
+      reasoning_effort: "high"
   # How many conversations ONE person may have live at once, across every
   # surface. Admin-editable in /admin/server-config → Chat access, and the one
   # chat limit that does NOT need a restart: it is resolved per new
@@ -1405,12 +1445,26 @@ chat:
   #                               accept either model-id spelling
   #                               (claude-…-YYYYMMDD or claude-…@YYYYMMDD) —
   #                               they compare canonically.
+  #   gateway                     an Anthropic-compatible gateway you run
+  #                               (LiteLLM, a corporate AI gateway), behind the
+  #                               chat_llm_gateway switch. Every chat completion
+  #                               and token count goes to gateway.base_url, the
+  #                               address before /v1/messages, whose host must be
+  #                               on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Its key
+  #                               is the vault row chat/llm_gateway/api_key
+  #                               (`agnes admin ai-key set --chat-gateway`),
+  #                               never this file. Replaces the deprecated
+  #                               LLM_DISPATCHER_URL, which it ignores; boot
+  #                               refuses it next to llm.auth=
+  #                               workload_identity. See docs/llm-routing.md.
   # llm:
   #   auth: api_key
-  #   provider: anthropic         # anthropic (default) | vertex
+  #   provider: anthropic         # anthropic (default) | vertex | gateway
   #   vertex:
   #     project_id: my-gcp-project
   #     region: europe-west1      # or "global"
+  #   gateway:
+  #     base_url: https://llm-gateway.example.internal:4000
 
 # --- Session archive / analyst-sessions bridge (optional) ---
 # Web-chat sessions (`chat_messages`, the `chat:` block above) materialize
@@ -1558,6 +1612,10 @@ graph:
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
   library_read_timeout_s: 20
+  exact_answers: false
+  type_first_edges: false
+  source_anchors_document_mode: false
+  aggregate_max_concurrent: 4
 
 
 # --- Knowledge search over Collections (src/ingest/retrieval.py) ---
@@ -1844,7 +1902,8 @@ extraction:
     # rather than trust either figure blindly; a 10,000-document corpus is
     # on the order of several hundred dollars for a first pass. Sonnet is
     # roughly 3x. Re-runs are far cheaper: a document is re-extracted only
-    # when its content, the model, or the effective prompt changed.
+    # when its content changed. A model or prompt change reaches documents
+    # already read only through a re-read an admin starts.
     # Spreadsheets and CSVs are sent like any other document (their
     # converted markdown tables carry facts too) — see `max_doc_chars` /
     # `max_prompt_tokens` below for how a dense/tabular or oversized one is
@@ -1895,6 +1954,15 @@ extraction:
     # crawl for time, so it gets a budget of its own. 0 disables the bound
     # (unbounded), same convention as `extraction.timeout_s`.
     run_timeout_s: 3600
+    # Most documents one facts pass reads, on every route into extraction.
+    # Past it the pass stops and reports what is left. 0 = no limit.
+    max_documents_per_pass: 1000
+    # Daily spend cap across every connection, in US dollars per UTC day. Used
+    # only while `spend_cap_enabled` is on (the extraction_facts_spend_cap
+    # switch); on with no amount caps nothing.
+    # spend_cap_enabled: false
+    # daily_spend_cap_usd: 50
+
     # Let fact extraction run WHILE a crawl is still going, without an
     # external script: after every N successfully ingested files (and once
     # more when enumeration finishes), the built-in crawler enqueues a
@@ -1952,9 +2020,7 @@ extraction:
     retry_mode: on_gate_fail
     # Cost-levers lever B: a content-hash cache of successful LLM
     # responses, keyed on (document sha256, model, effective prompt/
-    # ontology fingerprint — the same three-way identity `is_up_to_date`
-    # already uses to decide whether a document needs re-extraction) plus
-    # a call-kind suffix that keeps the ONE corrective retry's reply in
+    # ontology fingerprint) plus a call-kind suffix that keeps the ONE corrective retry's reply in
     # its own row. A byte-identical document — a consultancy's v1/v2/final
     # copies scattered across several folders, or the SAME document synced
     # into more than one connection — costs the model call exactly ONCE.
@@ -2563,6 +2629,13 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   engagement:                       # time and scroll on public links of artifacts with Access
+#                                     # analytics on; editable in /admin/server-config, read per call
+#     idle_seconds: 60                # no input for this long stops active time
+#     report_seconds: 15              # time between the reader script's reports
+#     close_minutes: 15               # silence that closes a visit
+#     min_active_seconds: 10          # active time needed to send the webhook
+#     max_new_visits_per_hour: 500    # per artifact; above it measuring is skipped
 #   chat:
 #     # "Ask Agnes" in artifacts: the instance switch for a companion chat a
 #     # reader opens from the reader menu (docs/artifacts.md → "Companion
@@ -2581,7 +2654,7 @@ studio:
 #     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
 #     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
-#     max_html_bytes: 31457280
+#     max_html_bytes: 31457280   # editable in Server config, 1048576 to 104857600
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
 #     form_response_max_bytes: 32768
@@ -2593,6 +2666,9 @@ studio:
 #     max_working_copy_bytes: 31457280
 #     max_transfer_bytes: 536870912
 #     max_transfer_manifest_bytes: 134217728
+#     max_link_rewrite_bytes: 2097152
+#     max_concurrent_imports: 4
+#     max_pages_per_new_document: 30
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20
@@ -2674,7 +2750,7 @@ studio:
 # agnes, github, linear), plus a per-trigger hourly rate limit and delivery
 # dedupe. That is why it is off by default and needs an explicit opt-in here
 # (or AGNES_AGENT_INBOUND_TRIGGERS_ENABLED=1). While off, every fire URL
-# answers 404; owners can still create and manage triggers.
+# answers 404 and creating a trigger answers 403.
 #
 # Requirements when on: the Postgres app-state backend (the tables are
 # Postgres-only), AGNES_VAULT_KEY (the signing secrets are stored encrypted),
@@ -2751,3 +2827,27 @@ studio:
 # /admin/server-config, read on every call.
 # session_telemetry:
 #   required_for_groups: ["Contractors"]
+
+
+# Identity from an identity-aware edge proxy (e.g. Cloudflare Access) in front
+# of the streamable MCP endpoint. Inert unless the `mcp_edge_identity` switch
+# (features.mcp_edge_identity) is on and jwks_url, issuer, audience and
+# allowed_email_domains are all set. Read on every request. See
+# docs/auth-mcp-edge-identity.md.
+# mcp_edge_identity:
+#   header: Cf-Access-Jwt-Assertion
+#   request_id_header: Cf-Ray
+#   jwks_url: https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
+#   issuer: https://<team>.cloudflareaccess.com
+#   audience: <application AUD tag>
+#   allowed_email_domains: [example.com]
+#   tool_allowlist: [whoami]
+
+# Service account tokens (needs the service_accounts_v2 switch). A service
+# account's token minted without an expiry lasts default_token_ttl_days
+# (1-365); every admin gets one Needs you item expiry_warning_days (1-90)
+# before such a token expires. People's own tokens are not affected. Editable
+# in /admin/server-config, read on every call. See docs/RBAC.md#token-scopes.
+# service_accounts:
+#   default_token_ttl_days: 90
+#   expiry_warning_days: 14

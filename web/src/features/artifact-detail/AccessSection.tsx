@@ -16,6 +16,8 @@ import {
 } from './api'
 import { RULES, reachChoices, reachOf, roleLabel, rulesOf } from './access'
 import { peopleCount as peopleCountText } from './model'
+import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 export interface AccessSectionProps {
   api: ApiClient
@@ -29,10 +31,12 @@ export interface AccessSectionProps {
   publicLinks: boolean
   canShare: boolean
   canEditRules: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 const membersText = (members: number | null | undefined) =>
-  members == null ? '' : ` · ${members} ${members === 1 ? 'member' : 'members'}`
+  members == null ? '' : ` · ${pluralize(members, 'member')}`
 
 export function AccessSection({
   api,
@@ -46,9 +50,16 @@ export function AccessSection({
   publicLinks,
   canShare,
   canEditRules,
+  open: controlledOpen,
+  onOpenChange,
 }: AccessSectionProps) {
   const queryClient = useQueryClient()
-  const [open, setOpen] = useState(false)
+  const [localOpen, setLocalOpen] = useState(false)
+  const open = controlledOpen ?? localOpen
+  const setOpen = (next: boolean) => {
+    setLocalOpen(next)
+    onOpenChange?.(next)
+  }
   const [extraDirty, setExtraDirty] = useState(false)
   const reach = reachChoices(brand, true).find((c) => c.value === reachOf(artifact, publicLinks))
   const shareable = useQuery({
@@ -64,7 +75,7 @@ export function AccessSection({
   const remove = useMutation({
     mutationFn: (groupId: string) => client.removeGroup(artifact.id, groupId),
     onSuccess: () => {
-      toast.success('Access saved')
+      toast.success('Group access saved')
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
     },
   })
@@ -114,7 +125,7 @@ export function AccessSection({
         )}
         {remove.error && (
           <Note tone="danger" role="alert">
-            Could not save the groups: {remove.error.message}
+            Could not save the groups: {humanError(remove.error)}
           </Note>
         )}
         {people.length > 0 || canShare ? (
@@ -184,7 +195,7 @@ export function AccessSection({
           </Button>
         </div>
       )}
-      {open && (
+      {canShare && open && (
         <ShareDialog
           api={api}
           request={{
@@ -200,7 +211,6 @@ export function AccessSection({
           }}
           onDeclinesSeen={() => undefined}
           onSaved={() => {
-            setOpen(false)
             void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
           }}
           extra={(people) => (

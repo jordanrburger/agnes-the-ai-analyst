@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+import httpx
 import typer
 
 from cli.lib.user_input import read_user_text
@@ -190,7 +191,7 @@ def edit_markdown(
         typer.echo(str(e), err=True)
         raise typer.Exit(1)
     typer.echo(f"Updated: id={body['id']} name={body['name']} version={body['version']}")
-    if body.get("visibility_status") == "pending":
+    if body.get("visibility_status") == "pending" or _review_in_flight(body["id"]):
         typer.echo(f"Held for automated review — check progress with: agnes store status {body['id']} --wait")
 
 
@@ -390,6 +391,14 @@ def _print_review_findings(sub: dict) -> None:
             typer.echo(f"    {issue.get('file') or '<bundle>'}{field}: {issue.get('issue') or ''}")
             if issue.get("hint"):
                 typer.echo(f"      fix: {issue['hint']}")
+
+
+def _review_in_flight(entity_id: str) -> bool:
+    try:
+        status = api_get_json(f"/api/store/entities/{entity_id}/status")
+    except (V2ClientError, httpx.TransportError):
+        return False
+    return (status.get("submission") or {}).get("status") in ("pending_inline", "pending_llm")
 
 
 def _print_status(body: dict) -> str:

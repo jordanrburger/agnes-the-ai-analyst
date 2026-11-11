@@ -72,3 +72,16 @@ class ExportWatermarksPgRepository:
                 {"name": name, "watermark": watermark, "cursor_id": cursor_id},
             )
         return {"name": name, "watermark": watermark, "cursor_id": cursor_id}
+
+    def set_if_absent(self, name: str, watermark: datetime, cursor_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO export_watermarks (name, watermark, cursor_id, updated_at)
+                    VALUES (:name, :watermark, :cursor_id, current_timestamp)
+                    ON CONFLICT (name) DO NOTHING
+                    """
+                ),
+                {"name": name, "watermark": watermark, "cursor_id": cursor_id},
+            )

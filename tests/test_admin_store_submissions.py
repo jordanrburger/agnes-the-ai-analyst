@@ -25,6 +25,7 @@ from app.utils import get_store_dir
 from src.db import close_system_db, get_system_db
 from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUSES
 from src.repositories.users import UserRepository
+from tests._page_refusal import refused_with
 
 
 @pytest.fixture
@@ -2609,8 +2610,7 @@ class TestMarketplaceFleaConsolidation:
         eid, _sub_id = _seed_quarantined_entity(owner_id, "owner@x.com", "c1")
 
         _, intruder_cookies = _create_user(web_client, "snoop@x.com")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=intruder_cookies)
-        assert r.status_code == 404
+        assert refused_with(web_client, f"/marketplace/flea/{eid}", cookies=intruder_cookies) == 404
         r = web_client.get(f"/api/marketplace/flea/{eid}/detail", cookies=intruder_cookies)
         assert r.status_code == 404
         r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=intruder_cookies)

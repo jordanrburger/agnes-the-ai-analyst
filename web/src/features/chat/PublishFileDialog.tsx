@@ -1,10 +1,11 @@
-import { Button, copyToClipboard, FormGroup, Label, Select } from '@keboola/design'
+import { Button, FormGroup, Label, Select } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
+import { copyText, publishedText } from '../../patterns/useCopy'
 import {
   designSystemItems,
   NEW_ARTIFACT_KEYS,
@@ -49,12 +50,10 @@ export const PublishFileDialog = ({
         visibility: visibility === INSTANCE_DEFAULT ? null : visibility,
         design_system: designSystem === NONE ? null : designSystem,
       }),
-    onSuccess: (artifact) => {
+    onSuccess: async (artifact) => {
       const link = artifact.url ?? ''
-      toast.success(link ? `Published — ${link}` : 'Published to your Artifacts', {
-        timeout: 8000,
-      })
-      if (link) void copyToClipboard(link).catch(() => undefined)
+      const copied = link ? await copyText(link, { copied: null, failed: null }) : false
+      toast.success(publishedText(link, copied), { timeout: 8000 })
       onClose()
     },
     onError: (failure) => setError(fileErrorMessage(failure, 'Could not publish.')),

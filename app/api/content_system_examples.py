@@ -60,7 +60,7 @@ def _keywords(example: ShippedExample) -> list[str]:
 def _actor_for(user: Any) -> dict:
     from app.api.artifacts import _actor
 
-    return _actor(user, level="admin")
+    return {**_actor(user, level="admin"), "credential_surface": "all"}
 
 
 def _html_sha(example: ShippedExample) -> str:

@@ -35,7 +35,7 @@ WAREHOUSE_ONLY_DOC = {
                     "name": "wh_only",
                     "description": "Revenue, warehouse dialect only.",
                     "expression": {
-                        "dialects": [{"dialect": "SNOWFLAKE", "expression": "SUM(TRY_CAST(amount AS NUMBER))"}]
+                        "dialects": [{"dialect": "SNOWFLAKE", "expression": "APPROX_TOP_K(amount, 3)"}]
                     },
                 }
             ],
@@ -62,7 +62,7 @@ class TestTheNoteIsStamped:
         assert any("SNOWFLAKE" in n and "not locally runnable" in n for n in notes)
         # The metric is present, not skipped — that is the whole point of
         # projecting a warehouse-only expression at all.
-        assert "TRY_CAST" in row["sql"]
+        assert "APPROX_TOP_K" in row["sql"]
 
 
 class TestCliShowRendersIt:

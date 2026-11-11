@@ -333,6 +333,14 @@ class AgentsPgRepository:
                 ),
                 {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
             )
+            conn.execute(sa.text("DELETE FROM agent_webhooks WHERE agent_id = :agent_id"), {"agent_id": agent_id})
+            conn.execute(
+                sa.text(
+                    "UPDATE personal_access_tokens SET revoked_at = :now "
+                    "WHERE agent_id = :agent_id AND revoked_at IS NULL"
+                ),
+                {"now": datetime.now(timezone.utc), "agent_id": agent_id},
+            )
         return True
 
     def soft_delete(self, agent_id: str) -> None:
@@ -510,6 +518,30 @@ class AgentsPgRepository:
                         "granted_by": row_granted_by,
                     },
                 )
+
+    def add_scope_item(self, agent_id: str, item_type: str, item_id: str, granted_by: Optional[str] = None) -> bool:
+        assert_unmanaged(agent_id)
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "INSERT INTO agent_scope (agent_id, item_type, item_id, granted_by) "
+                    "VALUES (:agent_id, :item_type, :item_id, :granted_by) "
+                    "ON CONFLICT (agent_id, item_type, item_id) DO NOTHING"
+                ),
+                {"agent_id": agent_id, "item_type": item_type, "item_id": item_id, "granted_by": granted_by},
+            )
+        return result.rowcount == 1
+
+    def remove_scope_item(self, agent_id: str, item_type: str, item_id: str) -> bool:
+        assert_unmanaged(agent_id)
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "DELETE FROM agent_scope WHERE agent_id = :agent_id AND item_type = :item_type AND item_id = :item_id"
+                ),
+                {"agent_id": agent_id, "item_type": item_type, "item_id": item_id},
+            )
+        return result.rowcount == 1
 
     def get_scope(self, agent_id: str) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:

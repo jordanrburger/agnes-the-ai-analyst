@@ -203,7 +203,7 @@ export function usePackageBuilder(
           discardParkedPackage()
           if (failure)
             setMessage({ tone: 'warn', text: failure, link: { label: 'Open the package', href } })
-          else window.location.assign(href)
+          else setLeaving(href)
         })
         .catch((error: unknown) => setMessage({ tone: 'warn', text: saveError(error, true) }))
         .finally(() => setSaving(false))

@@ -367,6 +367,7 @@ describe('AgentPanel · Files', () => {
     items: [
       {
         run_id: 'r9',
+        schedule_id: 'morning-check',
         schedule_name: 'Morning check',
         finished_at: '2026-10-11T08:05:00Z',
         files: [
@@ -380,6 +381,11 @@ describe('AgentPanel · Files', () => {
       { run_id: 'r8', finished_at: '2026-10-10T08:05:00Z', files: [] },
     ],
     live: true,
+  }
+
+  const expectNoFiles = () => {
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   }
 
   const openFiles = async () => {
@@ -419,6 +425,56 @@ describe('AgentPanel · Files', () => {
     expect(seen).toContain('/api/chat/sessions/s-found/files')
   })
 
+  it('never asks for Agnes’s conversations, and shows no error before her first one', async () => {
+    const seen = stubFetch({})
+    mount({ agent: { ...AGENT, is_default: true } })
+    await openFiles()
+    expectNoFiles()
+    expect(seen).toEqual([])
+  })
+
+  it('lists the chat artifacts first and hands file actions to the chat', async () => {
+    stubFetch({
+      '/api/chat/sessions/s-live/files': FILES,
+      '/api/chat/agents/a1/runs?session_id=s-live': { items: [], live: true },
+    })
+    const act = vi.fn()
+    mount({
+      sessionId: 's-live',
+      conversation: {
+        sessionId: 's-live',
+        beside: true,
+        act,
+        saves: [
+          {
+            path: 'uploads/brief.pdf',
+            stamp: 'size:10@2026-10-12T08:00:00Z',
+            state: { status: 'saved', url: '/library/x' },
+          },
+        ],
+        artifacts: [
+          {
+            artifact_id: 'art-1',
+            share_id: null,
+            title: 'Weekly KPI snapshot',
+            url: 'http://hub.localhost/p/art-1',
+            roles: ['read'],
+          } as never,
+        ],
+      },
+    })
+    await openFiles()
+    const artifacts = screen.getByRole('region', { name: 'Artifacts' })
+    expect(within(artifacts).getByText('Weekly KPI snapshot')).toBeInTheDocument()
+    const mine = await screen.findByRole('region', { name: 'This conversation' })
+    expect(within(mine).getByText('Saved to Library')).toBeInTheDocument()
+    await userEvent.click(within(mine).getByText('brief.pdf'))
+    expect(act).toHaveBeenCalledWith({
+      action: 'preview',
+      file: expect.objectContaining({ path: 'uploads/brief.pdf' }),
+    })
+  })
+
   it('says there are no files yet', async () => {
     stubFetch({
       '/api/chat/sessions/s-live/files': { files: [], truncated: false },
@@ -426,9 +482,9 @@ describe('AgentPanel · Files', () => {
     })
     mount({ sessionId: 's-live' })
     await openFiles()
-    expect(
-      await screen.findByText('No files yet. Files you upload or the agent creates show up here.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(/^No files yet\./)).toBeInTheDocument()
+    expect(screen.queryByText('Loading files…')).not.toBeInTheDocument()
+    expectNoFiles()
   })
 
   it('offers Retry when the files could not be loaded', async () => {

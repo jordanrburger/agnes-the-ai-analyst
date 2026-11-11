@@ -1,5 +1,6 @@
 import { Button, Modal, MultiComboboxField, setSubmitError, useAppForm } from '@keboola/design'
 import { z } from 'zod'
+import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 import type { Collection, DigestDetail, DigestFormValues } from './types'
 
 const CREATE_SUB =
@@ -25,9 +26,10 @@ interface Props {
 }
 
 export function EditDigestModal({ open, editing, collections, saving, onClose, onSave }: Props) {
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={open} onOpenChange={(next) => !next && onClose()}>
-      <Modal.Content size="medium" data-agnes-spa-portal="">
+      <Modal.Content size="medium" data-agnes-spa-portal="" {...dialogFocus}>
         <Modal.Header description={editing ? EDIT_SUB : CREATE_SUB}>
           {editing ? 'Edit digest' : 'New digest'}
         </Modal.Header>

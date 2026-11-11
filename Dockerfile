@@ -49,6 +49,10 @@ COPY scripts/ci/install-from-lock.sh scripts/ci/install-from-lock.sh
 ARG EXTRA_EXTRAS=""
 RUN scripts/ci/install-from-lock.sh --no-dev --no-project server slack-socket telegram extraction session-analysis embeddings $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
 
+RUN COPILOT_CLI_EXTRACT_DIR=/opt/agnes-copilot python -m copilot download-runtime \
+    && ln -s "$(find /opt/agnes-copilot/prebuilds -name copilot-runtime -type f)" /opt/agnes-copilot/copilot-runtime \
+    && chmod -R a+rX /opt/agnes-copilot
+
 ENV HF_HOME=/opt/agnes-models/huggingface
 
 RUN useradd --system --uid 999 --create-home --shell /usr/sbin/nologin agnes && \
@@ -179,6 +183,7 @@ ENV RELEASE_CHANNEL=${RELEASE_CHANNEL}
 ENV AGNES_COMMIT_SHA=${AGNES_COMMIT_SHA}
 ENV AGNES_TAG=${AGNES_TAG}
 ENV AGNES_BUILD_TAG=${AGNES_BUILD_TAG}
+LABEL org.opencontainers.image.version=${AGNES_VERSION}
 
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

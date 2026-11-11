@@ -948,6 +948,7 @@ _PROBE_TIMEOUT_SECONDS = 3.0
 _REDIRECT_REASONS = {
     "server_moved": "server moved to {target}",
     "insecure_redirect": "server redirected to plaintext {target}",
+    "edge_auth_required": "access gateway requires sign-in",
 }
 
 

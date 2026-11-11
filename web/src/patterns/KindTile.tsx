@@ -51,7 +51,7 @@ export function KindTile({
       dimmed={dimmed}
     >
       <span style={{ display: 'inline-flex', width: '58%', height: '58%' }}>
-        {children ?? <KindGlyph kind={kind} />}
+        {children ?? <KindGlyph kind={kind} size={Math.round(size * 0.58)} />}
       </span>
       {badge ? (
         <span className="kind-tile__badge" data-tile-badge>

@@ -88,6 +88,18 @@ export function agentFixApi(api: ApiClient) {
           ...(options.keepalive ? { keepalive: true } : {}),
         }),
       ),
+    decideConnectionAccess: (
+      requestId: string,
+      decision: 'approve' | 'decline',
+      options: { keepalive?: boolean } = {},
+    ) =>
+      unwrap(
+        api.PATCH('/api/admin/connection-access-requests/{request_id}', {
+          params: { path: { request_id: requestId } },
+          body: { decision },
+          ...(options.keepalive ? { keepalive: true } : {}),
+        }),
+      ),
   }
 }
 

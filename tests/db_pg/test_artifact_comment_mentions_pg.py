@@ -297,6 +297,7 @@ def test_the_inbox_item_is_written_before_a_failing_email_and_quotes_nothing(env
     delivery["state"]["email_ok"] = False
     with pytest.raises(RuntimeError):
         run_mention_delivery({"mention_id": mention_id})
+
     def mentions():
         return [r for r in notifications_inbox_repo().list_for_user("bob1") if r["kind"] == "artifact_mention"]
 
@@ -415,9 +416,11 @@ def test_search_finds_an_eligible_person_behind_many_ineligible_matches(env):
         json={"users": [{"email": "zzz-reader@test.com", "level": "read"}]},
         headers=env["owner"],
     )
-    found = env["c"].get(
-        f"/api/artifacts/{env['id']}/comments/mentionable", params={"q": "zed"}, headers=env["owner"]
-    ).json()["data"]
+    found = (
+        env["c"]
+        .get(f"/api/artifacts/{env['id']}/comments/mentionable", params={"q": "zed"}, headers=env["owner"])
+        .json()["data"]
+    )
     assert [p["user_id"] for p in found] == ["zzz-reader"]
 
 
@@ -544,3 +547,42 @@ def test_the_preference_route_is_closed_while_the_switch_is_off(env, reply_email
     assert env["c"].get("/api/me/preferences/artifact-comment-emails", headers=env["owner"]).json() == {
         "artifact_comment_emails": "all"
     }
+
+
+def _queued_reply_payloads() -> list[dict]:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        rows = conn.execute(
+            sa.text("DELETE FROM jobs WHERE kind = 'artifact-reply-deliver' RETURNING payload_json, created_at")
+        ).all()
+    return [json.loads(r[0]) for r in sorted(rows, key=lambda r: r[1])]
+
+
+def test_a_mention_or_reply_job_for_a_page_trashed_meanwhile_sends_nothing(env, delivery, reply_emails, monkeypatch):
+    from app import switches
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "artifact_knowledge_spaces" else real(name)
+    )
+    page = (
+        env["c"]
+        .post(f"/api/artifacts/{env['id']}/pages", json={"title": "Notes", "markdown": "More"}, headers=env["owner"])
+        .json()["id"]
+    )
+    thread = _comment(env, _token("bob1"), page_id=page).json()["id"]
+    assert _reply(env, env["owner"], thread).status_code == 201
+    assert _reply(env, env["owner"], thread, mentions=["bob1"]).status_code == 201
+    mention_id = _pending_mention_id()
+    queued = _queued_reply_payloads()
+    assert env["c"].delete(f"/api/artifacts/{env['id']}/pages/{page}", headers=env["owner"]).status_code == 204
+
+    from app.worker.kinds_artifact_replies import run_reply_delivery
+
+    assert [p["user_id"] for p in queued] == ["bob1"]
+    for payload in queued:
+        run_reply_delivery(payload)
+    run_mention_delivery({"mention_id": mention_id})
+    assert delivery["sent"] == [] and delivery["hints"] == []

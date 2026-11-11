@@ -73,8 +73,13 @@ export const MembersPopover = ({
                   user={{ name: row.name, email: row.member.email ?? undefined }}
                 />
                 <span className="tw:flex tw:min-w-0 tw:flex-col">
-                  <span className="tw:truncate tw:text-sm tw:font-medium">{rowTitle(row)}</span>
-                  <span className="tw:truncate tw:text-xs tw:text-muted-foreground">
+                  <span className="tw:truncate tw:text-sm tw:font-medium" title={rowTitle(row)}>
+                    {rowTitle(row)}
+                  </span>
+                  <span
+                    className="tw:truncate tw:text-xs tw:text-muted-foreground"
+                    title={rowDetail(row)}
+                  >
                     {rowDetail(row)}
                   </span>
                 </span>

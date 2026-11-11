@@ -1,5 +1,6 @@
 import { SHARING_LABEL } from '../../patterns'
 import type { ArtifactDetail, ArtifactVersion, PageContext } from './api'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type Level = PageContext['level']
 export type Reach = 'public' | 'everyone' | 'groups'
@@ -34,17 +35,15 @@ export const reachLabel = (artifact: ArtifactDetail, publicLinks: boolean): stri
   return SHARING_LABEL[choice === 'public' && !publicLinks ? 'groups' : choice]
 }
 
-export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-
 export const peopleCount = (count: number) =>
-  `${count} ${count === 1 ? 'person' : 'people'} shared directly`
+  `${pluralize(count, 'person', 'people')} shared directly`
 
 export const accessMeta = (artifact: ArtifactDetail, context: PageContext): string => {
   const groups = (context.shared_groups ?? []).length
   const people = context.shared_people_count
   return [
     reachLabel(artifact, context.public_links),
-    ...(groups > 0 || people === 0 ? [plural(groups, 'group')] : []),
+    ...(groups > 0 || people === 0 ? [pluralize(groups, 'group')] : []),
     ...(people > 0 ? [peopleCount(people)] : []),
   ].join(' · ')
 }
@@ -52,7 +51,7 @@ export const accessMeta = (artifact: ArtifactDetail, context: PageContext): stri
 export const metaLine = (artifact: ArtifactDetail, context: PageContext): string[] => [
   reachLabel(artifact, context.public_links),
   ...(artifact.head_version ? [`Current version v${artifact.head_version}`] : []),
-  ...(context.threads_open > 0 ? [`${plural(context.threads_open, 'open comment')}`] : []),
+  ...(context.threads_open > 0 ? [`${pluralize(context.threads_open, 'open comment')}`] : []),
 ]
 
 export interface ShareLink {
@@ -250,7 +249,7 @@ export const parseUnified = (unified: string): DiffLine[] => {
     .filter((line) => line.kind !== 'meta' && !(line.kind === 'hunk' && line.gap === 0))
 }
 
-export const foldText = (gap: number) => `⋯ ${gap} unchanged line${gap === 1 ? '' : 's'}`
+export const foldText = (gap: number) => `⋯ ${gap} unchanged ${pluralWord(gap, 'line')}`
 
 export const gateText = (reason: unknown) =>
   reason === 'password'
@@ -274,3 +273,9 @@ export const comparePair = (a: number, b: number): [number, number] => (a < b ? 
 
 export const topicHref = (keyword: string) =>
   `/artifacts?topic=${encodeURIComponent(JSON.stringify(keyword.replace(/\\/g, '\\\\').replace(/,/g, '\\,')))}`
+
+export const retainedSectionOpen = (
+  chosen: Readonly<Record<string, boolean>>,
+  sectionId: string,
+  hash: string,
+): boolean | undefined => chosen[sectionId] ?? (sectionId === hash ? true : undefined)

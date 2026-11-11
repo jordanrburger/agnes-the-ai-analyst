@@ -1,9 +1,19 @@
-import { Switch } from '@keboola/design'
+import { Button, Switch } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { IndexBody, KpiTiles, Note, Timestamp, type Column } from '../../patterns'
+import { useState } from 'react'
+import {
+  IndexBody,
+  KpiTiles,
+  Note,
+  Timestamp,
+  useSectionSubheadingTag,
+  type Column,
+} from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
-import { KEYS, type ArtifactDetailApi, type ReadsResponse } from './api'
+import { KEYS, VISITS_PAGE, type ArtifactDetailApi, type ReadsResponse, type Visit } from './api'
+import { UtmLinkDialog } from './UtmLinkDialog'
+import { activeTimeText, scrollText, visitLabel } from './visits'
 
 type Reader = ReadsResponse['readers'][number]
 
@@ -11,6 +21,8 @@ export interface AnalyticsSectionProps {
   client: ArtifactDetailApi
   artifactId: string
   recording: boolean
+  visibility?: string | null
+  publicUrl?: string | null
 }
 
 const summaryText = (recording: boolean, total: number) =>
@@ -22,8 +34,21 @@ const summaryText = (recording: boolean, total: number) =>
       ? 'Nobody has opened this artifact since recording was turned on.'
       : null
 
-export function AnalyticsSection({ client, artifactId, recording }: AnalyticsSectionProps) {
+export function AnalyticsSection({
+  client,
+  artifactId,
+  recording,
+  visibility,
+  publicUrl,
+}: AnalyticsSectionProps) {
   const queryClient = useQueryClient()
+  const VisitsHeading = useSectionSubheadingTag()
+  const [utmOpen, setUtmOpen] = useState(false)
+  const canCreateLink = visibility === 'public' && Boolean(publicUrl)
+  const visitsQuery = useQuery({
+    queryKey: KEYS.visits(artifactId),
+    queryFn: () => client.visits(artifactId),
+  })
   const reads = useQuery({
     queryKey: KEYS.reads(artifactId),
     queryFn: () => client.reads(artifactId),
@@ -63,6 +88,17 @@ export function AnalyticsSection({ client, artifactId, recording }: AnalyticsSec
       cell: (r) => <Timestamp value={r.last_read_at ?? null} />,
     },
   ]
+  const visitColumns: Column<Visit>[] = [
+    { id: 'when', header: 'When', cell: (v) => <Timestamp value={v.started_at} /> },
+    { id: 'reader', header: 'Reader', cell: (v) => v.reader.name },
+    { id: 'label', header: 'UTM label', cell: (v) => visitLabel(v.utm) },
+    { id: 'page', header: 'Page', cell: (v) => v.page_title ?? 'Home' },
+    { id: 'active', header: 'Active time', cell: (v) => activeTimeText(v.active_seconds) },
+    { id: 'scroll', header: 'Scroll depth', cell: (v) => scrollText(v) },
+  ]
+  const visits = visitsQuery.data?.visits ?? []
+  const visitsTotal = visitsQuery.data?.total ?? 0
+  const showVisits = recording || visits.length > 0
   const summary = reads.data?.summary
   const readers = reads.data?.readers ?? []
   const note = summary ? summaryText(recording, summary.total) : null
@@ -78,7 +114,8 @@ export function AnalyticsSection({ client, artifactId, recording }: AnalyticsSec
       </Switch>
       <p className="tw:m-0 tw:text-muted-foreground">
         Who opened the artifact and which version is recorded only while this is on, at most once
-        per reader every 15 minutes. Visitors of a public link are counted without a name.
+        per reader every 15 minutes. Signed-in readers are recorded by name; visitors of a public
+        link are counted without one.
       </p>
       {reads.isError ? (
         <Note tone="danger">Could not load access analytics</Note>
@@ -109,7 +146,49 @@ export function AnalyticsSection({ client, artifactId, recording }: AnalyticsSec
               messages={{ loading: null, empty: '' }}
             />
           )}
+          {showVisits && (
+            <div className="tw:flex tw:flex-col tw:gap-2">
+              <VisitsHeading className="tw:text-sm section-subheading">Visits</VisitsHeading>
+              {visitsQuery.isError ? (
+                <Note tone="danger">Could not load visits</Note>
+              ) : !visitsQuery.data ? (
+                <StateView state="loading" message="Loading visits" />
+              ) : visits.length === 0 ? (
+                <StateView
+                  state="empty"
+                  message="No visits measured yet. A visit appears here after someone opens the artifact and interacts with the page."
+                />
+              ) : (
+                <>
+                  <IndexBody<Visit>
+                    columns={visitColumns}
+                    rows={visits}
+                    rowKey={(v) => v.id}
+                    state="ready"
+                    tableClassName="ds-table"
+                    messages={{ loading: null, empty: '' }}
+                  />
+                  <p className="tw:m-0 tw:text-muted-foreground">
+                    {visitsTotal > VISITS_PAGE
+                      ? `Showing the latest ${visits.length} of ${visitsTotal} visits. `
+                      : ''}
+                    Time and scroll are an estimate measured in the reader's browser.
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+          {canCreateLink && (
+            <div>
+              <Button variant="secondary" onClick={() => setUtmOpen(true)}>
+                Create UTM link
+              </Button>
+            </div>
+          )}
         </>
+      )}
+      {canCreateLink && publicUrl && (
+        <UtmLinkDialog open={utmOpen} publicUrl={publicUrl} onClose={() => setUtmOpen(false)} />
       )}
     </div>
   )

@@ -9,7 +9,9 @@ import {
   skillChecked,
   type CheckSubject,
 } from './check-state'
+import { itemPath } from './paths'
 import type { Domain, ProposalSummary } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -142,9 +144,14 @@ const evidencePhrase = (kind: string, addedBy: readonly string[]): string =>
     ? `Added by ${listInWords(addedBy)}`
     : (EVIDENCE_VERBS[kind] ?? kind)
 
+export const EVIDENCE_WITHDRAWN = 'Its only evidence was withdrawn'
+
 export const whyText = (
-  proposal: EvidenceCounts & Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by' | 'skill'>,
+  proposal: EvidenceCounts &
+    Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by' | 'skill'> &
+    Partial<Pick<ProposalSummary, 'evidence_withdrawn_at'>>,
 ): string => {
+  if (proposal.evidence_withdrawn_at) return EVIDENCE_WITHDRAWN
   if (proposal.skill)
     return `Work keeps failing in ${proposal.skill.topic_name || 'a Conversation Topic'}`
   const kinds = Object.entries(proposal.signal_kinds ?? {})
@@ -243,6 +250,23 @@ const skillStep = (proposal: CheckSubject): NextStep => {
   }
 }
 
+const recheckStep = (
+  proposal: Partial<Pick<ProposalSummary, 'failing_check' | 'target_id'>>,
+): NextStep => {
+  const failing = proposal.failing_check
+  const named = failing
+    ? `Its check “${failing.question}” stopped passing${failing.result ? ` (${failing.result})` : ''}. `
+    : 'Its check stopped passing. '
+  return {
+    label: 'Revise the statement or retire the item',
+    detail: `${named}Edit the statement and approve it, or open the item to retire it. Rejecting this keeps the item as it is until its next re-check.`,
+    action: proposal.target_id
+      ? { kind: 'link', label: 'Open the item', href: itemPath(proposal.target_id) }
+      : { kind: 'reject', label: 'Reject' },
+    secondaryAction: EDIT_STATEMENT,
+  }
+}
+
 export function nextStep(
   proposal: Pick<
     ProposalSummary,
@@ -254,7 +278,9 @@ export function nextStep(
     | 'target_kind'
     | 'check_wait'
   > &
-    Partial<Pick<ProposalSummary, 'effects' | 'action'>>,
+    Partial<
+      Pick<ProposalSummary, 'effects' | 'action' | 'needs_person' | 'failing_check' | 'target_id'>
+    >,
   domains: readonly Domain[],
   canOpenAccess = true,
 ): NextStep | null {
@@ -305,6 +331,7 @@ export function nextStep(
       action: { kind: 'approve', label: 'Retire' },
     }
   const check = checkState(proposal)
+  if (proposal.needs_person === 'recheck_failed') return recheckStep(proposal)
   if (check.failed)
     return {
       label: 'Reject, or edit and re-check',
@@ -314,6 +341,13 @@ export function nextStep(
       secondaryAction: EDIT_STATEMENT,
     }
   if (check.kind === 'could_not_check') {
+    if (proposal.needs_person === 'revise_statement')
+      return {
+        label: 'Edit the statement, or reject',
+        detail: `${checkText(check)}. Write what the item should say now and approve it, or reject it to keep the item as it is.`,
+        action: { kind: 'reject', label: 'Reject' },
+        secondaryAction: EDIT_STATEMENT,
+      }
     if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
       return {
         label: 'Wait for the checks, or decide now',
@@ -411,7 +445,7 @@ export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) =
   check_failed: (n) => `${n} failed their checks`,
   check_incomplete: (n) => `${n} could not be checked`,
   check_pending: (n) => `${n} have not finished checking`,
-  directive: (n) => `${n} ${n === 1 ? 'reads' : 'read'} as an instruction to an agent`,
+  directive: (n) => `${pluralize(n, 'reads', 'read')} as an instruction to an agent`,
   admins_only: (n) => `${n} will reach only admins`,
 }
 

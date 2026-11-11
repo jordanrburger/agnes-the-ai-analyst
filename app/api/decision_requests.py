@@ -6,7 +6,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.api.company_decisions import CompanyDecisionRef, CompanyDecisionSourceRef, require_company_decisions
+from app.api.company_decisions import (
+    CompanyDecisionRef,
+    CompanyDecisionSourceRef,
+    domain_names,
+    require_company_decisions,
+)
 from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.session_binding import request_chat_session_id
 from app.cursor import MAX_OFFSET
@@ -14,7 +19,8 @@ from src.audit_helpers import client_kind_from_user, identity_for_audit, log_saf
 from src.company_decisions import requests as service
 from src.company_decisions.errors import DecisionError
 from src.company_decisions.rights import holds_person_credential
-from src.repositories import company_decisions_repo, decision_requests_repo
+from src.company_decisions.routing import owners_for
+from src.repositories import company_decisions_repo, decision_requests_repo, users_repo
 from src.repositories.decision_requests_pg import DRAFT, OPEN
 
 router = APIRouter(
@@ -89,11 +95,13 @@ class DecisionRequestOut(BaseModel):
     context: str | None
     readings: list[dict[str, Any]]
     domain_id: str | None
+    domain_name: str | None
     origin: str
     origin_ref: str | None
     status: str
     pending_decision_id: str | None
     requested_by: str | None
+    requested_by_name: str | None
     requested_at: datetime
     requested_via: str
     confirmed_at: datetime | None
@@ -107,6 +115,8 @@ class DecisionRequestOut(BaseModel):
     votes: int
     voted: bool
     unowned: bool
+    decider_names: list[str]
+    decider_ids: list[str]
     can_decide: bool
     can_confirm: bool
     can_withdraw: bool
@@ -144,16 +154,36 @@ def _caller(request: Request, user: Any) -> service.Caller:
     return service.caller_for(user, person_credential=person, via=via)
 
 
+def _asker_name(info: dict[str, Any] | None, admin: bool = True) -> str | None:
+    if info is None:
+        return None
+    return info.get("name") or (info.get("email") if admin else "A colleague")
+
+
 def _outs(caller: service.Caller, rows: list[dict[str, Any]]) -> list[DecisionRequestOut]:
     repo = decision_requests_repo()
     ids = [r["id"] for r in rows]
     counts = repo.vote_counts(ids)
     voted = repo.voted_by(ids, caller.person_id or "")
     decisions = company_decisions_repo().get_many(r["decision_id"] for r in rows if r.get("decision_id"))
-    unowned = {domain_id: service.unowned(domain_id) for domain_id in {r["domain_id"] for r in rows}}
+    routing = {domain_id: owners_for(domain_id) for domain_id in {r["domain_id"] for r in rows}}
+    names = domain_names(r["domain_id"] for r in rows)
+    open_domains = {r["domain_id"] for r in rows if r["status"] == OPEN and r["domain_id"]}
+    owner_ids = {i for d in open_domains if not routing[d].unowned for i in routing[d].user_ids}
+    owner_info = users_repo().get_info_by_ids(sorted(owner_ids))
+    routed = {
+        d: (
+            sorted(filter(None, (_asker_name(owner_info.get(i), caller.admin) for i in routing[d].user_ids))),
+            sorted(routing[d].user_ids),
+        )
+        for d in open_domains
+        if not routing[d].unowned
+    }
+    askers = users_repo().get_info_by_ids([r["requested_by"] for r in rows if r.get("requested_by")])
     out: list[DecisionRequestOut] = []
     for row in rows:
-        if not service.can_see(caller, row, {caller.person_id} if row["id"] in voted else set()):
+        hidden = not service.can_see(caller, row, {caller.person_id} if row["id"] in voted else set())
+        if hidden:
             row = service.redacted(row)
         decision = decisions.get(row["decision_id"]) if row.get("decision_id") else None
         mine = caller.person_id is not None and caller.person_id == row["requested_by"]
@@ -161,10 +191,14 @@ def _outs(caller: service.Caller, rows: list[dict[str, Any]]) -> list[DecisionRe
         out.append(
             DecisionRequestOut(
                 **fields,
+                domain_name=names.get(row["domain_id"]) if row["domain_id"] else None,
+                requested_by_name=None if hidden else _asker_name(askers.get(row["requested_by"]), caller.admin),
                 decision=None if decision is None else CompanyDecisionRef(id=decision["id"], title=decision["title"]),
                 votes=counts.get(row["id"], 0),
                 voted=row["id"] in voted,
-                unowned=unowned[row["domain_id"]],
+                unowned=routing[row["domain_id"]].unowned,
+                decider_names=[] if hidden or row["status"] != OPEN else routed.get(row["domain_id"], ([], []))[0],
+                decider_ids=[] if hidden or row["status"] != OPEN else routed.get(row["domain_id"], ([], []))[1],
                 can_decide=service.can_decide(caller, row) and row["pending_decision_id"] is None,
                 can_confirm=caller.person_credential and mine and row["status"] == DRAFT,
                 can_withdraw=caller.person_credential

@@ -8,6 +8,7 @@ import {
   Hand,
   Lightbulb,
   ListChecks,
+  PanelRight,
   Table2,
 } from '@keboola/design/icons'
 import { useState } from 'react'
@@ -53,11 +54,14 @@ export const Header: Story = {
           <File aria-hidden />
           <span className="chat-thread-header__label">Files</span>
         </Button>
-        <Button variant="invisible" size="small">
-          <Copy aria-hidden />
-          <span className="chat-thread-header__label">Copy transcript</span>
-        </Button>
       </>
+    ),
+    menu: [{ label: 'Copy transcript', onSelect: () => {} }],
+    panelToggle: (
+      <Button variant="invisible" size="small">
+        <PanelRight aria-hidden />
+        <span className="chat-thread-header__label">Agent panel</span>
+      </Button>
     ),
   },
 }

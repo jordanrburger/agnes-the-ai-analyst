@@ -58,12 +58,39 @@ this section wins; operator reference is
   as before.
 - **Guardrails second opinion (R14).** It runs one tier above the model the
   first review used, on the effective ladder, and is never routed; a route
-  for `store_guardrails/llm_review_second_opinion` is dropped until slice 4.
+  for `store_guardrails/llm_review_second_opinion` is refused on save. Slice 4
+  kept it that way, fallbacks included (F7 below).
 - **Approver pin (R11).** A workflow approver's own model is passed as the
   agent pin, so no route overrides it; an approver without one follows the
   default chain.
 - **Vocabulary:** `home` and `voice_summary` were added to `WORKLOADS`, keeping
   the existing ledger labels.
+
+## Built in slice 4 (2026-11-04)
+
+Plan: [`2026-11-04-llm-model-routing-slice-4.md`](../plans/2026-11-04-llm-model-routing-slice-4.md),
+rulings F1–F8, agreed with Adam Výborný before the build.
+
+- **Fallbacks are a map, `ai.fallbacks`** (F1), keyed like `ai.routes`, whose
+  value is a comma-separated list of tiers or model ids tried in order. They
+  need a route under the same key.
+- **A failed call is the only trigger** (F2): `LLMUpstreamError`,
+  `LLMModelNotFoundError`, `LLMRateLimitError`, `LLMQuotaExhaustedError`. The
+  budget trigger was not built: no routed call reads a per-workload budget,
+  and the one workload budget, the memory checks' daily cap, stops spending
+  on purpose.
+- **Per call** (F4). A fallback answers the failed call only, and the next
+  call starts on the route's model; after `LLMModelNotFoundError` or
+  `LLMQuotaExhaustedError`, once a fallback has answered, the rest of that
+  extractor's unit of work skips the route's model. Fallbacks wrap the
+  route's model and its cascade (F5), and apply only to `route:<key>`
+  decisions on call sites that build through `create_routed_extractor` (F3).
+- **The ledger labels hops** (F6): `llm_calls.route_hop` is `cascade` or
+  `fallback` (span attribute `agnes.route_hop`), so the routes view counts
+  `fallbacks` exactly and keeps `escalations` right when a fallback model is
+  also the cascade model.
+- **The second opinion stays derived** (F7): its key is refused under
+  `ai.fallbacks` too.
 
 ## Problem
 

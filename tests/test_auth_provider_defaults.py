@@ -1,9 +1,7 @@
 """B6: default provider offering — password (+ every other configured
 provider) in, email magic link opt-in only.
 
-The magic link's verify endpoint is a single-use GET: a corporate mail
-scanner that opens the link before the human clicks burns the token, so it
-should never be offered implicitly. Unset ``auth.providers`` now means
+Unset ``auth.providers`` now means
 "every configured provider except ``email``" instead of "every configured
 provider" — a narrower default, not a narrower *allowlist mechanism*: an
 operator who wants the magic link back adds ``email`` to ``auth.providers``

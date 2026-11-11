@@ -81,10 +81,18 @@ def login_error_message(code: str, brand: str) -> str | None:
         "group_check_unavailable": (
             "We couldn’t verify your group membership with Google right now. Please try signing in again in a moment."
         ),
+        "microsoft_group_check_unavailable": (
+            "We couldn’t verify your group membership with Microsoft right now. "
+            "Please try signing in again in a moment."
+        ),
+        "google_email_unverified": (
+            "Google reports this account’s email address as unverified. Verify it with Google, then try again."
+        ),
         "deactivated": (
             f"This account has been deactivated. Contact your {brand} administrator if you believe this is in error."
         ),
         "invalid": "Incorrect email or password. Check them and try again.",
+        "session_expired": "This sign-in page expired. Enter your details and sign in again.",
         "auth_internal": "Sign-in failed because of a server error. Please try again in a moment.",
         "oauth_failed": "Google sign-in failed. Please try again.",
         "no_email": "Google didn’t return an email for this account.",

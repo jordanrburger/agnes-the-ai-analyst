@@ -13,6 +13,7 @@ import { toServer } from './lister'
 import { readApps, type FetchState } from './model'
 import { Preview } from './Preview'
 import { ServerSection } from './ServerSection'
+import { pluralize } from '../../patterns/pluralize'
 
 function blockedReason(
   serverId: string | null,
@@ -229,11 +230,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
       <BuilderSection
         number={3}
         title="Access"
-        summary={
-          chosenGroups.size > 0
-            ? `${chosenGroups.size} ${chosenGroups.size === 1 ? 'group' : 'groups'}`
-            : 'nobody'
-        }
+        summary={chosenGroups.size > 0 ? pluralize(chosenGroups.size, 'group') : 'nobody'}
       >
         <p className="tw:m-0">
           {appsPage

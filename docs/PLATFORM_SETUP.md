@@ -12,8 +12,7 @@ Operator playbook for bootstrapping and running an Agnes instance with full tele
   email domains allowed to sign in). Google OAuth is optional — set `GOOGLE_CLIENT_ID` /
   `GOOGLE_CLIENT_SECRET` in `.env` (they have no YAML keys) to enable it alongside
   password sign-in, which works with no external service. The email magic link is
-  opt-in only (`auth.providers: [..., email]`) — its single-use verify link can be
-  silently burned by a corporate mail scanner before the human clicks.
+  opt-in only (`auth.providers: [..., email]`).
 - Seed admin: env vars `SEED_ADMIN_EMAIL` + `SEED_ADMIN_PASSWORD` (optional — analyst can also bootstrap via `/auth/bootstrap` on first login).
 - First boot: schema migrates automatically to the current version (defined in `src/db.py`). With no existing data this is fast — expect < 5 seconds.
 - Register tables via the admin UI or `POST /api/admin/register-table`. Tables store `source_type`, `bucket`, `source_table`, `query_mode` in the `table_registry` DuckDB table.

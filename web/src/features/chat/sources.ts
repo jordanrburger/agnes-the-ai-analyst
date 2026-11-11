@@ -69,22 +69,12 @@ export const assumptionsOf = (claims: readonly SourceClaim[]) => claims.filter(i
 export const judgedCount = (assumptions: readonly SourceClaim[]) =>
   assumptions.filter((c) => c.origin === 'judgment').length
 
-const FIGURE = /^\s*\|.*\|\s*$|!\[[^\]]*\]\([^)]*\)|```mermaid|<svg\b/im
-
-export const hasFigure = (markdown: string) => FIGURE.test(markdown)
-
 export const showsSourcesRow = (
-  sources: { declared: boolean; claims: readonly SourceClaim[] },
-  text: string,
-): { sources: boolean; assumptions: boolean } => {
-  const provenance = provenanceOf(sources.claims)
-  const assumptions = assumptionsOf(sources.claims).length > 0
-  const figure = hasFigure(text)
-  if (!sources.declared && sources.claims.length === 0 && !figure) {
-    return { sources: false, assumptions: false }
-  }
-  return { sources: provenance.length > 0 || figure, assumptions }
-}
+  claims: readonly SourceClaim[],
+): { sources: boolean; assumptions: boolean } => ({
+  sources: provenanceOf(claims).length > 0,
+  assumptions: assumptionsOf(claims).length > 0,
+})
 
 export const httpHref = (url: string | null | undefined): string =>
   typeof url === 'string' && /^https?:\/\//.test(url) ? url : ''
@@ -104,7 +94,7 @@ export const claimName = (claim: SourceClaim): string =>
       ? recordName(claim)
       : claim.ref
 
-const asOf = (iso: string): string =>
+export const asOf = (iso: string): string =>
   Number.isNaN(new Date(iso).getTime()) ? iso : formatAbsolute(iso)
 
 export const claimLabel = (claim: SourceClaim): string => {
@@ -150,7 +140,7 @@ export const claimTitle = (claim: SourceClaim): string | undefined => {
   return 'A tool call in this turn used this.'
 }
 
-const escapeLinkText = (text: string) => text.replace(/([\\[\]])/g, '\\$1')
+export const escapeLinkText = (text: string) => text.replace(/([\\[\]])/g, '\\$1')
 
 const FENCE = /^(\s*)(`{3,}|~{3,})/
 

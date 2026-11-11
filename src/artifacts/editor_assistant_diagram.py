@@ -142,7 +142,7 @@ def _parse(result: Any) -> tuple[str, str, str]:
     reply, caption, svg = result.get("reply"), result.get("caption"), result.get("svg")
     if not isinstance(reply, str) or not isinstance(caption, str) or not isinstance(svg, str):
         raise ProposalRejected("the model did not answer in the expected shape")
-    reply = reply.strip()[: core.MAX_REPLY_CHARS]
+    reply = core.clip_reply(reply)
     if not svg.strip():
         if not reply:
             raise ProposalRejected("the model returned no answer")

@@ -27,10 +27,10 @@ way, so existence never leaks. Handle both codes.
 | `insufficient_level` | 403 | You can see it but not do this (publish without Editor, comment while limited to Commenters, moderate someone else's comment) | Comment instead of publishing; ask for the role you need. |
 | `finalized` | 409 | Status is `final` | Tell the user; an Editor may set `status="draft"` on request. |
 | `invalid_state` | 409 | Wrong state for this call (for example trashed) | Restore it first, or stop. |
-| `retention_full` | 409 | Version cap reached | Delete an old version (ask first), then publish. |
-| `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over. |
-| `too_large` | 413 | Built HTML over the size cap, or a diff side over its cap | Reference `/_static/` libraries instead of inlining; shrink images. |
-| `invalid_content` | 400 | Neither or both of `html`/`markdown`, empty content, or a summary or keyword over its limit | Fix the payload. |
+| `retention_full` | 409 | Version cap reached | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
+| `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over. For the daily version limit an admin can also raise it in Server config. |
+| `too_large` | 413 | Built HTML over the size cap, or a diff side over its cap | Reference `/_static/` libraries instead of inlining; shrink images; or ask an admin to raise `artifacts.limits.max_html_bytes` in Server config. |
+| `invalid_content` | 400 | Neither or both of `html`/`markdown`, empty content, a summary or keyword over its limit, or a password under 8 characters | Fix the payload; ask the user for a longer password. |
 | `build_failed` | 422 | The document could not be built | Check the HTML/Markdown is well-formed. |
 | `design_system_invalid` | 422 | `design_system` is not `<ref>@<n>`, or names a missing system/version | Resolve it with `design_system_get`. |
 | `anchor_not_found` | 422 | A passage comment's quote is not in that version's rendered text | Copy the quote from the rendered page, and pass the right `version`. |
@@ -52,9 +52,9 @@ way, so existence never leaks. Handle both codes.
 
 | What | Default |
 |---|---|
-| Built HTML per version | 30 MB |
-| Versions kept per artifact | 9999 by default, `artifacts.limits.max_live_versions` (a publish at the cap is refused) |
-| Versions published per Editor per artifact per UTC day | 200 |
+| Built HTML per version | 30 MiB by default (`artifacts.limits.max_html_bytes`, an admin can change it in Server config from 1 to 100 MiB) |
+| Versions kept per artifact | 9999 by default, `artifacts.limits.max_live_versions` (a publish at the cap is refused; an admin can raise it in Server config) |
+| Versions published per Editor per artifact per UTC day | 200 (`artifacts.limits.max_versions_per_day`, an admin can raise it in Server config) |
 | Comments and replies per person per artifact per UTC hour | 100 |
 | Document comment / passage comment or reply / comment title | 200 KB / 10,000 characters / 200 characters |
 | Diff input per side | 2 MB |
@@ -81,6 +81,27 @@ limits in `design-systems.md`.
   authority for settings, sharing, space management or moderation. Do
   not retry a denied operation through another surface or self-grant access.
   Only the human Artifact owner manages agent content grants.
+
+- `409 upload_in_progress` or `409 asset_deleting` on an upload: wait a moment and
+  send the same file again.
+- `409 asset_not_ready` on a delete: the file is still being uploaded; delete
+  it once `artifact_asset_get` shows it ready. `409 asset_in_use`: a revision
+  still references the file, older retained revisions included. Removing it
+  from the current Page alone does not free it, so tell the user.
+- `asset_quota_exceeded` or `asset_count_exceeded`: the artifact is at its
+  file caps. Check `artifact_asset_list` and tell the user; an admin changes
+  the caps. A conversion that would pass them leaves the Page as it was.
+- A publish refused because the content references an asset that is not
+  stored or not ready: upload the file first, then publish again.
+- `409 section_conflict` on a section edit: read the section again and
+  reapply; do not resend the old text.
+- `422 edited_projection` on import: a readable file in the ZIP was changed;
+  the error names them. Export again or put the files back.
+- `422 archive_invalid` on import: the ZIP is damaged or passes a limit of this
+  instance; a new export does not fix a limit, so report the message.
+- `export_too_large`: the artifact passes the size cap; try `--scope current`.
+- `403 principal_not_supported` on an import: imports need a person's
+  credential, so ask the user to run it.
 
 ## Published space reader and curation
 

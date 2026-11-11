@@ -200,6 +200,17 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
         revocable=True,
         reason="Written once when Agnes created this system group. Revoking it here sticks.",
     ),
+    "semantic_drafter_access": GrantSource(
+        key="semantic_drafter_access",
+        label="Lets the semantic drafter read it",
+        surface="Semantic layer",
+        href="/admin/semantic-layer",
+        revocable=True,
+        reason=(
+            "An admin let the semantic auto-draft sweep read this package's tables. "
+            "Revoking it here sticks; the sweep then skips them again."
+        ),
+    ),
 }
 
 

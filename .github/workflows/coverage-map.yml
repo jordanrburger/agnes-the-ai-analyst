@@ -62,7 +62,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cov"
           printf '[run]\nsource = app, src, services, connectors, cli, scripts\nrelative_files = true\nparallel = true\ndata_file = %s/cov/.coverage\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/covrc"
           status=0
-          pytest "${roots[@]}" --shard-files "$shard_list" -n logical -q --tb=no -p no:cacheprovider \
+          python -m pytest "${roots[@]}" --shard-files "$shard_list" -n logical -q --tb=no -p no:cacheprovider \
+            -p scripts.ci.markdown_reads_plugin \
             --cov --cov-context=test --cov-config="$RUNNER_TEMP/covrc" --cov-report= || status=$?
           echo "pytest exit status $status"
           if [ "$status" -gt 1 ]; then
@@ -74,13 +75,16 @@ jobs:
         env:
           TESTING: "1"
           COVERAGE_CORE: ctrace
+          AGNES_MARKDOWN_READS_DIR: ${{ runner.temp }}/cov/reads-${{ matrix.suite }}-${{ matrix.group }}
           SUITE: ${{ matrix.suite }}
           GROUP: ${{ matrix.group }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-shard-${{ matrix.suite }}-${{ matrix.group }}
-          path: ${{ runner.temp }}/cov/${{ matrix.suite }}-${{ matrix.group }}.coverage
+          path: |
+            ${{ runner.temp }}/cov/${{ matrix.suite }}-${{ matrix.group }}.coverage
+            ${{ runner.temp }}/cov/reads-${{ matrix.suite }}-${{ matrix.group }}
           if-no-files-found: error
           retention-days: 3
 
@@ -118,6 +122,20 @@ jobs:
         with:
           name: coverage-map
           path: coverage-map.json.gz
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Combine the markdown reads
+        id: markdown_reads
+        continue-on-error: true
+        run: |
+          python3 -m scripts.ci.markdown_reads --reads "$RUNNER_TEMP/shards" --out markdown-reads.json --commit "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.markdown_reads.outcome == 'success'
+        with:
+          name: markdown-reads
+          path: markdown-reads.json
           if-no-files-found: error
           retention-days: 90
 

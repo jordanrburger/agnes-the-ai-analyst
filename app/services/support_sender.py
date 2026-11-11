@@ -1034,8 +1034,10 @@ def _deliver_report(issue_id: str) -> bool:
             params={"external_key": result.external_id},
         )
         from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.issue_reply_notify import NO_LONGER_WAITING, clear_awaiting
 
         request_linked_report_refresh()
+        clear_awaiting(issue_id, NO_LONGER_WAITING)
         return True
     if result.permanent_error:
         # Guarded, and the answer is read: a concurrent sender may already

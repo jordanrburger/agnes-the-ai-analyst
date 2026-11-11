@@ -196,7 +196,7 @@ OPS_PACKAGE = _PackageSpec(
         "Aggregate operating numbers over the whole instance, mostly one row per UTC day over the last 90 days "
         "(analysed-conversation tables cover 30 days). Every table is named `agnes_ops_<name>`: "
         "`llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, "
-        "`extraction_runs_daily`, `issues_daily` and `users_summary` are totals; `llm_errors_recent`, "
+        "`extraction_runs_daily`, `issues_daily`, `turn_outcomes_daily` and `users_summary` are totals; `llm_errors_recent`, "
         "`llm_error_links_recent`, `llm_calls_recent`, `turn_outcomes_recent`, `audit_errors_recent` and "
         "`sessions_recent` list the most recent calls, failures, chat turns and sessions with their opaque call, "
         "turn, session, trace and correlation ids; `facets_daily`, "

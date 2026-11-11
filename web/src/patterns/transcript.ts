@@ -1,3 +1,4 @@
+import { formatNumber, formatUsd as dollars } from './numberFormat'
 export interface TranscriptUsage {
   input?: number | null
   output?: number | null
@@ -215,18 +216,18 @@ export function toolRuns(cards: readonly TranscriptCard[]): TranscriptRun[] {
 
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
-  return `${(ms / 60000).toFixed(1)}m`
+  if (ms < 60000) return `${formatNumber(ms / 1000, { digits: 1, fixed: true })}s`
+  return `${formatNumber(ms / 60000, { digits: 1, fixed: true })}m`
 }
 
 export function formatTokens(n: number): string {
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`
+  if (n >= 1e6) return `${formatNumber(n / 1e6, { digits: 1, fixed: true })}M`
+  if (n >= 1e3) return `${formatNumber(n / 1e3, { digits: 1, fixed: true })}k`
   return String(n)
 }
 
 export function formatUsd(n: number): string {
-  return n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`
+  return n < 0.01 ? '<$0.01' : dollars(n)
 }
 
 export interface CardLocation {

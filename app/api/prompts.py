@@ -44,10 +44,11 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from jinja2 import TemplateError
 from pydantic import BaseModel, Field
 
@@ -304,6 +305,7 @@ class BindGitRequest(BaseModel):
 
 class StatusResponse(BaseModel):
     status: str
+    reread_notice: Optional[Dict[str, Any]] = None
 
 
 class SourceResponse(BaseModel):
@@ -472,6 +474,10 @@ async def put_prompt(
         )
     _validate_template(kind, payload.content)
     repo.set(payload.content, updated_by=user["email"])
+    if kind == "facts-extraction":
+        from connectors.sharepoint.facts_counts import reread_notice
+
+        return {"status": "ok", "reread_notice": await run_in_threadpool(reread_notice)}
     return {"status": "ok"}
 
 

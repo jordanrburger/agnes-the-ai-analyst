@@ -9,7 +9,6 @@ items, and table catalog cards. See the module docstring in
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -58,6 +57,13 @@ from src.sharepoint_access.scope import ReadScope
 #: exactly the wrong one for a query whose candidate cap filled, which will
 #: fail identically on every retry until the SCOPE or the WORDS change. That
 #: case builds its own note at the call site (2026-09).
+_CHUNK_LEG_TIMED_OUT_NOTE = (
+    "Document search ran out of time matching passages word by word, so the document "
+    "results below come from only part of the documents in scope and may be incomplete. "
+    "Search documents again with fewer, more distinctive words, or with collections_search "
+    "and a path_prefix to narrow to one folder. Other results below are unaffected."
+)
+
 _CHUNK_LEG_DEGRADED_NOTE = (
     "Document search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly, or narrow with a specific collection."
@@ -296,7 +302,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
 
 
 @router.get("/search")
-async def knowledge_search(
+def knowledge_search(
     request: Request,
     q: str = Query(..., min_length=1, max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = Query(10, ge=1, le=50),
@@ -361,12 +367,16 @@ async def knowledge_search(
     chunk_degraded_note = _CHUNK_LEG_DEGRADED_NOTE
     if corpus_ids:
         try:
-            chunk_meta = await asyncio.to_thread(search_with_meta, scope, q, k=k)
+            chunk_meta = search_with_meta(scope, q, k=k)
             # Carry the "bounded scan filled its cap" signal along as
             # `SearchResults.capped` (a list subclass — unified_search reads
             # it off whatever chunk list it is handed and re-emits it on its
             # own return value, which the payload below reads).
             chunk_hits = SearchResults(chunk_meta["results"], capped=bool(chunk_meta["truncated"]))
+            if chunk_meta.get("timed_out"):
+                chunk_degraded = True
+                chunk_degraded_reason = "timed_out"
+                chunk_degraded_note = _CHUNK_LEG_TIMED_OUT_NOTE
         except SearchQueryTooBroad as exc:
             # A query the cap ate — no usable term, or nothing matched in the
             # slice that was read — is refused OUTRIGHT by collections_search
@@ -382,7 +392,7 @@ async def knowledge_search(
             chunk_degraded_reason = "search_query_too_broad"
             chunk_degraded_note = (
                 "Document search read only part of the documents in scope for this query "
-                f"(its {exc.cap:,}-chunk candidate limit filled first), so an empty document "
+                f"(it reached its {exc.cap:,}-chunk candidate limit or its time limit first), so an empty document "
                 "result below is NOT evidence a document is absent. Narrow with a specific "
                 "collection or a more distinctive query term and search documents again. "
                 "Other results below are unaffected."
@@ -439,7 +449,7 @@ async def knowledge_search(
     check = None
     if check_runner:
         try:
-            check = await asyncio.to_thread(check_delivery_for_session, chat_session_id, caller_email)
+            check = check_delivery_for_session(chat_session_id, caller_email)
         except Exception:
             logger.exception("knowledge search: memory check session %s could not be resolved", chat_session_id)
 
@@ -452,7 +462,7 @@ async def knowledge_search(
     memory_degraded = False
     if delivery_enabled():
         try:
-            memory_hits = await asyncio.to_thread(_memory_search)
+            memory_hits = _memory_search()
         except Exception:
             logger.exception("knowledge search: memory leg unavailable, degrading to empty")
             memory_hits = []
@@ -473,7 +483,7 @@ async def knowledge_search(
     note_degraded = False
     if not check_runner:
         try:
-            note_hits = await asyncio.to_thread(_note_search)
+            note_hits = _note_search()
         except Exception:
             logger.exception("knowledge search: note leg unavailable, degrading to empty")
             note_degraded = True
@@ -488,7 +498,7 @@ async def knowledge_search(
 
         if delivery_active():
             try:
-                decision_hits = await asyncio.to_thread(search_decisions, user, q, k=k)
+                decision_hits = search_decisions(user, q, k=k)
             except Exception:
                 logger.exception("knowledge search: decision leg unavailable, degrading to empty")
                 decision_hits = []
@@ -515,7 +525,7 @@ async def knowledge_search(
 
         caller_id, _email = identity_for_audit(user)
         source, thread_id = usage_thread
-        await asyncio.to_thread(record_retrieved, thread_id, list(results), user_id=caller_id, source=source)
+        record_retrieved(thread_id, list(results), user_id=caller_id, source=source)
     decision_ids = [hit["id"] for hit in results if hit.get("type") == "decision"]
     if decision_ids:
         from src.audit_helpers import identity_for_audit
@@ -524,8 +534,7 @@ async def knowledge_search(
 
         decision_user_id, _decision_email = identity_for_audit(user)
         decision_source, decision_thread = usage_thread if usage_thread[1] else (SOURCE_API, "")
-        await asyncio.to_thread(
-            record_decisions_retrieved,
+        record_decisions_retrieved(
             decision_ids,
             user_id=decision_user_id,
             source=decision_source,

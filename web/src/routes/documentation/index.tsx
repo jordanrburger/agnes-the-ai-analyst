@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -8,6 +9,7 @@ import { docCard } from '../../features/documentation/columns'
 import { groupBySection } from '../../features/documentation/sections'
 import { handoff } from '../__root'
 import type { DocumentationEntry } from '../../features/documentation/types'
+import { pluralize } from '../../patterns/pluralize'
 
 type DocumentationSearch = { q?: string }
 
@@ -23,7 +25,7 @@ export const Route = createFileRoute('/documentation/')({
 const rowKey = (page: DocumentationEntry) => page.slug
 
 function resultsTitle(count: number, term: string): string {
-  return `${count} result${count === 1 ? '' : 's'} for “${term}”`
+  return `${pluralize(count, 'result')} for “${term}”`
 }
 
 function openPage(page: DocumentationEntry) {
@@ -33,8 +35,9 @@ function openPage(page: DocumentationEntry) {
 function NothingMatched({ brandShort }: { brandShort: string }) {
   return (
     <>
-      Try fewer or different words, or <a href="/documentation">browse every page</a>. You can also
-      ask {brandShort} in <a href="/chat">chat</a>; it reads these same pages.
+      Try fewer or different words, or <AppLink href="/documentation">browse every page</AppLink>.
+      You can also ask {brandShort} in <AppLink href="/chat">chat</AppLink>; it reads these same
+      pages.
     </>
   )
 }

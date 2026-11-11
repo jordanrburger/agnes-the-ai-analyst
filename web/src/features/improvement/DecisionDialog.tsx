@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, Select, Textarea } from '@keboola/design'
+import { Button, FormGroup, Label, Select, Textarea, ToggleGroup } from '@keboola/design'
 import { useState } from 'react'
 import { FactList, Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -88,6 +88,8 @@ export interface DecisionDialogProps {
   reach?: ImprovementApi['reach']
   onCancel: () => void
   onApprove: (body: DecisionBody) => void
+  title?: string
+  lead?: string
 }
 
 function approveLabel(busy: boolean, asNewItem: boolean, unchecked: boolean, warned: boolean) {
@@ -107,6 +109,8 @@ export function DecisionDialog({
   reach,
   onCancel,
   onApprove,
+  title = 'Approve this proposal',
+  lead,
 }: DecisionDialogProps) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(proposal))
   const [seen, setSeen] = useState<StatementDraft>(() => draftOfStatement(proposal))
@@ -147,7 +151,8 @@ export function DecisionDialog({
   return (
     <DialogShell
       open={open}
-      title="Approve this proposal"
+      title={title}
+      body={lead ? <span>{lead}</span> : undefined}
       initialFocusId={semantic ? 'imp-new-text' : 'imp-statement'}
       onDismiss={onCancel}
       actions={
@@ -225,6 +230,31 @@ export function DecisionDialog({
             onTitleChange={(title) => set({ title })}
             onStatementChange={(statement) => set({ statement })}
           />
+          {(proposal.team_hint_choices ?? []).length > 0 && (
+            <FormGroup>
+              <Label id="imp-scope-choice">Suggested scope</Label>
+              <ToggleGroup
+                type="single"
+                aria-labelledby="imp-scope-choice"
+                aria-describedby="imp-scope-choice-help"
+                value={draft.scope}
+                disabled={busy}
+                onValueChange={(value: string) => value && set({ scope: value })}
+              >
+                <ToggleGroup.Item value={EVERYONE}>
+                  {effects ? 'No extra limit' : 'Everyone'}
+                </ToggleGroup.Item>
+                {(proposal.team_hint_choices ?? []).map((choice) => (
+                  <ToggleGroup.Item key={choice.id} value={GROUP_PREFIX + choice.id}>
+                    {choice.name}
+                  </ToggleGroup.Item>
+                ))}
+              </ToggleGroup>
+              <FormGroup.Help id="imp-scope-choice-help">
+                Hinted as one team's knowledge, and the author is in each of these groups.
+              </FormGroup.Help>
+            </FormGroup>
+          )}
           <FormGroup>
             <Label htmlFor="imp-scope">Scope</Label>
             <Select

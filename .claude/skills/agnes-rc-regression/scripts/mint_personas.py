@@ -50,10 +50,12 @@ def mint(
         reset_url = expect(admin.post(f"/api/users/{user['id']}/reset-password"), f"reset {key}").json()["reset_url"]
         token = (parse_qs(urlsplit(reset_url).query).get("token") or [""])[0]
         password = secrets.token_urlsafe(18) + "aA1!"
+        csrf = secrets.token_urlsafe(32)
         expect(
             anon.post(
                 "/auth/password/reset/confirm",
                 data={"email": email, "token": token, "password": password, "confirm_password": password},
+                headers={"Cookie": f"web_csrf={csrf}", "X-CSRF-Token": csrf},
             ),
             f"reset confirm {key}",
             (200, 302, 303),

@@ -390,6 +390,7 @@ export function ChatThreadHeader({
   actions,
   menu,
   menuLabel = 'More actions',
+  panelToggle,
 }: {
   title: string
   onTitleClick?: () => void
@@ -400,6 +401,7 @@ export function ChatThreadHeader({
   actions?: ReactNode
   menu?: OverflowMenuItem[]
   menuLabel?: string
+  panelToggle?: ReactNode
 }) {
   return (
     <header className="chat-thread-header">
@@ -422,10 +424,13 @@ export function ChatThreadHeader({
         {badges}
         {sub && <p className="chat-thread-header__sub">{sub}</p>}
       </div>
-      {(actions || (menu && menu.length > 0)) && (
+      {(actions || (menu && menu.length > 0) || panelToggle) && (
         <div className="chat-thread-header__actions">
           {actions}
-          {menu && menu.length > 0 && <OverflowMenu label={menuLabel} items={menu} />}
+          {menu && menu.length > 0 && (
+            <OverflowMenu label={menuLabel} items={menu} variant="invisible" />
+          )}
+          {panelToggle}
         </div>
       )}
     </header>

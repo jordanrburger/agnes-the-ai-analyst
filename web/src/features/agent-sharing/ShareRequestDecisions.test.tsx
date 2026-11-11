@@ -762,14 +762,16 @@ describe('Review panel', () => {
     const rows = within(list).getAllByTestId('share-item')
     expect(rows.map((r) => r.querySelector('.rd-nm')?.textContent)).toEqual([
       'Tracker',
-      'Finance data',
+      'Finance data (opens in a new tab)',
     ])
     expect(rows[0]).toHaveTextContent('As Dana · 2 read tools · they use it today as themselves')
     expect(rows[0]!.querySelector('em')).toHaveTextContent('As Dana')
     expect(rows[1]).toHaveTextContent('3 tables')
     expect(rows[1]).not.toHaveTextContent('fx_rates')
     expect(rows[1]!.querySelector('.rd-ty')).toBeNull()
-    const link = within(rows[1]!).getByRole('link', { name: 'Finance data' })
+    const link = within(rows[1]!).getByRole('link', {
+      name: /^Finance data\s?\(opens in a new tab\)$/,
+    })
     expect(link).toHaveAttribute('href', '/catalog/p/finance')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))

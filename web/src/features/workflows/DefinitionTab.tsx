@@ -191,15 +191,15 @@ export function DefinitionTab({
               {
                 label: `Compare with version ${shown}`,
                 disabled: v.version_number === shown,
+                disabledReason: 'This is the version shown.',
                 onSelect: () => setCompare(v.version_number),
               },
               ...(onActivate
                 ? [
                     {
-                      label: blockedReason?.(v.version_number)
-                        ? `Activate this version (${blockedReason(v.version_number)})`
-                        : 'Activate this version',
+                      label: 'Activate this version',
                       disabled: blockedReason?.(v.version_number) !== undefined,
+                      disabledReason: blockedReason?.(v.version_number),
                       onSelect: () => onActivate(v.version_number),
                     },
                   ]

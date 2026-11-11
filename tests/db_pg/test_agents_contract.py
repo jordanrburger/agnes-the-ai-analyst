@@ -6,7 +6,9 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import duckdb
 import pytest
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -192,7 +194,7 @@ def test_get_by_ids_returns_present_rows_only(repo):
 
 def test_slug_unique_per_owner(repo):
     repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
-    with pytest.raises(Exception):
+    with pytest.raises((duckdb.ConstraintException, IntegrityError)):
         repo.create(id="a2", owner_user_id="u1", name="B", slug="x")
     repo.create(id="a3", owner_user_id="u2", name="C", slug="x")  # other owner OK
 
@@ -202,7 +204,7 @@ def test_soft_delete_tombstones_slug(repo):
     repo.soft_delete("a1")
     assert repo.get_by_slug("u1", "x") is None  # invisible to runtime
     assert repo.get_by_id("a1")["deleted_at"] is not None
-    with pytest.raises(Exception):  # slug never reused
+    with pytest.raises((duckdb.ConstraintException, IntegrityError)):
         repo.create(id="a2", owner_user_id="u1", name="B", slug="x")
 
 
@@ -221,6 +223,65 @@ def test_transfer_owner_refuses_a_stale_owner_or_a_deleted_agent(repo):
     assert repo.get_by_id("a1")["owner_user_id"] == "u1"
     repo.soft_delete("a1")
     assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x") is False
+
+
+def _transfer_neighbours(repo):
+    if hasattr(repo, "conn"):
+        from src.repositories.access_tokens import AccessTokenRepository
+        from src.repositories.agent_webhooks import AgentWebhooksRepository
+
+        return AgentWebhooksRepository(repo.conn), AccessTokenRepository(repo.conn)
+    from src.repositories.access_tokens_pg import AccessTokenPgRepository
+    from src.repositories.agent_webhooks_pg import AgentWebhooksPgRepository
+
+    return AgentWebhooksPgRepository(repo._engine), AccessTokenPgRepository(repo._engine)
+
+
+def _break_token_revocation(repo, broken: bool) -> None:
+    if hasattr(repo, "conn"):
+        if broken:
+            repo.conn.execute("ALTER TABLE personal_access_tokens RENAME TO pat_hidden")
+        else:
+            repo.conn.execute("ALTER TABLE pat_hidden RENAME TO personal_access_tokens")
+        return
+    import sqlalchemy as sa
+
+    with repo._engine.begin() as conn:
+        if broken:
+            conn.execute(
+                sa.text(
+                    "CREATE FUNCTION pat_fail() RETURNS trigger LANGUAGE plpgsql AS "
+                    "$$ BEGIN RAISE EXCEPTION 'injected'; END $$"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "CREATE TRIGGER pat_fail BEFORE UPDATE ON personal_access_tokens "
+                    "FOR EACH ROW EXECUTE FUNCTION pat_fail()"
+                )
+            )
+        else:
+            conn.execute(sa.text("DROP TRIGGER pat_fail ON personal_access_tokens"))
+
+
+def test_transfer_owner_drops_webhooks_and_agent_tokens_or_nothing(repo):
+    webhooks, tokens = _transfer_neighbours(repo)
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    webhooks.create(id="wh1", agent_id="a1", owner_user_id="u1", url="https://example.com/h", secret="s", events="[]")
+    tokens.create(id="t1", user_id="u1", name="t", token_hash="h", prefix="p", agent_id="a1")
+
+    _break_token_revocation(repo, True)
+    with pytest.raises((duckdb.Error, DBAPIError)):
+        repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x")
+    _break_token_revocation(repo, False)
+    assert repo.get_by_id("a1")["owner_user_id"] == "u1"
+    assert [w["id"] for w in webhooks.list_for_agent("a1")] == ["wh1"]
+    assert [t["id"] for t in tokens.list_for_agent("a1", include_revoked=False)] == ["t1"]
+
+    assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x") is True
+    assert repo.get_by_id("a1")["owner_user_id"] == "u2"
+    assert webhooks.list_for_agent("a1") == []
+    assert tokens.list_for_agent("a1", include_revoked=False) == []
 
 
 def test_get_or_create_default_idempotent(repo):
@@ -352,6 +413,17 @@ def test_scope_replace_all(repo):
     # pass one (C2.1) — see test_granted_by_* below for the PG-persists /
     # DuckDB-drops split.
     assert repo.get_scope("a1") == [{"item_type": "plugin", "item_id": "p2", "granted_by": None}]
+
+
+def test_a_single_scope_row_is_added_and_removed_without_touching_the_rest(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    repo.set_scope("a1", [("plugin", "p1")])
+    assert repo.add_scope_item("a1", "connection", "c1") is True
+    assert repo.add_scope_item("a1", "connection", "c1") is False
+    assert {(r["item_type"], r["item_id"]) for r in repo.get_scope("a1")} == {("plugin", "p1"), ("connection", "c1")}
+    assert repo.remove_scope_item("a1", "connection", "c1") is True
+    assert repo.remove_scope_item("a1", "connection", "c1") is False
+    assert [(r["item_type"], r["item_id"]) for r in repo.get_scope("a1")] == [("plugin", "p1")]
 
 
 def test_get_scope_for_agents_batches_the_same_rows(repo):

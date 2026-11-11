@@ -15,7 +15,6 @@ from tests.db_pg.test_workflow_actions_pg import (
     _bindings,
     _client,
     _ctx,
-    _invocation,
     _plan,
 )
 from tests.db_pg.test_workflows_pg import (  # noqa: F401
@@ -39,7 +38,7 @@ def running(svc):  # noqa: F811
 
 @pytest.fixture
 def switch_on(monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    monkeypatch.setattr("src.workflows.exposure.mode", lambda: "full")
 
 
 PAYLOAD = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}

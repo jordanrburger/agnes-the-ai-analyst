@@ -125,10 +125,14 @@ class DataAppsPgRepository:
         owner_user_id: str | None = None,
         state: str | None = None,
         include_drafts: bool = True,
+        ids: builtins.list[str] | None = None,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses: list[str] = []
         params: dict[str, Any] = {"limit": limit}
+        if ids is not None:
+            clauses.append("id = ANY(:ids)")
+            params["ids"] = builtins.list(ids)
         if owner_user_id is not None:
             clauses.append("owner_user_id = :owner_user_id")
             params["owner_user_id"] = owner_user_id
@@ -311,7 +315,7 @@ class DataAppsPgRepository:
         slug: str,
         name: str,
         external_url: str,
-        source_ref: Optional[str],
+        source_ref: str | None,
         description: str = "",
         owner_user_id: str = "system",
         managed: bool = True,
@@ -501,18 +505,42 @@ class DataAppsPgRepository:
             return (result.rowcount or 0) > 0
 
     def set_data_identity(self, slug: str, value: str) -> bool:
-        """Set ``data_identity`` (``'owner'`` | ``'viewer'``) on a row —
+        """Set ``data_identity`` (``'owner'`` | ``'viewer'`` | ``'service_account:<id>'``) on a row —
         Postgres-only column (revision 0113); the DuckDB sibling raises
         ``RequiresPostgresBackend``. Returns False if the slug does not
         exist. ``ValueError`` on any other value: the column has no CHECK
         constraint, so this is where the vocabulary is enforced."""
-        from src.data_apps.identity import DATA_IDENTITIES
+        from src.data_apps.identity import is_data_identity
 
-        if value not in DATA_IDENTITIES:
-            raise ValueError(f"data_identity must be one of {sorted(DATA_IDENTITIES)}, got {value!r}")
+        if not is_data_identity(value):
+            raise ValueError(f"data_identity must be owner, viewer or service_account:<id>, got {value!r}")
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text("UPDATE data_apps SET data_identity = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": value, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
+    def list_for_service_account(self, account_id: str) -> builtins.list[dict[str, Any]]:
+        from src.data_apps.identity import service_account_identity
+
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM data_apps WHERE data_identity = :v ORDER BY name, slug"),
+                    {"v": service_account_identity(account_id)},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def set_criticality(self, slug: str, value: int) -> bool:
+        if value not in (1, 2, 3):
+            raise ValueError(f"criticality must be 1, 2 or 3, got {value!r}")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET criticality = :v, updated_at = now() WHERE slug = :slug"),
                 {"v": value, "slug": slug},
             )
             return (result.rowcount or 0) > 0

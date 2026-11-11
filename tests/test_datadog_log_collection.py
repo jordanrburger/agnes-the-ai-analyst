@@ -326,6 +326,24 @@ def test_the_jwt_rule_masks_small_payloads_too(claims: dict):
     assert "auth rejected token" in masked
 
 
+def test_chat_sandboxes_are_excluded_from_log_collection_and_other_containers_are_not():
+    from app.chat.docker_provider import container_name
+
+    rendered = render_template(
+        (MODULE / "files/datadog/datadog.yaml.tpl").read_text(),
+        {"site": "datadoghq.com", "env": "p", "tags": ["app:agnes"], "enable_logs": True},
+    )
+    filters = yaml.safe_load(rendered.replace("@@DD_API_KEY@@", "x"))["container_exclude_logs"]
+    patterns = [f.removeprefix("name:") for f in filters]
+
+    def excluded(name: str) -> bool:
+        return any(re.search(pattern, name) for pattern in patterns)
+
+    assert excluded(container_name("chat_ace7fd124eff")), "sandbox frames carry chat content and must not leave the VM"
+    for name in ("agnes-app-1", "agnes-migrate-1", "agnes-apps-runner-1", "agnes-kai-agent-1", "agnes-caddy-1"):
+        assert not excluded(name), f"{name} lost its logs"
+
+
 def test_no_compose_file_sets_an_autodiscovery_log_label():
     """An integration-level `com.datadoghq.ad.logs` config COMPLETELY overrides
     the global processing_rules for that container — i.e. it would un-redact

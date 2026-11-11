@@ -102,6 +102,10 @@ def test_startup_script_installs_every_module_file():
         "agnes-db-verify.py",
         "agnes-watchdog.timer",
         "agnes-db-backup.timer",
+        "agnes-db-restore-full.service",
+        "agnes-db-restore-full.timer",
+        "agnes-db-backup-schedule.service",
+        "agnes-db-backup-schedule.timer",
     ]:
         assert name in tpl, f"startup-script does not install {name}"
     assert "enable_watchdog" in tpl
@@ -171,7 +175,7 @@ def test_every_alert_site_writes_a_marker_with_a_stable_slug():
     )
 
     calls = re.findall(r'^\s*.*\badd "(?P<msg>[^"]+)"(?P<rest>[^\n]*)$', sh, re.MULTILINE)
-    assert len(calls) == 15, f"expected 15 alert sites, found {len(calls)}"
+    assert len(calls) == 16, f"expected 16 alert sites, found {len(calls)}"
     slugs = set()
     for msg, rest in calls:
         slug = rest.strip()
@@ -194,6 +198,7 @@ def test_every_alert_site_writes_a_marker_with_a_stable_slug():
         "scheduler",
         "disk",
         "job-failed",
+        "disk-grow",
     }
     # The two CONTAINER alerts share an anti-spam prefix but are materially
     # different incidents: one replica missing vs the whole project gone.
@@ -249,7 +254,7 @@ def test_markers_land_on_disk_with_the_slug_as_the_filename(tmp_path):
 def test_the_sweep_runs_before_the_dump_so_a_lower_limit_frees_space_for_it():
     sh = (FILES / "agnes-db-backup.sh").read_text()
     sweep = sh.index('agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"')
-    assert sweep < sh.index('cp /data/state/system.duckdb "$DEST/system.duckdb"')
+    assert sweep < sh.index('copy_from_app_container /data/state/system.duckdb "$DEST/system.duckdb"')
     assert sweep < sh.index('pg_dump_backup "$DEST" &&')
 
 

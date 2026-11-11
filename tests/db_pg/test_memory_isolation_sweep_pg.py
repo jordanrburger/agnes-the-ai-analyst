@@ -20,6 +20,8 @@ SECRET = "zz-private-marker-7f3a"
 PREFIXES = (
     "/api/memory",
     "/api/knowledge/search",
+    "/api/knowledge/memory-items",
+    "/api/knowledge/reports",
     "/api/sync",
     "/api/v1/agents/{agent_id}/memories",
     "/api/me/memory",
@@ -68,6 +70,7 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
     )
 
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    monkeypatch.setattr("app.instance_config.get_knowledge_enabled", lambda: True)
     monkeypatch.setattr(user_memory, "chat_user_memory_available", lambda: True)
     users_repo().create(id="outsider1", email="outsider@test.com", name="Outsider")
     everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP) or user_groups_repo().create(
@@ -245,7 +248,7 @@ def _urls(path, world):
     agent_ids = world.agent_ids if "{agent_id}" in path else (world.ids["agent_id"],)
     for agent_id in agent_ids:
         values = {**world.ids, "agent_id": agent_id}
-        yield re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), "missing"), path)
+        yield re.sub(r"\{(\w+)\}", lambda m, values=values: values.get(m.group(1), "missing"), path)
 
 
 def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world, monkeypatch):
@@ -264,6 +267,7 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
     )
     admin_cookie = {"access_token": world.admin["Authorization"].removeprefix("Bearer ")}
     reached, owner_saw, governance_saw = set(), set(), False
+    knowledge_statuses = []
     for method, path in _routes(client.app):
         for url in _urls(path, world):
             params = (
@@ -284,6 +288,8 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
                     )
                     client.cookies.clear()
                 reached.add((method, path))
+                if path == "/api/knowledge/memory-items" and not viewing_as:
+                    knowledge_statuses.append(response.status_code)
                 if viewer == "analyst" and (method, path) in OWNER_READS:
                     if SECRET in response.text:
                         owner_saw.add((method, path))
@@ -294,6 +300,7 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
     assert OWNER_READS <= reached, f"the sweep no longer reaches {sorted(OWNER_READS - reached)}"
     assert owner_saw == OWNER_READS, f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
     assert governance_saw, "an admin no longer sees an agent's shared notes"
+    assert knowledge_statuses == [200, 200, 200], knowledge_statuses
 
 
 def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_laptop_copy(isolation_world):
@@ -389,9 +396,11 @@ def _argument(name, world, conn):
         "item_ids": ["mi_personal", "mi_agent"],
         "proposal_id": world.proposal["id"],
         "proposal_ids": [world.proposal["id"]],
+        "decision_ids": ["dec-secret"],
         "source": "chat",
         "thread_id": "t-secret",
         "thread_ids": ["t-secret"],
+        "keys": [("chat", "t-secret")],
         "owner_user_id": "analyst1",
         "agent_id": world.agent["id"],
         "content_hash": "h-secret",
@@ -400,8 +409,10 @@ def _argument(name, world, conn):
         "now": datetime.now(UTC),
         "idle_before": datetime.now(UTC) + timedelta(days=1),
         "updated_before": datetime.now(UTC) + timedelta(days=1),
+        "before": datetime.now(UTC) + timedelta(days=1),
         "limit": 100,
         "waiting_reason": "budget_exhausted",
+        "no_checks_reason": "no_checks",
         "max_evaluations": 3,
         "prompt_version": 5,
         "people": ["analyst1"],
@@ -419,6 +430,7 @@ def _argument(name, world, conn):
         "target_id": "mi_personal",
         "action": "create",
         "target_kind": "memory",
+        "target_kinds": ["memory", "semantic_model", "skill"],
         "key": "scope",
         "value": "user:analyst1",
         "interval_days": 0,

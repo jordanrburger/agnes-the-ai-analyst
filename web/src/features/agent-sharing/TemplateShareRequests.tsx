@@ -12,6 +12,7 @@ import { templatePageHref } from '../agents-list/templateModel'
 import { SHARE_QUERY_KEY, useAgentInventory } from './api'
 import { MemberNames } from './Members'
 import { TEMPLATE_GETS, askedText, sharedWithParts, type TemplateShareRequest } from './requests'
+import { humanError } from '../../api/errorMessages'
 
 export type { TemplateShareRequest } from './requests'
 
@@ -94,12 +95,14 @@ function useTemplateDecision(
     onError: (error: Error) => {
       if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
         toast(
-          error.status === 404 ? 'That request was already decided or withdrawn.' : error.message,
+          error.status === 404
+            ? 'That request was already decided or withdrawn.'
+            : humanError(error),
           'error',
         )
         return queryClient.invalidateQueries({ queryKey: SHARE_QUERY_KEY })
       }
-      toast(`Could not save the decision: ${error.message}. Nothing was changed.`, 'error')
+      toast(`Could not save the decision: ${humanError(error)} Nothing was changed.`, 'error')
     },
   })
 }

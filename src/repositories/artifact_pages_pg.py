@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 import builtins
+import json
 from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
+
+from src.artifacts.properties import as_map
+
+
+class AliasCollision(ValueError):
+    pass
 
 
 class ArtifactPagesPgRepository:
@@ -16,14 +23,20 @@ class ArtifactPagesPgRepository:
         with self.engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM artifact_pages WHERE artifact_id = :id AND head_version IS NOT NULL AND (:trash OR trashed_at IS NULL) ORDER BY position, created_at, id"
+                    "SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' AND head_version IS NOT NULL AND (:trash OR trashed_at IS NULL) ORDER BY position, created_at, id"
                 ),
                 {"id": artifact_id, "trash": include_trashed},
             ).mappings()
             return [dict(row) for row in rows]
 
     def get(
-        self, artifact_id: str, page_id: str, *, conn: Connection | None = None, lock: bool = False
+        self,
+        artifact_id: str,
+        page_id: str,
+        *,
+        conn: Connection | None = None,
+        lock: bool = False,
+        share: bool = False,
     ) -> dict[str, Any] | None:
         if conn is None:
             with self.engine.connect() as opened:
@@ -31,8 +44,8 @@ class ArtifactPagesPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    "SELECT * FROM artifact_pages WHERE artifact_id = :artifact AND id = :page"
-                    + (" FOR UPDATE" if lock else "")
+                    "SELECT * FROM artifact_pages WHERE artifact_id = :artifact AND id = :page AND kind = 'page'"
+                    + (" FOR UPDATE" if lock else " FOR SHARE" if share else "")
                 ),
                 {"artifact": artifact_id, "page": page_id},
             )
@@ -41,11 +54,42 @@ class ArtifactPagesPgRepository:
         )
         return dict(row) if row else None
 
+    def hidden_page_ids(self, artifact_id: str) -> builtins.set[str]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' "
+                    "AND (trashed_at IS NOT NULL OR head_version IS NULL)"
+                ),
+                {"id": artifact_id},
+            )
+            return {str(r[0]) for r in rows}
+
     def navigation_pages(
-        self, artifact_id: str, *, limit: int = 50, offset: int = 0
+        self, artifact_id: str, *, limit: int = 50, offset: int = 0, tree: bool = False
     ) -> tuple[builtins.list[dict[str, Any]], bool]:
         if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
             raise ValueError("Invalid artifact page navigation page")
+        if tree:
+            from src.artifacts import page_tree
+
+            with self.engine.connect() as conn:
+                every = [
+                    dict(row)
+                    for row in conn.execute(
+                        sa.text(
+                            "SELECT p.id, p.artifact_id, p.title, p.position, p.head_version, p.parent_page_id, "
+                            "p.tree_position, p.created_at FROM artifact_pages p "
+                            "JOIN artifact_page_versions v ON v.page_id = p.id AND v.number = p.head_version "
+                            "WHERE p.artifact_id = :id AND p.kind = 'page' AND p.trashed_at IS NULL "
+                            "AND v.state = 'live'"
+                        ),
+                        {"id": artifact_id},
+                    ).mappings()
+                ]
+            ordered = page_tree.depth_first(every)
+            context, chunk = page_tree.window(ordered, offset, limit)
+            return [dict(r) for r in (*context, *chunk)], offset + limit < len(ordered)
         with self.engine.connect() as conn:
             rows = [
                 dict(row)
@@ -53,7 +97,7 @@ class ArtifactPagesPgRepository:
                     sa.text(
                         "SELECT p.id, p.artifact_id, p.title, p.position, p.head_version FROM artifact_pages p "
                         "JOIN artifact_page_versions v ON v.page_id = p.id AND v.number = p.head_version "
-                        "WHERE p.artifact_id = :id AND p.trashed_at IS NULL AND v.state = 'live' "
+                        "WHERE p.artifact_id = :id AND p.kind = 'page' AND p.trashed_at IS NULL AND v.state = 'live' "
                         "ORDER BY p.position, p.created_at, p.id LIMIT :limit OFFSET :offset"
                     ),
                     {"id": artifact_id, "limit": limit + 1, "offset": offset},
@@ -61,23 +105,146 @@ class ArtifactPagesPgRepository:
             ]
         return rows[:limit], len(rows) > limit
 
-    def create(
-        self, artifact_id: str, title: str, *, page_id: str | None = None, conn: Connection | None = None
-    ) -> dict[str, Any]:
+    def get_by_id(self, page_id: str, *, conn: Connection | None = None, lock: bool = False) -> dict[str, Any] | None:
         if conn is None:
-            with self.engine.begin() as opened:
-                return self.create(artifact_id, title, page_id=page_id, conn=opened)
+            with self.engine.connect() as opened:
+                return self.get_by_id(page_id, conn=opened)
         row = (
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifact_pages (id, artifact_id, title) VALUES (:id, :artifact, :title) RETURNING *"
+                    "SELECT * FROM artifact_pages WHERE id = :page AND kind = 'page'" + (" FOR UPDATE" if lock else "")
                 ),
-                {"id": page_id or "ap_" + uuid4().hex, "artifact": artifact_id, "title": title},
+                {"page": page_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def tree_rows(self, conn: Connection, artifact_id: str) -> builtins.list[dict[str, Any]]:
+        return [
+            dict(row)
+            for row in conn.execute(
+                sa.text(
+                    "SELECT id, parent_page_id, tree_position, position, created_at, trashed_at, head_version "
+                    "FROM artifact_pages WHERE artifact_id = :artifact AND kind = 'page'"
+                ),
+                {"artifact": artifact_id},
+            ).mappings()
+        ]
+
+    def set_parent(self, conn: Connection, artifact_id: str, page_id: str, parent_page_id: str | None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_pages SET parent_page_id = :parent WHERE artifact_id = :artifact AND id = :page AND kind = 'page'"
+            ),
+            {"parent": parent_page_id, "artifact": artifact_id, "page": page_id},
+        )
+
+    def promote_children(self, conn: Connection, artifact_id: str, page_id: str, new_parent: str | None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_pages SET parent_page_id = :parent WHERE artifact_id = :artifact "
+                "AND parent_page_id = :page AND kind = 'page' AND trashed_at IS NULL"
+            ),
+            {"parent": new_parent, "artifact": artifact_id, "page": page_id},
+        )
+
+    def set_tree_positions(self, conn: Connection, artifact_id: str, ordered_ids: builtins.list[str]) -> None:
+        if not ordered_ids:
+            return
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_pages SET tree_position = :position WHERE artifact_id = :artifact AND id = :page AND kind = 'page'"
+            ),
+            [{"position": index, "artifact": artifact_id, "page": page} for index, page in enumerate(ordered_ids)],
+        )
+
+    def set_position(self, conn: Connection, page_id: str, position: int) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_pages SET position = :position WHERE id = :page AND kind = 'page' AND head_version IS NULL"
+            ),
+            {"position": position, "page": page_id},
+        )
+
+    def version_tokens(self, page_id: str, *, conn: Connection | None = None) -> builtins.list[dict[str, Any]]:
+        if conn is None:
+            with self.engine.connect() as opened:
+                return self.version_tokens(page_id, conn=opened)
+        return [
+            dict(row)
+            for row in conn.execute(
+                sa.text("SELECT number, state, publish_token FROM artifact_page_versions WHERE page_id = :id"),
+                {"id": page_id},
+            ).mappings()
+        ]
+
+    def create(
+        self,
+        artifact_id: str,
+        title: str,
+        *,
+        page_id: str | None = None,
+        position: int = 0,
+        parent_page_id: str | None = None,
+        conn: Connection | None = None,
+    ) -> dict[str, Any]:
+        if conn is None:
+            with self.engine.begin() as opened:
+                return self.create(
+                    artifact_id, title, page_id=page_id, position=position, parent_page_id=parent_page_id, conn=opened
+                )
+        if page_id is not None:
+            conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :artifact FOR UPDATE"), {"artifact": artifact_id})
+        if page_id is not None and self.alias_target(artifact_id, page_id, conn=conn) is not None:
+            raise AliasCollision(f"page id {page_id} is already an alias in this artifact")
+        row = (
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_pages (id, artifact_id, title, position, parent_page_id) "
+                    "VALUES (:id, :artifact, :title, :position, :parent) RETURNING *"
+                ),
+                {
+                    "id": page_id or "ap_" + uuid4().hex,
+                    "artifact": artifact_id,
+                    "title": title,
+                    "position": position,
+                    "parent": parent_page_id,
+                },
             )
             .mappings()
             .one()
         )
         return dict(row)
+
+    def alias_target(self, artifact_id: str, alias: str, *, conn: Connection | None = None) -> str | None:
+        if conn is None:
+            with self.engine.connect() as opened:
+                return self.alias_target(artifact_id, alias, conn=opened)
+        return conn.execute(
+            sa.text("SELECT page_id FROM artifact_page_aliases WHERE artifact_id = :artifact AND alias = :alias"),
+            {"artifact": artifact_id, "alias": alias},
+        ).scalar()
+
+    def add_aliases(self, conn: Connection, artifact_id: str, page_id: str, aliases: builtins.list[str]) -> None:
+        conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :artifact FOR UPDATE"), {"artifact": artifact_id})
+        for alias in aliases:
+            taken = conn.execute(
+                sa.text("SELECT 1 FROM artifact_pages WHERE artifact_id = :artifact AND id = :alias"),
+                {"artifact": artifact_id, "alias": alias},
+            ).first()
+            if taken is not None:
+                raise AliasCollision(f"page alias {alias} equals a page id of this artifact")
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_page_aliases (artifact_id, alias, page_id, created_at) "
+                    "VALUES (:artifact, :alias, :page, clock_timestamp()) ON CONFLICT DO NOTHING"
+                ),
+                {"artifact": artifact_id, "alias": alias, "page": page_id},
+            )
+            if self.alias_target(artifact_id, alias, conn=conn) != page_id:
+                raise AliasCollision(f"page alias {alias} already points at another page")
 
     def versions(self, page_id: str) -> builtins.list[dict[str, Any]]:
         with self.engine.connect() as conn:
@@ -117,6 +284,30 @@ class ArtifactPagesPgRepository:
             )
         return dict(row) if row else None
 
+    def has_reserved(self, page_id: str) -> bool:
+        with self.engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :id AND state = 'reserved')"
+                    ),
+                    {"id": page_id},
+                ).scalar()
+            )
+
+    def list_live_versions_by_token_prefix(self, page_id: str, prefix: str) -> builtins.list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_page_versions WHERE page_id = :id AND state = 'live' "
+                        "AND publish_token IS NOT NULL AND starts_with(publish_token, :p) ORDER BY number DESC"
+                    ),
+                    {"id": page_id, "p": prefix},
+                ).mappings()
+            ]
+
     def trash(
         self, artifact_id: str, page_id: str, *, trashed: bool, conn: Connection | None = None
     ) -> dict[str, Any] | None:
@@ -126,7 +317,7 @@ class ArtifactPagesPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    "UPDATE artifact_pages SET trashed_at = CASE WHEN :trashed THEN now() ELSE NULL END, updated_at = now() WHERE artifact_id = :artifact AND id = :id AND head_version IS NOT NULL RETURNING *"
+                    "UPDATE artifact_pages SET trashed_at = CASE WHEN :trashed THEN now() ELSE NULL END, updated_at = now() WHERE artifact_id = :artifact AND id = :id AND kind = 'page' AND head_version IS NOT NULL RETURNING *"
                 ),
                 {"id": page_id, "artifact": artifact_id, "trashed": trashed},
             )
@@ -150,16 +341,42 @@ class ArtifactPagesPgRepository:
         source_key: str,
         publish_token: str | None,
         source_type: str = "markdown",
+        summary: str | None = None,
+        keywords: builtins.list[str] | None = None,
+        summary_source: str | None = None,
+        inherit_keywords: bool = False,
+        properties: dict[str, Any] | None = None,
     ) -> None:
         conn.execute(
-            sa.text("UPDATE artifact_pages SET latest_version = :number WHERE id = :page"),
+            sa.text("UPDATE artifact_pages SET latest_version = :number WHERE id = :page AND kind = 'page'"),
             {"number": number, "page": page_id},
         )
+        if inherit_keywords and keywords is None:
+            served = conn.execute(
+                sa.text(
+                    "SELECT v.keywords FROM artifact_pages p JOIN artifact_page_versions v "
+                    "ON v.page_id = p.id AND v.number = p.head_version AND v.state = 'live' WHERE p.id = :page"
+                ),
+                {"page": page_id},
+            ).first()
+            if served is not None and served[0]:
+                keywords = builtins.list(served[0])
+        if properties is None:
+            inherited = (
+                conn.execute(
+                    sa.text("SELECT properties FROM artifact_page_versions WHERE page_id = :page AND number = :base"),
+                    {"page": page_id, "base": base_version},
+                ).scalar()
+                if base_version
+                else None
+            )
+            properties = as_map(inherited)
         conn.execute(
             sa.text(
-                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, source_type, publish_token) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :source_type, :publish_token)"
+                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, source_type, publish_token, summary, keywords, summary_source, properties) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :source_type, :publish_token, :summary, CAST(:keywords AS jsonb), :summary_source, CAST(:properties AS jsonb))"
             ),
             {
+                "properties": json.dumps(properties),
                 "page_id": page_id,
                 "number": number,
                 "title": title,
@@ -171,6 +388,9 @@ class ArtifactPagesPgRepository:
                 "source_key": source_key,
                 "source_type": source_type,
                 "publish_token": publish_token,
+                "summary": summary,
+                "keywords": json.dumps(keywords) if keywords is not None else None,
+                "summary_source": summary_source if summary else None,
             },
         )
 
@@ -184,6 +404,7 @@ class ArtifactPagesPgRepository:
         source_bytes: int,
         html_sha256: str,
         title: str,
+        stamp_edit: bool = False,
     ) -> bool:
         result = conn.execute(
             sa.text(
@@ -201,11 +422,37 @@ class ArtifactPagesPgRepository:
             return False
         conn.execute(
             sa.text(
-                "UPDATE artifact_pages SET head_version = :number, title = :title, updated_at = now() WHERE id = :page AND (head_version IS NULL OR head_version < :number)"
+                "UPDATE artifact_pages SET head_version = :number, title = :title, updated_at = now() WHERE id = :page AND kind = 'page' AND (head_version IS NULL OR head_version < :number)"
             ),
             {"number": number, "page": page_id, "title": title},
         )
+        if stamp_edit:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_pages SET last_edited_at = now() "
+                    "WHERE id = :page AND kind = 'page' AND original_updated_at IS NOT NULL"
+                ),
+                {"page": page_id},
+            )
         return True
+
+    def set_import_meta(
+        self,
+        conn: Connection,
+        page_id: str,
+        number: int,
+        *,
+        author_name: str | None,
+        created_at: Any,
+        original_id: str,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_page_versions SET imported_author_name = :author, imported_created_at = :created, "
+                "imported_original_id = :original WHERE page_id = :page AND number = :number"
+            ),
+            {"page": page_id, "number": number, "author": author_name, "created": created_at, "original": original_id},
+        )
 
     def abort(self, conn: Connection, page_id: str, number: int) -> None:
         conn.execute(
@@ -219,7 +466,7 @@ class ArtifactPagesPgRepository:
         with self.engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "DELETE FROM artifact_pages WHERE artifact_id = :artifact AND id = :page AND head_version IS NULL AND NOT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page)"
+                    "DELETE FROM artifact_pages WHERE artifact_id = :artifact AND id = :page AND kind = 'page' AND head_version IS NULL AND NOT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page)"
                 ),
                 {"artifact": artifact_id, "page": page_id},
             )

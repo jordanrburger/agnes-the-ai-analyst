@@ -1228,19 +1228,6 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     cannot be expressed in a static render), expressed as a downgrade rather
     than a refusal because this route's contract is closed (``200`` or
     ``204``) and a ``403`` would fail the turn instead of degrading it.
-
-    An agent session — scope-limited included — DOES get the render, for
-    native parity: ``WorkdirManager`` seeds every agent session's workdir
-    from the session user's own rendered prompt regardless of agent scope
-    (the prompt is advisory text for that same user; enforcement is the live
-    ``AgentPrincipal`` intersection at the tool seams, which
-    ``_mint_mcp_access_token`` now applies on this provider too). Only a
-    deleted agent still falls back — the same fail-closed direction
-    ``_mint_identity_jwt`` takes, so a session attributed to a deleted agent
-    cannot recover a filtered view under an identity that no longer resolves.
-    Note the render is skipped entirely when the agent carries a persona —
-    ``_agent_workspace_members`` then replaces ``CLAUDE.md`` outright,
-    exactly as ``WorkdirManager._materialize_profile`` does natively.
     """
     if override_active and not _editor_prompt_overrides_a_git_template():
         # Git-bound prompt (or none): the clone's own CLAUDE.md ships verbatim,
@@ -1251,11 +1238,16 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         return None
     agent_id = getattr(session, "agent_id", None)
     agent = None
+    access_reader = None
     if agent_id:
+        from app.chat.session_identity import narrowed_reader
         from src.repositories import agents_repo
 
         agent = agents_repo().get_by_id(agent_id)
         if agent is None or agent.get("deleted_at") is not None:
+            return None
+        resolved, access_reader = narrowed_reader(session)
+        if not resolved:
             return None
 
     from app.chat.agent_profile import graph_enabled_for
@@ -1284,6 +1276,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         now=getattr(session, "started_at", None),
         data_overview=data_overview,
         graph_enabled=agent is None or graph_enabled_for(agent),
+        access_reader=access_reader,
     )
     # Same emptiness guard as `WorkdirManager`: a prompt that renders blank
     # must not blank out the template's own instructions.

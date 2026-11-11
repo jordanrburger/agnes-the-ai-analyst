@@ -253,7 +253,7 @@ def can_see_reference(user: Any, cert: dict[str, Any]) -> bool:
 
 
 def _certification_block(
-    query: dict[str, Any], cert: dict[str, Any] | None, emails: dict[str, str | None]
+    query: dict[str, Any], cert: dict[str, Any] | None, people: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
     if cert is None:
         return {"state": STATE_UNCERTIFIED}
@@ -269,16 +269,20 @@ def _certification_block(
         "definition_hash": cert["definition_hash"],
         "reference_owner": {
             "user_id": cert["reference_owner_user_id"],
-            "email": emails.get(cert["reference_owner_user_id"]),
+            "email": _person(people, cert["reference_owner_user_id"]).get("email"),
         },
         "certified_by": cert["certified_by"],
-        "certified_by_email": emails.get(cert["certified_by"]),
+        "certified_by_email": _person(people, cert["certified_by"]).get("email"),
         "certified_at": cert["certified_at"],
         "admin_override": cert["admin_override"],
     }
 
 
-def _emails(queries: list[dict[str, Any]], certs: dict[str, dict[str, Any]]) -> dict[str, str | None]:
+def _person(people: dict[str, dict[str, Any]], user_id: str | None) -> dict[str, Any]:
+    return people.get(user_id or "") or {}
+
+
+def _people(queries: list[dict[str, Any]], certs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     ids: set[str] = set()
     for q in queries:
         ids.add(q["created_by"])
@@ -287,11 +291,11 @@ def _emails(queries: list[dict[str, Any]], certs: dict[str, dict[str, Any]]) -> 
     for c in certs.values():
         ids.add(c["certified_by"])
         ids.add(c["reference_owner_user_id"])
-    return users_repo().get_by_ids(sorted(ids)) if ids else {}
+    return users_repo().get_info_by_ids(sorted(ids)) if ids else {}
 
 
 def _summary(
-    query: dict[str, Any], cert: dict[str, Any] | None, emails: dict[str, str | None], user: Any
+    query: dict[str, Any], cert: dict[str, Any] | None, people: dict[str, dict[str, Any]], user: Any
 ) -> dict[str, Any]:
     owner_id = query.get("owner_user_id")
     return {
@@ -301,14 +305,20 @@ def _summary(
         "question": query["question"],
         "parameters": query["parameters"],
         "metric_id": query.get("metric_id"),
-        "owner": {"user_id": owner_id, "email": emails.get(owner_id)} if owner_id else None,
+        "owner": {
+            "user_id": owner_id,
+            "email": _person(people, owner_id).get("email"),
+            "name": _person(people, owner_id).get("name"),
+        }
+        if owner_id
+        else None,
         "definition_hash": query["definition_hash"],
         "refresh_on_open": bool(query.get("refresh_on_open")),
         "created_by": query["created_by"],
-        "created_by_email": emails.get(query["created_by"]),
+        "created_by_email": _person(people, query["created_by"]).get("email"),
         "created_at": query["created_at"],
         "updated_at": query["updated_at"],
-        "certification": _certification_block(query, cert, emails),
+        "certification": _certification_block(query, cert, people),
         "capabilities": {"can_manage": can_manage(user, query)},
     }
 
@@ -323,8 +333,8 @@ def _linked_metric_ids(query_id: str, user: Any, reach: _Reach) -> list[str]:
 def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     repo = certified_queries_repo()
     cert = repo.newest_active_certifications([query["id"]]).get(query["id"])
-    emails = _emails([query], {query["id"]: cert} if cert else {})
-    body = _summary(query, cert, emails, user)
+    people = _people([query], {query["id"]: cert} if cert else {})
+    body = _summary(query, cert, people, user)
     body["sql"] = query["sql"]
     body["reference"] = None
     body["linked_metric_ids"] = _linked_metric_ids(query["id"], user, reach)
@@ -490,8 +500,8 @@ def list_certified_queries(
     if needle:
         rows = [row for row in rows if needle in _search_text(row)]
     certs = repo.newest_active_certifications([q["id"] for q in rows])
-    emails = _emails(rows, certs)
-    pairs = [(q, _summary(q, certs.get(q["id"]), emails, user)) for q in rows]
+    people = _people(rows, certs)
+    pairs = [(q, _summary(q, certs.get(q["id"]), people, user)) for q in rows]
     if state != "all":
         pairs = [(q, s) for q, s in pairs if s["certification"]["state"] == state]
     page = pairs[:limit]
@@ -782,7 +792,7 @@ def assign_certified_query_owner(
         previous_owner_user_id=query.get("owner_user_id"),
     )
     cert = certified_queries_repo().newest_active_certifications([row["id"]]).get(row["id"])
-    return _summary(row, cert, _emails([row], {row["id"]: cert} if cert else {}), user)
+    return _summary(row, cert, _people([row], {row["id"]: cert} if cert else {}), user)
 
 
 @admin_router.delete("/api/admin/certified-query-owners/{query_id}", status_code=204)

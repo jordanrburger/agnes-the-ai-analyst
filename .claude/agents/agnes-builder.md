@@ -110,8 +110,9 @@ PR descriptions and CHANGELOG stay English.
 15. **New features ship behind a rollout switch.** Before coding, decide
     whether the work is a feature (a user, admin or agent can newly see or use
     it, or it changes how an existing capability behaves; not a bug or
-    security fix, copy, refactor, tooling, test or docs change; when in doubt
-    it is a feature). A feature gets a `Switch` in `app/switches.py` with
+    security fix, copy, refactor, tooling, test or docs change, nor an
+    additive low-risk improvement you exempt with a reason in the PR
+    description; otherwise when in doubt it is a feature). A feature gets a `Switch` in `app/switches.py` with
     `purpose="rollout"`, `default=False`, the `issue` number and `introduced`
     date, a row in `docs/feature-flags.md`, and its code path on every surface
     (API, CLI, MCP, UI) unreachable while the switch is off, read with

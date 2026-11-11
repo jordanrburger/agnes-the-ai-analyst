@@ -69,6 +69,7 @@ function SsoTestResultRoute() {
         <StateView
           state="failed"
           size="page"
+          titleAs="h1"
           title="The test result could not be loaded"
           message="Reload the page, or run the SSO test sign-in again from Instance settings."
         />
@@ -76,6 +77,8 @@ function SsoTestResultRoute() {
       notFound={
         <StateView
           state="empty"
+          size="page"
+          titleAs="h1"
           title="No test sign-in yet"
           message="Run the SSO test sign-in from Instance settings; its result opens here."
         />

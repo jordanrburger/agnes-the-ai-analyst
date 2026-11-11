@@ -227,9 +227,9 @@ def _oauth_client():
     oauth._clients.pop("sso", None)
     client_kwargs: dict[str, Any] = {"scope": sso_presets.SCOPES}
     if sso_presets.uses_issuer(cfg["preset"]):
-        from src.net.ssrf_safe_client import SSRFGuardAsyncTransport
+        from src.net.ssrf_safe_client import SSRFGuardHttpx2AsyncTransport
 
-        client_kwargs["transport"] = SSRFGuardAsyncTransport(
+        client_kwargs["transport"] = SSRFGuardHttpx2AsyncTransport(
             https_only=True, private_networks=sso_presets.private_networks_mode(cfg["issuer"])
         )
     oauth.register(
@@ -275,7 +275,7 @@ async def _metadata_problem(client: Any, cfg: dict) -> str | None:
 
 
 async def _claims_with_userinfo(client: Any, cfg: dict, token: dict) -> tuple[dict, bool]:
-    import httpx
+    import httpx2
 
     from src.net.ssrf_safe_client import SSRFRejected
 
@@ -291,10 +291,10 @@ async def _claims_with_userinfo(client: Any, cfg: dict, token: dict) -> tuple[di
         return claims, True
     try:
         fetched = dict(await client.userinfo(token=token))
-    except httpx.HTTPStatusError as exc:
+    except httpx2.HTTPStatusError as exc:
         logger.error("SSO userinfo request failed: HTTP %s", exc.response.status_code)
         return claims, True
-    except (httpx.HTTPError, SSRFRejected, ValueError, TypeError) as exc:
+    except (httpx2.HTTPError, SSRFRejected, ValueError, TypeError) as exc:
         logger.error("SSO userinfo request failed: %s", type(exc).__name__)
         return claims, True
     subject = str(claims.get("sub") or "")

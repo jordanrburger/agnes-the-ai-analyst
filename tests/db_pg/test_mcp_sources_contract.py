@@ -273,3 +273,17 @@ def test_oauth_coupling_guard_is_case_and_whitespace_insensitive(repo, spelling)
             auth_method=spelling,
             scope="per_user",
         )
+
+
+def test_pg_display_name_kept_when_omitted_and_cleared_by_explicit_none(pg_engine_at_head, monkeypatch):
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
+    repo.upsert(
+        id="s_dn", name="keboola_crm", transport="http", url="https://x.example/mcp", display_name="Keboola CRM"
+    )
+    repo.upsert(id="s_dn", name="keboola_crm", transport="http", url="https://y.example/mcp")
+    row = repo.get("s_dn")
+    assert (row["name"], row["display_name"], row["url"]) == ("keboola_crm", "Keboola CRM", "https://y.example/mcp")
+    repo.upsert(id="s_dn", name="keboola_crm", transport="http", url="https://y.example/mcp", display_name="CRM")
+    assert repo.get("s_dn")["display_name"] == "CRM"
+    repo.upsert(id="s_dn", name="keboola_crm", transport="http", url="https://y.example/mcp", display_name=None)
+    assert repo.get("s_dn")["display_name"] is None

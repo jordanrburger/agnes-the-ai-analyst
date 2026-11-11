@@ -957,6 +957,7 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
             (source_dir / "extract.duckdb.wal").unlink(missing_ok=True)
 
     _owe_rebuild(source, full=True)
+    _invalidate_schema_caches(view)
 
     log_safe(
         user_id=actor_id,

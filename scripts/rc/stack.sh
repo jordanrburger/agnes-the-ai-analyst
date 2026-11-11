@@ -44,15 +44,25 @@ build_sandbox() {
 write_state() {
   mkdir -p "${STATE_DIR}"
   chmod 700 "${STATE_DIR}"
-  local fernet
+  local fernet pg_password admin_password runner_token jwt_secret
   fernet="$(openssl rand -base64 32 | tr '+/' '-_')"
+  pg_password="$(openssl rand -hex 24)"
+  jwt_secret="$(openssl rand -hex 32)"
+  admin_password="$(openssl rand -hex 24)"
+  runner_token="$(openssl rand -hex 32)"
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    local value
+    for value in "${fernet}" "${pg_password}" "${jwt_secret}" "${admin_password}" "${runner_token}"; do
+      echo "::add-mask::${value}"
+    done
+  fi
   {
-    echo "AGNES_RC_PG_PASSWORD=$(openssl rand -hex 24)"
-    echo "AGNES_RC_JWT_SECRET=$(openssl rand -hex 32)"
+    echo "AGNES_RC_PG_PASSWORD=${pg_password}"
+    echo "AGNES_RC_JWT_SECRET=${jwt_secret}"
     echo "AGNES_RC_VAULT_KEY=${fernet}"
     echo "AGNES_RC_ADMIN_EMAIL=rc-admin@example.com"
-    echo "AGNES_RC_ADMIN_PASSWORD=$(openssl rand -hex 24)"
-    echo "AGNES_RC_RUNNER_TOKEN=$(openssl rand -hex 32)"
+    echo "AGNES_RC_ADMIN_PASSWORD=${admin_password}"
+    echo "AGNES_RC_RUNNER_TOKEN=${runner_token}"
     echo "AGNES_RC_PORT=${PORT}"
     echo "DOCKER_GID=$(socket_gid)"
   } > "${STATE_FILE}"

@@ -1,8 +1,9 @@
 import { BULK_WARNING_PHRASES, decisionWarnings, type DecisionWarningCode } from './format'
 import type { ProposalSummary } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 function count(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? '' : 's'}`
+  return pluralize(n, noun)
 }
 
 function sentence(parts: string[]): string {

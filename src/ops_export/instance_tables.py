@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.ops_export import change_events
@@ -17,6 +17,8 @@ IMPACT_PROPOSAL_COUNTS = (
     "proposals_verified",
     "items_delivered",
 )
+ROUTES_WINDOW_DAYS = 30
+ROUTE_FIELDS = ("model", "cascade_model", "source", "escalations", "format_failures")
 NODE_COUNTS = ("attributed", "attributed_succeeded", "unattributed", "unattributed_succeeded")
 
 
@@ -78,6 +80,40 @@ def _impact_table(table: str) -> tuple[list[dict[str, str]], list[dict[str, Any]
     return _listed(nodes)
 
 
+def _routes_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from app.api.admin_usage import build_llm_routes
+    from connectors.llm.factory import _load_ai_config_or_none
+    from connectors.llm.routing import TIERS, resolve_tier, routing_enabled
+    from src.repositories import llm_calls_repo
+
+    ai = _load_ai_config_or_none() or {}
+    enabled = routing_enabled()
+    since = datetime.now(UTC) - timedelta(days=ROUTES_WINDOW_DAYS)
+    empty = dict.fromkeys(ROUTE_FIELDS)
+    tiers = [
+        {
+            "route_kind": "tier",
+            "workload": tier,
+            "purpose": None,
+            "enabled": enabled,
+            **empty,
+            "model": resolve_tier(tier, ai),
+        }
+        for tier in TIERS
+    ]
+    routes = [
+        {
+            "route_kind": "route",
+            "workload": route["workload"],
+            "purpose": route["purpose"],
+            "enabled": enabled,
+            **{name: route[name] for name in ROUTE_FIELDS},
+        }
+        for route in build_llm_routes(llm_calls_repo().route_stats(since=since), ai, enabled=enabled)
+    ]
+    return _listed(tiers + routes)
+
+
 def _export_status(selected: frozenset[str]) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.repositories import ops_export_repo
 
@@ -107,6 +143,8 @@ def read_instance_table(
         return _typed(health_summary(), HEALTH_COLUMNS)
     if table in ("memory_impact", "memory_impact_nodes"):
         return _impact_table(table)
+    if table == "llm_routes":
+        return _routes_table()
     if table in change_events.TABLES:
         return _listed(change_events.read_rows(table))
     if table == "export_status":

@@ -21,6 +21,7 @@ import { RunDetail } from './RunDetail'
 import { RunsIndex } from './RunsIndex'
 import { runFacets, runMoment, type IndexRun } from './runIndex'
 import { SchedulesList } from './SchedulesList'
+import { humanError } from '../../api/errorMessages'
 
 const RUNS_KEY = 'conversation-runs'
 
@@ -117,7 +118,7 @@ export function RunsTab({
       toast(
         e instanceof ApiError && e.status === 409
           ? `“${s.name}” is already running.`
-          : 'Could not start the run: ' + e.message,
+          : 'Could not start the run: ' + humanError(e),
         e instanceof ApiError && e.status === 409 ? 'warning' : 'error',
       ),
   })
@@ -145,7 +146,7 @@ export function RunsTab({
       toast(s.enabled ? `Paused “${s.name}”.` : `Resumed “${s.name}”.`, 'success')
       onSchedulesChanged()
     },
-    onError: (e: Error) => toast('Could not change the schedule: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not change the schedule: ' + humanError(e), 'error'),
   })
   const remove = useMutation({
     mutationFn: (s: ScheduleRow) => scheduleClient.remove(slug, s.id),
@@ -153,7 +154,7 @@ export function RunsTab({
       toast(`Deleted “${s.name}”.`, 'success')
       onSchedulesChanged()
     },
-    onError: (e: Error) => toast('Could not delete the schedule: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not delete the schedule: ' + humanError(e), 'error'),
   })
   const canManage = !recipient && agent.editable && !agent.is_default
   const schedulesHref = `${builderHref(agent)}&section=schedules`

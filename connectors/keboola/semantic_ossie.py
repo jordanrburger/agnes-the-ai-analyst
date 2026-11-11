@@ -16,13 +16,7 @@ An adapter's only job is to return documents as text (see
 
 Wire shapes below are the live-verified ones from
 `docs/superpowers/specs/2026-07-15-keboola-semantic-layer-importer-design.md`
-and `docs/superpowers/specs/2026-07-17-keboola-relationship-metrics-design.md`
-— EXCEPT `semantic-model.sqlDialect`, which no prior spec or code path in
-this repo has ever read or verified against a live project. It is used here
-because composing a dialect-tagged expression requires *some* dialect, and
-`semantic-model` is the only object type scoped to the whole model rather
-than one dataset/metric — but it should be confirmed against a live
-Metastore response before this adapter is relied on in production.
+and `docs/superpowers/specs/2026-07-17-keboola-relationship-metrics-design.md`.
 """
 
 from __future__ import annotations
@@ -34,6 +28,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 from connectors.keboola.semantic_layer import parse_on_clause
+from src.semantic.dialect import UNKNOWN_DIALECT_METRICS_KEY, resolve_unknown_dialect_expression
 from src.semantic.document_validation import SPEC_VERSION
 from src.sql_ident import quote_ident
 
@@ -112,30 +107,22 @@ def _identity(item: Dict[str, Any]) -> Dict[str, Any]:
     return identity
 
 
-def _resolve_dialect(raw: Optional[str]) -> str:
-    """Normalize a Keboola project's declared SQL dialect into the tag every
-    expression composed for its model carries.
+_KEBOOLA_DIALECTS = {"snowflake": "SNOWFLAKE", "bigquery": "BIGQUERY"}
+_PORTABLE_DIALECT = "ANSI_SQL"
 
-    Missing entirely -> ``ANSI_SQL``: this mirrors the flat importer's
-    pre-existing, implicit assumption (its composed SQL, e.g.
-    ``SELECT SUM("amount") FROM "orders" AS t``, was always emitted with no
-    dialect tracking at all).
 
-    Declared but outside the vendored Ossie ``Dialect`` enum (``ANSI_SQL``,
-    ``SNOWFLAKE``, ``MDX``, ``TABLEAU``, ``DATABRICKS``, ``MAQL``,
-    ``BIGQUERY``) is passed through UPPERCASED as-is rather than silently
-    substituted — Redshift, a real Keboola backend, has no Ossie counterpart
-    in the pinned schema version, and relabeling a Redshift fragment as
-    ``ANSI_SQL`` would let it be spliced into a DuckDB query as if it were
-    portable SQL, exactly what ``src/semantic/dialect.py``'s resolution
-    exists to prevent. The importer already treats a document that fails
-    schema validation as ``status='invalid'`` (recorded, not fatal), so an
-    unmappable dialect surfaces as a visible validation error instead of a
-    silent wrong answer.
-    """
+def backend_dialect(token_info: Optional[Dict[str, Any]]) -> Optional[str]:
+    backend = ((token_info or {}).get("owner") or {}).get("defaultBackend")
+    if not isinstance(backend, str):
+        return None
+    return _KEBOOLA_DIALECTS.get(backend.strip().casefold())
+
+
+def _resolve_dialect(raw: Optional[str], fallback: Optional[str]) -> Optional[str]:
     if raw is None or not str(raw).strip():
-        return "ANSI_SQL"
-    return str(raw).strip().upper()
+        return fallback
+    value = str(raw).strip()
+    return _KEBOOLA_DIALECTS.get(value.casefold(), value.upper())
 
 
 def _resolve_datatype(raw: Optional[str]) -> Optional[str]:
@@ -163,7 +150,7 @@ def _compose_ai_context(ai_block: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return out or None
 
 
-def _compose_field(field: Dict[str, Any], dialect: str) -> Dict[str, Any]:
+def _compose_field(field: Dict[str, Any], dialect: Optional[str]) -> Dict[str, Any]:
     name = field.get("name") or ""
     out: Dict[str, Any] = {
         "name": name,
@@ -171,7 +158,7 @@ def _compose_field(field: Dict[str, Any], dialect: str) -> Dict[str, Any]:
         # Keboola column has no expression of its own — this synthesizes a
         # trivial pass-through (the quoted column name) tagged with the
         # model's dialect so the field is representable at all.
-        "expression": {"dialects": [{"dialect": dialect, "expression": quote_ident(name)}]},
+        "expression": {"dialects": [{"dialect": dialect or _PORTABLE_DIALECT, "expression": quote_ident(name)}]},
     }
     description = field.get("description")
     if description:
@@ -184,7 +171,7 @@ def _compose_field(field: Dict[str, Any], dialect: str) -> Dict[str, Any]:
     return out
 
 
-def _compose_dataset(item: Dict[str, Any], dialect: str) -> tuple[Dict[str, Any], str]:
+def _compose_dataset(item: Dict[str, Any], dialect: Optional[str]) -> tuple[Dict[str, Any], str]:
     attrs = item.get("attributes") or {}
     table_id = attrs.get("tableId") or ""
     name = attrs.get("name") or table_id or "dataset"
@@ -277,15 +264,27 @@ def _compose_relationship(item: Dict[str, Any], dataset_name_by_table_id: Dict[s
     }
 
 
-def _compose_metric(item: Dict[str, Any], dialect: str) -> Optional[Dict[str, Any]]:
+def _metric_dialect(sql: str, dialect: Optional[str]) -> Optional[str]:
+    if dialect is not None:
+        return dialect
+    return _PORTABLE_DIALECT if resolve_unknown_dialect_expression(sql).locally_runnable else None
+
+
+def _unknown_dialect_metric(item: Dict[str, Any]) -> Dict[str, Any]:
     attrs = item.get("attributes") or {}
-    name = attrs.get("name")
-    if not name:
-        return None
-    expression = attrs.get("sql") or ""
+    entry: Dict[str, Any] = {"name": attrs.get("name"), "sql": attrs.get("sql") or "", **_identity(item)}
+    if attrs.get("description"):
+        entry["description"] = attrs["description"]
+    if attrs.get("dataset"):
+        entry["dataset"] = attrs["dataset"]
+    return entry
+
+
+def _compose_metric(item: Dict[str, Any], dialect: str) -> Dict[str, Any]:
+    attrs = item.get("attributes") or {}
     out: Dict[str, Any] = {
-        "name": name,
-        "expression": {"dialects": [{"dialect": dialect, "expression": expression}]},
+        "name": attrs.get("name"),
+        "expression": {"dialects": [{"dialect": dialect, "expression": attrs.get("sql") or ""}]},
     }
     description = attrs.get("description")
     if description:
@@ -324,7 +323,9 @@ def _compose_glossary_entry(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
-def compose_document(model_item: Dict[str, Any], model_items: Dict[str, List[dict]]) -> Optional[str]:
+def compose_document(
+    model_item: Dict[str, Any], model_items: Dict[str, List[dict]], fallback_dialect: Optional[str] = None
+) -> Optional[str]:
     """Compose one model's Metastore objects into an Ossie document (YAML
     text), or ``None`` when the model has no datasets at all.
 
@@ -335,7 +336,7 @@ def compose_document(model_item: Dict[str, Any], model_items: Dict[str, List[dic
     """
     attrs = model_item.get("attributes") or {}
     name = attrs.get("name") or model_item.get("id") or ""
-    dialect = _resolve_dialect(attrs.get("sqlDialect"))
+    dialect = _resolve_dialect(attrs.get("sql_dialect"), fallback_dialect)
 
     dataset_name_by_table_id: Dict[str, str] = {}
     datasets: List[Dict[str, Any]] = []
@@ -366,7 +367,17 @@ def compose_document(model_item: Dict[str, Any], model_items: Dict[str, List[dic
     if relationships:
         semantic_model["relationships"] = relationships
 
-    metrics = [m for m in (_compose_metric(item, dialect) for item in model_items.get("semantic-metric", [])) if m]
+    metrics: List[Dict[str, Any]] = []
+    unknown_dialect_metrics: List[Dict[str, Any]] = []
+    for item in model_items.get("semantic-metric", []):
+        metric_attrs = item.get("attributes") or {}
+        if not metric_attrs.get("name"):
+            continue
+        metric_dialect = _metric_dialect(metric_attrs.get("sql") or "", dialect)
+        if metric_dialect is None:
+            unknown_dialect_metrics.append(_unknown_dialect_metric(item))
+        else:
+            metrics.append(_compose_metric(item, metric_dialect))
     if metrics:
         semantic_model["metrics"] = metrics
 
@@ -382,6 +393,8 @@ def compose_document(model_item: Dict[str, Any], model_items: Dict[str, List[dic
     glossary = [g for g in (_compose_glossary_entry(item) for item in model_items.get("semantic-glossary", [])) if g]
     if glossary:
         agnes_payload["glossary"] = glossary
+    if unknown_dialect_metrics:
+        agnes_payload[UNKNOWN_DIALECT_METRICS_KEY] = unknown_dialect_metrics
     if agnes_payload:
         semantic_model["custom_extensions"] = [_custom_extension(agnes_payload)]
 
@@ -436,9 +449,12 @@ class KeboolaMetastoreAdapter:
             # Local import for the same reason as MetastoreClient above, and
             # because connectors.keboola.semantic_layer imports this module's
             # adapter in turn.
-            from connectors.keboola.semantic_layer import resolve_semantic_source_credentials
+            from connectors.keboola.semantic_layer import resolve_semantic_source_scope
 
-            url, token = resolve_semantic_source_credentials(config)
+            url, token, token_info = resolve_semantic_source_scope(config)
+            fallback_dialect = backend_dialect(token_info)
+        else:
+            fallback_dialect = config.get("fallback_dialect")
 
         metastore = MetastoreClient(url=url, token=token)
         models = metastore.list_items("semantic-model")
@@ -451,7 +467,7 @@ class KeboolaMetastoreAdapter:
         documents: List[str] = []
         for model_uuid in model_uuids:
             model_items = {t: metastore.list_items(t, model_uuid) for t in _ITEM_TYPES}
-            text = compose_document(models_by_id[model_uuid], model_items)
+            text = compose_document(models_by_id[model_uuid], model_items, fallback_dialect)
             if text is not None:
                 documents.append(text)
         return documents

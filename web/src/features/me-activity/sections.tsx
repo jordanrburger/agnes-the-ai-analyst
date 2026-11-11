@@ -11,6 +11,7 @@ import {
   ListSearch,
   Note,
   StateView,
+  type NoteItem,
   ViewTabs,
   type Column,
   type DetailSection,
@@ -21,7 +22,7 @@ import {
   matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
-import { plural } from '../admin-users/format'
+
 import {
   meActivityApi,
   SESSIONS_PAGE,
@@ -34,6 +35,8 @@ import {
   type SelfSessionRow,
   type SelfTokens,
 } from './api'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export const RECORD_VIEWS = ['sessions', 'tokens', 'queries', 'sync'] as const
 export type RecordView = (typeof RECORD_VIEWS)[number]
@@ -50,8 +53,6 @@ export interface ActivityContext {
   onRhythmChange: (metric: RhythmMetric) => void
   onViewChange: (view: RecordView) => void
 }
-
-const number = new Intl.NumberFormat()
 
 const RECORD_LABELS: Record<RecordView, string> = {
   sessions: 'Sessions',
@@ -125,12 +126,12 @@ function overviewTiles(summary: ActivitySummary, api: ApiClient): KpiTile[] {
     },
     {
       label: 'Active days',
-      value: number.format(strip.active_days),
+      value: formatNumber(strip.active_days),
       footnote: `Out of the last ${days} days`,
     },
     {
       label: 'Sessions',
-      value: number.format(strip.sessions),
+      value: formatNumber(strip.sessions),
       footnote:
         strip.pending_sessions > 0
           ? `${strip.pending_sessions} more waiting to be processed`
@@ -138,12 +139,12 @@ function overviewTiles(summary: ActivitySummary, api: ApiClient): KpiTile[] {
     },
     {
       label: 'Tools explored',
-      value: number.format(strip.tools_explored),
+      value: formatNumber(strip.tools_explored),
       footnote: 'Distinct tools your sessions used',
     },
     {
       label: 'Data you read',
-      value: number.format(strip.distinct_resources),
+      value: formatNumber(strip.distinct_resources),
       footnote: strip.resources_sampled
         ? 'Distinct tables in your newest 500 queries'
         : 'Distinct tables your queries touched',
@@ -155,7 +156,7 @@ function milestoneText(milestone: ActivityStrip['milestones'][number]): string {
   if (milestone.state === 'reached') return 'Milestone reached'
   if (milestone.state === 'too_far') return 'Choose a longer range'
   const remaining = milestone.remaining ?? 0
-  return `${plural(remaining, 'day', 'days')} to go`
+  return `${pluralize(remaining, 'day', 'days')} to go`
 }
 
 function RhythmChart({
@@ -226,7 +227,7 @@ function CountList({
       ) : (
         <FactList
           wrapLabels
-          facts={rows.map((row) => ({ label: row.name, value: number.format(row.count) }))}
+          facts={rows.map((row) => ({ label: row.name, value: formatNumber(row.count) }))}
         />
       )}
     </div>
@@ -242,12 +243,12 @@ function TokenSummary({ api, days }: { api: ApiClient; days: number }) {
     <FactList
       layout="grid"
       facts={[
-        { label: 'Tokens in total', value: number.format(tokenTotal(totals)) },
+        { label: 'Tokens in total', value: formatNumber(tokenTotal(totals)) },
         { label: 'Estimated cost', value: formatCost(totals) },
-        { label: 'Input', value: number.format(totals.input) },
-        { label: 'Output', value: number.format(totals.output) },
-        { label: 'Cache read', value: number.format(totals.cache_read) },
-        { label: 'Cache write', value: number.format(totals.cache_creation) },
+        { label: 'Input', value: formatNumber(totals.input) },
+        { label: 'Output', value: formatNumber(totals.output) },
+        { label: 'Cache read', value: formatNumber(totals.cache_read) },
+        { label: 'Cache write', value: formatNumber(totals.cache_creation) },
       ]}
     />
   )
@@ -257,26 +258,63 @@ function recordHref(days: number, view: RecordView): string {
   return `/me/activity?days=${days}&view=${view}`
 }
 
-function emptyNote(summary: ActivitySummary): ReactNode {
+export const UPLOAD_ONLY_TITLE = 'Only sessions uploaded from your workspace are counted'
+
+type ActivityNote = NoteItem & { title: string }
+
+function uploadOnlyItem(summary: ActivitySummary): ActivityNote | null {
+  if (summary.upload_only !== true) return null
+  return {
+    id: 'upload-only',
+    tone: 'warn',
+    title: UPLOAD_ONLY_TITLE,
+    detail: (
+      <>
+        Codex sessions and sessions you run in other folders reach these numbers only with session
+        telemetry. To count them, run <code>agnes telemetry enable</code> on each computer you work
+        on.
+      </>
+    ),
+    action: { label: 'About session telemetry', href: '/documentation/session-telemetry' },
+  }
+}
+
+function emptyItem(summary: ActivitySummary): ActivityNote | null {
   const { strip, days } = summary
   if (strip.sessions > 0) return null
   if (strip.pending_sessions > 0) {
     const count = strip.pending_sessions
-    return (
-      <Note tone="neutral" heading="Your sessions are on their way">
-        {`${plural(count, 'session', 'sessions')} from the last ${days} days ${count === 1 ? 'is' : 'are'} uploaded and waiting to be processed — the Sessions view below already lists ${count === 1 ? 'it' : 'them'}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.`}
-      </Note>
-    )
+    return {
+      id: 'pending',
+      tone: 'neutral',
+      title: 'Your sessions are on their way',
+      detail: `${pluralize(count, 'session', 'sessions')} from the last ${days} days ${pluralWord(count, 'is', 'are')} uploaded and waiting to be processed — the Sessions view below already lists ${pluralWord(count, 'it', 'them')}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.`,
+    }
   }
-  return (
-    <Note tone="neutral" heading="A fresh start">
-      {`There is no activity in the last ${days} days yet. Open your workspace and start a session — your rhythm, your favourite tools and what your sessions cost appear here as you go.${days < 90 ? ' Or choose a longer range above.' : ''}`}
-    </Note>
+  return {
+    id: 'empty',
+    tone: 'neutral',
+    title: 'A fresh start',
+    detail: `There is no activity in the last ${days} days yet. Open your workspace and start a session — your rhythm, your favourite tools and what your sessions cost appear here as you go.${days < 90 ? ' Or choose a longer range above.' : ''}`,
+  }
+}
+
+export function activityNoteItems(summary: ActivitySummary): ActivityNote[] {
+  return [uploadOnlyItem(summary), emptyItem(summary)].filter(
+    (item): item is ActivityNote => item !== null,
   )
 }
 
 export function activityNotes(summary: ActivitySummary): ReactNode {
-  return emptyNote(summary)
+  const items = activityNoteItems(summary)
+  const only = items[0]
+  if (!only) return null
+  if (items.length > 1) return <Note items={items} />
+  return (
+    <Note tone={only.tone} heading={only.title} actions={only.action ? [only.action] : undefined}>
+      {only.detail}
+    </Note>
+  )
 }
 
 export const ACTIVE_DAY_METHOD =
@@ -362,8 +400,8 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
           <FactList
             layout="grid"
             facts={[
-              { label: 'Prompts', value: number.format(strip.prompts.total) },
-              { label: 'Prompted sessions', value: number.format(strip.prompts.prompted_sessions) },
+              { label: 'Prompts', value: formatNumber(strip.prompts.total) },
+              { label: 'Prompted sessions', value: formatNumber(strip.prompts.prompted_sessions) },
               {
                 label: 'Prompts per session',
                 value: strip.prompts.per_session == null ? '–' : String(strip.prompts.per_session),
@@ -415,9 +453,9 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
       </div>
     ),
   },
-  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{number.format(row.tokens)}</strong> },
-  { id: 'prompts', header: 'Prompts', cell: (row) => number.format(row.prompts) },
-  { id: 'active_days', header: 'Active days', cell: (row) => number.format(row.active_days) },
+  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatNumber(row.tokens)}</strong> },
+  { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.prompts) },
+  { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
 ]
 
 const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
@@ -428,12 +466,12 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       <div>
         <strong>{team.display_name}</strong>
         <div className="tw:text-sm tw:text-muted-foreground">
-          {`${team.members} ${plural(team.members, 'member', 'members')}`}
+          {`${team.members} ${pluralize(team.members, 'member', 'members')}`}
         </div>
       </div>
     ),
   },
-  { id: 'tokens', header: 'Tokens', cell: (team) => <strong>{number.format(team.tokens)}</strong> },
+  { id: 'tokens', header: 'Tokens', cell: (team) => <strong>{formatNumber(team.tokens)}</strong> },
   { id: 'participation', header: 'Participation', cell: (team) => `${team.participation_pct}%` },
   {
     id: 'active',
@@ -442,7 +480,14 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
   },
 ]
 
-function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSection[] {
+const LEADERBOARD_UPLOAD_CAVEAT =
+  ' A session counts once it reaches the server: for someone without session telemetry, that is only the sessions uploaded from their workspace.'
+
+function leaderboardSections(
+  board: ActivityLeaderboard,
+  days: number,
+  caveat: boolean,
+): DetailSection[] {
   const meta = `Who used the most tokens, and how each team is doing. Everyone in the workspace · last ${days} days`
   if (board.state === 'unavailable')
     return [
@@ -498,7 +543,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
           />
         </>
       ),
-      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',
@@ -570,9 +615,9 @@ function sessionTools(row: SelfSessionRow): number {
 const sessionColumns: Column<SelfSessionRow>[] = [
   { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
   { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
-  { id: 'prompts', header: 'Prompts', cell: (row) => number.format(row.user_messages ?? 0) },
-  { id: 'tools', header: 'Tools', cell: (row) => number.format(sessionTools(row)) },
-  { id: 'tokens', header: 'Tokens', cell: (row) => number.format(row.tokens_total) },
+  { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.user_messages ?? 0) },
+  { id: 'tools', header: 'Tools', cell: (row) => formatNumber(sessionTools(row)) },
+  { id: 'tokens', header: 'Tokens', cell: (row) => formatNumber(row.tokens_total) },
   {
     id: 'processing',
     header: 'Processing',
@@ -581,7 +626,7 @@ const sessionColumns: Column<SelfSessionRow>[] = [
   {
     id: 'download',
     header: 'Download',
-    cell: (row) => (row.download_url ? <a href={row.download_url}>Download</a> : '—'),
+    cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
   },
 ]
 
@@ -647,17 +692,17 @@ const modelColumns: Column<ModelRow>[] = [
     header: 'Sessions',
     cell: (row) =>
       row.sessions == null && row.turns != null
-        ? `${number.format(row.turns)} ${row.turns === 1 ? 'turn' : 'turns'}`
-        : number.format(row.sessions ?? 0),
+        ? `${formatNumber(row.turns)} ${pluralWord(row.turns, 'turn')}`
+        : formatNumber(row.sessions ?? 0),
   },
-  { id: 'input', header: 'Input', cell: (row) => number.format(row.input) },
-  { id: 'output', header: 'Output', cell: (row) => number.format(row.output) },
+  { id: 'input', header: 'Input', cell: (row) => formatNumber(row.input) },
+  { id: 'output', header: 'Output', cell: (row) => formatNumber(row.output) },
   {
     id: 'cache',
     header: 'Cache',
-    cell: (row) => number.format(row.cache_read + row.cache_creation),
+    cell: (row) => formatNumber(row.cache_read + row.cache_creation),
   },
-  { id: 'total', header: 'Total', cell: (row) => <strong>{number.format(row.total)}</strong> },
+  { id: 'total', header: 'Total', cell: (row) => <strong>{formatNumber(row.total)}</strong> },
   {
     id: 'cost',
     header: 'Cost',
@@ -669,7 +714,7 @@ const modelColumns: Column<ModelRow>[] = [
 const topColumns: Column<TopSession>[] = [
   { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
   { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
-  { id: 'total', header: 'Total', cell: (row) => <strong>{number.format(row.total)}</strong> },
+  { id: 'total', header: 'Total', cell: (row) => <strong>{formatNumber(row.total)}</strong> },
   {
     id: 'cost',
     header: 'Cost',
@@ -756,7 +801,7 @@ const queryColumns: Column<EventRow>[] = [
   {
     id: 'took',
     header: 'Took (ms)',
-    cell: (row) => (row.duration_ms == null ? '' : number.format(row.duration_ms)),
+    cell: (row) => (row.duration_ms == null ? '' : formatNumber(row.duration_ms)),
   },
 ]
 
@@ -895,17 +940,17 @@ const skillColumns: Column<ActivitySkills['top_skills'][number]>[] = [
   {
     id: 'invocations',
     header: 'Invocations',
-    cell: (row) => <strong>{number.format(row.invocations)}</strong>,
+    cell: (row) => <strong>{formatNumber(row.invocations)}</strong>,
   },
-  { id: 'users', header: 'Users', cell: (row) => number.format(row.users) },
+  { id: 'users', header: 'Users', cell: (row) => formatNumber(row.users) },
 ]
 
 type ContributorRow = ActivitySkills['contributors'][number] & { position: number }
 
 const contributorColumns: Column<ContributorRow>[] = [
   { id: 'author', header: 'Author', cell: (row) => <strong>{row.author}</strong> },
-  { id: 'new', header: 'New', cell: (row) => number.format(row.new) },
-  { id: 'updates', header: 'Updates', cell: (row) => number.format(row.updates) },
+  { id: 'new', header: 'New', cell: (row) => formatNumber(row.new) },
+  { id: 'updates', header: 'Updates', cell: (row) => formatNumber(row.updates) },
 ]
 
 function SearchableRows<T>({
@@ -1020,7 +1065,9 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
 
 export function activitySections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
   const sections = personalSections(summary, ctx)
-  const board = summary.leaderboard ? leaderboardSections(summary.leaderboard, summary.days) : []
+  const board = summary.leaderboard
+    ? leaderboardSections(summary.leaderboard, summary.days, summary.upload_only != null)
+    : []
   const skills = summary.skills ? skillsSections(summary.skills, summary.days) : []
   return [
     ...sections,

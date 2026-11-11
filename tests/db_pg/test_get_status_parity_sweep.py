@@ -209,6 +209,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/facts/corrections": (
         "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
     ),
+    "GET /api/admin/graph/organisations/review": (
+        "source_anchors_repo() is PG-only (A3 ratchet) -- the Entity List review reads the graph's organisation "
+        "nodes; see src/repositories/source_anchors_pg.py"
+    ),
     "GET /api/graph/corrections": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
@@ -295,6 +299,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "memory_detection_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/memory_detection_runs_pg.py"
     ),
+    "GET /api/memory/curated-questions": "reads Postgres-only open questions; DuckDB answers the typed 501",
     "GET /api/memory/signals": "memory_signals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/proposals": "improvement_proposals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/items": "memory_items is a Postgres-only table; DuckDB answers the typed 501",

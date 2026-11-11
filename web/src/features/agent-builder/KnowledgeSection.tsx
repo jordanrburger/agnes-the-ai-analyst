@@ -14,6 +14,7 @@ import {
 import { IngredientRow, RemoveButton, RowText } from './IngredientRow'
 import type { BuilderAgent, KnowledgeSource } from './model'
 import { useSectionLink } from './sectionLink'
+import { pluralize } from '../../patterns/pluralize'
 
 export const KIND_COLOR = {
   data: 'cyan-inverse',
@@ -66,7 +67,7 @@ export function KnowledgeSection({
       number={number}
       title={TITLE}
       note="what it knows"
-      summary={`${total} source${total === 1 ? '' : 's'}`}
+      summary={pluralize(total, 'source')}
       actions={
         !readOnly && (
           <IconButton variant="invisible" size="small" label={`Add to ${TITLE}`} onClick={onAdd}>

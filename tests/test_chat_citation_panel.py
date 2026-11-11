@@ -208,7 +208,7 @@ def test_a_metric_outside_the_callers_stack_is_a_denial_not_a_definition(seeded_
     denied = _cite(c, seeded_app["analyst_token"], "metric", "headcount/active")
     assert denied.status_code == 403
     detail = denied.json()["detail"]
-    assert "hr_headcount" in detail, "the sentence names the table and what to ask for"
+    assert "headcount/active" in detail and "hr_headcount" not in detail, "the sentence names only the metric"
     assert "SELECT" not in json.dumps(denied.json()), "nothing of the definition may travel with a denial"
 
     allowed = _cite(c, seeded_app["admin_token"], "metric", "headcount/active").json()
@@ -230,13 +230,13 @@ def test_a_metric_that_is_not_defined_says_so_rather_than_emptying(seeded_app):
 
 def test_a_missing_citation_never_keeps_a_door_onto_a_404_or_an_empty_filter(seeded_app):
     """Four kinds had three behaviours: `_document` dropped its href on a miss
-    and the other three kept one. `/catalog/t/{unregistered}` is a 404, and a
+    and the other three kept one. `/catalog/t/{unregistered}` is a not-found page, and a
     Definitions tab filtered to a name nothing carries opens empty. (Review.)"""
     c, token = seeded_app["client"], seeded_app["admin_token"]
 
     table = _cite(c, token, "table", "no_such_table").json()
     assert table["href"] == "/catalog?kind=data" and table["href_label"] == "Browse the catalog"
-    assert c.get("/catalog/t/no_such_table", headers=_auth(token)).status_code == 404, (
+    assert c.get("/api/catalog/tables/no_such_table", headers=_auth(token)).status_code == 404, (
         "…which is exactly why the door may not point there"
     )
 
@@ -735,27 +735,7 @@ _AMBIGUOUS_DOCUMENT = {
 }
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ── leaving the panel, and coming back ──────────────────────────────────────
-
-
 
 
 def test_the_back_target_survives_a_request_with_no_query_params():
@@ -788,10 +768,4 @@ def test_the_back_target_is_built_from_an_id_and_never_from_a_url():
         assert _chat_return(_Req({"from_chat": hostile})) is None, f"{hostile!r} must not reach a Back link"
 
 
-
-
 # ── the wiring in chat.js ───────────────────────────────────────────────────
-
-
-
-
