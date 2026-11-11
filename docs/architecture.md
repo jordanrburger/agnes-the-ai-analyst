@@ -1117,7 +1117,7 @@ or MCP `data_app_set_data_identity`. A draft inherits its parent app's data iden
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
 **Jobs** (`agnes-config/jobs.json`, rollout switch `data_app_jobs`, Postgres-only
-tables `data_app_jobs` and `data_app_job_runs` from Alembic `0522_data_app_jobs`,
+tables `data_app_jobs` and `data_app_job_runs` from Alembic `0523_data_app_jobs`,
 `data_app_jobs_repo`, `app/services/data_app_jobs.py`): a prod deploy of an
 internal-repo app reads the file at the deployed sha next to `tables.json`
 (`apply_jobs_file`) and replaces the app's job rows with the ones it declares,
