@@ -258,15 +258,20 @@ What to know before you run them:
   reset, or an admin revoking its sessions) is revoked by the merge, so the
   merge does not bring it back; the report counts these in
   `oauth_tokens_revoked`, and the client gets a new one by refreshing.
-- **Conversations both accounts took part in.** The original stays a
-  participant and the duplicate's participation ends.
-- **Reading the report.** Per column, the report counts the rows moved and
-  the rows that stayed on the duplicate: `kept` when the original already has
-  an equal row (the original's wins), `invalid` (`kept_invalid`) when moving
-  the row would break a check, foreign key or not-null rule. Nothing is
-  deleted. `duration_ms` says how long each phase took (`database`, `files`);
-  a dry run reports the database phase too, so it times the merge before you
-  run it.
+  When the duplicate was already deactivated before the merge, the merge
+  revokes all of its tokens instead (personal access and agent tokens, MCP
+  access and refresh tokens, unused setup tokens), so they do not come back
+  as the original; the report counts them in
+  `deactivated_credentials_revoked`.
+- **Conversations both accounts took part in.** The original stays, or
+  becomes again, a participant, and the duplicate's participation ends.
+- **Reading the merge report.** Per column, the merge report counts the rows
+  moved and the rows that stayed on the duplicate: `kept` when the original
+  already has an equal row (in a merge the original's wins), `invalid`
+  (`kept_invalid`) when moving the row would break a check, foreign key or
+  not-null rule. Nothing is deleted. The merge report's `duration_ms` says
+  how long each phase took (`database`, `files`); a merge dry run reports
+  the database phase too, so it times the merge before you run it.
 - **Workflows.** A workflow that names the person (a bound person or a
   consent) waits until its owner saves it again.
 - **Finishing a merge.** When the report says the files step ended

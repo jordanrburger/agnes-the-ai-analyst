@@ -472,6 +472,11 @@ Where the build deviated from this design:
   the merge does not bring back a token those had ended; the report and the
   audit row count them (`oauth_tokens_revoked`). Refresh tokens are left
   alone, as revoking sessions leaves them.
+- When the merged account was already deactivated before the merge (which
+  revokes nothing and relies on `active`), the merge revokes all its live
+  credentials before the rows move: personal access and agent tokens, MCP
+  OAuth access and refresh tokens, unused MCP authorization codes and setup
+  tokens; the report counts them per table (`deactivated_credentials_revoked`).
 - A personal access token, an agent token of an agent that moved, and an MCP
   OAuth access token of a merged account, including the chat-session token
   the kai bridge caches, resolve to the survivor under one narrow resolver
@@ -491,11 +496,15 @@ Where the build deviated from this design:
   merge's. Chained merges re-point records: merging B into C moves the
   record of A (merged into B before) to C, so repeating A into B is refused
   with `409 account_merged` naming C, and repeating A into C finishes A's
-  files under C's address with B's former address treated as the merged side.
+  files under C's address with every former survivor's address along the
+  chain treated as the merged side.
 - `chat_session_participants` rows move as whole rows: the address handler
   moves `user_email` and, when an account already holds the new address,
-  sets `user_id` to that account; an id handler moves `user_id`. A merged account's row in a conversation the
-  survivor already takes part in stays, is counted, and is marked left. The
+  sets `user_id` to that account; an id handler moves `user_id`. A merged
+  account's row in a conversation the survivor already takes part in stays,
+  is counted, and is marked left; when the survivor's own row there had left
+  while the merged account's was live, the survivor's row is reopened. A
+  raced unique conflict in the address handler is retried once. The
   self-check counts both columns.
 - A rename refuses a malformed new address with `422 invalid_email`
   (whitespace or control characters, not exactly one `@`, an empty local
