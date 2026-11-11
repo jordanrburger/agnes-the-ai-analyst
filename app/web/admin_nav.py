@@ -168,6 +168,12 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # also left the instance with two lists of the same objects: this
             # table and the selector Access's editor already had.
             {"label": "Tokens", "href": "/admin/tokens", "match": ["/admin/tokens"]},
+            {
+                "label": "Directory",
+                "href": "/admin/directory",
+                "match": ["/admin/directory"],
+                "when": "can_directory",
+            },
         ],
     },
     {

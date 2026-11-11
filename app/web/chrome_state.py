@@ -139,8 +139,19 @@ def agent_panel_nav_enabled() -> bool:
         return False
 
 
+def people_nav_enabled() -> bool:
+    try:
+        from src.people.switch import people_enabled
+
+        return people_enabled()
+    except Exception:
+        logger.warning("people visibility could not be resolved", exc_info=True)
+        return False
+
+
 def rail_capabilities(user: dict | None) -> dict[str, bool]:
     return {
+        "can_people": people_nav_enabled(),
         "can_agent_panel": agent_panel_nav_enabled(),
         "can_agent_conversations": bool(agent_conversations_nav_enabled(user)),
         "can_agent_topics": bool(agent_topics_nav_enabled(user)),
