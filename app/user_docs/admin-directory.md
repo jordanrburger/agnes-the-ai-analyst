@@ -61,6 +61,7 @@ The import takes a JSON or CSV file with one row per person:
 | `unit_path` | no | The units from the top of the company down to the person's own: `["Engineering", "Platform", "Data Platform"]` in JSON, `Engineering/Platform/Data Platform` in CSV. When both are given, its last entry must be the `unit`. |
 | `manager_email` | no | The manager's email. |
 | `title` | no | The person's title. |
+| `name` | no | The person's name. People shows it for someone without an account, or whose account has no name; an account's own name wins. |
 
 A row with a `unit` and no `unit_path` sits where the directory's paths put
 that unit name. When the name sits in several branches, the person sits in the
@@ -78,6 +79,7 @@ and when it produced the rows:
   "rows": [
     {
       "email": "ana@example.com",
+      "name": "Ana Example",
       "unit": "Data Platform",
       "unit_path": ["Engineering", "Platform", "Data Platform"],
       "manager_email": "ben@example.com",
@@ -177,6 +179,12 @@ setup is one source for the whole company.
 - `agnes directory person ana@example.com` shows a person's card: unit,
   manager, title and direct reports. Without an email it is your own card. An
   account the directory does not know says so.
+- `agnes directory reporting-lines --focus ana@example.com` prints the
+  reporting lines from the top down to that person, with their colleagues and
+  reports, and how many sit under each card it does not open; `--root` starts
+  from one person and `--depth` opens more levels. Someone at the top whose
+  manager is not in the directory, or in a manager loop, says so. It needs the
+  People section on.
 - Open the [Activity center](/me/activity) and check that the leaderboard's
   team labels and its Teams panel show units.
 
@@ -206,16 +214,17 @@ and when it was imported, so an admin can tell how old the directory is.
 ## Directory sync
 
 When your instance already reads people's groups from Microsoft Entra, Okta or
-Google Workspace, it can read each person's manager, title and unit from the
-same place, without an import. Turn on **Directory sync** in
+Google Workspace, it can read each person's name, manager, title and unit from
+the same place, without an import. Turn on **Directory sync** in
 [Instance settings](/admin/server-config), next to **Directory**, which it
 needs.
 
 What is read, per provider:
 
-- **Entra**: the manager, `jobTitle`, and `department` as the unit.
-- **Okta**: the manager, `title`, and `department` as the unit.
-- **Google Workspace**: the manager, the title of the primary organization, and
+- **Entra**: `displayName`, the manager, `jobTitle`, and `department` as the unit.
+- **Okta**: `displayName` (else the first and last name), the manager, `title`,
+  and `department` as the unit.
+- **Google Workspace**: the full name, the manager, the title of the primary organization, and
   the organizational unit path as the unit path when it is deeper than the
   root, otherwise the primary organization's department.
 

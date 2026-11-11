@@ -17,15 +17,29 @@ an admin from the system that knows the organization, usually HR. A person the
 import does not know appears as **Not in the directory**: they have a card, but
 no unit and no manager.
 
+Everywhere People names a person it uses one name: the name on their Agnes
+account, else the name the directory has for them (an import, the identity
+provider or an admin's correction), else their email.
+
 ## Reporting lines, People and Units
 
 Three tabs sit under the page title. **Reporting lines** is what opening
-People shows: who reports to whom as a tree of cards from the top. **Show their
-reporting line** in the ⋯ of a lead's card starts it from them, and **From the
-top** goes back. **Expand all** and **Collapse all** open or close every branch,
-and the **People and agents** view adds each agent under the person who answers
-for it and each agent-led unit under the agent that leads it. A card opens the
-person's page; a wrong line is fixed with **Report a correction** there.
+People shows: who reports to whom as a tree of cards from the top. It opens on
+the top of the company and your own line: the people above you, the colleagues
+who share your manager and the people who report to you, with your card marked
+**You**. A closed card says how many report to it directly and how many sit
+under it in all; opening it loads them, and **Show N more** under a card loads
+the rest of a branch you only see part of, so a company of any size opens at
+once. **Find someone in the reporting lines** opens that person's line the same
+way. The arrow keys move between cards, Right opens a card and Left closes it or
+goes to the card above. Someone at the top whose manager is not in People, or
+whose manager reports back to them, says so on their card. **Show their
+reporting line** in the ⋯ of a lead's card starts the tree from them, **From the
+top** goes back and **Collapse all** closes everything but your line. The
+**People and agents** view adds each agent under the agent it sits under or the
+person who answers for it, and marks an agent that leads a unit **Agent-led**. A
+card opens the person's page; a wrong line is fixed with **Report a correction**
+there.
 **People** is the list of everyone, with search and the Everyone, My unit,
 Leads and Agents views. **Units** lists the company's units beside the one you
 open, with **Find a unit** above them and **Not in the directory** at the end
@@ -79,7 +93,8 @@ came from (an import, an admin edit or the directory sync), their email, when
 the directory last changed them, and the backup for their agents.
 
 **Ask ‹agent›** starts a chat with one of their agents you may run. **Report a
-correction**, in the header of every card, sends the admins a wrong manager, unit or title with
+correction**, in the header of every card, sends the admins a wrong manager,
+unit or title, or for someone without an account a wrong name, with
 the value you think is right; you hear back in your Inbox when they apply or
 decline it. You can send ten reports a day. A card with no Job Description says
 so under **Answers for**.

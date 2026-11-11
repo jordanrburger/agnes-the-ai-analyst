@@ -40,7 +40,7 @@
   transferred agent leaves the agent it sat under, its own unit, any unit it
   led and its backup, and sits in the new owner's unit.
 - **Correction reports and orphaned agents.** A person reports a wrong manager,
-  unit or title (`POST /api/directory/corrections`, `agnes directory correction`,
+  unit, title or name (`POST /api/directory/corrections`, `agnes directory correction`,
   MCP `directory_correction_report`); admins apply it as an admin edit of that
   one field, which later imports and syncs do not overwrite while the person's
   other fields keep updating, or decline it. A person still leaves the directory
@@ -51,6 +51,11 @@
   sources, lets an admin Review and apply or decline each report (a hundred at a
   time, with Show more; `agnes admin directory corrections --limit --offset`), and Transfer
   each orphaned agent to its backup or the former owner's manager on its own.
+- **People have names.** A directory import takes a `name` column, directory
+  sync reads the name from Entra, Okta or Google, and a correction report can
+  fix it; People, cards, units, reporting lines, the CLI and the MCP tools show
+  a person's account name, else the directory's, else their email, and search
+  finds the directory name too.
 - **For agents and scripts.** `GET /api/directory/people` and `/units`,
   `agnes directory search|units`, MCP `directory_search` and `directory_units`;
   `directory_person` answers an agent with the directory card (unit, manager,

@@ -1,6 +1,6 @@
 ### Added
 - **Directory sync.** On an instance whose Group Source reads groups from
-  Microsoft Entra, Okta or Google Workspace, each signed-in person's manager,
+  Microsoft Entra, Okta or Google Workspace, each signed-in person's name, manager,
   title and unit are read from the same provider into the Directory, filling
   only what an admin edit or an import leaves empty. Admin → Directory shows a
   card per provider with its last read, its counts and the permission to grant
