@@ -13,7 +13,7 @@ def push(before: str, after: str, *, actor_id: int = BOT, kind: str = "Bot", act
     return {"before": before, "after": after, "activity_type": activity, "actor": {"id": actor_id, "type": kind}}
 
 
-def fake_api(files: dict[str, list[str]], *, main_parent_status: str = "ahead") -> Any:
+def fake_api(files: dict[str, list[str]], *, main_parent_status: str = "ahead", shards: str = "success") -> Any:
     pushes = [push(R1, R2), push(H0, R1), push("0" * 40, H0, actor_id=7, kind="User")]
     parents = {R2: [R1, M2], R1: [H0, M1]}
 
@@ -21,7 +21,15 @@ def fake_api(files: dict[str, list[str]], *, main_parent_status: str = "ahead") 
         if "/activity?" in path:
             return pushes
         if "/check-runs?" in path:
-            return {"check_runs": [{"conclusion": "success"}] if path.split("/")[-2].startswith(R1) else []}
+            return {"check_runs": [{"conclusion": "success", "id": 1}] if path.split("/")[-2].startswith(R1) else []}
+        if path.endswith("/actions/jobs/1"):
+            return {"run_id": 9, "run_attempt": 2}
+        if path.endswith("/actions/runs/9"):
+            return {"event": "pull_request"}
+        if "/actions/runs/9/attempts/2/jobs" in path:
+            return {
+                "jobs": [{"name": "test-shard (1)", "conclusion": shards}, {"name": "guards", "conclusion": "success"}]
+            }
         if "/commits/" in path:
             return {"parents": [{"sha": sha} for sha in parents[path.rsplit("/", 1)[1]]]}
         base, head = path.rsplit("/", 1)[1].split("...")
@@ -38,6 +46,7 @@ def test_a_chain_of_bot_merges_proves_every_head_back_to_the_approved_one(capsys
 
     assert renumber_proven.main([*args, "--approved", H0, "--passed-check", "test"], api=fake_api(files)) == 0
     assert capsys.readouterr().out.strip() == R1
+    assert renumber_proven.main([*args, "--passed-check", "test"], api=fake_api(files, shards="skipped")) == 1
 
 
 def test_anything_beyond_a_bot_merge_of_main_is_not_proven(capsys: Any) -> None:

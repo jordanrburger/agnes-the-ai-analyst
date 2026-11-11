@@ -11,6 +11,8 @@ from urllib.parse import quote
 COMPARE_FILE_CAP = 300
 MIGRATIONS_TREE = "migrations/"
 ANCESTOR_STATES = frozenset({"ahead", "identical"})
+PULL_REQUEST_EVENT = "pull_request"
+TEST_SHARD_JOBS = ("test-shard", "test-pg")
 
 Api = Callable[[str], Any]
 
@@ -79,9 +81,24 @@ def proven_chain(api: Api, repo: str, branch: str, head: str, bot_id: int, main_
     return chain
 
 
+def _ran_test_shards(api: Api, repo: str, job_id: int) -> bool:
+    job = api(f"repos/{repo}/actions/jobs/{job_id}")
+    run_id, attempt = job["run_id"], job["run_attempt"]
+    if api(f"repos/{repo}/actions/runs/{run_id}").get("event") != PULL_REQUEST_EVENT:
+        return False
+    jobs = api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100").get("jobs") or []
+    return any(
+        entry.get("conclusion") == "success" and str(entry.get("name", "")).startswith(TEST_SHARD_JOBS)
+        for entry in jobs
+    )
+
+
 def job_passed(api: Api, repo: str, sha: str, check_name: str) -> bool:
     runs = api(f"repos/{repo}/commits/{sha}/check-runs?check_name={quote(check_name, safe='')}&per_page=100")
-    return any(run.get("conclusion") == "success" for run in runs.get("check_runs") or [])
+    return any(
+        run.get("conclusion") == "success" and _ran_test_shards(api, repo, run["id"])
+        for run in runs.get("check_runs") or []
+    )
 
 
 def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
@@ -97,7 +114,10 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
     parser.add_argument("--bot-id", type=int, required=True)
     parser.add_argument("--main-branch", default="main")
     parser.add_argument("--approved", help="exit 0 only when this commit is in the proven chain")
-    parser.add_argument("--passed-check", help="exit 0 only when this check passed on the head's first parent")
+    parser.add_argument(
+        "--passed-check",
+        help="exit 0 only when this check passed on the head's first parent in a pull request run that ran test shards",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         chain = proven_chain(api, args.repo, args.branch, args.head, args.bot_id, args.main_branch)

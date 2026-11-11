@@ -398,7 +398,9 @@ and whose second parent is on `main`, and it changes no file outside
   unapproved for good. The bridge runs the script from its own workflow commit,
   never from the pull request.
 - The `decide` job of `ci.yml`, when the `test` check passed on the previous
-  head, runs the renumber lane (`renumber_lane` in
+  head in a pull request run that ran test shards (a draft's light lane does
+  not count) and no tests are left to retry after a merge-queue ejection, runs
+  the renumber lane (`renumber_lane` in
   `scripts/ci/selection_rules.json`, plus the test files both `main` and the
   branch changed) instead of the selected suite. The merge queue still tests
   `main` with the pull request as before.

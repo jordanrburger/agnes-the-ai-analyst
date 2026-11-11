@@ -831,7 +831,7 @@ def main(argv: list[str] | None = None) -> int:
             main_shards=args.main_shards,
             pg_shards=args.pg_shards,
         )
-        if args.renumbered_from and len(args.shas) == 2
+        if args.renumbered_from and len(args.shas) == 2 and not also
         else None
     )
     if renumbered:
