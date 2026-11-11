@@ -31434,7 +31434,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm Settings Change
-         * @description Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.
+         * @description Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.
          */
         post: operations["confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post"];
         delete?: never;

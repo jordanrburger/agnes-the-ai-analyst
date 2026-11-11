@@ -374,6 +374,15 @@ def _restorable(values: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in values.items() if not key.startswith("_") and key != "check_before"}
 
 
+def _revalidated_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str) -> dict[str, Any]:
+    from src.people.place import validated_place
+
+    asked = {key: values[key] for key in PLACE_FIELDS if key in values}
+    if not asked:
+        return values
+    return {**values, **validated_place(agent, asked, owner_id)}
+
+
 def apply_or_restore(
     agent: dict[str, Any],
     values: dict[str, Any],
@@ -381,6 +390,7 @@ def apply_or_restore(
     ctx: Ctx,
     change_id: str | None = None,
 ) -> None:
+    values = _revalidated_place(agent, values, str(ctx.owner["id"]))
     try:
         apply_values(agent, values, ctx, change_id)
     except Exception:
@@ -1090,7 +1100,7 @@ def confirm_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    """Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
     ctx = Ctx(owner=_owner(user_id), conn=conn, request=request)
