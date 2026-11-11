@@ -318,6 +318,7 @@ def update_mandate_for(
     expected_revision: int,
     changes: dict[str, Any],
     spenders: list[tuple[str, str]] | None = None,
+    now: datetime | None = None,
 ) -> dict:
     from src.repositories import wallet_repo
     from src.repositories.wallet_pg import (
@@ -342,10 +343,10 @@ def update_mandate_for(
         raise MandateRefused("not_mandate_owner", 403)
     if current["revision"] != expected_revision:
         raise _revision_conflict(current)
-    status = effective_status(current)
+    now = now or datetime.now(UTC)
+    status = effective_status(current, now)
     if status != "active":
         raise MandateRefused("mandate_not_active", 409, f"the mandate is {status}")
-    now = datetime.now(UTC)
     held = frozenset((row["principal_type"], row["principal_id"]) for row in repo.spenders_of(mandate_id))
     try:
         resolved_spenders = (
@@ -452,9 +453,9 @@ def bind_mandate_to_session(
     return row
 
 
-def effective_status(row: dict) -> str:
+def effective_status(row: dict, now: datetime | None = None) -> str:
     expires_at = row.get("expires_at")
-    if row["status"] == "active" and expires_at is not None and expires_at <= datetime.now(UTC):
+    if row["status"] == "active" and expires_at is not None and expires_at <= (now or datetime.now(UTC)):
         return "expired"
     return row["status"]
 
