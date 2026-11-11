@@ -10,7 +10,7 @@ import {
 
 export type RailMenuKey = 'account' | 'help' | 'chats'
 
-const ITEMS = '[role="menuitem"]:not([hidden]), [role="radio"][aria-checked="true"]'
+const ITEMS = '[role="menuitem"]:not([hidden]), [role="menuitemradio"][aria-checked="true"]'
 const FIRST: Partial<Record<RailMenuKey, string>> = {
   chats: '.cloud-chat-list-link, [data-chats-flyout-all]',
 }
@@ -95,7 +95,7 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>, location: str
       hidden: open !== key,
       onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
-        if ((e.target as HTMLElement).closest('[role="radiogroup"]')) return
+        if ((e.target as HTMLElement).closest('[role="menu"] [role="group"]')) return
         const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(ITEMS))
         if (!items.length) return
         e.preventDefault()
