@@ -143,6 +143,7 @@ def test_attach_and_identifier_rules_join_names_in_one_collection(pg_env, graph,
     assert owners["product:orchard-pack"] == owners["product:omtp-6952106"]
     assert report["resolution"]["attached"] == {"strict_name": 1, "identifier": 1}
     assert report["subjects_created"] == 0
+    assert graph.collection_stats_consistency_check(CORPUS_A)["consistent"]
 
 
 def test_a_name_from_another_collection_never_joins_and_is_proposed(pg_env, graph, resolving):
@@ -254,6 +255,7 @@ def test_reconcile_merges_existing_nodes_once_an_identifier_links_them(pg_env, g
     owners = _owners(pg_env)
     assert owners["product:orchard-pack"] == owners["product:omtp-6952106"]
     assert report["resolution"]["merged"] == {"identifier": 1}
+    assert graph.collection_stats_consistency_check(CORPUS_A)["consistent"]
     with pg_env.connect() as conn:
         applied_by = conn.execute(sa.text("SELECT applied_by FROM graph_merge_log")).scalar()
         actor = conn.execute(
