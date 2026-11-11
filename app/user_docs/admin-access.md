@@ -180,15 +180,18 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
-- **Synced groups.** With `synced_row_rules` on, a service account with the
-  right to manage its own groups can keep groups synced from another system,
-  named `svc:<account id>:<name>` and labelled **Synced by a service
-  account**. Grant such a group tables once, and people the sync adds get them
-  after its next run. These groups are read-only here: change them in the
-  system the account syncs from. Nobody else can create a group of that form.
-  Deleting the service account deletes its groups too, with their members and
-  the table grants on them, after you confirm it; row rules that name the
-  groups stay, so remove them.
+- **Owned groups.** With `owned_groups` on, a group can have an owner, set
+  when it is created: you (tick **Owned** when you create it, or
+  `agnes admin group create --owned`) or a service account whose app job has
+  the right to manage its own groups. It is labelled **Owned by <owner>**.
+  Only the owner changes its members or name or deletes it; anyone else is
+  asked to confirm first (`--force` in the CLI), because the owner's next run
+  may undo the change. Directory syncs never take over an owned group, even
+  one with the same name. An account with the right can take any free name.
+  Grant an owned group tables as usual. Row rules name groups by name, so
+  when an integration deletes its groups it must remove its rules. Deleting
+  an account that owns groups deletes them too, with their members and the
+  table grants on them, after you confirm it.
 - **Require a linked identity.** A policy can also refuse everyone whose
   {{ brand }} account was never signed in with SSO for your Entra tenant:
   `agnes admin update-table <table> --require-identity entra_oidc:<tenant

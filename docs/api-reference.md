@@ -1210,7 +1210,7 @@ interactive session and never Admin-group-eligible.
   group with the account as its only member, `409 group_name_taken` when the
   name exists); with it off, `purpose` or `owner_group_id` is `409
   service_accounts_v2_disabled`. `job_scopes` (default `[]`) sets the
-  account's job rights, any of `write:sync-groups` and
+  account's job rights, any of `write:own-groups`, `read:user-lookup` and
   `write:service-problems`: what the jobs of the apps bound to it may do
   beyond reading data. It needs the `data_app_jobs` switch (`409
   data_app_jobs_disabled`, with `setting_href`); any other value is `422
@@ -1271,53 +1271,55 @@ interactive session and never Admin-group-eligible.
 See [`docs/RBAC.md`](RBAC.md#service-accounts) for the identity model and
 the guards (no interactive session, no Admin group, PAT-only minting).
 
-### `/api/sync/groups` — Power BI sync groups
+### `/api/own-groups` and `/api/users/lookup` — Owned groups for service app jobs
 
-Machine endpoints of the Power BI row rules sync job. The caller must be a
-service account whose token carries the `write:sync-groups` token scope;
-anything else is `403 token_scope_required`. Agnes puts that scope only on the
-token of a job run of an app bound to a service account that has it as a job
-right (`job_scopes`): the hand-mint path (`POST /api/admin/service-accounts/{id}/tokens`,
-the CLI, the Mint dialog) refuses it with `422 token_scope_invalid`. Needs the
-`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
-and Postgres app-state.
+An **owned group** is a group with an owner (`user_groups.owner_id`): only the
+owner changes its members, name or deletion. An admin creates one with `owned:
+true` on `POST /api/admin/groups` (CLI `agnes admin group create --owned`); a
+service app job creates its own through `/api/own-groups`. Another admin's
+write to it (`PATCH`/`DELETE /api/admin/groups/{id}`, members add and remove,
+and the user page's membership routes) is `409 group_owned` (with `owner_id`)
+unless the request carries `confirm_owned=true` (CLI `--force`, a confirm
+dialog in the web). Directory syncs (Google, Entra, Okta, SharePoint, Keboola)
+never adopt or write an owned group, even one of the same name: the group is
+skipped. Row rules name groups by name, so an account that deletes its groups
+must remove the rules that name them; an account with the right can create any
+free name. Needs the `owned_groups` switch (`409 owned_groups_disabled`) and
+Postgres app-state.
 
-Group names are `pbi:<model GUID>` (the model group), `pbi:<model GUID>::all`
-(the all-rows group) or `pbi:<model GUID>:<role>` (a role group; the role does
-not start with `:`); any other name is `422 sync_group_name_invalid`, and a
-name listed twice in one call is `422 sync_group_name_repeated`. The first
-service account that writes a model's groups owns every name of that model;
-another account gets `409 sync_group_not_owned`. Nobody else can create or
-rename a group into the `pbi:` prefix, and the admin cannot change these groups
-(`409 powerbi_managed_readonly`).
+`/api/own-groups` needs a service account token with the `write:own-groups`
+job right; anything else is `403 token_scope_required`. Agnes puts it only on
+the token of a job run of an app bound to an account that has it as a job right
+(`job_scopes`); the hand-mint path refuses it with `422 token_scope_invalid`. A
+group the caller does not own is `404 group_not_found`.
 
-Every write carries `read_at`, the time the sync read Power BI (with a time
-zone). One that is older than the account's last write is `409 stale_read_time`
-(with `last_read_at`); one more than 60 s in the future is `422
-read_time_in_future`. Members are subjects of the linked identity `identity`
-(for Entra, `entra_oidc:<tenant GUID>` and object IDs); a subject with no linked
-person is skipped and counted in `unmatched`. A service account is never a
-member. Each call is one transaction.
+- `GET /api/own-groups` — the caller's groups: `[{id, name, description,
+  member_count}]`.
+- `POST /api/own-groups` — body `{name, description?}`; creates an owned group
+  with the caller as owner. `409 group_name_taken` when any group has the name,
+  `409 group_name_reserved` for the super admin group's name.
+- `GET /api/own-groups/{id}/members` — `{user_ids}`.
+- `POST /api/own-groups/{id}/members/add` — body `{user_ids}` (at most
+  20 000); adds, never removes. Answers `{added, removed: [], skipped}`;
+  `skipped` holds ids that are not an active person's account.
+- `POST /api/own-groups/{id}/members/remove` — body `{user_ids}`; removes,
+  never adds. Answers `{added: [], removed, skipped: []}`.
+- `DELETE /api/own-groups/{id}` — deletes the group with its members and
+  grants.
 
-- `GET /api/sync/groups` — `{namespace, groups: [{id, name, description,
-  member_count}]}`: the prefix every name must start with, and the caller's
-  groups.
-- `POST /api/sync/groups/remove-members` — body `{read_at, identity, groups:
-  [{name, members}]}`; removes every current member not in `members`, never
-  adds; an absent group is skipped. The first phase of a run.
-- `POST /api/sync/groups/add-members` — same body (`description` per group is
-  used when the group is created); creates a missing group and adds the missing
-  members, never removes. The phase after the rules are written.
-- `POST /api/sync/groups/delete` — body `{read_at, names}`; deletes the groups
-  with their members and grants. The last phase.
+`POST /api/users/lookup` needs the `read:user-lookup` job right and the
+`service_accounts_v2` switch. Body `{by: "id" | "email" | "identity", identity?,
+values}` (at most 1 000 values; `identity` is a linked identity such as
+`entra_oidc:<tenant GUID>` when `by` is `identity`). Answers `{matches:
+{<value>: <user id>}}` for each value that matched one active person exactly
+(email and identity subjects case-insensitive); nothing else about the person.
+Audited as `user.lookup` with the counts, never the values.
 
-Each answers `{groups: [{name, group_id, created, deleted, added, removed,
-unmatched}]}`. The writes are audited per group as `user_group.*` actions; a
-write made with a job run token adds `data_app_slug` and `job_run_id` to
-`params`. `DELETE /api/users/{user_id}` of a service account that owns
-such groups is `409 owns_sync_groups` (with `group_count`) unless
-`delete_sync_groups=true`, which deletes the groups, their members and grants
-first. Row rules that name the groups stay and must be removed by hand.
+Writes are audited per group as `user_group.*` actions with `source: owner`; a
+write made with a job run token adds `data_app_slug` and `job_run_id`.
+`DELETE /api/users/{user_id}` of an account that owns groups is `409
+owns_groups` (with `group_count`) unless `delete_owned_groups=true`, which
+deletes the groups, their members and grants first.
 
 ### `/api/service-problems` — Service problems
 

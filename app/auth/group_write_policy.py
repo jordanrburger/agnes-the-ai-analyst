@@ -53,8 +53,7 @@ def guard_group_write(group: dict, actor: dict, confirmed: bool) -> None:
             detail={
                 "code": code,
                 "message": (
-                    f"This group is managed by {source_name} and is read-only here. "
-                    f"Add or remove members via {where}."
+                    f"This group is managed by {source_name} and is read-only here. Add or remove members via {where}."
                 ),
             },
         )

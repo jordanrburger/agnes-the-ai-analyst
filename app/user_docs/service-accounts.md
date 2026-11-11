@@ -95,12 +95,14 @@ groups are granted.
 - `read:data` reads data: queries, the catalog, table schemas and samples,
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
-- `write:sync-groups` lets a job keep the groups it owns: create and delete
-  them and set their members.
+- `write:own-groups` lets a job create owned groups and change the ones its
+  account owns: members and deletion.
+- `read:user-lookup` lets a job find the user id of a person by exact id,
+  email or linked identity.
 - `write:service-problems` lets a job tell every admin about a problem it
   cannot fix itself, such as a failed run.
 
-You cannot mint the last two yourself. They are [job rights](#job-rights):
+You cannot mint the last three yourself. They are [job rights](#job-rights):
 {{ brand }} puts them only on the token of one job run.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
@@ -133,8 +135,11 @@ Where your admin has turned on **App jobs**, the [jobs](/documentation/data-apps
 of an app bound to a service account can do a little more than read data.
 Tick **Job rights** when you create the account or with **Edit** on its page:
 
-- **Manage its own groups** (`write:sync-groups`): create and delete the
-  groups it owns and set their members.
+- **Manage its own groups** (`write:own-groups`): create owned groups that
+  only it changes, set their members and delete them. It can take any free
+  group name, and directory syncs skip its groups.
+- **Find users** (`read:user-lookup`): find the user id of a person by exact
+  id, email or linked identity, and nothing else about them.
 - **Report service problems** (`write:service-problems`): tell every admin
   in their inbox about a problem the job cannot fix itself.
 

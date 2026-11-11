@@ -1461,8 +1461,9 @@ narrow: RBAC still runs on the account's own grants.
 | Token scope | Admits |
 |---|---|
 | `read:data` | reads only (`GET`, plus `POST` on the query and scan endpoints) on the hosted-app read surface without the app's own tables and files: `/api/query`, the catalog, v2 catalog, scan, schema and sample, data downloads, metrics, glossary, read-only semantic-model members |
-| `write:sync-groups` | `/api/sync/groups` and below: a job keeps the sync groups it owns (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`): the hand-mint path refuses it, and the route also requires the caller to be a service account carrying it |
-| `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:sync-groups` |
+| `write:own-groups` | `/api/own-groups` and below: a job creates owned groups and changes the ones its account owns (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`): the hand-mint path refuses it, and the route also requires the caller to be a service account carrying it |
+| `read:user-lookup` | `POST /api/users/lookup` only: a job finds the user ids of active people by exact id, email or linked identity. A job right, server-minted only, like `write:own-groups` |
+| `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
 | `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
 
 Only `read:data` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
@@ -1478,8 +1479,8 @@ records it; revoking the token resolves the item).
 #### Job rights and the job run token
 
 A service account's job rights are the list `users.job_scopes` (JSONB,
-default empty), only values of `SERVER_MINTED_SCOPES`: `write:sync-groups`
-and `write:service-problems`. An admin sets them with `job_scopes` on `POST
+default empty), only values of `SERVER_MINTED_SCOPES`: `write:own-groups`,
+`read:user-lookup` and `write:service-problems`. An admin sets them with `job_scopes` on `POST
 /api/admin/service-accounts` and `PATCH /api/admin/service-accounts/{id}`
 (CLI `--job-right`, `--no-job-rights`; the **Job rights** checkboxes of the
 create and edit dialogs). They need the `data_app_jobs` switch (`409

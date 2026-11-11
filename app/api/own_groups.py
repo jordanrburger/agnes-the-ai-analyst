@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app import switches
+from app.auth.super_admin import is_reserved_group_name
 from app.auth.token_scopes import OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, job_audit_context, require_token_scope
 from src import owned_groups
 from src.audit_helpers import log_safe
@@ -63,6 +64,7 @@ def _not_found(group_id: str) -> HTTPException:
 
 
 manage_own_groups = require_token_scope(OWN_GROUPS_SCOPE)
+look_up_users = require_token_scope(USER_LOOKUP_SCOPE)
 
 
 @router.get("/api/own-groups", response_model=list[OwnGroup])
@@ -77,6 +79,10 @@ def create_own_group(payload: OwnGroupCreate, user: dict = Depends(manage_own_gr
     """Create an owned group this service account owns; 409 when a group of that name exists."""
     _guard_switch()
     name = payload.name.strip()
+    if is_reserved_group_name(name):
+        raise HTTPException(
+            status_code=409, detail={"code": "group_name_reserved", "message": f"The name {name!r} is reserved."}
+        )
     try:
         group = owned_groups.create(name, payload.description, user["id"], user, job_audit_context(user))
     except owned_groups.GroupNameTaken as exc:
@@ -129,7 +135,7 @@ def delete_own_group(group_id: str, user: dict = Depends(manage_own_groups)):
 
 
 @router.post("/api/users/lookup", response_model=UserLookupResult)
-def lookup_users(payload: UserLookup, user: dict = Depends(require_token_scope(USER_LOOKUP_SCOPE))):
+def lookup_users(payload: UserLookup, user: dict = Depends(look_up_users)):
     """Find active people by exact id, email or linked identity; returns their user ids only."""
     if not switches.switch_value(SERVICE_ACCOUNTS_V2_SWITCH):
         raise HTTPException(

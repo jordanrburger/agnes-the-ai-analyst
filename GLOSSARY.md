@@ -1322,9 +1322,9 @@ _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
 _Avoid_: Sync mode
 
-**Synced group**:
-A Group a service account keeps from another system through `/api/sync/groups`, read-only in the admin. Its name starts with the account's namespace `svc:<account id>:`, so only that account can create, fill or delete it, and row rules can match it by name. The admin may grant it tables.
-_Avoid_: account group, managed group
+**Owned group**:
+A Group with an owner, an admin or a service account, set when the group is created. Only the owner changes its members, its name or deletes it; another admin can only after confirming, and directory syncs never adopt or write it. Shown as "Owned by <owner>". An admin may grant it tables like any group.
+_Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
 
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.

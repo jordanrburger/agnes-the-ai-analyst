@@ -45,4 +45,4 @@ class UserLookupPgRepository:
         )
         with self._engine.connect() as conn:
             rows = conn.execute(statement, {**params, "values": values}).mappings().all()
-        return {r["k"]: r["id"] for r in rows if is_person(r)}
+        return {r["k"]: r["id"] for r in rows if is_person(dict(r))}
