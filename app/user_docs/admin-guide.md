@@ -246,9 +246,10 @@ What to know before you run them:
   cannot be reactivated.
 - **Running conversations stop.** A rename or a merge stops the person's
   running conversations; the conversations themselves are kept.
-- **Tokens after a merge.** The duplicate's personal access tokens, the
-  tokens of its agents that moved to the original, and its connected MCP
-  clients keep working, as the original account. The duplicate's web
+- **Tokens after a merge.** Unless the duplicate was already deactivated
+  (see below), the duplicate's personal access tokens, the tokens of its
+  agents that moved to the original, and its connected MCP clients keep
+  working, as the original account. The duplicate's web
   sessions end, and so do short-lived tokens tied to one of them, such as
   the token of a chat that was running. An agent that stayed with the
   duplicate (the report counts it as kept, for example because the original
@@ -258,11 +259,22 @@ What to know before you run them:
   reset, or an admin revoking its sessions) is revoked by the merge, so the
   merge does not bring it back; the report counts these in
   `oauth_tokens_revoked`, and the client gets a new one by refreshing.
-  When the duplicate was already deactivated before the merge, the merge
-  revokes all of its tokens instead (personal access and agent tokens, MCP
-  access and refresh tokens, unused setup tokens), so they do not come back
-  as the original; the report counts them in
-  `deactivated_credentials_revoked`.
+- **A duplicate that was already deactivated.** A merge never brings back
+  what deactivating it ended. It revokes all of the duplicate's tokens
+  (personal access and agent tokens, MCP access and refresh tokens, unused
+  setup tokens). Its phone channel is not carried over: its phone numbers,
+  its phone PIN (locked) and pending phone enrolments stay on the
+  deactivated account, so a call from its number is not recognised as the
+  original. Its agents (other than its default agent) move to the original
+  but are paused, so their schedules and triggers do not start again by
+  themselves; resume them when you are ready. The report counts these in `deactivated_credentials_revoked`
+  and `agents_paused`.
+- **Links to outside identities move to the original, by design**, also
+  when the duplicate was deactivated. Its single sign-on identity and its
+  Telegram and Teams links move; when both accounts have one, the more
+  recently used one ends up on the original. Its Slack link moves unless the
+  original already has one. Check `identity_swaps` and `user_fields` in the
+  dry run before you merge.
 - **Conversations both accounts took part in.** The original stays, or
   becomes again, a participant, and the duplicate's participation ends.
 - **Reading the merge report.** Per column, the merge report counts the rows

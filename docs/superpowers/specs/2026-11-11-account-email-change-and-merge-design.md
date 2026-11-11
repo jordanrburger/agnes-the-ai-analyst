@@ -472,11 +472,19 @@ Where the build deviated from this design:
   the merge does not bring back a token those had ended; the report and the
   audit row count them (`oauth_tokens_revoked`). Refresh tokens are left
   alone, as revoking sessions leaves them.
-- When the merged account was already deactivated before the merge (which
-  revokes nothing and relies on `active`), the merge revokes all its live
-  credentials before the rows move: personal access and agent tokens, MCP
-  OAuth access and refresh tokens, unused MCP authorization codes and setup
-  tokens; the report counts them per table (`deactivated_credentials_revoked`).
+- A merge never brings back what an admin ended. When the merged account
+  was already deactivated before the merge (which revokes nothing and relies
+  on `active`), the merge, before the rows move, revokes all its live
+  credentials (personal access and agent tokens, MCP OAuth access and
+  refresh tokens, unused MCP authorization codes and setup tokens), locks its
+  phone PIN and expires its pending phone enrolments, and leaves its phone
+  numbers, PIN and enrolments on the deactivated account (excluded from the
+  move and listed in `kept_by_policy`), so caller ID cannot authenticate as
+  the survivor; the report counts these per table
+  (`deactivated_credentials_revoked`). Its agents, except its default agent,
+  move but are paused through `agent_pauses` (`agents_paused`). With an
+  active duplicate all of these move as before. Links to outside identities
+  (SSO, Slack, Telegram, Teams) move to the survivor in both cases, by design.
 - A personal access token, an agent token of an agent that moved, and an MCP
   OAuth access token of a merged account, including the chat-session token
   the kai bridge caches, resolve to the survivor under one narrow resolver
