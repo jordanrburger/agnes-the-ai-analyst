@@ -6006,6 +6006,26 @@ those capabilities are bound to a different document/version. Rich inline
 HTML, CSS, JavaScript, SVG and data images remain supported. Page-specific
 live-data capabilities require a separate author/version/review contract.
 
+**Page links in HTML documents.** Every reader
+route that streams a stored document passes it through
+`artifacts_reader._linked`, which runs `page_links.rewrite_stream` for a
+`markdown` version and for an `html` one: the
+homepage, its numbered versions, the review and embed documents and HTML
+Pages. The rewrite is opt-in per document: it starts only when
+`<meta name="agnes-page-links" content="<16 hex>">` appears in the first
+16 KiB, and then replaces only exact markers carrying that nonce,
+`<a href="agnes-page:<ref>" data-agnes-page="<ref>" data-agnes-n="<nonce>">`
+(optionally ` title="…"`) up to `</a><!--/agnes-page:<nonce>-->`, with the
+target's current reader URL from `PageLinkResolver`, or a `<span>` when the
+target is not a live page. So a document without the meta is served
+unchanged, and the link
+follows `rotate-link` because the URL is resolved at read time. Backlinks
+come from the Markdown companion as before (`artifact_revision_links`), so
+an HTML page's links count once the companion carries the same
+`agnes-page:` targets. The author chooses the nonce; a forged marker can only
+link the author's own document to a page of the same artifact. The `raw`
+route stays as published.
+
 ### Spaces
 
 With `artifact_knowledge_spaces` enabled, an ordinary artifact can be an

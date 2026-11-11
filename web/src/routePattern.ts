@@ -50,6 +50,18 @@ export function templateParams(
   return params
 }
 
+export function isServerPath(pathname: string, serverPath: string): boolean {
+  return decodeEscapes(pathname) === serverPath
+}
+
+const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true })
+
+function decodeEscapes(path: string): string {
+  return path.replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
+    UTF8.decode(Uint8Array.from(run.slice(1).split('%'), (hex) => parseInt(hex, 16))),
+  )
+}
+
 export type ServerRoute = {
   path: string
   spa: boolean

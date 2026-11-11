@@ -528,6 +528,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     ),
     "/api/data-apps/{slug}/alerts/test": ("app alerts test", "data_app_alerts_test"),
     "/api/data-apps/{slug}/alerts/deliveries": ("app alerts log", "data_app_alerts_deliveries"),
+    "/api/data-apps/{slug}/jobs": ("app jobs list", "data_app_jobs_list"),
+    "/api/data-apps/{slug}/jobs/{name}/runs": ("app jobs run", "data_app_job_run"),
+    "/api/data-apps/{slug}/jobs/{name}/runs/{run_id}": ("app jobs show", "data_app_job_runs"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
@@ -1699,10 +1702,6 @@ _EXEMPT: dict[str, str] = {
         "`agnes cos rule`; an agent captures a rule through `remember_standing_instruction`, which keeps its own "
         "confirmation step"
     ),
-    "/api/v1/conversational-agents": (
-        "only a verified human turn inside an owner agent session may create through this route, so it is "
-        "MCP-only (`create_agent_from_conversation`); people create directly with `agnes agent create`"
-    ),
     "/api/v1/own-settings": (
         "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
         "(`my_settings_get`, `my_settings_update`); a CLI or a person token is refused "
@@ -2563,6 +2562,12 @@ _EXEMPT: dict[str, str] = {
         "class as the credential-provisioning writes above, since deactivating "
         "is what makes the account's already-minted PATs stop authenticating, "
         "and the GET lists those tokens with where they were last used"
+    ),
+    "/api/admin/service-accounts/{service_account_id}/bound-apps": (
+        "UI support for the service account's Deactivate and Delete dialogs "
+        "(TEAG-1344 W11c): the same bound apps `agnes admin service-account show` "
+        "already lists, served without the service accounts v2 gate so the web "
+        "warning works while only Service apps is on"
     ),
     "/api/sync/groups": (
         "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "

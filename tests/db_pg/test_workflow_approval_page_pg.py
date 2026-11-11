@@ -15,7 +15,6 @@ from tests.db_pg.test_workflow_actions_pg import (
     _bindings,
     _client,
     _ctx,
-    _invocation,
     _plan,
 )
 from tests.db_pg.test_workflows_pg import (  # noqa: F401

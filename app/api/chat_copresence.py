@@ -206,6 +206,11 @@ def invite(
     # closed — so a case-variant invite would look like it worked and then 403
     # the invitee on every single operation.
     invitee_email = inv_row["email"]
+    if inv_user_id == user["id"]:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invitee_is_you", "message": "You can't invite yourself to your own chat."},
+        )
     if not can_access(inv_user_id, ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(403, "invitee lacks chat access")
     session_audience.mark_shared(session_id, user["id"])

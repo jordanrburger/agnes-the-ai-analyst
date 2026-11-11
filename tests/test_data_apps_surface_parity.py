@@ -121,6 +121,14 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "app deployments note",
         "data_app_deployment_note",
     ),
+    "jobs_list": ("GET /api/data-apps/{slug}/jobs", "app jobs list", "data_app_jobs_list"),
+    "jobs_run": ("POST /api/data-apps/{slug}/jobs/{name}/runs", "app jobs run", "data_app_job_run"),
+    "jobs_runs": ("GET /api/data-apps/{slug}/jobs/{name}/runs", "app jobs runs", "data_app_job_runs"),
+    "jobs_run_show": (
+        "GET /api/data-apps/{slug}/jobs/{name}/runs/{run_id}",
+        "app jobs show",
+        "data_app_job_runs",
+    ),
 }
 
 UI_SURFACE: dict[str, tuple[str, str]] = {
@@ -177,6 +185,10 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "deployments_approve": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
     "deployments_note": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
     "deployments_unapprove": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
+    "jobs_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-jobs-panel"),
+    "jobs_run": ("web/src/routes/apps/detail.$slug.tsx", "dda-jobs-panel"),
+    "jobs_runs": ("web/src/routes/apps/detail.$slug.tsx", "dda-job-runs"),
+    "jobs_run_show": ("web/src/routes/apps/detail.$slug.tsx", "dda-job-run-detail"),
 }
 
 EXEMPT_ROUTES: dict[str, str] = {

@@ -3123,6 +3123,15 @@ FIELDS: dict[str, _Field] = {
         "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
+    "features.product_events_access_denials": {
+        "label": "Report why a table was refused",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "A refused table read is reported with the reason and the next step, so the product events show "
+        "where people are blocked. Needs product events turned on. Off by default.",
+        "control": "toggle",
+    },
     "features.admin_queue_skips_linked_reports": {
         "label": "Leave reports sent to the support tracker out of Needs you",
         "area": "integrations",
@@ -4665,8 +4674,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI or "
-        "OpenAI-compatible named provider lists runs them all on that provider as one fixed model, while Copilot on named "
+        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI, "
+        "OpenAI-compatible or Google Cloud (Vertex) named provider lists runs them all on that provider as one fixed model, while Copilot on named "
         "providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each turn; "
         "an agent's pinned model wins.",
     },
@@ -4683,8 +4692,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an OpenAI or "
-        "OpenAI-compatible named provider lists runs it all on that provider as one fixed model, while Copilot on "
+        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an OpenAI, "
+        "OpenAI-compatible or Google Cloud (Vertex) named provider lists runs it all on that provider as one fixed model, while Copilot on "
         "named providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each "
         "turn; an agent's pinned model wins.",
     },
@@ -4721,7 +4730,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the light Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+        "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat while "
+        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
+        "attempt; an agent's pinned model wins.",
     },
     "chat.copilot.routing.light.reasoning_effort": {
         "label": "Copilot light reasoning effort",
@@ -4729,7 +4741,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Reasoning effort for the light Copilot tier: low, medium, high or max. "
+        "help": "Reasoning effort for the light Copilot tier: low, medium, high or max; low, medium or high for "
+        "a named provider's model, where unset uses the provider's own. "
         "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "chat.copilot.routing.standard.model": {
@@ -4738,7 +4751,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the standard Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+        "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat while "
+        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
+        "attempt; an agent's pinned model wins.",
     },
     "chat.copilot.routing.standard.reasoning_effort": {
         "label": "Copilot standard reasoning effort",
@@ -4746,7 +4762,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Reasoning effort for the standard Copilot tier: low, medium, high or max. "
+        "help": "Reasoning effort for the standard Copilot tier: low, medium, high or max; low, medium or high for "
+        "a named provider's model, where unset uses the provider's own. "
         "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "chat.copilot.routing.heavy.model": {
@@ -4755,7 +4772,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the heavy Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+        "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat while "
+        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
+        "attempt; an agent's pinned model wins.",
     },
     "chat.copilot.routing.heavy.reasoning_effort": {
         "label": "Copilot heavy reasoning effort",
@@ -4763,7 +4783,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Reasoning effort for the heavy Copilot tier: low, medium, high or max. "
+        "help": "Reasoning effort for the heavy Copilot tier: low, medium, high or max; low, medium or high for "
+        "a named provider's model, where unset uses the provider's own. "
         "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "access_policies.native_preview_enabled": {
@@ -5531,6 +5552,16 @@ FIELDS: dict[str, _Field] = {
         "queries in one call, limited to what the person it works for may see.",
         "control": "toggle",
     },
+    "features.data_app_jobs": {
+        "label": "App jobs",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Commands an app's agnes-config/jobs.json declares run on their schedule in one-off containers "
+        "started from the app's deployed code; the app's owner, Collaborators and admins can start one by hand and "
+        "read each run's state and output. Off stops new runs; running ones are still finished and cleaned up.",
+        "control": "toggle",
+    },
     "features.data_app_service_identity": {
         "label": "Service apps",
         "area": "integrations",
@@ -6012,9 +6043,9 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI or OpenAI-compatible named "
-        "provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
-        "provider's key and, for a compatible service, an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI, OpenAI-compatible or Google "
+        "Cloud (Vertex) named provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
+        "provider's key and, for a compatible service, an allowed address. The three Copilot tiers take such models too. Fast replies and background runs stay on Claude. Off by "
         "default.",
     },
     "features.chat_durable_turns": {

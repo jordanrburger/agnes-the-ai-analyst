@@ -37,6 +37,7 @@ wkRuntime -> apiDataAppTables "data-app-tables-rebuild runs the owed view rebuil
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
 wkRuntime -> apiJiraConnector "jira-refresh updates _meta; jira-org-refresh rebuilds organizations" "in-process"
 wkRuntime -> apiNotify "admin-queue-notifications, sharepoint-crawl-watch and service-account-token-expiry" "in-process"
+wkRuntime -> appsRunner "data-app-jobs-due starts, polls, stops and removes App job containers" "HTTP"
 
 wkProductJobs -> gwChatManager "Runs the agent turn on the live ChatManager" "in-process"
 wkProductJobs -> gwAgentExchanges "Posts exchange status notes, wakes waiting tasks and delivers finished handoffs in agent-task-sweep" "in-process"

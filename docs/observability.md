@@ -517,7 +517,14 @@ Two honesty markers, both load-bearing:
   a floor. A cache-blind zero read as a measurement is exactly the mistake
   this endpoint exists to prevent.
 - **`priced_as`** per row states the four rates used, so any figure here can
-  be re-derived rather than taken on trust.
+  be re-derived rather than taken on trust. A streamed completion cut before
+  the provider's closing usage frame (a stopped turn, status `incomplete`, or
+  a stream the upstream ended with an error) prices the recorded
+  `completion_chars` at one token per four characters and says so with
+  `output_tokens_estimated: true`. `completion_chars` is the size of the
+  serialized completion, so the estimate runs slightly high, most on a very
+  short answer. A provider-reported count that is higher wins and carries no
+  such flag.
 
 The same rows carry the session's **measured LLM latency**: `llm_calls`,
 `llm_duration_ms` and `llm_ttfb_ms` are the number of completions the

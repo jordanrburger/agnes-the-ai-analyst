@@ -12,7 +12,6 @@ Mirrors the Postgres siblings' single-``engine.begin()`` wrapping:
 
 from __future__ import annotations
 
-import duckdb
 import pytest
 
 from src.db import get_system_db

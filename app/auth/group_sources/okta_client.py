@@ -63,6 +63,7 @@ class OktaMember:
     id: str
     login: str
     email: str
+    status: str
 
 
 @dataclass(frozen=True)
@@ -309,6 +310,7 @@ class OktaClient:
                 id=str(raw["id"]),
                 login=str(raw["profile"]["login"]).lower(),
                 email=str(raw["profile"].get("email") or "").lower(),
+                status=str(raw.get("status") or ""),
             ),
             "too_many_members",
         )

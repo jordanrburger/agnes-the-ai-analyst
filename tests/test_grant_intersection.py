@@ -9,7 +9,6 @@ def conn(e2e_env):
     # JWT_SECRET_KEY. get_system_db() migrates a fresh DB to SCHEMA_VERSION.
     from src.db import get_system_db
     from src.repositories.users import UserRepository
-    from src.repositories.user_groups import UserGroupsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
     c = get_system_db()
     users = UserRepository(c)
@@ -66,7 +65,6 @@ def test_intersection_two_non_admins_overlap(conn):
 def test_intersection_admin_plus_nonadmin_is_nonadmin_set(conn):
     from src.grant_intersection import compute_grant_intersection
     # give admin the SAME packages ua holds, so intersection == ua's set
-    from src.repositories.user_groups import UserGroupsRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
     admin_gid = conn.execute(
         "SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]

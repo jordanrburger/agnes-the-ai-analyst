@@ -389,7 +389,7 @@ RULES: tuple[Rule, ...] = (
         State.RELEASE_CUT_ARMED,
         Verdict.ACT,
         lambda s, now: s.release_cut and s.auto_merge_since is not None and s.queued_since is None,
-        "A release cut with auto-merge armed. A cut is queued by a person, never by armed auto-merge, which a "
+        "A release cut with auto-merge armed. A cut is queued with gh pr merge, never by armed auto-merge, which a "
         "force-push would inherit. Disarm it: gh pr merge {n} --disable-auto",
         author_can_clear=False,
     ),
@@ -425,10 +425,15 @@ RULES: tuple[Rule, ...] = (
         Verdict.ESCALATE,
         lambda s, now: s.release_cut and s.ejection is not None,
         "The merge queue took release cut #{n} out ({ejection}). Read the merge-group run: gh run list --workflow "
-        "ci.yml --event merge_group --limit 5. A cut goes back in by a person's hand, never by armed auto-merge. "
+        "ci.yml --event merge_group --limit 5. A cut goes back in by gh pr merge, never by armed auto-merge: the release orchestrator "
+        "(agnes-release) requeues a back-merge from release-branch-cut.yml itself, except after a manual or unknown "
+        "removal, which is a person's decision like any other cut. "
         + TELL
-        + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood, queue it again "
-        "with gh pr merge {n} --merge.'",
+        + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood, its required checks are "
+        "green and, after a failed-checks ejection, an ejection-retest started after it passed (queueing without one "
+        "makes the re-entry guard take it out and re-run its CI; the queue-retry label applies when another queued PR "
+        "caused it), queue it with gh pr merge {n} --merge --match-head-commit <approved sha> (with checks "
+        "pending, gh pr merge arms auto-merge instead).'",
         author_can_clear=False,
     ),
     Rule(
@@ -645,9 +650,11 @@ RULES: tuple[Rule, ...] = (
         State.RELEASE_CUT_TO_QUEUE,
         Verdict.ESCALATE,
         lambda s, now: s.release_cut and s.auto_merge_since is None and s.queued_since is None,
-        "A release cut, approved and green. A person queues it, never armed auto-merge: "
+        "A release cut, approved and green. Queue it with gh pr merge {n} --merge --match-head-commit <approved sha> "
+        "once the approval names the current head, never armed auto-merge. The release orchestrator (agnes-release) queues a back-merge from "
+        "release-branch-cut.yml itself; a person queues any other cut: "
         + TELL
-        + "'Release cut PR #{n} is ready; queue it with gh pr merge {n} --merge.'",
+        + "'Release cut PR #{n} is ready; queue it with gh pr merge {n} --merge --match-head-commit <approved sha>.'",
         author_can_clear=False,
     ),
     Rule(

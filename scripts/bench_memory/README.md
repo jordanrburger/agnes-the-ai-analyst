@@ -269,7 +269,10 @@ then works through items one at a time, clearing its notebook between items.
   variable. No new configuration is introduced.
 - Free ports 8765, 5435, 3000 and 8600 on 127.0.0.1. A second stack from another checkout sets `BENCH_PREFIX` (default
   `agnes-bench`, the container-name prefix) and `BENCH_AGNES_PORT`, `BENCH_PG_PORT`, `BENCH_ENGINE_PORT` and
-  `BENCH_GATEWAY_PORT` on every `stack.sh` call, and then runs next to the first.
+  `BENCH_GATEWAY_PORT` on every `stack.sh` call, and then runs next to the first. Its files live under
+  `.bench-runs/<prefix>/` (`instance/`, `ui-engine/`) and its pnpm store in the `<prefix>-pnpm-store` volume, so `reset`
+  and `down` of one stack never touch the other; pass `--instance-dir .bench-runs/<prefix>/instance` to the harness. The
+  default prefix keeps `.bench-runs/instance/` and `.bench-runs/ui-engine/`.
 
 ## Run it
 

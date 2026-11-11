@@ -62,6 +62,7 @@ EXCLUDED_FROM_SWEEP = {
     "facts_extract_since": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
     "product_events_unfinished_turns": "has no surface of its own: it only adds events to the product events stream, which is off on the shared instance",
+    "product_events_access_denials": "has no surface of its own: it only adds events to the product events stream, which is off on the shared instance",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
     "data_app_owner_alerts": "its surface is an alerts section of one existing hosted app, and the shared instance has none",
@@ -380,6 +381,7 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "data_app_jobs": SweptFlag(("features", "data_app_jobs")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
