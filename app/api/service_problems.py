@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app import switches
-from app.auth.token_scopes import SERVICE_PROBLEMS_PATH, SERVICE_PROBLEMS_SCOPE, require_token_scope
+from app.auth.token_scopes import SERVICE_PROBLEMS_PATH, SERVICE_PROBLEMS_SCOPE, job_audit_context, require_token_scope
 from app.services import service_problems as problems_service
 from app.services.service_problems import InvalidProblems, Problem
 
@@ -69,6 +69,11 @@ def report_service_problems(
             user_id=user["id"],
             action="service_problem.report",
             resource=f"service_account:{user['id']}",
-            params={"new": report.new, "handled": report.handled, "open": len(report.open)},
+            params={
+                "new": report.new,
+                "handled": report.handled,
+                "open": len(report.open),
+                **job_audit_context(user),
+            },
         )
     return ServiceProblemsResult(open=report.open, new=report.new, handled=report.handled)

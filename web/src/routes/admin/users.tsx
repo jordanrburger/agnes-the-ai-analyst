@@ -75,6 +75,7 @@ function AdminUsersRoute() {
   const client = useMemo(() => adminUsersApi(api), [api])
   const accountsClient = useMemo(() => serviceAccountApi(api), [api])
   const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
+  const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
 
   const [searchText, setSearchText] = useState('')
@@ -95,7 +96,7 @@ function AdminUsersRoute() {
   const [inviteError, setInviteError] = useState<string | null>(null)
   const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
   const endingPerson = deactivating ?? deleting
-  const personApps = useBoundApps(accountsClient.get, endingPerson?.id ?? null, accountsV2)
+  const personApps = useBoundApps(accountsClient.boundApps, endingPerson?.id ?? null)
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
@@ -518,7 +519,7 @@ function AdminUsersRoute() {
         onCancel={() => setDeactivating(null)}
         onConfirm={() => deactivating && setActive.mutate({ user: deactivating, active: false })}
       >
-        {deactivating && <BoundAppsWarning query={personApps.query} action="Deactivating" />}
+        {deactivating && <BoundAppsWarning bound={personApps} action="Deactivating" />}
       </ConfirmAction>
       <ConfirmAction
         open={resetting !== null}
@@ -541,7 +542,7 @@ function AdminUsersRoute() {
         onCancel={() => setDeleting(null)}
         onConfirm={() => deleting && remove.mutate({ user: deleting, withSyncGroups: false })}
       >
-        {deleting && <BoundAppsWarning query={personApps.query} action="Deleting" />}
+        {deleting && <BoundAppsWarning bound={personApps} action="Deleting" />}
       </ConfirmAction>
       <ConfirmAction
         open={deletingSyncGroups !== null}
@@ -558,8 +559,7 @@ function AdminUsersRoute() {
       />
       <DeactivateAccountDialog
         account={deactivatingAccount}
-        load={accountsClient.get}
-        checkApps={accountsV2}
+        loadApps={accountsClient.boundApps}
         busy={toggleAccount.isPending}
         onCancel={() => setDeactivatingAccount(null)}
         onConfirm={() =>
@@ -589,6 +589,7 @@ function AdminUsersRoute() {
         busy={createAccount.isPending}
         error={createError}
         accountsV2={accountsV2}
+        jobsEnabled={jobsEnabled}
         groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}

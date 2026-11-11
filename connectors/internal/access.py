@@ -1757,6 +1757,15 @@ def _materialisation_cap_error(table: InternalTable) -> InternalAccessError:
     )
 
 
+def _raise_if_over_materialisation_cap(pg, table: InternalTable, where_clause: str) -> None:
+    source = f"{quote_ident(table.source_table)} {where_clause}"
+    rows = pg.exec_driver_sql(
+        f"SELECT count(*) FROM (SELECT 1 FROM {source} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}) AS capped"
+    ).scalar_one()
+    if rows > _PG_MATERIALIZE_ROW_CAP:
+        raise _materialisation_cap_error(table)
+
+
 def _internal_copy_error(exc: Exception) -> Exception:
     if getattr(getattr(exc, "orig", None), "sqlstate", None) == _PG_QUERY_CANCELED_SQLSTATE:
         return duckdb.InterruptException(interrupted_reason())
@@ -1975,6 +1984,10 @@ def _materialized_internal_duckdb(
             _internal_copy_slots.acquire(_seconds_until(give_up_at))
             holds_slot = True
             with engine.connect() as pg:
+                if not empty_copy:
+                    for table_id in to_copy:
+                        _bound_pg_statements(pg, give_up_at)
+                        _raise_if_over_materialisation_cap(pg, INTERNAL_TABLES_BY_ID[table_id], where_clauses[table_id])
                 for table_id in to_copy:
                     table, _, _, select_list = source_of(pg, table_id)
                     _copy_rows_from_pg(

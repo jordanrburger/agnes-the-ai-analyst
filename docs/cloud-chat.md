@@ -194,7 +194,12 @@ was cut), each chart as an inline PNG (`app/chat/chart_image.py` at zoom 1,
 quantised to 32 colours, sent as a `data:` URL of at most 18,000 bytes, else
 the chart's text rendering), code in a `CodeBlock` with a monospace fallback for
 mobile, the suggested questions as `messageBack` buttons that send the question
-back as an ordinary message, and an "Open in web chat" button. One card stays
+back as an ordinary message, and an "Open in web chat" button. A button's data carries
+`agnes_prompt` with the session ID, so a click counts as addressed to the bot (in a
+channel it has no mention) and is refused privately when the clicker's current session
+in that conversation is a different one (someone else's thread, or a session `new`
+replaced), as the Slack bot refuses a foreign or stale prompt. A text answer links to
+the web chat once per turn. One card stays
 under 26,000 bytes of UTF-8 JSON including the image and 38,000 bytes of UTF-16
 without it, below the 28 KB webhook limit and the 40 KB bot figure Microsoft
 gives; a longer answer is split across several cards by element, and the
@@ -207,10 +212,24 @@ channel, so a mention in a channel is acknowledged the way the Slack bot's :eyes
 message of the answer, and the note is deleted if no answer follows. A redelivered activity posts no
 second note (a `teams:ack:` lease on its ID). When the session is owned by another gateway, the
 message is forwarded and the note deleted, so that answer arrives without one. A message that waits for its
-session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) before the bot asks for a resend.
+session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) for the bot's own sink to be
+seated on the session, and gives up early when `attach()` ends without seating it; the question
+is sent only once the sink is seated, so an early answer cannot miss it. Sink setup is
+serialized per chat, and a sink that never seated is closed so a late seat posts nothing.
 It sends one
 nudge with a link to the chat on the web when a tool approval, a question or the
-tool-call budget needs an answer (the sink takes no part in approvals). When the
+tool-call budget needs an answer (the sink takes no part in approvals): the nudge
+names the command, the plan or the change preview and the questions, as the Slack
+bot's does, and the outcome is reported in words once decided. In a channel or a
+group chat the budget nudge asks for a mention with `continue`, since a plain reply
+does not reach the bot. A sender-limit refusal of a message the bot is sending is
+explained by the handler in a private note, so the sink drops that error frame while the
+send runs (`explaining_limits`); a refusal outside it still reaches the conversation. `stop` (or `/stop`) cancels the
+running turn through `ChatManager.cancel`, which forwards to the owning gateway.
+On `done`, files the run produced are posted as signed download links in a personal
+chat (`app/chat/session_file_delivery.py`, surface `teams`), and only counted with a
+link to the web chat in a shared one; a `teams:file:` lease per conversation and file
+keeps a re-attached sink from announcing them again. When the
 webhook lands on a gateway that does not own the session, the message is
 forwarded with a `reply_origin` (`{"kind": "teams", "service_url", "conversation_id"}`);
 the owner builds the sink through `app/chat/reply_origins.py`, which maps a
@@ -2489,11 +2508,35 @@ chat:
   conversation that is already open moves to the model with its next message,
   and back to automatic model tiers once the setting names a Claude model
   again.
-- **What stays on Claude.** Everything else on the Copilot engine, through
-  `chat.llm.provider`: automatic model tiers, fast replies and background
-  runs. So does a pinned Claude model the engine serves itself, even when a
-  named provider lists the same id, and a model two providers list is served
-  by neither.
+- **Automatic model tiers on named providers' models.** The three tiers,
+  `chat.copilot.routing.light.model`, `standard.model` and `heavy.model`, take
+  such a model too. A conversation with no pinned model whose kind has no
+  fixed model (the two settings above left on a Claude model) then runs on
+  the tiers exactly as it does on Claude: it starts on the light tier, the
+  model asks for a higher tier before harder work, and the broker picks the
+  tier's model for each call, ties the call to the conversation's active turn
+  and counts tier changes against `chat.copilot.routing.max_changes`. The
+  three tiers are all Claude models or all named providers' models that speak
+  one wire: `openai_compat` and `vertex` providers share Chat Completions and
+  can be combined, an `openai` provider (Responses) only with itself. A tier's
+  `reasoning_effort` (`low`, `medium` or `high`) is sent with that tier's
+  calls; without it the provider's own `reasoning_effort` applies, and with
+  neither the call carries no effort. The Copilot runtime builds every
+  request for the light tier's model and the broker changes only the model
+  and the effort, so choose tiers whose models take the same request, such
+  as models of one family (`gpt-5.4-mini` with `gpt-5.4`,
+  `gemini-3-flash-preview` with `gemini-3.1-pro-preview`). The light model
+  must itself accept what the runtime sends: OpenAI refuses `gpt-5.4-nano`
+  there (`400`, a tool the model lacks). A sandbox reaches a tier's model
+  only through its tier: on the provider route the request must name the
+  light tier's model and carry the tier (`403 model_not_allowed` without it),
+  a tier sent on a route of another wire is `403 copilot_routing_unavailable`,
+  and the Claude path refuses such a conversation (`403 model_not_allowed`).
+- **What stays on Claude.** Fast replies and background runs, through
+  `chat.llm.provider`; both are off while the tiers are not Claude models. So
+  does a pinned Claude model the engine serves itself, even when a named
+  provider lists the same id, and a model two providers list is served by
+  neither.
 - **The wire.** It follows the provider's kind; an admin does not choose it.
   An `openai_compat` provider is spoken to with the OpenAI Chat Completions
   API: the in-sandbox Copilot runtime sends `POST /chat/completions` to the
@@ -2578,7 +2621,8 @@ chat:
   with `copilot_model_providers` or `llm_model_routing` off
   (`copilot_model_providers_required`), with `inprocess_llm_runtime` off
   while the model comes from an `openai` provider (the same code), on a model
-  no provider lists
+  no provider lists, or with tiers that mix Claude and named providers'
+  models or two wires
   (`copilot_policy_invalid`), or by removing the model from its provider
   (`ai_provider_model_still_default`). An instance file edited by hand into
   that state still starts chat, and every turn with no pinned model then fails
@@ -2661,7 +2705,9 @@ return to light for routine work. The internal `request_model_tier` tool
 selects a tier for the next provider request within the same native turn;
 it neither starts another user turn nor repeats a completed business tool.
 It adds no separate classifier inference. The default tier settings under
-`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high.
+`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high;
+the tiers can be named providers' models instead, see
+[a named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
 All requests retain adaptive thinking and the native message history,
 including opaque signed thinking blocks. An explicit agent model disables
 automatic choice. The maximum number of accepted tier requests is eight
@@ -3168,11 +3214,13 @@ The selected Docker/Copilot lightweight policy covers genuinely fresh ordinary
 chats and main agent conversations, alongside topics. Existing adaptive sessions
 are not converted into a fixed role. Ownership, privacy, model-pin,
 audience, profile and durable-turn checks still apply on every turn.
-A conversation on this policy leaves it when it gets one fixed model: its
-agent is given a pinned model, or `chat.copilot.conversation.model` names a
-[named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
-Its executor is then retired and replaced before the next turn, and the
-conversation continues on that model.
+A conversation on this policy leaves it when it gets one fixed model or the
+tiers stop being Claude models: its agent is given a pinned model,
+`chat.copilot.conversation.model` names a
+[named provider's model](#llm-provider-a-named-providers-model-copilot-engine),
+or the automatic model tiers are set to named providers' models. Its executor
+is then retired and replaced before the next turn, and the conversation
+continues on that model or those tiers.
 
 Eligible selected Copilot conversations can create one owned empty
 conversation on deliberate opening and prepare its Docker executor

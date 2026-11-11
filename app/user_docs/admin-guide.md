@@ -801,7 +801,13 @@ ignored:
   model** (agent runs without a person) in the **Chat** group. Those
   conversations then use that one model: {{ brand }} does not switch models
   during a reply, and quick first replies and background runs are off for
-  them. With both set, chat needs no Claude provider.
+  them. With both set, chat needs no Claude provider. To let {{ brand }}
+  switch between a cheaper and a stronger model during a reply instead, leave
+  those two as they are and enter named providers' models as **Copilot light
+  model**, **Copilot standard model** and **Copilot heavy model**. All three
+  must come from providers of one kind: OpenAI on its own, or
+  OpenAI-compatible and Google Cloud (Vertex) providers together. Quick first
+  replies and background runs are off then too.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade or fallbacks without a route, a cascade or fallback onto a model

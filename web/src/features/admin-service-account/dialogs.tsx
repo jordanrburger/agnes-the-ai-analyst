@@ -24,10 +24,11 @@ import { pluralize } from '../../patterns/pluralize'
 import { AppLink } from '../../patterns/AppLink'
 import { ErrorLine, FormDialog } from '../admin-users/dialogs'
 import type { AdminGroup, CreatedToken, ServiceAccount, TokenKind } from '../admin-users/types'
-import { accountName, activeTokens, boundAppHref, scopeWords } from './sections'
+import { JOB_RIGHT_WORDS, accountName, activeTokens, boundAppHref, scopeWords } from './sections'
 import {
   READ_DATA_SCOPE,
   type AccountChange,
+  type AccountBoundApp,
   type MintRequest,
   type NewServiceAccount,
   type ServiceAccountDetail,
@@ -124,6 +125,52 @@ function OwnerGroupField({
   )
 }
 
+const JOB_RIGHTS: { scope: string; label: string; description: string }[] = [
+  {
+    scope: 'write:sync-groups',
+    label: JOB_RIGHT_WORDS['write:sync-groups'],
+    description: 'Create and delete the groups it owns and set their members.',
+  },
+  {
+    scope: 'write:service-problems',
+    label: JOB_RIGHT_WORDS['write:service-problems'],
+    description: "Tell every admin in their inbox when the app's sync fails.",
+  },
+]
+
+function JobRightsField({
+  value,
+  onChange,
+}: {
+  value: string[]
+  onChange: (value: string[]) => void
+}) {
+  return (
+    <FormGroup>
+      <Label>Job rights</Label>
+      {JOB_RIGHTS.map((right) => (
+        <Checkbox
+          key={right.scope}
+          checked={value.includes(right.scope)}
+          description={right.description}
+          onCheckedChange={(on) =>
+            onChange(
+              on === true
+                ? [...value.filter((scope) => scope !== right.scope), right.scope].sort()
+                : value.filter((scope) => scope !== right.scope),
+            )
+          }
+        >
+          {right.label}
+        </Checkbox>
+      ))}
+      <FormGroup.Help>
+        Only the jobs of apps bound to this account get these, on each run's own token.
+      </FormGroup.Help>
+    </FormGroup>
+  )
+}
+
 function PurposeField({
   id,
   value,
@@ -159,6 +206,7 @@ export function CreateServiceAccountDialog({
   busy,
   error,
   accountsV2,
+  jobsEnabled = false,
   groups,
   onCancel,
   onSubmit,
@@ -167,6 +215,7 @@ export function CreateServiceAccountDialog({
   busy: boolean
   error: string | null
   accountsV2: boolean
+  jobsEnabled?: boolean
   groups: GroupsState
   onCancel: () => void
   onSubmit: (body: NewServiceAccount) => void
@@ -177,8 +226,10 @@ export function CreateServiceAccountDialog({
   const [purpose, setPurpose] = useState('')
   const [owner, setOwner] = useState<string | null>(null)
   const [ownGroup, setOwnGroup] = useState(true)
+  const [jobRights, setJobRights] = useState<string[]>([])
   useEffect(() => {
     if (open) {
+      setJobRights([])
       setName('')
       setSlug('')
       setSlugTouched(false)
@@ -194,6 +245,7 @@ export function CreateServiceAccountDialog({
       ...(accountsV2 && purpose.trim() ? { purpose: purpose.trim() } : {}),
       ...(accountsV2 && owner ? { owner_group_id: owner } : {}),
       ...(accountsV2 ? { create_group: ownGroup } : {}),
+      ...(jobsEnabled && jobRights.length > 0 ? { job_scopes: jobRights } : {}),
     })
   return (
     <FormDialog
@@ -259,6 +311,7 @@ export function CreateServiceAccountDialog({
           </Checkbox>
         </>
       )}
+      {jobsEnabled && <JobRightsField value={jobRights} onChange={setJobRights} />}
       <ErrorLine message={error} />
     </FormDialog>
   )
@@ -267,6 +320,7 @@ export function CreateServiceAccountDialog({
 export function EditDialog({
   account,
   open,
+  jobsEnabled = false,
   groups,
   busy,
   error,
@@ -275,6 +329,7 @@ export function EditDialog({
 }: {
   account: ServiceAccountDetail
   open: boolean
+  jobsEnabled?: boolean
   groups: GroupsState
   busy: boolean
   error: string | null
@@ -283,12 +338,14 @@ export function EditDialog({
 }) {
   const [purpose, setPurpose] = useState(account.purpose ?? '')
   const [picked, setPicked] = useState<{ owner: string | null } | null>(null)
+  const [jobRights, setJobRights] = useState<string[]>(account.job_scopes ?? [])
   useEffect(() => {
     if (open) {
       setPurpose(account.purpose ?? '')
       setPicked(null)
+      setJobRights(account.job_scopes ?? [])
     }
-  }, [open, account.purpose])
+  }, [open, account.purpose, account.job_scopes])
   const owner = picked ? picked.owner : ownerChoice(account.owner_group_id, groups.data)
   return (
     <FormDialog
@@ -304,6 +361,7 @@ export function EditDialog({
         onSubmit({
           purpose: purpose.trim() || null,
           ...(picked ? { owner_group_id: picked.owner } : {}),
+          ...(jobsEnabled ? { job_scopes: jobRights } : {}),
         })
       }
     >
@@ -315,6 +373,7 @@ export function EditDialog({
         unowned={!picked && !account.owner_group_id}
         onChange={(next) => setPicked({ owner: next })}
       />
+      {jobsEnabled && <JobRightsField value={jobRights} onChange={setJobRights} />}
       <ErrorLine message={error} />
     </FormDialog>
   )
@@ -504,37 +563,39 @@ function deactivateText(account: ServiceAccountDetail | undefined, now: number):
   return `${stop} Its groups and tokens stay, so you can activate it again.`
 }
 
-function notAServiceAccount(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 404
+function cannotHaveApps(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.status === 501)
 }
 
 export function useBoundApps(
-  load: (service_account_id: string) => Promise<ServiceAccountDetail>,
+  loadApps: (service_account_id: string) => Promise<AccountBoundApp[]>,
   accountId: string | null,
-  enabled: boolean,
 ) {
   const query = useQuery({
-    queryKey: ['admin-service-account', accountId ?? ''],
-    queryFn: () => load(accountId ?? ''),
-    enabled: accountId !== null && enabled,
-    retry: (count, error) => !notAServiceAccount(error) && count < 1,
+    queryKey: ['admin-bound-apps', accountId ?? ''],
+    queryFn: () => loadApps(accountId ?? ''),
+    enabled: accountId !== null,
+    staleTime: 0,
+    retry: (count, error) => !cannotHaveApps(error) && count < 1,
   })
-  const unknown = query.isPending || (query.isError && !notAServiceAccount(query.error))
-  return { query, blocked: accountId !== null && enabled && unknown }
+  const apps = query.data ?? []
+  const unknown = query.isFetching || (query.isError && !cannotHaveApps(query.error))
+  return { query, apps, blocked: accountId !== null && unknown }
 }
 
 export function BoundAppsWarning({
-  query,
+  bound,
   action,
 }: {
-  query: ReturnType<typeof useBoundApps>['query']
+  bound: ReturnType<typeof useBoundApps>
   action: 'Deactivating' | 'Deleting'
 }) {
+  const { query, apps } = bound
   if (query.fetchStatus === 'idle' && query.isPending) return null
   if (query.isPending)
     return <StateView state="loading" message="Checking which apps run as this account" />
   if (query.isError)
-    return notAServiceAccount(query.error) ? null : (
+    return cannotHaveApps(query.error) ? null : (
       <StateView
         state="failed"
         message="Could not check which apps run as this account."
@@ -545,7 +606,6 @@ export function BoundAppsWarning({
         }
       />
     )
-  const apps = query.data.bound_apps ?? []
   if (apps.length === 0) return null
   return (
     <>
@@ -573,34 +633,34 @@ export function BoundAppsWarning({
 
 export function DeactivateAccountDialog({
   account,
-  load,
-  checkApps,
+  detail,
+  loadApps,
   busy,
   onCancel,
   onConfirm,
 }: {
   account: { id: string; name?: string | null; email: string } | null
-  load: (service_account_id: string) => Promise<ServiceAccountDetail>
-  checkApps: boolean
+  detail?: ServiceAccountDetail
+  loadApps: (service_account_id: string) => Promise<AccountBoundApp[]>
   busy: boolean
   onCancel: () => void
   onConfirm: () => void
 }) {
-  const { query, blocked } = useBoundApps(load, account?.id ?? null, checkApps)
+  const bound = useBoundApps(loadApps, account?.id ?? null)
   const now = Date.now()
   return (
     <ConfirmAction
       open={account !== null}
       title={account ? `Deactivate ${accountName(account)}?` : ''}
-      body={deactivateText(query.data, now)}
+      body={deactivateText(detail, now)}
       confirmLabel="Deactivate"
       busyLabel="Working…"
       busy={busy}
-      confirmDisabled={blocked}
+      confirmDisabled={bound.blocked}
       onCancel={onCancel}
       onConfirm={onConfirm}
     >
-      {checkApps && <BoundAppsWarning query={query} action="Deactivating" />}
+      <BoundAppsWarning bound={bound} action="Deactivating" />
     </ConfirmAction>
   )
 }

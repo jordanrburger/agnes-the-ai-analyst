@@ -121,3 +121,29 @@ class RunnerClient:
 
     def logs(self, slug: str, tail: int = 200) -> str:
         return self._request("GET", f"/apps/{slug}/logs", params={"tail": tail}).get("logs", "")
+
+    def containers(self) -> list[dict]:
+        return list(self._request("GET", "/apps").get("apps") or [])
+
+    def job_up(self, slug: str, run_id: str, spec: dict, config_json: dict) -> dict:
+        return self._request(
+            "POST",
+            f"/apps/{slug}/jobs/{run_id}/up",
+            timeout=up_timeout(),
+            json={"spec": spec, "config_json": config_json},
+        )
+
+    def job_status(self, slug: str, run_id: str) -> dict:
+        return self._request("GET", f"/apps/{slug}/jobs/{run_id}/status")
+
+    def job_logs(self, slug: str, run_id: str, tail_bytes: int) -> str:
+        return str(
+            self._request("GET", f"/apps/{slug}/jobs/{run_id}/logs", params={"tail_bytes": tail_bytes}).get("logs")
+            or ""
+        )
+
+    def job_stop(self, slug: str, run_id: str) -> dict:
+        return self._request("POST", f"/apps/{slug}/jobs/{run_id}/stop")
+
+    def job_rm(self, slug: str, run_id: str, config_dir: str) -> dict:
+        return self._request("POST", f"/apps/{slug}/jobs/{run_id}/rm", json={"config_dir": config_dir})

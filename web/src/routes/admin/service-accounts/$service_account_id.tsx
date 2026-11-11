@@ -184,6 +184,7 @@ function ServiceAccountRoute() {
         <EditDialog
           account={query.data}
           open={editing}
+          jobsEnabled={bootstrap.flags?.guards.data_app_jobs === true}
           groups={groups}
           busy={save.isPending}
           error={editError}
@@ -202,8 +203,8 @@ function ServiceAccountRoute() {
       />
       <DeactivateAccountDialog
         account={confirm?.kind === 'deactivate' ? (query.data ?? null) : null}
-        load={client.get}
-        checkApps
+        detail={query.data}
+        loadApps={client.boundApps}
         busy={setActive.isPending}
         onCancel={() => setConfirm(null)}
         onConfirm={() => setActive.mutate(false)}

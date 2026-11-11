@@ -34,6 +34,8 @@ from src.observability.llm_context import LlmCallContext
 #: The four token kinds every producer reports, in the ledger's column names.
 TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
+CHARS_PER_OUTPUT_TOKEN = 4
+
 
 def _int(value: Any) -> int:
     try:
@@ -212,7 +214,25 @@ def build_record(
     content summary was cut short.
     """
     tokens = {k: _int((usage or {}).get(k)) for k in TOKEN_KINDS}
+    streamed_output = (completion_chars or 0) // CHARS_PER_OUTPUT_TOKEN if stream_complete is False else 0
+    output_estimated = streamed_output > tokens["output_tokens"]
+    if output_estimated:
+        tokens["output_tokens"] = streamed_output
     priced_model = model_response or model_requested
+    priced_as = priced_as_for(
+        priced_model,
+        batch=batch,
+        external_rates=external_rates,
+        long_prompt=crosses_long_prompt(
+            priced_model,
+            input_tokens=tokens["input_tokens"],
+            cache_read_tokens=tokens["cache_read_tokens"],
+            cache_creation_tokens=tokens["cache_creation_tokens"],
+            external_rates=external_rates,
+        ),
+    )
+    if output_estimated:
+        priced_as["output_tokens_estimated"] = True
     cost = round(call_cost_usd(model=priced_model, batch=batch, external_rates=external_rates, **tokens), 6)
     return LlmCallRecord(
         id=call_id or str(uuid4()),
@@ -233,18 +253,7 @@ def build_record(
         model_requested=model_requested,
         model_response=model_response,
         cost_usd=cost,
-        priced_as=priced_as_for(
-            priced_model,
-            batch=batch,
-            external_rates=external_rates,
-            long_prompt=crosses_long_prompt(
-                priced_model,
-                input_tokens=tokens["input_tokens"],
-                cache_read_tokens=tokens["cache_read_tokens"],
-                cache_creation_tokens=tokens["cache_creation_tokens"],
-                external_rates=external_rates,
-            ),
-        ),
+        priced_as=priced_as,
         latency_ms=latency_ms,
         status=status,
         error_type=error_type,
