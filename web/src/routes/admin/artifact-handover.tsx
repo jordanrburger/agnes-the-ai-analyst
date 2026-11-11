@@ -1,11 +1,10 @@
-import { FormGroup, Label } from '@keboola/design'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { sectionTabsFor } from '../../bootstrap'
 import { handoverApi } from '../../features/artifact-handover/api'
-import { AdminPersonPicker } from '../../features/artifact-handover/AdminPersonPicker'
+import { FindPerson } from '../../features/artifact-handover/FindPerson'
 import { personName } from '../../features/artifact-handover/copy'
 import { HandoverDialog } from '../../features/artifact-handover/HandoverDialog'
 import type { HandoverPerson, OwnerRow } from '../../features/artifact-handover/types'
@@ -73,21 +72,7 @@ function AdminArtifactHandoverRoute() {
           : undefined,
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/artifact-handover')} />}
-      intro={
-        <FormGroup>
-          <Label htmlFor="handover-find">Find a person</Label>
-          <AdminPersonPicker
-            api={api}
-            id="handover-find"
-            label="Find a person"
-            placeholder="Open anyone's artifacts by name or email"
-            value={null}
-            onChange={(person) =>
-              person && setOpened({ id: person.id, email: person.email, name: person.name })
-            }
-          />
-        </FormGroup>
-      }
+      intro={<FindPerson api={api} onPick={setOpened} />}
       search={{
         label: 'Filter deactivated people',
         placeholder: 'Filter the loaded people…',

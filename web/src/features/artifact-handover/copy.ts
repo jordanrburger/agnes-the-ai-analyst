@@ -80,9 +80,14 @@ export function outcomeText(outcome: string, error: Record<string, unknown> | nu
 
 export const PRIVATE_TITLE = 'Private artifact'
 
-export function artifactTitle(item: { id: string; title?: string | null; title_hidden: boolean }) {
+export function artifactTitle(item: {
+  id?: string
+  artifact_id?: string
+  title?: string | null
+  title_hidden: boolean
+}) {
   if (item.title_hidden) return PRIVATE_TITLE
-  return item.title?.trim() || item.id
+  return item.title?.trim() || item.id || item.artifact_id || ''
 }
 
 export function personName(person: { email?: string | null; name?: string | null; id: string }) {

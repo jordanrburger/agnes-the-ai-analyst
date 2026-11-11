@@ -48,7 +48,14 @@ const ARTIFACT_COLUMNS: Column<OwnedArtifact>[] = [
 
 const RESULT_COLUMNS: Column<ReassignResult>[] = [
   { id: 'title', header: 'Artifact', cell: (row) => <strong>{artifactTitle(row)}</strong> },
-  { id: 'outcome', header: 'Result', cell: (row) => outcomeText(row.outcome, row.error) },
+  {
+    id: 'outcome',
+    header: 'Result',
+    cell: (row) =>
+      row.warnings == null
+        ? `${outcomeText(row.outcome, row.error)} (not checked)`
+        : outcomeText(row.outcome, row.error),
+  },
 ]
 
 function RunSummary({ run }: { run: ReassignRun }) {
