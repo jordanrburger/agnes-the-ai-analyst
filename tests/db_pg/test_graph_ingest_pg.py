@@ -3234,3 +3234,75 @@ def test_existing_alias_resolution_does_not_wait_on_creation_lock(pg_env, repo):
             existing = repo._resolve_alias(conn, "client:existing-company", "client")
     assert existing["fact_id"] == created["fact_id"]
     assert existing["created"] is False
+
+
+def test_opposite_edge_ingestions_share_missing_aliases_without_deadlock(pg_env, repo):
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from threading import Event, local
+
+    from tests._wait import wait_until
+
+    worker = local()
+    first_created = Event()
+    release_first = Event()
+    second_pid = Queue()
+
+    def before_execute(conn, cursor, statement, parameters, context, executemany):
+        if getattr(worker, "name", None) == "second" and "pg_advisory_xact_lock" in statement:
+            if not getattr(worker, "pid_recorded", False):
+                worker.pid_recorded = True
+                second_pid.put(conn.exec_driver_sql("SELECT pg_backend_pid()").scalar_one())
+
+    def after_execute(conn, cursor, statement, parameters, context, executemany):
+        if getattr(worker, "name", None) == "first" and statement.startswith("INSERT INTO node_aliases"):
+            if parameters["nk"] == "client:alpha":
+                first_created.set()
+                assert release_first.wait(timeout=10)
+
+    def ingest(name, src, dst):
+        worker.name = name
+        return repo.ingest_batch(
+            edges=[{"src": src, "type": "possible_duplicate_of", "dst": dst}],
+            run_orphan_sweep=False,
+        )
+
+    sa.event.listen(repo._engine, "before_cursor_execute", before_execute)
+    sa.event.listen(repo._engine, "after_cursor_execute", after_execute)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(ingest, "first", "client:alpha", "client:beta")
+            try:
+                assert first_created.wait(timeout=10)
+                second = pool.submit(ingest, "second", "client:beta", "client:alpha")
+                pid = second_pid.get(timeout=10)
+
+                def waiting_on_first():
+                    with pg_env.connect() as conn:
+                        return conn.execute(
+                            sa.text("SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = :pid"),
+                            {"pid": pid},
+                        ).scalar()
+
+                wait_until(waiting_on_first)
+            finally:
+                release_first.set()
+            reports = [first.result(timeout=10), second.result(timeout=10)]
+    finally:
+        sa.event.remove(repo._engine, "before_cursor_execute", before_execute)
+        sa.event.remove(repo._engine, "after_cursor_execute", after_execute)
+    assert sum(report["subjects_created"] for report in reports) == 2
+    assert all(report["claims_rejected"] == [] for report in reports)
+    with pg_env.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM nodes")).scalar_one() == 2
+        assert conn.execute(sa.text("SELECT natural_key FROM node_aliases ORDER BY natural_key")).scalars().all() == [
+            "client:alpha",
+            "client:beta",
+        ]
+        assert conn.execute(
+            sa.text(
+                "SELECT a.natural_key, b.natural_key FROM edges e "
+                "JOIN node_aliases a ON a.fact_id = e.src JOIN node_aliases b ON b.fact_id = e.dst "
+                "ORDER BY a.natural_key"
+            )
+        ).all() == [("client:alpha", "client:beta"), ("client:beta", "client:alpha")]

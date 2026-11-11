@@ -164,8 +164,11 @@ returns a bounded page of the Entities you can read. Hidden Entities do not use
 up places on that page. A truncated result means more readable Entities exist;
 it does not reveal how many hidden Entities exist.
 
-When Documents are processed at the same time, repeated writes of the same Node
-identifier reuse one Node. Different spellings may still need a reviewed merge.
+### Entities shared by multiple documents
+
+When Documents are processed at the same time, repeated writes of the same Entity
+identifier reuse one Entity. Opposite-direction Relationships can be ingested
+concurrently. Different spellings may still need a reviewed merge.
 
 ### Exact numbers from the knowledge graph
 

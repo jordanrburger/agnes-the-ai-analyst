@@ -5989,8 +5989,8 @@ class GraphPgRepository:
             # version of the same FK violation `EdgeEndpointMissing` exists
             # to catch for the genuine cross-process race.
             with self._engine.begin() as conn:
-                src_res = _endpoint(src_id, conn)
-                dst_res = _endpoint(dst_id, conn)
+                endpoints = [_endpoint(node_id, conn) for node_id in sorted((src_id, dst_id))]
+                src_res, dst_res = endpoints if src_id <= dst_id else endpoints[::-1]
             if src_res.get("error") or dst_res.get("error"):
                 claims_rejected.append({"row": row_ref, "reason": "edge_endpoint_unresolved"})
                 continue
