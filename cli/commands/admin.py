@@ -1941,6 +1941,16 @@ def _echo_merge_report(body: dict) -> None:
     for column, count in sorted(body["unhandled_json"].items()):
         typer.echo(f"  unhandled mention in {column}: {count}")
     preview = body["dry_run"] and not replay
+    for group, privileged in sorted((body.get("groups_brought") or {}).items()):
+        typer.echo(
+            f"  group the duplicate {'would bring' if preview else 'brought'}{origin}: {group}"
+            f"{' (privileged)' if privileged else ''}"
+        )
+    for access in body.get("access_kept") or []:
+        typer.echo(
+            f"  access of the already deactivated duplicate, {'would stay' if preview else 'kept'} on it{origin}: "
+            f"{access}"
+        )
     if body.get("oauth_tokens_revoked"):
         typer.echo(
             f"  MCP access tokens issued before the duplicate's sessions were last revoked: "

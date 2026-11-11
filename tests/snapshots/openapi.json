@@ -2046,6 +2046,14 @@
       },
       "AccountMergeResponse": {
         "properties": {
+          "access_kept": {
+            "description": "When the merged account was already deactivated before the merge: the access it held that stays with it instead of moving, by name (`group <name>`, marked `(privileged)` for Admin, Super admin and any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, `data app <slug> (<role>)`, `chat channel <id> (<role>)`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance <id>`, `metric owner <id>`). Add any of them to the surviving account deliberately.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Access Kept",
+            "type": "array"
+          },
           "agents_paused": {
             "description": "Agents of a merged account that was already deactivated before the merge that moved to the survivor paused, so their schedules and triggers do not start again by themselves; its default agent is not paused (see `default_agent_disabled`).",
             "title": "Agents Paused",
@@ -2094,6 +2102,14 @@
           "final_email": {
             "title": "Final Email",
             "type": "string"
+          },
+          "groups_brought": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "When the merged account is active: the groups its memberships bring to the surviving account (groups the survivor was not in), each `true` when the group is privileged (Admin, Super admin, or a group that grants transcript or audit log access).",
+            "title": "Groups Brought",
+            "type": "object"
           },
           "identity_swaps": {
             "additionalProperties": {
@@ -2183,6 +2199,8 @@
           "identity_swaps",
           "user_fields",
           "unhandled_json",
+          "access_kept",
+          "groups_brought",
           "oauth_tokens_revoked",
           "deactivated_credentials_revoked",
           "phone_numbers_kept",

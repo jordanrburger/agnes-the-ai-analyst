@@ -771,6 +771,77 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
     assert _scalar(env, "SELECT bool_or(enabled) FROM agent_triggers WHERE agent_id = :a", a=default) is False
 
 
+def _join_admin_group(user_id: str) -> None:
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = next(group for group in user_groups_repo().list_all() if group["name"] == SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member(user_id, group["id"], source="admin")
+
+
+def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(env):
+    from app.auth.access import is_user_admin
+
+    _switch_on(env)
+    _join_admin_group("dup1")
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, head_version) "
+                "VALUES ('a2', 'a2', 'admin1', 't', 1)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_user_grants (artifact_id, user_id, level, assigned_by) "
+                "VALUES ('a2', 'dup1', 'read', 'admin1')"
+            )
+        )
+    assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
+
+    merged = _api_merge(env)
+
+    assert merged.status_code == 200, merged.text
+    assert {"group Admin (privileged)", "artifact a2 (read)"} <= set(merged.json()["access_kept"])
+    assert merged.json()["groups_brought"] == {}
+    assert not is_user_admin("analyst1")
+    assert _scalar(env, "SELECT count(*) FROM artifact_user_grants WHERE user_id = 'analyst1'") == 0
+
+
+def test_merge_dry_run_flags_a_privileged_group_the_duplicate_brings(env):
+    _switch_on(env)
+    _join_admin_group("dup1")
+
+    preview = _api_merge(env, dry_run=True)
+
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["groups_brought"] == {"Admin": True}
+    assert preview.json()["access_kept"] == []
+
+
+def test_merge_whose_files_step_fails_after_the_commit_is_still_audited(env):
+    _switch_on(env)
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION merge_test_refuse_files() RETURNS trigger LANGUAGE plpgsql AS "
+                "$$ BEGIN RAISE EXCEPTION 'files step failed'; END $$"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER merge_test_refuse_files BEFORE UPDATE ON account_merges "
+                "FOR EACH ROW EXECUTE FUNCTION merge_test_refuse_files()"
+            )
+        )
+
+    with pytest.raises(sa.exc.DBAPIError, match="files step failed"):
+        _api_merge(env)
+
+    assert _account("dup1") == (TOMBSTONE, False)
+    assert _scalar(env, "SELECT count(*) FROM audit_log WHERE action = 'user.merge'") == 1
+
+
 def test_streamable_mcp_caller_after_a_merge_is_the_survivor(env, monkeypatch):
     import asyncio
 
@@ -819,6 +890,7 @@ def test_replayed_merge_through_the_api_revokes_and_stops_nothing_again(env, mon
 
     assert replay.status_code == 200, replay.text
     assert replay.json()["replay"] is True
+    assert _scalar(env, "SELECT count(*) FROM audit_log WHERE action = 'user.merge'") == 2
     assert stopped == []
     assert _scalar(env, "SELECT session_revoked_before FROM users WHERE id = 'dup1'") == revoked
     assert _scalar(env, "SELECT session_revoked_before FROM users WHERE id = 'analyst1'") == survivor_revoked

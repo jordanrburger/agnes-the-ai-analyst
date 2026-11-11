@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -43,6 +44,30 @@ INACTIVE_CREDENTIALS = {
 PHONE_CHANNEL = ("user_phone_numbers", "user_phone_pins", "phone_enrolment_challenges")
 PHONE_CHANNEL_KEPT = "phone channel of an account deactivated before the merge"
 WORKFLOW_PAUSE_REASON = "ownership_transfer"
+GRANT_KEPT = "access granted to an account deactivated before the merge"
+GROUP_MEMBERSHIP = ("user_group_members", "user_id")
+GRANT_LABELS: dict[tuple[str, str], str] = {
+    ("artifact_user_grants", "user_id"): "SELECT 'artifact ' || artifact_id || ' (' || level || ')' "
+    "FROM artifact_user_grants WHERE user_id = :id ORDER BY artifact_id",
+    ("chat_channel_artifact_grants", "user_id"): "SELECT 'artifact ' || artifact_id || ' through chat channel ' "
+    "|| channel_id FROM chat_channel_artifact_grants WHERE user_id = :id ORDER BY artifact_id",
+    ("data_app_collaborators", "principal_id"): "SELECT 'data app ' || coalesce(a.slug, c.app_id) || ' (' || c.role "
+    "|| ')' FROM data_app_collaborators c LEFT JOIN data_apps a ON a.id = c.app_id "
+    "WHERE c.principal_type = 'user' AND c.principal_id = :id ORDER BY 1",
+    ("chat_channel_members", "user_id"): "SELECT 'chat channel ' || channel_id || ' (' || role || ')' "
+    "FROM chat_channel_members WHERE user_id = :id AND left_at IS NULL ORDER BY channel_id",
+    ("chat_channel_invitations", "user_id"): "SELECT 'chat channel invitation ' || channel_id "
+    "FROM chat_channel_invitations WHERE user_id = :id AND status = 'pending' ORDER BY channel_id",
+    ("workflow_deputies", "deputy_user_id"): "SELECT 'workflow deputy ' || artifact_id "
+    "FROM workflow_deputies WHERE deputy_user_id = :id ORDER BY artifact_id",
+    ("spending_mandate_spenders", "principal_id"): "SELECT 'spending mandate ' || mandate_id "
+    "FROM spending_mandate_spenders WHERE principal_type = 'user' AND principal_id = :id ORDER BY mandate_id",
+    ("wallet_allowances", "user_id"): "SELECT 'wallet allowance ' || id FROM wallet_allowances WHERE user_id = :id "
+    "ORDER BY id",
+    ("metric_owners", "owner_user_id"): "SELECT 'metric owner ' || metric_id FROM metric_owners "
+    "WHERE owner_user_id = :id ORDER BY metric_id",
+}
+ACCESS_GRANTS = frozenset({GROUP_MEMBERSHIP, *GRANT_LABELS})
 
 
 @dataclass
@@ -58,6 +83,8 @@ class MergeReport:
     identity_swaps: dict[str, str]
     user_fields: dict[str, str]
     unhandled_json: dict[str, int]
+    access_kept: list[str]
+    groups_brought: dict[str, bool]
     oauth_tokens_revoked: int
     deactivated_credentials_revoked: dict[str, int]
     phone_numbers_kept: int
@@ -225,6 +252,36 @@ def _pause_inactive_workflows(conn: Connection, merged: dict) -> int:
     )
     repo = workflows_repo()
     return sum(1 for artifact_id in artifact_ids if repo.pause_in(conn, artifact_id, WORKFLOW_PAUSE_REASON))
+
+
+def _privileged_group(group: dict[str, Any]) -> bool:
+    from app.auth.super_admin import is_protected_group
+    from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP
+
+    names = {SYSTEM_ADMIN_GROUP.casefold(), SYSTEM_SUPER_ADMIN_GROUP.casefold()}
+    return str(group.get("name") or "").casefold() in names or is_protected_group(group)
+
+
+def _new_groups(conn: Connection, merged_id: str, survivor_id: str) -> dict[str, bool]:
+    from app.auth.super_admin import group_display_name
+
+    rows = conn.execute(
+        sa.text(
+            "SELECT g.id, g.name, g.description, g.is_system FROM user_group_members m "
+            "JOIN user_groups g ON g.id = m.group_id WHERE m.user_id = :merged AND NOT EXISTS "
+            "(SELECT 1 FROM user_group_members s WHERE s.group_id = m.group_id AND s.user_id = :survivor) "
+            "ORDER BY g.name"
+        ),
+        {"merged": merged_id, "survivor": survivor_id},
+    ).mappings()
+    return {group_display_name(dict(row)): _privileged_group(dict(row)) for row in rows}
+
+
+def _access_kept(conn: Connection, merged_id: str, groups: dict[str, bool]) -> list[str]:
+    labels = [f"group {name}{' (privileged)' if privileged else ''}" for name, privileged in groups.items()]
+    for sql in GRANT_LABELS.values():
+        labels.extend(str(label) for label in conn.execute(sa.text(sql), {"id": merged_id}).scalars())
+    return labels
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -396,7 +453,13 @@ def _merge_rows(
         sa.text("UPDATE users SET email = :email, updated_at = :now WHERE id = :id"),
         {"email": final, "now": now, "id": survivor_id},
     )
-    refs = [ref for ref in id_refs(conn) if not (inactive and ref.table in PHONE_CHANNEL)]
+    groups = _new_groups(conn, merged_id, survivor_id)
+    access_kept = _access_kept(conn, merged_id, groups) if inactive else []
+    refs = [
+        ref
+        for ref in id_refs(conn)
+        if not (inactive and (ref.table in PHONE_CHANNEL or (ref.table, ref.column) in ACCESS_GRANTS))
+    ]
     by_id = {
         **move_all(conn, refs, merged_id, survivor_id),
         "users.deactivated_by": _move_deactivated_by(conn, merged_id, survivor_id),
@@ -431,10 +494,13 @@ def _merge_rows(
         kept_by_policy={
             **_kept_by_policy(),
             **({f"{table}.user_id": PHONE_CHANNEL_KEPT for table in PHONE_CHANNEL} if inactive else {}),
+            **({f"{table}.{column}": GRANT_KEPT for table, column in sorted(ACCESS_GRANTS)} if inactive else {}),
         },
         identity_swaps=swaps,
         user_fields=fields,
         unhandled_json=unhandled,
+        access_kept=access_kept,
+        groups_brought={} if inactive else groups,
         oauth_tokens_revoked=stale_tokens,
         deactivated_credentials_revoked=inactive_credentials,
         phone_numbers_kept=phone_numbers_kept,
@@ -506,7 +572,7 @@ def _former_survivor_addresses(record: dict[str, Any], survivor_id: str) -> tupl
     return tuple(reversed(addresses))
 
 
-def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
+def _replay(record: dict[str, Any], *, dry_run: bool, on_recorded: Callable[[MergeReport], None] | None) -> MergeReport:
     stored = record["report"]
     survivor_id = record["survivor_user_id"]
     with pg_engine().connect() as conn:
@@ -526,6 +592,8 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
         identity_swaps=stored["identity_swaps"],
         user_fields=stored["user_fields"],
         unhandled_json=stored["unhandled_json"],
+        access_kept=stored.get("access_kept", []),
+        groups_brought=stored.get("groups_brought", {}),
         oauth_tokens_revoked=stored.get("oauth_tokens_revoked", 0),
         deactivated_credentials_revoked=stored.get("deactivated_credentials_revoked", {}),
         phone_numbers_kept=stored.get("phone_numbers_kept", 0),
@@ -538,6 +606,8 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
         replay=True,
         dry_run=dry_run,
     )
+    if on_recorded is not None:
+        on_recorded(report)
     if dry_run or record["files_status"] == "done":
         return report
     return _move_files(report, formers)
@@ -570,6 +640,7 @@ def merge_accounts(
     keep_email: Literal["survivor", "merged"],
     actor_id: str,
     dry_run: bool = False,
+    on_recorded: Callable[[MergeReport], None] | None = None,
 ) -> MergeReport:
     if survivor_id == merged_id:
         raise AccountChangeRefused("same_account", "an account cannot be merged into itself")
@@ -579,7 +650,7 @@ def merge_accounts(
     if record is not None and record["survivor_user_id"] != survivor_id:
         raise _merged_elsewhere(record["survivor_user_id"])
     if record is not None:
-        return _replay(record, dry_run=dry_run)
+        return _replay(record, dry_run=dry_run, on_recorded=on_recorded)
     started = time.monotonic()
     engine = pg_engine()
     with engine.connect() as conn:
@@ -607,7 +678,11 @@ def merge_accounts(
         raise_if_address_taken(error)
         raise
     if dry_run:
-        return replace(report, files_status="not_run")
+        report = replace(report, files_status="not_run")
+    if on_recorded is not None:
+        on_recorded(report)
+    if dry_run:
+        return report
     linked_changed = report.identity_swaps.get("user_external_identities") in ("moved", "swapped")
     _drop_membership_snapshots([merged_id, survivor_id] if linked_changed else [merged_id])
     return _move_files(report)

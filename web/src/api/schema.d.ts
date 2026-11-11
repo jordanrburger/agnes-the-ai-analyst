@@ -40040,6 +40040,11 @@ export interface components {
         /** AccountMergeResponse */
         AccountMergeResponse: {
             /**
+             * Access Kept
+             * @description When the merged account was already deactivated before the merge: the access it held that stays with it instead of moving, by name (`group <name>`, marked `(privileged)` for Admin, Super admin and any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, `data app <slug> (<role>)`, `chat channel <id> (<role>)`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance <id>`, `metric owner <id>`). Add any of them to the surviving account deliberately.
+             */
+            access_kept: string[];
+            /**
              * Agents Paused
              * @description Agents of a merged account that was already deactivated before the merge that moved to the survivor paused, so their schedules and triggers do not start again by themselves; its default agent is not paused (see `default_agent_disabled`).
              */
@@ -40078,6 +40083,13 @@ export interface components {
             files_status: string;
             /** Final Email */
             final_email: string;
+            /**
+             * Groups Brought
+             * @description When the merged account is active: the groups its memberships bring to the surviving account (groups the survivor was not in), each `true` when the group is privileged (Admin, Super admin, or a group that grants transcript or audit log access).
+             */
+            groups_brought: {
+                [key: string]: boolean;
+            };
             /** Identity Swaps */
             identity_swaps: {
                 [key: string]: string;

@@ -1135,6 +1135,18 @@ class AccountMergeResponse(BaseModel):
     identity_swaps: dict[str, str]
     user_fields: dict[str, str]
     unhandled_json: dict[str, int]
+    access_kept: list[str] = Field(
+        description="When the merged account was already deactivated before the merge: the access it held that stays "
+        "with it instead of moving, by name (`group <name>`, marked `(privileged)` for Admin, Super admin and any "
+        "group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, "
+        "`data app <slug> (<role>)`, `chat channel <id> (<role>)`, `workflow deputy <id>`, `spending mandate <id>`, "
+        "`wallet allowance <id>`, `metric owner <id>`). Add any of them to the surviving account deliberately."
+    )
+    groups_brought: dict[str, bool] = Field(
+        description="When the merged account is active: the groups its memberships bring to the surviving account "
+        "(groups the survivor was not in), each `true` when the group is privileged (Admin, Super admin, or a group "
+        "that grants transcript or audit log access)."
+    )
     oauth_tokens_revoked: int = Field(
         description="MCP OAuth access tokens of the merged account issued before its sessions were last revoked "
         "(sign-out, password reset, admin revoke), revoked so the merge does not bring them back."
@@ -1193,7 +1205,13 @@ async def merge_user_accounts(
 
     from src.accounts.email_change import EMAIL_CHANGE_KILL_REASON
     from src.accounts.errors import AccountChangeRefused
-    from src.accounts.merge import MERGE_KILL_REASON, check_merge, merge_accounts, workflow_versions_rebound
+    from src.accounts.merge import (
+        MERGE_KILL_REASON,
+        MergeReport,
+        check_merge,
+        merge_accounts,
+        workflow_versions_rebound,
+    )
     from src.audit_helpers import log_safe
     from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER, MERGE_CANCELLER
 
@@ -1224,6 +1242,34 @@ async def merge_user_accounts(
                     kill_reason=EMAIL_CHANGE_KILL_REASON,
                     fence_user_runs=False,
                 )
+
+        def audit(recorded: MergeReport) -> None:
+            log_safe(
+                user_id=user["id"],
+                action="user.merge",
+                resource=f"user:{recorded.survivor_id}",
+                params={
+                    "survivor_id": recorded.survivor_id,
+                    "merged_id": recorded.merged_id,
+                    "kept_email": recorded.kept_email,
+                    "replay": replay,
+                    "dry_run": recorded.dry_run,
+                    "rows_moved": sum(result.moved for result in recorded.moved.values()),
+                    "rows_kept": sum(result.kept_conflict for result in recorded.moved.values()),
+                    "rows_invalid": sum(result.kept_invalid for result in recorded.moved.values()),
+                    "workflow_versions_rebound": workflow_versions_rebound(recorded),
+                    "access_kept": len(recorded.access_kept),
+                    "groups_brought": len(recorded.groups_brought),
+                    "privileged_groups_brought": sum(recorded.groups_brought.values()),
+                    "oauth_tokens_revoked": recorded.oauth_tokens_revoked,
+                    "deactivated_credentials_revoked": sum(recorded.deactivated_credentials_revoked.values()),
+                    "phone_numbers_kept": recorded.phone_numbers_kept,
+                    "agents_paused": recorded.agents_paused,
+                    "default_agent_disabled": sum(recorded.default_agent_disabled.values()),
+                    "workflows_paused": recorded.workflows_paused,
+                },
+            )
+
         report = await asyncio.to_thread(
             merge_accounts,
             user_id,
@@ -1231,32 +1277,10 @@ async def merge_user_accounts(
             keep_email=payload.keep_email,
             actor_id=user["id"],
             dry_run=payload.dry_run,
+            on_recorded=audit,
         )
     except AccountChangeRefused as refused:
         raise HTTPException(
             status_code=refused.status, detail={"code": refused.code, "message": refused.message}
         ) from None
-    log_safe(
-        user_id=user["id"],
-        action="user.merge",
-        resource=f"user:{report.survivor_id}",
-        params={
-            "survivor_id": report.survivor_id,
-            "merged_id": report.merged_id,
-            "kept_email": report.kept_email,
-            "replay": replay,
-            "dry_run": report.dry_run,
-            "rows_moved": sum(result.moved for result in report.moved.values()),
-            "rows_kept": sum(result.kept_conflict for result in report.moved.values()),
-            "rows_invalid": sum(result.kept_invalid for result in report.moved.values()),
-            "workflow_versions_rebound": workflow_versions_rebound(report),
-            "oauth_tokens_revoked": report.oauth_tokens_revoked,
-            "deactivated_credentials_revoked": sum(report.deactivated_credentials_revoked.values()),
-            "phone_numbers_kept": report.phone_numbers_kept,
-            "agents_paused": report.agents_paused,
-            "default_agent_disabled": sum(report.default_agent_disabled.values()),
-            "workflows_paused": report.workflows_paused,
-            "files_status": report.files_status,
-        },
-    )
     return AccountMergeResponse(**asdict(report))
