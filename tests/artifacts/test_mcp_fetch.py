@@ -730,3 +730,22 @@ def test_response_sizing_stops_once_the_cap_is_passed():
     assert size > 200
     assert len(rendered) < 20
     assert response_size("ok", {"a": "xxxxxx"}, limit=None) == 15
+
+
+@pytest.mark.parametrize(
+    "fetches",
+    [
+        [_fetch(name="issues"), _fetch(name="issues")],
+        [_fetch(name="issues"), {k: v for k, v in _fetch().items() if k != "name"}],
+        [_fetch(name="")],
+    ],
+)
+def test_fetches_without_their_own_name_refuse_the_whole_run(fetches):
+    from src.artifacts.mcp_fetch import FetchSpecError
+
+    upstream = Upstream(_ok({"items": []}), _ok({"items": []}))
+    reserved = []
+    with pytest.raises(FetchSpecError) as refused:
+        _run(fetches, upstream, budget=lambda artifact_id, cap: reserved.append(artifact_id) or True)
+    assert refused.value.code == "fetch_names_invalid"
+    assert upstream.calls == [] and reserved == []
