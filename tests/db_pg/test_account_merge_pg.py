@@ -782,16 +782,20 @@ def _join_admin_group(user_id: str) -> str:
 
 def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(env):
     from app.auth.access import is_user_admin
+    from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
     from src.repositories import chat_session_participants_repo, chat_session_repo
 
+    env.client.app.state.chat_repo = ChatRepository(None)
     _switch_on(env)
     admin_group = _join_admin_group("dup1")
     _agent("admin1")
     other = chat_session_repo().create_session(user_email="someone@example.com", surface=Surface.WEB)
-    chat_session_participants_repo().add_session_participant(
-        session_id=other.id, user_email=DUPLICATE, user_id="dup1", role="collaborator"
-    )
+    own = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.WEB)
+    for session, role in ((other, "collaborator"), (own, "owner")):
+        chat_session_participants_repo().add_session_participant(
+            session_id=session.id, user_email=DUPLICATE, user_id="dup1", role=role
+        )
     with env.engine.begin() as conn:
         conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
         for sql in (
@@ -837,6 +841,7 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
         "agent exchange allow-list of admin1",
     }
     assert kept <= set(merged.json()["access_kept"])
+    assert f"chat session {own.id} (owner)" not in merged.json()["access_kept"]
     assert merged.json()["groups_brought"] == {}
     assert not is_user_admin("analyst1")
     assert _scalar(env, "SELECT count(*) FROM artifact_user_grants WHERE user_id = 'analyst1'") == 0
@@ -844,6 +849,12 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
     assert _scalar(
         env, "SELECT string_agg(user_id, ',') FROM chat_session_participants WHERE session_id = :s", s=other.id
     ) == ("dup1")
+    assert (
+        _scalar(
+            env, "SELECT user_id || ':' || user_email FROM chat_session_participants WHERE session_id = :s", s=own.id
+        )
+        == f"analyst1:{ORIGINAL}"
+    )
     assert _scalar(env, "SELECT assignee_user_id FROM workflow_approvals WHERE id = 'ap1'") == "dup1"
     assert _scalar(env, "SELECT user_id FROM issue_participants WHERE issue_id = 'iss1'") == "dup1"
     assert _scalar(env, "SELECT allowed_emails FROM agent_exchange_policies WHERE owner_user_id = 'admin1'") == [

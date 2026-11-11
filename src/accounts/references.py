@@ -526,7 +526,7 @@ def _source_connection_user_email(conn: Connection, old: str, new: str) -> tuple
     return changed, 0
 
 
-def _guarded_update(conn: Connection, sql: str, params: dict[str, Any], *, attempts: int = 1) -> int:
+def guarded_update(conn: Connection, sql: str, params: dict[str, Any], *, attempts: int = 1) -> int:
     for _attempt in range(attempts):
         try:
             with conn.begin_nested():
@@ -539,7 +539,7 @@ def _guarded_update(conn: Connection, sql: str, params: dict[str, Any], *, attem
 
 def _chat_session_participants(conn: Connection, old: str, new: str) -> tuple[int, int]:
     owner = conn.execute(sa.text("SELECT id FROM users WHERE email = :new"), {"new": new}).scalar()
-    moved = _guarded_update(
+    moved = guarded_update(
         conn,
         "UPDATE chat_session_participants p SET user_email = :new, "
         "user_id = coalesce(CAST(:owner AS varchar), p.user_id) "
@@ -556,7 +556,7 @@ def _chat_session_participants(conn: Connection, old: str, new: str) -> tuple[in
 
 
 def _chat_session_participant_ids(conn: Connection, old: str, new: str) -> tuple[int, int]:
-    moved = _guarded_update(
+    moved = guarded_update(
         conn,
         "UPDATE chat_session_participants p SET user_id = :new WHERE p.user_id = :old AND NOT EXISTS "
         "(SELECT 1 FROM chat_session_participants q WHERE q.session_id = p.session_id AND q.user_id = :new)",
@@ -670,7 +670,7 @@ def _wallet_notice_recipients(conn: Connection, old: str, new: str) -> tuple[int
             "id": row.id,
         }
         candidate = _wallet_dedupe_candidate(row.kind, row.dedupe_key, old, new)
-        if candidate and _guarded_update(
+        if candidate and guarded_update(
             conn,
             f"{_WALLET_NOTICE_UPDATE} AND NOT EXISTS (SELECT 1 FROM wallet_notices w WHERE w.dedupe_key = :k)",
             {**params, "k": candidate},

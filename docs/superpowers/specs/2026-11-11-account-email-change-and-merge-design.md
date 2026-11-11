@@ -509,8 +509,10 @@ Where the build deviated from this design:
   memberships and direct rights (`artifact_user_grants`,
   `chat_channel_artifact_grants`, user-principal `data_app_collaborators`,
   `chat_channel_members`, `chat_channel_invitations`,
-  `chat_session_participants` (both columns), `workflow_approvals` and
-  `workflow_human_tasks` assignees, `workflow_deputies`,
+  `chat_session_participants` (both columns, in sessions it does not own;
+  its rows in its own sessions move with those sessions),
+  `workflow_approvals` and `workflow_human_tasks` assignees,
+  `workflow_deputies`,
   `issue_participants`, user-principal `spending_mandate_spenders`,
   `spending_mandates.funding_user_id`, `wallet_allowances`, `metric_owners`),
   the rights named by its address (other owners' `agent_exchange_policies`

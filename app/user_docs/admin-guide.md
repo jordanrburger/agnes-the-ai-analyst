@@ -271,8 +271,9 @@ What to know before you run them:
   - Its rights stay on the deactivated account, so the original gains none
     of them, Admin included: its group memberships; shares of artifacts and
     data apps; chat channel memberships and invitations; its participation
-    in other people's conversations; workflow approvals and tasks assigned
-    to it; workflow deputy roles; the issues it takes part in; spending
+    in other people's conversations (in its own conversations, which move to
+    the original, the original takes its place); workflow approvals and tasks
+    assigned to it; workflow deputy roles; the issues it takes part in; spending
     mandates it may spend under or funds; wallet allowances; metric
     ownership; and the places that name its address (other owners' agent
     exchange allow-lists, workflow person bindings, source connections it

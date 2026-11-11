@@ -67,7 +67,8 @@ GRANT_LABELS: dict[tuple[str, str], str] = {
     ("metric_owners", "owner_user_id"): "SELECT 'metric owner ' || metric_id FROM metric_owners "
     "WHERE owner_user_id = :id ORDER BY metric_id",
     ("chat_session_participants", "user_id"): "SELECT 'chat session ' || session_id || ' (' || role || ')' "
-    "FROM chat_session_participants WHERE user_id = :id AND left_at IS NULL ORDER BY session_id",
+    "FROM chat_session_participants WHERE user_id = :id AND left_at IS NULL "
+    "AND session_id NOT IN (SELECT id FROM chat_sessions WHERE user_email = :address) ORDER BY session_id",
     ("workflow_approvals", "assignee_user_id"): "SELECT 'workflow approval ' || id FROM workflow_approvals "
     "WHERE assignee_user_id = :id AND state = 'pending' ORDER BY id",
     ("workflow_human_tasks", "assignee_user_id"): "SELECT 'workflow task ' || id FROM workflow_human_tasks "
@@ -352,8 +353,43 @@ def _access_kept(conn: Connection, merged_id: str, address: str, groups: dict[st
         for group_id, group in groups.items()
     ]
     for sql in (*GRANT_LABELS.values(), *CREDENTIAL_LABELS.values()):
-        labels.extend(str(label) for label in conn.execute(sa.text(sql), {"id": merged_id}).scalars())
+        labels.extend(
+            str(label) for label in conn.execute(sa.text(sql), {"id": merged_id, "address": address}).scalars()
+        )
     return labels + _email_grants(conn, address)
+
+
+def _own_sessions(conn: Connection, address: str) -> list[str]:
+    return list(
+        conn.execute(
+            sa.text("SELECT id FROM chat_sessions WHERE user_email = :address ORDER BY id"), {"address": address}
+        ).scalars()
+    )
+
+
+def _move_own_session_participants(
+    conn: Connection, merged_id: str, survivor_id: str, final: str, sessions: list[str]
+) -> ColumnResult:
+    from src.accounts.references import guarded_update
+
+    params = {"merged": merged_id, "survivor": survivor_id, "final": final, "sessions": sessions}
+    before = conn.execute(
+        sa.text(
+            "SELECT count(*) FROM chat_session_participants WHERE user_id = :merged AND session_id = ANY(:sessions)"
+        ),
+        params,
+    ).scalar()
+    moved = guarded_update(
+        conn,
+        "UPDATE chat_session_participants p SET user_id = :survivor, user_email = :final "
+        "WHERE p.user_id = :merged AND p.session_id = ANY(:sessions) AND NOT EXISTS "
+        "(SELECT 1 FROM chat_session_participants q WHERE q.session_id = p.session_id AND q.id <> p.id "
+        "AND (q.user_id = :survivor OR q.user_email = :final))",
+        params,
+        attempts=2,
+    )
+    total = int(before or 0)
+    return ColumnResult(before=total, moved=moved, kept_conflict=total - moved)
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -527,6 +563,7 @@ def _merge_rows(
     )
     groups = _new_groups(conn, merged_id, survivor_id)
     access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
+    own_sessions = _own_sessions(conn, tombstone) if inactive else []
     refs = [
         ref
         for ref in id_refs(conn)
@@ -540,6 +577,15 @@ def _merge_rows(
     email_refs = email_live_refs()
     joined_refs = [ref for ref in email_refs if not (inactive and f"{ref.table}.{ref.column}" in KEPT_WHEN_INACTIVE)]
     joined = move_all(conn, joined_refs, tombstone, final)
+    own_participants = (
+        {
+            "chat_session_participants.user_id": _move_own_session_participants(
+                conn, merged_id, survivor_id, final, own_sessions
+            )
+        }
+        if inactive
+        else {}
+    )
     swaps = _swap_identities(conn, survivor_id, merged_id)
     fields = _move_link_fields(conn, survivor, merged)
     checks = [
@@ -561,6 +607,7 @@ def _merge_rows(
         moved={
             **_with_rows(by_id),
             **_with_rows(joined),
+            **_with_rows(own_participants),
             **_with_rows(freed, "email:freed:"),
             **_with_rows(renamed, "email:renamed:"),
         },
