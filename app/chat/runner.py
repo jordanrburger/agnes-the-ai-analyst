@@ -505,6 +505,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "directory_job_description",
         "directory_search",
         "directory_units",
+        "directory_reporting_lines",
         "find_capability",
         "help_records_list",
     }

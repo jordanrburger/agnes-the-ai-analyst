@@ -3406,6 +3406,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_directory_sync_run": "directory.sync_run",
     "directory_search": "directory.people_read",
     "directory_units": "directory.units_read",
+    "directory_reporting_lines": "directory.reporting_lines_read",
     "directory_job_description": "directory.job_description_read",
     "directory_job_description_set": "directory.job_description_update",
     "directory_correction_report": "directory.correction_report",
