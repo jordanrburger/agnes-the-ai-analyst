@@ -357,3 +357,35 @@ def test_database_error_while_copying_is_an_access_error_and_frees_its_slot_pg(_
             limit=1,
         )
     assert slots._active == 0
+
+
+def test_table_over_the_row_cap_is_refused_before_a_copy_slot_is_taken_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the row cap guards the Postgres copy")
+    from connectors.internal import access
+    from src.repositories import audit_repo
+
+    slots = access._InternalCopySlots()
+    monkeypatch.setattr(access, "_internal_copy_slots", slots)
+    settings = {"internal_max_concurrent": 1, "internal_queue_timeout_s": 0.05}
+    monkeypatch.setattr(access, "_positive_query_setting", lambda key, default, kind: settings.get(key, default))
+    monkeypatch.setattr(access, "_PG_MATERIALIZE_ROW_CAP", 3)
+    query = {
+        "system_db_path": "",
+        "user": {"id": "admin"},
+        "is_admin": True,
+        "sql": "SELECT count(*) FROM agnes_audit",
+        "limit": 1,
+    }
+    for index in range(3):
+        audit_repo().log(user_id="ua", action=f"cap.row.{index}")
+
+    slots.acquire()
+    try:
+        with pytest.raises(access.InternalQueryBusy):
+            access.execute_internal_query(**query)
+        audit_repo().log(user_id="ua", action="cap.row.3")
+        with pytest.raises(access.InternalAccessError, match="too many"):
+            access.execute_internal_query(**query)
+    finally:
+        slots.release()
