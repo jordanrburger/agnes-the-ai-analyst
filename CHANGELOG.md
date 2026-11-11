@@ -11,18 +11,8 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 ## [Unreleased]
 
 ### Added
-- **Spaces in the Artifacts list, with the Spaces switch on.** Kind gains Space, a new **In space** filter (after
-  Origin) keeps the members of one space you can read, cards say which spaces an artifact is in ("In Team policies") and
-  how many artifacts a space holds, and a space you can't open shows as "A space you can't open". **Add to space…** on a
-  row or the selection bar opens a dialog that mirrors membership: spaces it is already in come first, ticked; untick to
-  remove; a space holding only part of a selection shows a dash; one button names the change, and the toast offers Undo.
-  You can make a new space from the dialog. The action only shows for people who can edit a space. `GET /api/artifacts`
-  takes `space` and `is_space` and returns `is_space`, `space_member_count` and `spaces` per row; the CLI and MCP list
-  take the same filter.
 
 ### Changed
-- **Pickers fit their content.** The shared resource picker no longer opens as a fixed-height box, repeats choices as
-  chips only when several kinds or a search could hide them, and focuses the first row on open.
 
 ### Fixed
 

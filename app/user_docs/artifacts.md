@@ -568,9 +568,16 @@ says how many of its artifacts you can open. An artifact's row names the
 spaces it sits in.
 
 Pick **Kind: Space** in the filter to see only spaces, or **In space** to see
-what one space holds. To add an artifact, choose **Add to space…** from its
-row's menu, or tick several rows and add them all at once. You can only add
-to spaces you can edit, and adding never shares anything.
+what one space holds. To change which spaces an artifact is in, choose
+**Add to space…** from its row's menu, or tick several rows and use the
+selection bar. The dialog lists the spaces you can edit. The ones it is already
+in come first, ticked: tick a space to add it, untick one to remove it. When
+several artifacts are selected, a space that holds only some of them shows a
+dash; click it to put all of them in, again to take them all out. Each row
+says what saving will do, the button names the change, and the confirmation
+offers **Undo**. **New space** at the bottom names a new space; it is made
+when you save. Adding or removing never changes who can open an artifact. If
+you can't edit any space, the action isn't shown.
 
 ### Publishing a space homepage
 

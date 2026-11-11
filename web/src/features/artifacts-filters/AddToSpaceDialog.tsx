@@ -241,7 +241,8 @@ export function AddToSpaceDialog({
   const [desired, setDesired] = useState<Record<string, SpaceState>>({})
   const [term, setTerm] = useState('')
   const [naming, setNaming] = useState<string | null>(null)
-  const [pending, setPending] = useState<string[]>([])
+  const [pending, setPending] = useState<{ key: string; name: string }[]>([])
+  const counter = useRef(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
   const nameId = useId()
@@ -250,8 +251,8 @@ export function AddToSpaceDialog({
   const ready = useRef(new Set<string>())
   const artifacts = withApplied(selected, applied)
 
-  const made: SpaceOption[] = pending.map((name, index) => ({
-    space: { id: `${NEW_PREFIX}${index}`, title: name, capabilities: { edit: true } },
+  const made: SpaceOption[] = pending.map(({ key, name }) => ({
+    space: { id: key, title: name, capabilities: { edit: true } },
     name,
     initial: 'off',
     editable: true,
@@ -284,10 +285,10 @@ export function AddToSpaceDialog({
     for (const option of made) {
       if ((desired[option.space.id] ?? 'off') !== 'on') continue
       try {
-        let id = created.current.get(option.name)
+        let id = created.current.get(option.space.id)
         if (!id) {
           id = (await createSpaceArtifact(api, option.name)).id
-          created.current.set(option.name, id)
+          created.current.set(option.space.id, id)
         }
         if (!ready.current.has(id)) {
           await setUpSpace(api, id)
@@ -308,7 +309,7 @@ export function AddToSpaceDialog({
     const saved = [...applied, ...result.done]
     if (result.failed) {
       if (real.size > 0) {
-        setPending((now) => now.filter((name) => !created.current.has(name)))
+        setPending((now) => now.filter((each) => !real.has(each.key)))
         setDesired((now) =>
           Object.fromEntries(
             Object.entries(now).map(([key, value]) => [real.get(key) ?? key, value]),
@@ -347,8 +348,9 @@ export function AddToSpaceDialog({
   const create = () => {
     const name = (naming ?? '').trim()
     if (!name) return
-    const id = `${NEW_PREFIX}${pending.length}`
-    setPending((now) => [...now, name])
+    counter.current += 1
+    const id = `${NEW_PREFIX}${counter.current}`
+    setPending((now) => [...now, { key: id, name }])
     setDesired((now) => ({ ...now, [id]: 'on' }))
     setNaming(null)
     setTerm('')
@@ -414,6 +416,7 @@ export function AddToSpaceDialog({
       title={title}
       error={error}
       onDismiss={busy ? () => {} : onDone}
+      dirty={ops.length > 0 || pending.length > 0 || Boolean(naming?.trim())}
       initialFocusId={searchable ? SEARCH_ID : BODY_ID}
       actions={
         <>
@@ -488,7 +491,11 @@ export function AddToSpaceDialog({
                   maxLength={500}
                   onValueChange={setNaming}
                 />
-                <Button type="submit" variant="secondary" disabled={!naming.trim()}>
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  disabledReason={naming.trim() ? undefined : 'Type a name first.'}
+                >
                   Add
                 </Button>
                 <Button
