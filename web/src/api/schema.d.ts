@@ -78350,7 +78350,7 @@ export interface components {
             body?: string | null;
             /**
              * Key
-             * @description Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.
+             * @description Stable id of the problem within this job, e.g. run_failed or table_skipped:<table>.
              */
             key: string;
             /**

@@ -49,7 +49,7 @@ def test_a_job_tells_admins_once_per_outage_and_closes_what_it_no_longer_reports
     posts: list[str] = []
     monkeypatch.setattr("app.services.sync_notifier._alert_webhook_url", lambda: "https://hooks.example/x")
     monkeypatch.setattr("services.telegram_bot.sender.post_webhook", lambda url, body: posts.append(body["text"]))
-    job = _job_token(client, admin, "pbi-sync")
+    job = _job_token(client, admin, "group-sync")
     other = _job_token(client, admin, "other-job")
 
     first = _report(client, job, ["run_failed", "table_skipped"])

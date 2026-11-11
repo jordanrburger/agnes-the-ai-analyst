@@ -381,7 +381,7 @@ def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env)
     token = _auth(runner.jobs[run["id"]]["config"]["dataApp"]["secrets"]["AGNES_TOKEN"])
     assert client.get("/api/data-apps/sync/tables", headers=token).status_code == 200
     assert client.get("/api/admin/service-accounts", headers=token).status_code == 401
-    runner.exit(run["id"], 3, "ValueError: Power BI said 401\n")
+    runner.exit(run["id"], 3, "ValueError: the source said 401\n")
     _sweep()
     assert open_problems() == [f"{EVENT_PREFIX}job:sync:sync"]
 

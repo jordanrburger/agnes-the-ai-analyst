@@ -144,6 +144,9 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
 - **Report service problems** (`write:service-problems`): tell every admin
   in their inbox about a problem the job cannot fix itself.
 
+An integration that runs outside {{ brand }} cannot use job rights: you cannot
+mint them on a token, so it has to run as a hosted app job.
+
 An account has no job rights until you give them. Changing them deletes
 the tokens of the jobs that are running for its apps at once: those runs lose
 their access to Agnes and fail, and the next runs get the new rights. {{ brand }} puts them only
