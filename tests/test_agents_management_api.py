@@ -728,6 +728,22 @@ def test_admin_can_get_foreign_agent(mgmt_env):
     assert card["management"]["delete"]["reason"] == "not_owner"
 
 
+def test_admin_with_paused_elevation_reads_a_foreign_agent_like_anyone_else(mgmt_env):
+    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
+
+    client = mgmt_env["client"]
+    created = client.post(
+        "/api/v1/agents", json={"name": "Mine", "slug": "paused-admin"}, headers=_auth(mgmt_env["owner"]["token"])
+    ).json()
+    path = f"/api/v1/agents/{created['id']}"
+    admin = _auth(mgmt_env["admin"]["token"])
+    stranger = client.get(path, headers=_auth(mgmt_env["other"]["token"]))
+    paused = client.get(path, headers={**admin, "Cookie": f"{ELEVATION_COOKIE}={PAUSED}"})
+    assert stranger.status_code == 404
+    assert (paused.status_code, paused.json()) == (stranger.status_code, stranger.json())
+    assert client.get(path, headers=admin).status_code == 200
+
+
 def test_admin_cannot_post_tokens_for_foreign_agent(mgmt_env):
     from src.repositories import agents_repo
 
