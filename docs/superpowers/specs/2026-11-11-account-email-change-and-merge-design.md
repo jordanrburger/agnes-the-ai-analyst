@@ -476,19 +476,27 @@ Where the build deviated from this design:
   was already deactivated before the merge (which revokes nothing and relies
   on `active`), the merge, before the rows move, revokes all its live
   credentials (personal access and agent tokens, MCP OAuth access and
-  refresh tokens, unused MCP authorization codes and setup tokens), locks its
-  phone PIN and expires its pending phone enrolments, and leaves its phone
-  numbers, PIN and enrolments on the deactivated account (excluded from the
-  move and listed in `kept_by_policy`), so caller ID cannot authenticate as
-  the survivor; the report counts these per table
-  (`deactivated_credentials_revoked`). Its agents, except its default agent,
-  move but are paused through `agent_pauses` (`agents_paused`), and its
+  refresh tokens, unused MCP authorization codes and setup tokens), locks an
+  unlocked phone PIN and expires its pending phone enrolments; the report
+  counts these per table (`deactivated_credentials_revoked`). Its phone
+  numbers, PIN and enrolments stay on the deactivated account (excluded from
+  the move and listed in `kept_by_policy`; numbers counted in
+  `phone_numbers_kept`), so caller ID cannot authenticate as the survivor:
+  `user_phone_numbers` has no verification state the caller-ID lookup
+  checks, so a number cannot move unverified. Its agents, except its
+  default agent and managed workflow copies (those run only through their
+  paused workflow), are paused through `AgentPausesPgRepository.pause_on`;
+  `agents_paused` counts the paused agents that moved. Its default agent
+  cannot be paused, so its enabled schedules and inbound triggers are
+  switched off through their writers (`default_agent_disabled`). Its
   workflows move paused with reason `ownership_transfer`, as a hand-over
   pauses them (`workflows_paused`). Hosted data-app jobs have no pause, so
-  they are not paused. Its phone numbers can be enrolled on the survivor only
-  after they leave the deactivated account; no admin action removes another
-  account's number, but deleting the deactivated account does (and deletes
-  its merge record). With an active duplicate all of these move as before.
+  they are not paused. Its phone numbers can be enrolled on the survivor
+  only after they leave the deactivated account; no admin action removes
+  one number, and deleting the deactivated account (which also deletes its
+  merge record) is refused while it keeps a Google-sync group membership or
+  owns artifacts or design systems. With an active duplicate all of these
+  move as before.
   Links to outside identities (SSO, Slack, Telegram, Teams) move to the
   survivor in both cases, by design.
 - A personal access token, an agent token of an agent that moved, and an MCP

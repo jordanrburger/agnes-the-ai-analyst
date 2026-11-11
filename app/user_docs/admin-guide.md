@@ -260,22 +260,35 @@ What to know before you run them:
   merge does not bring it back; the report counts these in
   `oauth_tokens_revoked`, and the client gets a new one by refreshing.
 - **A duplicate that was already deactivated.** A merge never brings back
-  what deactivating it ended. It revokes all of the duplicate's tokens
-  (personal access and agent tokens, MCP access and refresh tokens, unused
-  setup tokens). Its phone channel is not carried over: its phone numbers,
-  its phone PIN (locked) and pending phone enrolments stay on the
-  deactivated account, so a call from its number is not recognised as the
-  original. A number can belong to only one account, so the person enrols
-  it on the original only after it is gone from the deactivated account.
-  There is no admin action for another account's phone number; removing the
-  deactivated account (`agnes admin remove-user <id>`) removes its numbers,
-  and also the record of the merge. Its agents (other than its default
-  agent) and its workflows move to the original but are paused, so their
-  schedules and triggers do not start again by themselves; resume them when
-  you are ready. Its hosted data apps' scheduled jobs have no pause and run
-  again as the original; stop such an app (`agnes app stop <slug>`) if it
-  should not. The report counts these in `deactivated_credentials_revoked`,
-  `agents_paused` and `workflows_paused`.
+  what deactivating it ended:
+  - It revokes all of the duplicate's tokens (personal access and agent
+    tokens, MCP access and refresh tokens, unused setup tokens), counted in
+    `deactivated_credentials_revoked`.
+  - Its phone channel is not carried over: its phone numbers
+    (`phone_numbers_kept`), its phone PIN (locked) and pending phone
+    enrolments stay on the deactivated account, so a call from its number is
+    not recognised as the original.
+  - Its agents move to the original but are paused (`agents_paused`); an
+    admin or the person resumes them. Its default agent cannot be paused, so
+    its schedules and inbound triggers are switched off instead
+    (`default_agent_disabled`); switch them on again when they should run.
+  - Its workflows move paused (`workflows_paused`); the person resumes them
+    as their owner. Copies of agents that a workflow uses are not paused:
+    they run only through their workflow, which is paused.
+  - Hosted data apps have no pause, so their scheduled jobs run again as the
+    original. Stop the duplicate's apps (`agnes app stop <slug>`) before the
+    merge if they should not run.
+- **Using the duplicate's phone number on the original.** A number belongs to
+  one account only, so the person can enrol it on the original only once it
+  is gone from the deactivated account. No admin action removes a single
+  phone number. Removing the deactivated account
+  (`agnes admin remove-user <id>`) removes its numbers and also the record
+  of the merge, but it is refused while that account still belongs to a
+  group synced from Google Workspace (a merge leaves such a membership there
+  when the original belongs to the same group, and an admin cannot remove a
+  synced membership) or still owns artifacts or design systems (transfer or
+  delete them first).
+  While removal is refused, that number cannot be enrolled on the original.
 - **Links to outside identities move to the original, by design**, also
   when the duplicate was deactivated. Its single sign-on identity and its
   Telegram and Teams links move; when both accounts have one, the more
