@@ -1,6 +1,6 @@
 """End dates of an artifact's access targets — POSTGRES-ONLY repository (A3 ratchet).
 
-Schema: migration ``0525_artifact_access_ends``, model
+Schema: migration ``0526_artifact_access_ends``, model
 ``src.models.artifacts.ArtifactAccessEnd``. One row ends one target of an
 artifact: its public link, its Everyone audience (both representations), one
 group (both layers) or one directly shared person.
