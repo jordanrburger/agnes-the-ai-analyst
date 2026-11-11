@@ -715,6 +715,24 @@ def _purge_app_deployments(app_id: str) -> None:
         logger.warning("_purge_app_deployments: delete failed for app %s: %s", app_id, exc)
 
 
+def _purge_app_jobs(row: dict) -> int:
+    from app.services import data_app_jobs
+
+    try:
+        return data_app_jobs.purge_for_app(row)
+    except Exception as exc:
+        logger.warning("_purge_app_jobs: purge failed for app %s: %s", row.get("slug"), exc)
+        return 0
+
+
+def _apply_jobs(row: dict, payload: DeployRequest, sha: str, deployment_id: str | None, actor_id: str) -> dict:
+    from app.services import data_app_jobs
+
+    return data_app_jobs.apply_on_deploy(
+        row, dev_mode=payload.mode == "dev", sha=sha, deployment_id=deployment_id, actor_id=actor_id
+    )
+
+
 def _purge_app_collaborators(app_id: str) -> None:
     from src.repositories import RequiresPostgresBackend, data_app_collaborators_repo
 
@@ -1339,7 +1357,9 @@ def _release_slug(slug: str) -> bool:
     return True
 
 
-def _mint_service_token(slug: str, holder: dict) -> tuple[str, str]:
+def _mint_service_token(
+    slug: str, holder: dict, *, lifetime: timedelta | None = None, name: str | None = None
+) -> tuple[str, str]:
     """Mint a PAT for this app's owner, store it via `access_token_repo().create`,
     and return the new token id.
 
@@ -1364,7 +1384,7 @@ def _mint_service_token(slug: str, holder: dict) -> tuple[str, str]:
     (as `#password`/`AGNES_TOKEN`), never returned to the caller.
     """
     token_id = str(uuid.uuid4())
-    ttl = timedelta(days=MAX_PAT_TTL_DAYS)
+    ttl = lifetime or timedelta(days=MAX_PAT_TTL_DAYS)
     expires_at = datetime.now(UTC) + ttl
     jwt_token = create_access_token(
         user_id=holder["id"],
@@ -1379,7 +1399,7 @@ def _mint_service_token(slug: str, holder: dict) -> tuple[str, str]:
     access_token_repo().create(
         id=token_id,
         user_id=holder["id"],
-        name=f"data-app:{slug}",
+        name=name or f"data-app:{slug}",
         token_hash=token_hash,
         prefix=prefix,
         expires_at=expires_at,
@@ -1388,7 +1408,14 @@ def _mint_service_token(slug: str, holder: dict) -> tuple[str, str]:
     return token_id, jwt_token
 
 
-def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tuple[str, str]:
+def _mint_container_git_token(
+    repo_slug: str,
+    app_slug: str,
+    owner: dict,
+    *,
+    lifetime: timedelta | None = None,
+    name: str | None = None,
+) -> tuple[str, str]:
     """Mint the credential the CONTAINER clones its repo with.
 
     This has to exist separately from `_mint_service_token`, and the deploy
@@ -1409,7 +1436,7 @@ def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tup
       the parent's repo. Callers pass `repo_slug`, already resolved.
     """
     token_id = str(uuid.uuid4())
-    ttl = timedelta(days=MAX_PAT_TTL_DAYS)
+    ttl = lifetime or timedelta(days=MAX_PAT_TTL_DAYS)
     expires_at = datetime.now(UTC) + ttl
     jwt_token = create_access_token(
         user_id=owner["id"],
@@ -1422,7 +1449,7 @@ def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tup
     access_token_repo().create(
         id=token_id,
         user_id=owner["id"],
-        name=_container_git_token_name(repo_slug, app_slug),
+        name=name or _container_git_token_name(repo_slug, app_slug),
         token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
         prefix=token_id.replace("-", "")[:8],
         expires_at=expires_at,
@@ -2368,6 +2395,13 @@ class DataAppDeployOut(BaseModel):
     ready: bool
     deployed_sha: str
     tables: dict[str, Any]
+    jobs: dict[str, Any] | None = Field(
+        default=None,
+        description="What the deploy did with the app's `agnes-config/jobs.json`: `status` `applied`, `skipped` "
+        "(no file, an external repository or a draft) or `error` (the file was refused and the app has no jobs), "
+        "the jobs it now has and which were added, changed, removed or left unchanged, and `enabled`, whether new "
+        "job runs start on this instance.",
+    )
     deploy_check: dict[str, Any] | None = None
 
 
@@ -3348,6 +3382,7 @@ async def run_recorded_deploy(
                 holder,
                 audit_action,
                 {"rollback_of": rollback_of} if rollback_of else {},
+                deployment_id=deployment_id,
             )
     except BaseException as exc:
         detail = getattr(exc, "detail", None)
@@ -3383,6 +3418,8 @@ async def _deploy_locked(
     holder: str,
     audit_action: str,
     audit_params: dict,
+    *,
+    deployment_id: str | None = None,
 ) -> dict | JSONResponse:
     try:
         repo = data_apps_repo()
@@ -3491,9 +3528,11 @@ async def _deploy_locked(
                     limits=tables_service.TableLimits.from_config(_effective_config()),
                     may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
-            except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
+            except Exception as exc:
                 logger.exception("deploy_data_app: apply_tables_file failed for %s", slug)
                 tables_result = {"status": "error", "error": "internal_error", "error_class": type(exc).__name__}
+
+        jobs_result = await run_in_threadpool(_apply_jobs, row, payload, sha, deployment_id, user["id"])
 
         try:
             # OFF the event loop. `redeploy_current` ends in a synchronous
@@ -3546,6 +3585,7 @@ async def _deploy_locked(
             "ready": readiness == "ready",
             "deployed_sha": sha,
             "tables": tables_result,
+            "jobs": jobs_result,
         }
         if deploy_check_result is not None:
             result["deploy_check"] = deploy_check_result
@@ -4006,6 +4046,7 @@ async def delete_data_app(
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
         _revoke_service_token(current)
+        await run_in_threadpool(_purge_app_jobs, current)
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
         repo_removed = await run_in_threadpool(_release_slug, slug)
         repo.delete(row["id"])

@@ -8,14 +8,16 @@ import hmac
 import json
 import logging
 import os
+import re
+import shutil
 import socket
 import threading
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fastapi import Body, FastAPI, Header, HTTPException
 
 from services.apps_runner.audit_report import report_event
-from services.apps_runner.memory_budget import admission, helper_memory_options
+from services.apps_runner.memory_budget import admission, helper_memory_options, memory_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -603,16 +605,216 @@ def stats(slug: str, x_runner_token: str | None = Header(default=None)):
     return out
 
 
+_JOB_RUN_LABEL = "agnes.data-app-job-run"
+_JOB_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]")
+_JOB_RUN_ID = re.compile(r"[0-9a-f]{32}")
+_JOB_MAX_ENTRYPOINT_PARTS = 16
+_JOB_MAX_ENTRYPOINT_CHARS = 65536
+_JOB_MAX_PIDS = 32768
+_JOB_MAX_CPUS = 64.0
+_JOB_LOG_DEFAULT_BYTES = 65536
+_JOB_LOG_MAX_BYTES = 1048576
+_JOB_LOG_TAIL_LINES = 5000
+_JOB_STOP_TIMEOUT_S = 10
+
+
+def _job_fields(container) -> dict:
+    labels = getattr(container, "labels", None) or {}
+    run_id = labels.get(_JOB_RUN_LABEL)
+    if not run_id:
+        return {"kind": "web"}
+    return {"kind": "job", "slug": labels.get("agnes.data-app-slug"), "run_id": run_id}
+
+
 @app.get("/apps")
 @_docker_errors
 def list_apps(x_runner_token: str | None = Header(default=None)):
     _check_token(x_runner_token)
     rows = [
-        {"name": c.name, "status": c.status}
+        {"name": c.name, "status": c.status, **_job_fields(c)}
         for c in _docker().containers.list(all=True)
         if c.name.startswith("agnes-dataapp-")
     ]
     return {"apps": rows}
+
+
+def _job_name(slug: str, run_id: str) -> str:
+    if not _JOB_SLUG.fullmatch(slug or "") or not _JOB_RUN_ID.fullmatch(run_id or ""):
+        raise HTTPException(status_code=400, detail="bad_job_id")
+    return f"agnes-dataapp-{slug}_job-{run_id}"
+
+
+def _job_config_dir(raw: object, run_id: str) -> Path:
+    path = str(raw or "")
+    parts = PurePosixPath(path).parts
+    if not path.startswith("/") or ".." in parts or len(parts) < 3 or parts[-1] != run_id:
+        raise HTTPException(status_code=400, detail="bad_job_config_dir")
+    return Path(path)
+
+
+def _job_entrypoint(raw: object) -> list[str]:
+    if (
+        not isinstance(raw, list)
+        or not 1 <= len(raw) <= _JOB_MAX_ENTRYPOINT_PARTS
+        or not all(isinstance(part, str) for part in raw)
+        or sum(len(part) for part in raw) > _JOB_MAX_ENTRYPOINT_CHARS
+    ):
+        raise HTTPException(status_code=400, detail="bad_job_entrypoint")
+    return list(raw)
+
+
+def _job_strings(raw: object, detail: str) -> dict[str, str]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
+        raise HTTPException(status_code=400, detail=detail)
+    return dict(raw)
+
+
+def _job_resources(spec: dict) -> tuple[str, int, int]:
+    try:
+        memory_bytes(spec.get("mem_limit"))
+        cpus = float(spec.get("cpus") or 1.0)
+        pids = int(spec.get("pids_limit") or 512)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="bad_job_resources") from exc
+    if not 0 < cpus <= _JOB_MAX_CPUS or not 0 < pids <= _JOB_MAX_PIDS:
+        raise HTTPException(status_code=400, detail="bad_job_resources")
+    return str(spec["mem_limit"]), int(cpus * 1e9), pids
+
+
+def _job_network(client) -> str:
+    nets = [
+        n for n in client.networks.list(names=[_INTERNAL_APP_NETWORK]) if getattr(n, "name", n) == _INTERNAL_APP_NETWORK
+    ]
+    if not nets:
+        client.networks.create(_INTERNAL_APP_NETWORK, driver="bridge", internal=True)
+    elif not (getattr(nets[0], "attrs", None) or {}).get("Internal"):
+        raise HTTPException(status_code=400, detail="network_not_internal")
+    return _INTERNAL_APP_NETWORK
+
+
+@app.post("/apps/{slug}/jobs/{run_id}/up")
+@_docker_errors
+def job_up(slug: str, run_id: str, payload: dict = Body(...), x_runner_token: str | None = Header(default=None)):
+    _check_token(x_runner_token)
+    name = _job_name(slug, run_id)
+    spec, config_json = payload["spec"], payload["config_json"]
+    prefix = os.environ.get("APPS_RUNNER_IMAGE_PREFIX", "")
+    image = str(spec.get("image") or "")
+    if not prefix or not image.startswith(prefix + ":"):
+        raise HTTPException(status_code=400, detail="image_not_allowed")
+    entrypoint = _job_entrypoint(spec.get("entrypoint"))
+    environment = _job_strings(spec.get("env"), "bad_job_environment")
+    labels = _job_strings(spec.get("labels"), "bad_job_labels")
+    tmpfs = _job_strings(spec.get("tmpfs"), "bad_job_tmpfs")
+    mem_limit, nano_cpus, pids_limit = _job_resources(spec)
+    cfg_dir = _job_config_dir(spec.get("config_dir"), run_id)
+    cache_volume = f"agnes-dataapp-cache-{slug}"
+    labels.update({"agnes.data-app-slug": slug, _JOB_RUN_LABEL: run_id})
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.json").write_text(json.dumps(config_json, indent=2))
+    client = _docker()
+    network = _job_network(client)
+    _ensure_cache_volume(client, {"cache_volume": cache_volume, "image": image})
+    with admission(client, mem_limit, replace_name=name) as old:
+        if old is not None:
+            old.remove(force=True)
+        client.containers.run(
+            image,
+            name=name,
+            detach=True,
+            init=True,
+            entrypoint=entrypoint,
+            labels=labels,
+            network=network,
+            environment=environment,
+            mem_limit=mem_limit,
+            nano_cpus=nano_cpus,
+            cap_drop=["ALL"],
+            security_opt=["no-new-privileges:true"],
+            pids_limit=pids_limit,
+            read_only=bool(spec.get("read_only", False)),
+            tmpfs=tmpfs,
+            volumes={
+                _resolve_host_path(str(cfg_dir)): {"bind": "/data", "mode": "ro"},
+                cache_volume: {"bind": "/home/app/.cache", "mode": "rw"},
+            },
+            restart_policy={"Name": "no"},
+            healthcheck={"test": ["NONE"]},
+        )
+    return {"status": "started", "name": name}
+
+
+@app.get("/apps/{slug}/jobs/{run_id}/status")
+@_docker_errors
+def job_status(slug: str, run_id: str, x_runner_token: str | None = Header(default=None)):
+    _check_token(x_runner_token)
+    c = _container(_job_name(slug, run_id))
+    if c is None:
+        return {"container": "absent", "exit_code": None, "oom_killed": False}
+    state = (getattr(c, "attrs", None) or {}).get("State") or {}
+    status = str(state.get("Status") or c.status or "")
+    if status in ("running", "paused", "restarting", "removing"):
+        return {"container": "running", "exit_code": None, "oom_killed": False}
+    code = state.get("ExitCode") if status in ("exited", "dead") else None
+    return {
+        "container": "exited",
+        "exit_code": int(code) if code is not None else None,
+        "oom_killed": bool(state.get("OOMKilled")),
+    }
+
+
+@app.get("/apps/{slug}/jobs/{run_id}/logs")
+@_docker_errors
+def job_logs(
+    slug: str,
+    run_id: str,
+    tail_bytes: int = _JOB_LOG_DEFAULT_BYTES,
+    x_runner_token: str | None = Header(default=None),
+):
+    _check_token(x_runner_token)
+    c = _container(_job_name(slug, run_id))
+    if c is None:
+        raise HTTPException(status_code=404, detail="absent")
+    limit = max(1024, min(int(tail_bytes), _JOB_LOG_MAX_BYTES))
+    kept = bytearray()
+    for chunk in c.logs(stdout=True, stderr=True, stream=True, follow=False, tail=_JOB_LOG_TAIL_LINES):
+        kept += chunk
+        if len(kept) > 2 * limit:
+            del kept[: len(kept) - limit]
+    return {"logs": bytes(kept[-limit:]).decode("utf-8", errors="replace")}
+
+
+@app.post("/apps/{slug}/jobs/{run_id}/stop")
+@_docker_errors
+def job_stop(slug: str, run_id: str, x_runner_token: str | None = Header(default=None)):
+    _check_token(x_runner_token)
+    c = _container(_job_name(slug, run_id))
+    if c is None:
+        return {"status": "absent"}
+    c.stop(timeout=_JOB_STOP_TIMEOUT_S)
+    return {"status": "stopped"}
+
+
+@app.post("/apps/{slug}/jobs/{run_id}/rm")
+@_docker_errors
+def job_rm(
+    slug: str,
+    run_id: str,
+    payload: dict | None = Body(default=None),
+    x_runner_token: str | None = Header(default=None),
+):
+    _check_token(x_runner_token)
+    name = _job_name(slug, run_id)
+    raw_dir = (payload or {}).get("config_dir")
+    cfg_dir = _job_config_dir(raw_dir, run_id) if raw_dir else None
+    c = _container(name)
+    if c is not None:
+        c.remove(force=True)
+    if cfg_dir is not None:
+        shutil.rmtree(cfg_dir, ignore_errors=True)
+    return {"status": "removed" if c is not None else "absent"}
 
 
 # The chat-sandbox half of the socket API (`/sandboxes/*`, used by the chat

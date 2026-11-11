@@ -28,6 +28,7 @@ import logging
 import os
 import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from itertools import pairwise
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -695,6 +696,28 @@ def is_valid_schedule(schedule: str | None) -> bool:
     if cron_match:
         return _parse_cron_fields(cron_match.group(1)) is not None
     return False
+
+
+def shortest_gap_minutes(schedule: str | None) -> int | None:
+    if schedule is None or not is_valid_schedule(schedule):
+        return None
+    interval = parse_interval_minutes(schedule)
+    if interval is not None:
+        return interval
+    daily = DAILY_PATTERN.match(schedule)
+    if daily:
+        times = _parse_daily_times(daily.group(1))
+    else:
+        cron = CRON_PATTERN.match(schedule)
+        fields = _parse_cron_fields(cron.group(1)) if cron else None
+        if fields is None:
+            return None
+        times = _cron_day_times(fields)
+    minutes = sorted({hour * 60 + minute for hour, minute in times})
+    if not minutes:
+        return None
+    gaps = [later - earlier for earlier, later in pairwise(minutes)]
+    return min([*gaps, minutes[0] + 24 * 60 - minutes[-1]])
 
 
 def next_due_at(
