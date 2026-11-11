@@ -154,6 +154,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "on DuckDB and 409 people_disabled on Postgres while the `people` switch is off, see "
         "app/api/admin_people.py"
     ),
+    "GET /api/admin/directory/sync": (
+        "directory_repo() is PG-only (0525_directory_sync, A3 ratchet); the gate dependency answers the typed "
+        "501 on DuckDB, and 409 directory_sync_disabled on Postgres while the `directory_sync` switch is at its "
+        "default (off); see app/api/admin_directory_sync.py"
+    ),
     "GET /api/admin/telemetry/web-journeys": (
         "web_journeys_repo() is PG-only (0172_web_journey_samples, #2951, A3 ratchet) -- DuckDB "
         "has no implementation to resolve; see src/repositories/web_journeys_pg.py. A DuckDB "

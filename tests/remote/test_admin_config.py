@@ -403,6 +403,11 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/v1/help-records", (409,), (200,), off_code="capabilities_disabled"),),
         surface_needs_on=("directory", "people"),
     ),
+    "directory_sync": SweptFlag(
+        ("features", "directory_sync"),
+        (StatusProbe("admin", "/api/admin/directory/sync", (409,), (200,), off_code="directory_sync_disabled"),),
+        surface_needs_on=("directory",),
+    ),
     "home_dashboard": SweptFlag(
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),

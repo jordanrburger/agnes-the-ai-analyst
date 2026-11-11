@@ -1207,6 +1207,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",
     "directory_unit": "Read A Unit Of The Directory",
+    "admin_directory_sync_status": "Read The Directory Sync Status",
+    "admin_directory_sync_run": "Run The Directory Sync Now",
     "directory_search": "Search People And Agents In The Directory",
     "directory_units": "Read The Units Of The Directory",
     "directory_job_description": "Read Your Job Description",

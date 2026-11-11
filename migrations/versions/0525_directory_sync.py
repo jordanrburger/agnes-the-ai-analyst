@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from alembic import op
+
+revision: str = "0525_directory_sync"
+down_revision: str | None = "0524_agent_units_capabilities"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    op.execute(
+        "ALTER TABLE org_sources ADD COLUMN kind varchar NOT NULL DEFAULT 'import', "
+        "ADD COLUMN last_error varchar, "
+        "ADD COLUMN last_error_at timestamptz, "
+        "ADD COLUMN missing_scope varchar"
+    )
+    op.execute("UPDATE org_sources SET kind = 'admin' WHERE source = 'admin'")
+    op.execute("ALTER TABLE org_sources ADD CONSTRAINT ck_org_sources_kind CHECK (kind IN ('import','admin','sync'))")
+    op.execute("ALTER TABLE user_org_attributes ADD COLUMN filled_from jsonb")
+    op.execute(
+        """
+        CREATE TABLE directory_sync_rows (
+            source varchar NOT NULL REFERENCES org_sources (source) ON DELETE CASCADE,
+            email varchar NOT NULL,
+            user_id varchar REFERENCES users (id) ON DELETE SET NULL,
+            external_id varchar,
+            unit varchar,
+            unit_path jsonb,
+            manager_email varchar,
+            title varchar,
+            reported_at timestamptz NOT NULL DEFAULT now(),
+            stale_since timestamptz,
+            PRIMARY KEY (source, email)
+        )
+        """
+    )
+    op.execute("CREATE INDEX ix_directory_sync_rows_email ON directory_sync_rows (email)")
+    op.execute("CREATE INDEX ix_directory_sync_rows_source_stale ON directory_sync_rows (source, stale_since)")
+
+
+def downgrade() -> None:
+    op.execute("DROP INDEX IF EXISTS ix_directory_sync_rows_source_stale")
+    op.execute("DROP INDEX IF EXISTS ix_directory_sync_rows_email")
+    op.execute("DROP TABLE IF EXISTS directory_sync_rows")
+    op.execute("ALTER TABLE user_org_attributes DROP COLUMN IF EXISTS filled_from")
+    op.execute("DELETE FROM user_org_attributes WHERE source LIKE 'sync:%'")
+    op.execute("DELETE FROM org_sources WHERE kind = 'sync'")
+    op.execute("ALTER TABLE org_sources DROP CONSTRAINT IF EXISTS ck_org_sources_kind")
+    op.execute(
+        "ALTER TABLE org_sources DROP COLUMN IF EXISTS missing_scope, "
+        "DROP COLUMN IF EXISTS last_error_at, "
+        "DROP COLUMN IF EXISTS last_error, "
+        "DROP COLUMN IF EXISTS kind"
+    )

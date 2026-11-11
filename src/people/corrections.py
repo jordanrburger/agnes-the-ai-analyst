@@ -72,6 +72,9 @@ def report_window_start(now: datetime) -> datetime:
     return now - REPORT_WINDOW
 
 
+CORRECTED_FIELD = {"manager": "manager_email", "title": "title", "unit": "unit"}
+
+
 def applied_attributes(field: str, proposed: str, attrs: dict[str, Any] | None) -> dict[str, Any]:
     values: dict[str, Any] = {
         "unit": (attrs or {}).get("unit"),

@@ -90,11 +90,18 @@ def register_source(spec: SourceSpec) -> None:
 
 
 def _sources() -> dict[str, SourceSpec]:
+    from app.auth.directory_sync import resync as directory_resync
     from app.auth.group_sources import entra, okta
 
     with _lock:
         registered = dict(_extra_sources)
-    return {GOOGLE_SOURCE: _google_spec(), okta.SOURCE: okta.spec(), entra.SOURCE: entra.spec(), **registered}
+    return {
+        GOOGLE_SOURCE: _google_spec(),
+        okta.SOURCE: okta.spec(),
+        entra.SOURCE: entra.spec(),
+        **directory_resync.specs(),
+        **registered,
+    }
 
 
 def _process_state(source: str) -> tuple[dict[str, float], set[str]]:

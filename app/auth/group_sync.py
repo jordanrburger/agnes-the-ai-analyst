@@ -47,6 +47,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any
 
 from app.auth.group_sources.google_config import MOCK_ENV, SA_EMAIL_ENV, SUBJECT_ENV
 
@@ -105,14 +106,14 @@ def _detect_sa_email(explicit: str | None = None) -> str | None:
         return None
 
 
-def build_directory_service(subject: str, sa_email: str | None, key: dict | None):
+def build_directory_service(subject: str, sa_email: str | None, key: dict | None, scope: str = SCOPE):
     from google.auth import default, iam
     from google.auth.transport.requests import Request
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
 
     if key is not None:
-        creds = service_account.Credentials.from_service_account_info(key, scopes=[SCOPE], subject=subject)
+        creds = service_account.Credentials.from_service_account_info(key, scopes=[scope], subject=subject)
     else:
         source, _ = default()
         signer = iam.Signer(Request(), source, sa_email)
@@ -120,7 +121,7 @@ def build_directory_service(subject: str, sa_email: str | None, key: dict | None
             signer=signer,
             service_account_email=sa_email,
             token_uri="https://oauth2.googleapis.com/token",
-            scopes=[SCOPE],
+            scopes=[scope],
             subject=subject,
         )
     return build(
@@ -158,11 +159,10 @@ def _fetch_real(email: str) -> list[str]:
     return _fetch_real_outcome(email, detect_gone=False).groups
 
 
-def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
+def _directory_credentials() -> tuple[str, str | None, dict | None]:
     try:
         import google.auth  # noqa: F401
         import googleapiclient.discovery  # noqa: F401
-        from googleapiclient.errors import HttpError
     except ImportError as e:
         raise GroupFetchUnavailable("google-api-python-client / google-auth not installed") from e
 
@@ -192,6 +192,21 @@ def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
                 "could not determine the VM service account email "
                 f"(metadata server unreachable and {SA_EMAIL_ENV} not set)"
             )
+    return subject, sa_email, key
+
+
+def admin_directory_service(scope: str) -> Any | None:
+    try:
+        subject, sa_email, key = _directory_credentials()
+        return build_directory_service(subject, sa_email, key, scope)
+    except Exception as e:  # noqa: BLE001 - fail-soft by design
+        logger.warning("Admin SDK init failed: %s", e)
+        return None
+
+
+def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
+    subject, sa_email, key = _directory_credentials()
+    from googleapiclient.errors import HttpError
 
     try:
         service = build_directory_service(subject, sa_email, key)

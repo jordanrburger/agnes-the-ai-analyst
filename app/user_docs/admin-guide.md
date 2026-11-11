@@ -210,6 +210,11 @@ change has to be sent again.
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
 
+Who reports to whom and which unit each person is in come from the directory,
+an import an admin loads from the HR system and refreshes by hand. It describes
+the organization and grants nothing. How to import it, check it and keep it
+current: [Admin guide: the directory](/documentation/admin-directory).
+
 ## 6. Add metrics and definitions
 
 Analysts and the agent look up canonical metric definitions before they

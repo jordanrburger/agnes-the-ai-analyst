@@ -3708,6 +3708,15 @@ FIELDS: dict[str, _Field] = {
         "each card how many people someone helped. Needs the People section on.",
         "control": "toggle",
     },
+    "features.directory_sync": {
+        "label": "Directory sync",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Reads each signed-in person's manager, title and unit from Entra, Okta or Google next to their "
+        "groups. Needs the Directory on.",
+        "control": "toggle",
+    },
     "capabilities.help_counts": {
         "label": "Show helped counts on cards",
         "area": "privacy",

@@ -1189,6 +1189,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "documentation_get",
     "directory_person",
     "directory_unit",
+    "admin_directory_sync_status",
+    "admin_directory_sync_run",
     "directory_search",
     "directory_units",
     "directory_job_description",
@@ -2150,6 +2152,7 @@ PEOPLE_TOOL_NAMES = frozenset(
         "directory_correction_report",
     }
 )
+DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
 CAPABILITIES_TOOL_NAMES = frozenset(
     {
         "record_help",
@@ -2173,6 +2176,8 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     (SHARED_KNOWLEDGE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
     (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
     (PEOPLE_TOOL_NAMES, "features", "people", "", False),
+    (DIRECTORY_SYNC_TOOL_NAMES, "features", "directory", "", False),
+    (DIRECTORY_SYNC_TOOL_NAMES, "features", "directory_sync", "", False),
     (CAPABILITIES_TOOL_NAMES, "features", "capabilities", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
@@ -8694,6 +8699,35 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params={"name": name}, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_sync_status() -> dict:
+        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last read and its counts.
+
+        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_error`` and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``).
+
+        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``directory_sync_disabled`` while directory sync is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/sync", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_sync_run(provider: str = "", limit: int = 100) -> dict:
+        """Read up to ``limit`` signed-in people's manager, title and unit from the identity provider now (admin only). It never overwrites what an admin edit or an import holds; it fills only empty fields.
+
+        Args:
+            provider: ``entra``, ``okta`` or ``google``; empty for every configured one.
+            limit: How many people to read per provider, 1 to 500.
+
+        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``not_eligible``, ``remaining`` and ``missing_scope``; run it again while ``remaining`` is above zero. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
+        """
+        body = {"provider": provider.strip() or None, "limit": limit}
+        async with _self_call_client() as c:
+            r = await c.post(f"{base_url}/api/admin/directory/sync/run", headers=headers_fn(), json=body, timeout=90)
             _raise_for_status_with_detail(r)
             return r.json()
 

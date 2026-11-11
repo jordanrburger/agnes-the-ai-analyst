@@ -458,10 +458,25 @@ Mirrors identity-provider groups into user_group_members one source at a time: G
   - → `entra` Microsoft Entra ID — transitiveMemberOf with the sign-in token or app-only client credentials [Microsoft Graph]
   - → `oidcIdp` OIDC identity provider — Okta users and groups [HTTPS]
   - → `appState` App state — Source-owned groups, memberships and sync snapshots [SQL]
+  - → `apiDirectorySync` Directory sync — Runs the directory read on the same staleness check [in-process]
 - Used by:
   - ← `apiAuthProviders` Sign-in providers — Applies identity-provider groups on the sign-in callback [in-process]
   - ← `apiPatResolver` Caller resolution — Schedules a group resync when stale [in-process]
   - ← `apiAccess` Access gates — Self-heals a denial with a group resync [in-process]
+
+##### Directory sync — `apiDirectorySync`
+
+*Component · Python*
+
+Behind the directory_sync switch, which needs the directory switch: three more SourceSpecs on the group resync's per-request staleness check (sources directory_sync:entra, :okta and :google), readers for Graph /users/{id} with $expand=manager, the Okta Users API and the Admin SDK users.get with the credentials and clients the Group Sources already hold. Each provider's report is kept in directory_sync_rows and merged per field into the visible Directory row with the fixed precedence admin edit, then import, then sync; a provider that stops reporting someone leaves a stale row that keeps filling, and a refused permission is recorded as the missing scope on the source. Admin status and run under /api/admin/directory/sync. Postgres-only.
+
+- Uses:
+  - → `entra` Microsoft Entra ID — User profile and manager [Microsoft Graph]
+  - → `oidcIdp` OIDC identity provider — Okta user profile [HTTPS]
+  - → `googleWorkspace` Google Workspace — Directory users.get [HTTPS]
+  - → `appState` App state — directory_sync_rows, user_org_attributes and org_sources [SQL]
+- Used by:
+  - ← `apiGroupSync` Identity-provider group sync — Runs the directory read on the same staleness check [in-process]
 
 ##### Caller resolution — `apiPatResolver`
 
@@ -3389,6 +3404,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiTelemetry` Metrics, logging and debug panels — Queued-job gauge [SQL]
   - ← `apiAuthProviders` Sign-in providers — Users and Everyone membership, OAuth clients, login audit rows [SQL]
   - ← `apiGroupSync` Identity-provider group sync — Source-owned groups, memberships and sync snapshots [SQL]
+  - ← `apiDirectorySync` Directory sync — directory_sync_rows, user_org_attributes and org_sources [SQL]
   - ← `apiPatResolver` Caller resolution — Token hashes, users, session participants and agents [SQL]
   - ← `apiAccess` Access gates — user_groups, memberships and resource_grants [SQL]
   - ← `apiIdentityApi` Users, groups and tokens API — Users, groups, members, grants and tokens [SQL]
@@ -3980,9 +3996,9 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`, `apiWorkflows`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
-- **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
-- **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
+- **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
+- **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.

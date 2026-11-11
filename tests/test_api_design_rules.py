@@ -163,6 +163,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/artifacts/{artifact_id}/data/refresh",
         # Cache warmup — manual trigger (idempotent fire-and-forget)
         "/api/admin/cache-warmup/run",
+        "/api/admin/directory/sync/run",
         # Registry rebuild — fire-and-forget; rebuilds the extract + master
         # views once. Companion to register-table's defer_rebuild (bulk onboarding).
         "/api/admin/registry/rebuild",

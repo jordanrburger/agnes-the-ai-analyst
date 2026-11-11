@@ -4976,6 +4976,28 @@ admin queue stays admin-only.
 - /api/admin/directory/corrections/{correction_id}/decide
 - /api/admin/directory/orphans
 
+Directory sync (rollout switch `directory_sync`, which needs `directory`; while it is off both answer
+`409 directory_sync_disabled`, and the MCP tools are hidden). On an instance whose Group Source reads
+people's groups from Microsoft Entra ID, Okta or Google Workspace, the per-user resync also reads each
+signed-in person's manager, title and unit from that provider and stores it as source `sync:entra`,
+`sync:okta` or `sync:google`. Per field (the unit with its path, the manager, the title) the order is
+fixed: an admin edit, then an import, then sync; a sync value fills only a field the others leave
+empty, and a provider that stops reporting a person marks the row stale and keeps its values.
+`GET /sync` answers `providers`, always all three in that order, each with `configured`, `scope`
+(`ok`, `missing` or `unknown`), `missing_scope` (the permission to grant: `User.Read.All`,
+`okta.users.read` or `admin.directory.user.readonly` in the domain-wide delegation entry) and a
+`hint`, `last_run_at`, `last_success_at`, `last_error`, `last_error_at` and `counts` (`people`,
+`stale`, `owned`, `filled`, `shadowed`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
+"limit": 1..500}` reads at most `limit` people per provider within about 45 seconds and answers per
+provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `not_eligible`, `remaining` and
+`missing_scope`, plus `timed_out`. Admin only. Audited as `directory.sync_status_read` and
+`directory.sync_run` (counts only). CLI: `agnes admin directory sync status` and `agnes admin directory
+sync run [--provider entra|okta|google] [--limit N]`; MCP `admin_directory_sync_status` and
+`admin_directory_sync_run`.
+
+- /api/admin/directory/sync
+- /api/admin/directory/sync/run
+
 ### `/api/directory` — Where people sit
 
 Any signed-in person, and through the MCP tools `directory_person` and `directory_unit` any agent

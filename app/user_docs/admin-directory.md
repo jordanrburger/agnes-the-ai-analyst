@@ -1,0 +1,277 @@
+---
+title: "Admin guide: the directory"
+summary: How to import where people sit in the company, what the import file holds, why each import replaces the last one, how to check what people and the Activity center see, and how to keep it current.
+section: For admins
+order: 22
+audience: admin
+requires: directory
+---
+
+The directory is what {{ brand }} knows about where people sit in the company:
+each person's unit and the units above it, who they report to and their title.
+You import it from the system that knows your organization, usually HR. Once
+it is in, everyone signed in can look up one person or one unit from the CLI,
+the chat agent can answer who someone's manager is or who is in a unit, and
+the [Activity center](/me/activity) leaderboard can group people by unit
+instead of by group.
+
+The directory describes the organization. It never changes who may reach
+what: access still comes only through groups ([Admin guide: people, groups
+and access](/documentation/admin-access)). It is also separate from group
+sync, which mirrors the groups of your identity provider.
+
+It needs the Postgres app-state backend ([Admin guide: the database
+backend](/documentation/admin-database-backend)).
+
+## Turn it on
+
+Open [Instance settings](/admin/server-config) and turn on **Directory** under
+[Privacy & data kept › Advanced › Optional
+pages](/admin/server-config/privacy#setting-features-directory). The change
+applies without a restart. While it is off, the directory commands answer that
+the directory is switched off on this instance, the chat agent's directory
+tools are hidden, and the leaderboard takes its teams from groups; rows you
+imported earlier stay stored.
+
+Two settings in the same place decide what the Activity center shows:
+
+- [**Show who uses Agnes most**](/admin/server-config/privacy#setting-instance-activity-leaderboard)
+  (`instance.activity_leaderboard`) adds the leaderboard and its Teams panel
+  to the Activity center.
+- [**Where the leaderboard's teams come from**](/admin/server-config/privacy#setting-instance-activity-leaderboard-teams)
+  (`instance.activity_leaderboard_teams`): choose **Directory** so each
+  person's team is their unit. People the directory does not know are shown as
+  **Not in the directory**.
+
+The Teams panel lists only teams of at least 5 accounts and pools the smaller
+ones into **Other**, so no team total singles anyone out; the rules are in
+[Usage rankings](/documentation/privacy-and-your-data#usage-rankings).
+
+## Prepare the import file
+
+The import takes a JSON or CSV file with one row per person:
+
+| Column | Required | What it holds |
+|---|---|---|
+| `email` | yes | The person's work email, which everything is matched by. Case does not matter. |
+| `unit` | no | The person's own unit, named as your source names it (a team, a department). Left empty, it is the last entry of `unit_path`. |
+| `unit_path` | no | The units from the top of the company down to the person's own: `["Engineering", "Platform", "Data Platform"]` in JSON, `Engineering/Platform/Data Platform` in CSV. When both are given, its last entry must be the `unit`. |
+| `manager_email` | no | The manager's email. |
+| `title` | no | The person's title. |
+
+In JSON the file is a list of rows, or an object that also names the source
+and when it produced the rows:
+
+```json
+{
+  "source": "hr",
+  "generated_at": "2026-11-03T08:00:00Z",
+  "rows": [
+    {
+      "email": "ana@example.com",
+      "unit": "Data Platform",
+      "unit_path": ["Engineering", "Platform", "Data Platform"],
+      "manager_email": "ben@example.com",
+      "title": "Analytics engineer"
+    }
+  ]
+}
+```
+
+In CSV the first line is the header and the levels of `unit_path` are
+separated by `/`.
+
+The import applies these rules:
+
+- A row without an email is skipped; the command tells you how many were.
+- When the same email appears twice, the last row wins.
+- A row whose `unit` differs from the last entry of its `unit_path` makes the
+  whole import fail, and the error names the emails to fix.
+- One import holds up to 100,000 rows, and a path up to 16 levels.
+
+Your source system exports its own column names. Map them to these columns
+with a small script that you keep with your instance's own configuration, not
+inside {{ brand }}: the mapping is yours. Have the script print a summary you
+read before importing: how many rows it produced, how many it skipped for
+lacking an email, how many have no unit or no manager, and the list of units.
+
+## Import
+
+Import as an admin, from a computer where the
+[CLI](/documentation/cli-and-claude-code) is signed in to your instance:
+
+```bash
+agnes admin directory import rows.json --source hr
+```
+
+`--source` names the system the rows came from, such as `hr`; it is taken from
+the file's `source` when the file has one. `--generated-at` says when the
+source produced the rows (default: the file's `generated_at`, else now) and is
+what the sources list later shows as the export's date. A `.csv` file works
+the same way.
+
+The command reports what it stored:
+
+```text
+hr: 1559 people stored, 1015 with an account, 544 without one yet
+  no account yet: carla@example.com
+```
+
+Every row is stored, whether or not that person has an account yet. People are
+matched to accounts by email whenever the directory is read, so someone
+imported before their first sign-in appears with their unit as soon as they
+sign in. The command lists the first 20 emails without an account; `--json`
+gives the full list.
+
+An import replaces everything the same source stored before. That is how
+leavers and reorganizations disappear: each import is the whole organization
+as of its export, not a list of changes. It also means there is no safety
+check: a file that holds only part of the organization removes everyone it
+leaves out, and a file with no rows empties the source. A file the command
+cannot read as rows, or an import with no source name, is refused before
+anything is sent. Before you import, compare the row count your script reports
+with the previous import in `agnes admin directory sources`, and stop if it is
+far below.
+
+Each import is recorded in the audit log.
+
+### Several sources
+
+You can import from more than one source, each under its own name. A person
+appears once: when two sources name the same person, the import made later
+wins and the person then belongs to that source, so they disappear when that
+source stops naming them until the other source is imported again. The simplest
+setup is one source for the whole company.
+
+## Check what people see
+
+- `agnes admin directory sources` lists each source: when its export was
+  generated, when it was imported, how many people it holds, and how many of
+  them have an account today and how many do not. Admins only.
+- `agnes directory unit "Data Platform"` shows one unit: its place in the
+  tree, its sub-units and its people. When the same name exists in more than
+  one branch, the command lists the paths, and you name the unit by its path:
+  `agnes directory unit "Engineering / Platform / Data Platform"`.
+- `agnes directory person ana@example.com` shows a person's card: unit,
+  manager, title and direct reports. Without an email it is your own card. An
+  account the directory does not know says so.
+- Open the [Activity center](/me/activity) and check that the leaderboard's
+  team labels and its Teams panel show units.
+
+Everyone signed in can run the two `agnes directory` commands, and the chat
+agent has the same two lookups as its `directory_person` and `directory_unit`
+tools. Every lookup is recorded in the audit log.
+
+## Keep it current
+
+An import is a snapshot. Every reorganization, joiner and leaver after it is
+missing until the next import, and {{ brand }} does not fetch a new one on its
+own. Decide who refreshes it and how often, monthly or after each
+reorganization, and make the refresh one documented step:
+
+1. Export the organization from your source system.
+2. Run your conversion script and read its summary.
+3. Compare its row count with the previous import in
+   `agnes admin directory sources`. If it is far below, stop and ask the
+   owner of the source system before importing.
+4. Import with `--source` set to the same name as before, so the new snapshot
+   replaces the old one.
+5. Check two or three units and one person, and the Activity center.
+
+`agnes admin directory sources` shows when each source's export was generated
+and when it was imported, so an admin can tell how old the directory is.
+
+## Directory sync
+
+When your instance already reads people's groups from Microsoft Entra, Okta or
+Google Workspace, it can read each person's manager, title and unit from the
+same place, without an import. Turn on **Directory sync** in
+[Instance settings](/admin/server-config), next to **Directory**, which it
+needs.
+
+What is read, per provider:
+
+- **Entra**: the manager, `jobTitle`, and `department` as the unit.
+- **Okta**: the manager, `title`, and `department` as the unit.
+- **Google Workspace**: the manager, the title of the primary organization, and
+  the organizational unit path as the unit path when it is deeper than the
+  root, otherwise the primary organization's department.
+
+A person is read when they use {{ brand }}: within a few minutes of their first
+request after signing in, then every fifteen minutes while they keep using it.
+People who never sign in are not read; import them if you need them listed.
+
+An admin edit and an import win, field by field. The sync fills only what they
+leave empty, so a unit from your HR import stays even when the identity
+provider says otherwise, and a correction an admin applied is never
+overwritten. When a later import drops a field, the synced value comes back by
+itself. Several providers on one instance: Entra before Okta before Google.
+
+Each provider needs one read permission, besides what its Group Source has:
+
+- **Entra**: `User.Read.All` (application, with admin consent) on the app
+  registration, under **API permissions**. It is usually already granted for
+  the Group Source.
+- **Okta**: `okta.users.read` on the app's **Okta API Scopes** tab, also when
+  the Group Source runs in group membership mode.
+- **Google**: `https://www.googleapis.com/auth/admin.directory.user.readonly`,
+  added to the service account's domain-wide delegation entry in the Admin
+  console, next to `admin.directory.group.readonly`.
+
+Without it the sync fills nothing and says which permission is missing; groups
+and the import keep working.
+
+[Admin → Directory](/admin/directory) shows a **Directory sync** card per
+provider: **People** (people it reported on its last read of them),
+**Filled** (people of another source with at least one field filled from it),
+**Only here** (people no admin edit or import names), **Shadowed** (people
+whose provider value differs from what an admin edit or import holds),
+**Stale** when there are any, and **Last read**. A missing permission shows on
+the card and at the top of the page as "Grant ‹permission› in ‹provider›, then
+sync again", with **Open settings**. **Sync now** reads up to a hundred people
+per provider at once.
+
+A person the provider stops reporting (removed or disabled there) is
+**stale**: their values stay as they were, and become fresh again on the next
+good read. Nothing is deleted.
+
+From the CLI and MCP:
+
+```bash
+agnes admin directory sync status
+agnes admin directory sync run --provider entra
+```
+
+The admin MCP tools are `admin_directory_sync_status` and
+`admin_directory_sync_run`.
+
+## Technical details
+
+The REST calls behind the commands, documented in the
+[API documentation](/documentation/api):
+
+| Call | Who | What |
+|---|---|---|
+| `PUT /api/admin/directory/sources/{source}` | admins | Replace what one source knows; the body is `{"generated_at": "...", "rows": [...]}` |
+| `GET /api/admin/directory/sources` | admins | The sources and their counts |
+| `GET /api/directory/person?email=` | anyone signed in | One person's card; your own without `email` |
+| `GET /api/directory/unit?name=` | anyone signed in | One unit; `name` may be a path with ` / ` between the levels |
+
+While the **Directory** setting is off, all four answer `409
+directory_disabled`. On an instance without the Postgres app-state backend
+they answer `501`.
+
+## Tips
+
+- Name the source after the system, such as `hr`, and keep that name across
+  imports. A new name adds a second source instead of replacing the first.
+- Import everyone, not only people with accounts. They match when they sign
+  in, and the counts in `agnes admin directory sources` tell you how much of
+  the company is visible today.
+- Give every row a `unit_path`, not only a `unit`, so two teams with the same
+  name in different departments stay apart.
+- Keep the conversion script and the refresh steps next to your instance's own
+  configuration, and record each refresh's export date and counts where your
+  team will find them.
+- The directory never grants access. If a unit should see data, give its
+  people a group and share with the group.

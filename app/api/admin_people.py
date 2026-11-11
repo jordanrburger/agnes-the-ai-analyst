@@ -153,7 +153,12 @@ def decide_directory_correction(
     if applied:
         directory = directory_repo()
         values = corrections.applied_attributes(row["field"], row["proposed"], directory.get(row["about_email"]))
-        directory.upsert_admin(row["about_email"], **values, imported_by=admin_id)
+        directory.upsert_admin(
+            row["about_email"],
+            **values,
+            imported_by=admin_id,
+            corrected=corrections.CORRECTED_FIELD.get(str(row["field"])),
+        )
     out = corrections.correction_out(row)
     log_safe(
         user_id=admin_id,

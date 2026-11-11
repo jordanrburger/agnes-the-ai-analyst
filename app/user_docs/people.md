@@ -226,9 +226,10 @@ so it sees exactly what that person would see here.
 
 ## For admins: corrections and orphaned agents
 
-The import of the directory and how to keep it current are part of the admin
-guide; start at [Admin guide: setting up your instance](/documentation/admin-guide),
-step "Get your people in". [Admin → Directory](/admin/directory) lists the
+The import of the directory and how to keep it current are in
+[Admin guide: the directory](/documentation/admin-directory). Directory sync can
+fill managers, titles and units from your identity provider: see
+[Directory sync](/documentation/admin-directory#directory-sync) there. [Admin → Directory](/admin/directory) lists the
 directory sources (each with when it was imported and how many people it
 holds, with and without an account) and, at the top, the two things that need
 an admin:

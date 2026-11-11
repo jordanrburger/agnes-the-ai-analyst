@@ -4819,6 +4819,19 @@ CATALOG: dict[str, AuditEvent] = {
         "directory.person_read", "read", "Someone read a person's place in the directory."
     ),
     "directory.unit_read": AuditEvent("directory.unit_read", "read", "Someone read a unit of the directory."),
+    "directory.sync_apply": AuditEvent(
+        "directory.sync_apply",
+        "mutation",
+        "Directory sync changed a person's unit, manager or title from their identity provider.",
+    ),
+    "directory.sync_status_read": AuditEvent(
+        "directory.sync_status_read", "read", "An admin read the state of directory sync per identity provider."
+    ),
+    "directory.sync_run": AuditEvent(
+        "directory.sync_run",
+        "mutation",
+        "An admin ran directory sync now for one identity provider or all of them.",
+    ),
     "directory.people_read": AuditEvent(
         "directory.people_read", "read", "Someone searched the People section for colleagues and agents."
     ),

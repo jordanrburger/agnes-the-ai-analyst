@@ -7,11 +7,21 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.directory.sync import SYNC_FIELDS, SYNC_PREFIX, SYNC_SOURCES, OrgProfile
 from src.directory.units import unit_path_of
+from src.user_identity import normalize_email
 
-_SOURCE_COLUMNS = "source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count"
+_SOURCE_COLUMNS = (
+    "source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, "
+    "kind, last_error, last_error_at, missing_scope"
+)
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, updated_at"
 ADMIN_SOURCE = "admin"
+
+
+_SYNC_ROW_COLUMNS = (
+    "source, email, user_id, external_id, unit, unit_path, manager_email, title, reported_at, stale_since"
+)
 
 
 def _row(mapping: Any) -> dict[str, Any]:
@@ -19,7 +29,64 @@ def _row(mapping: Any) -> dict[str, Any]:
     path = row.get("unit_path")
     if isinstance(path, str):
         row["unit_path"] = json.loads(path)
+    filled = row.get("filled_from")
+    if isinstance(filled, str):
+        row["filled_from"] = json.loads(filled)
     return row
+
+
+def _unit_value(row: dict[str, Any]) -> tuple[str, ...] | None:
+    path = unit_path_of(row.get("unit"), row.get("unit_path"))
+    return tuple(path) if path else None
+
+
+def _field_value(row: dict[str, Any], field: str) -> Any:
+    if field == "unit":
+        return _unit_value(row)
+    value = row.get(field)
+    return value if value else None
+
+
+def _precedence(row: dict[str, Any]) -> tuple[bool, int]:
+    source = row["source"]
+    rank = SYNC_SOURCES.index(source) if source in SYNC_SOURCES else len(SYNC_SOURCES)
+    return (row.get("stale_since") is not None, rank)
+
+
+def _ensure_sync_source(conn: sa.Connection, source: str) -> None:
+    conn.execute(
+        sa.text(
+            """INSERT INTO org_sources
+                 (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, kind)
+               VALUES (:source, now(), now(), NULL, 0, 0, 0, 'sync')
+               ON CONFLICT (source) DO NOTHING"""
+        ),
+        {"source": source},
+    )
+
+
+def _update_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
+    success = ", last_error = NULL, missing_scope = NULL, generated_at = now()" if succeeded else ""
+    conn.execute(
+        sa.text(
+            f"""UPDATE org_sources SET
+                 imported_at = now(),
+                 row_count = counts.total,
+                 matched_count = counts.matched,
+                 unmatched_count = counts.total - counts.matched{success}
+               FROM (
+                 SELECT count(*) AS total,
+                        count(*) FILTER (
+                          WHERE EXISTS (
+                            SELECT 1 FROM users u WHERE lower(u.email) = r.email
+                          )
+                        ) AS matched
+                 FROM directory_sync_rows r WHERE r.source = :source AND r.stale_since IS NULL
+               ) AS counts
+               WHERE org_sources.source = :source"""
+        ),
+        {"source": source},
+    )
 
 
 class DirectoryPgRepository:
@@ -38,6 +105,8 @@ class DirectoryPgRepository:
     ) -> dict[str, Any]:
         if source == ADMIN_SOURCE:
             raise ValueError(f"the source {ADMIN_SOURCE!r} is reserved for corrections an admin applies")
+        if source.startswith(SYNC_PREFIX):
+            raise ValueError(f"source names starting with {SYNC_PREFIX!r} are reserved for directory sync")
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -61,6 +130,12 @@ class DirectoryPgRepository:
                     "unmatched_count": unmatched_count,
                 },
             )
+            previous_emails = {
+                r[0]
+                for r in conn.execute(
+                    sa.text("SELECT email FROM user_org_attributes WHERE source = :source"), {"source": source}
+                ).all()
+            }
             conn.execute(sa.text("DELETE FROM user_org_attributes WHERE source = :source"), {"source": source})
             if rows:
                 conn.execute(
@@ -74,7 +149,8 @@ class DirectoryPgRepository:
                              unit_path = EXCLUDED.unit_path,
                              manager_email = EXCLUDED.manager_email,
                              title = EXCLUDED.title,
-                             updated_at = EXCLUDED.updated_at
+                             updated_at = EXCLUDED.updated_at,
+                             filled_from = NULL
                            WHERE user_org_attributes.source <> 'admin'"""
                     ),
                     [
@@ -89,6 +165,7 @@ class DirectoryPgRepository:
                         for r in sorted(rows, key=lambda r: r["email"])
                     ],
                 )
+            self._merge(conn, sorted(previous_emails | {r["email"] for r in rows}))
             header = (
                 conn.execute(
                     sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE source = :source"), {"source": source}
@@ -211,30 +288,57 @@ class DirectoryPgRepository:
         manager_email: str | None,
         title: str | None,
         imported_by: str | None,
+        corrected: str | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     """INSERT INTO org_sources
-                         (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
-                       VALUES (:source, now(), now(), :imported_by, 0, 0, 0)
+                         (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
+                          kind)
+                       VALUES (:source, now(), now(), :imported_by, 0, 0, 0, 'admin')
                        ON CONFLICT (source) DO NOTHING"""
                 ),
                 {"source": ADMIN_SOURCE, "imported_by": imported_by},
             )
+            previous = (
+                conn.execute(
+                    sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email"),
+                    {"email": email},
+                )
+                .mappings()
+                .first()
+            )
+            wanted_values = {"unit": unit, "unit_path": unit_path, "manager_email": manager_email, "title": title}
+            kept: dict[str, str] = {}
+            if previous is not None:
+                old_row = _row(previous)
+                provenance = dict(old_row.get("filled_from") or {})
+                if str(old_row["source"]).startswith(SYNC_PREFIX):
+                    for field in SYNC_FIELDS:
+                        if _field_value(old_row, field) is not None:
+                            provenance.setdefault(field, str(old_row["source"]))
+                for field, source in provenance.items():
+                    if field == corrected:
+                        continue
+                    value = _field_value(old_row, field)
+                    if value is not None and value == _field_value(wanted_values, field):
+                        kept[field] = source
             row = (
                 conn.execute(
                     sa.text(
                         f"""INSERT INTO user_org_attributes
-                             (email, source, unit, unit_path, manager_email, title, updated_at)
-                           VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now())
+                             (email, source, unit, unit_path, manager_email, title, updated_at, filled_from)
+                           VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now(),
+                                   CAST(:filled_from AS jsonb))
                            ON CONFLICT (email) DO UPDATE SET
                              source = :source,
                              unit = EXCLUDED.unit,
                              unit_path = EXCLUDED.unit_path,
                              manager_email = EXCLUDED.manager_email,
                              title = EXCLUDED.title,
-                             updated_at = now()
+                             updated_at = now(),
+                             filled_from = EXCLUDED.filled_from
                            RETURNING {_ATTRIBUTE_COLUMNS}"""
                     ),
                     {
@@ -244,7 +348,17 @@ class DirectoryPgRepository:
                         "unit_path": json.dumps(unit_path) if unit_path else None,
                         "manager_email": manager_email,
                         "title": title,
+                        "filled_from": json.dumps(kept) if kept else None,
                     },
+                )
+                .mappings()
+                .one()
+            )
+            self._merge(conn, [email])
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes WHERE email = :email"),
+                    {"email": email},
                 )
                 .mappings()
                 .one()
@@ -271,3 +385,326 @@ class DirectoryPgRepository:
                 {"source": ADMIN_SOURCE, "imported_by": imported_by},
             )
         return _row(row)
+
+    def _merge(self, conn: sa.Connection, emails: list[str]) -> dict[str, list[str]]:
+        wanted = sorted({e for e in emails if e})
+        if not wanted:
+            return {}
+        sync_rows = (
+            conn.execute(
+                sa.text(f"SELECT {_SYNC_ROW_COLUMNS} FROM directory_sync_rows WHERE email = ANY(:emails)"),
+                {"emails": wanted},
+            )
+            .mappings()
+            .all()
+        )
+        ranked: dict[str, list[dict[str, Any]]] = {}
+        for raw in sync_rows:
+            candidate = _row(raw)
+            ranked.setdefault(candidate["email"], []).append(candidate)
+        best: dict[str, dict[str, Any]] = {}
+        picked: dict[str, dict[str, dict[str, Any]]] = {}
+        for email, candidates in ranked.items():
+            candidates.sort(key=_precedence)
+            best[email] = candidates[0]
+            picked[email] = {
+                field: next((c for c in candidates if _field_value(c, field) is not None), candidates[0])
+                for field in SYNC_FIELDS
+            }
+        if not best:
+            return {}
+        visible = {
+            r["email"]: _row(r)
+            for r in conn.execute(
+                sa.text(
+                    f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes "
+                    "WHERE email = ANY(:emails) ORDER BY email FOR UPDATE"
+                ),
+                {"emails": sorted(best)},
+            )
+            .mappings()
+            .all()
+        }
+        changed: dict[str, list[str]] = {}
+        for email in sorted(best):
+            chosen = best[email]
+            picks = picked[email]
+            old = visible.get(email)
+            if old is None or str(old["source"]).startswith(SYNC_PREFIX):
+                new_values = {
+                    "unit": picks["unit"].get("unit"),
+                    "unit_path": picks["unit"].get("unit_path"),
+                    "manager_email": picks["manager_email"].get("manager_email"),
+                    "title": picks["title"].get("title"),
+                }
+                new_source = chosen["source"]
+                filled: dict[str, str] | None = {
+                    field: pick["source"]
+                    for field, pick in picks.items()
+                    if pick["source"] != new_source and _field_value(pick, field) is not None
+                } or None
+            else:
+                previous_filled = old.get("filled_from") or {}
+                new_values = {f: old.get(f) for f in ("unit", "unit_path", "manager_email", "title")}
+                new_source = old["source"]
+                filled_map: dict[str, str] = {}
+                for field in SYNC_FIELDS:
+                    if _field_value(old, field) is not None and field not in previous_filled:
+                        continue
+                    pick = picks[field]
+                    if field == "unit":
+                        new_values["unit"] = pick.get("unit")
+                        new_values["unit_path"] = pick.get("unit_path")
+                    else:
+                        new_values[field] = pick.get(field)
+                    if _field_value(pick, field) is not None:
+                        filled_map[field] = pick["source"]
+                filled = filled_map or None
+            before = old or {}
+            fields = [f for f in SYNC_FIELDS if _field_value(before, f) != _field_value(new_values, f)]
+            unchanged = (
+                old is not None
+                and not fields
+                and old["source"] == new_source
+                and (old.get("filled_from") or None) == filled
+            )
+            if unchanged:
+                continue
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_org_attributes
+                         (email, source, unit, unit_path, manager_email, title, updated_at, filled_from)
+                       VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now(),
+                               CAST(:filled_from AS jsonb))
+                       ON CONFLICT (email) DO UPDATE SET
+                         source = EXCLUDED.source,
+                         unit = EXCLUDED.unit,
+                         unit_path = EXCLUDED.unit_path,
+                         manager_email = EXCLUDED.manager_email,
+                         title = EXCLUDED.title,
+                         filled_from = EXCLUDED.filled_from,
+                         updated_at = CASE WHEN :touched THEN now() ELSE user_org_attributes.updated_at END"""
+                ),
+                {
+                    "email": email,
+                    "source": new_source,
+                    "unit": new_values.get("unit"),
+                    "unit_path": json.dumps(new_values["unit_path"]) if new_values.get("unit_path") else None,
+                    "manager_email": new_values.get("manager_email"),
+                    "title": new_values.get("title"),
+                    "filled_from": json.dumps(filled) if filled else None,
+                    "touched": bool(fields) or old is None or old["source"] != new_source,
+                },
+            )
+            if fields:
+                changed[email] = fields
+        return changed
+
+    def record_sync_profile(self, source: str, *, email: str, user_id: str, profile: OrgProfile) -> list[str]:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        email = normalize_email(email)
+        path = list(profile.unit_path) if profile.unit_path else None
+        with self._engine.begin() as conn:
+            _ensure_sync_source(conn, source)
+            conn.execute(
+                sa.text(
+                    """INSERT INTO directory_sync_rows
+                         (source, email, user_id, external_id, unit, unit_path, manager_email, title,
+                          reported_at, stale_since)
+                       VALUES (:source, :email, :user_id, :external_id, :unit, CAST(:unit_path AS jsonb),
+                               :manager_email, :title, now(), NULL)
+                       ON CONFLICT (source, email) DO UPDATE SET
+                         user_id = EXCLUDED.user_id,
+                         external_id = EXCLUDED.external_id,
+                         unit = EXCLUDED.unit,
+                         unit_path = EXCLUDED.unit_path,
+                         manager_email = EXCLUDED.manager_email,
+                         title = EXCLUDED.title,
+                         reported_at = now(),
+                         stale_since = NULL"""
+                ),
+                {
+                    "source": source,
+                    "email": email,
+                    "user_id": user_id,
+                    "external_id": profile.external_id or None,
+                    "unit": path[-1] if path else None,
+                    "unit_path": json.dumps(path) if path else None,
+                    "manager_email": profile.manager_email,
+                    "title": profile.title,
+                },
+            )
+            changed = self._merge(conn, [email])
+            _update_sync_header(conn, source, succeeded=True)
+        return changed.get(email, [])
+
+    def mark_sync_stale(self, source: str, email: str) -> bool:
+        email = normalize_email(email)
+        with self._engine.begin() as conn:
+            marked = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE directory_sync_rows SET stale_since = now() "
+                        "WHERE source = :source AND email = :email AND stale_since IS NULL"
+                    ),
+                    {"source": source, "email": email},
+                ).rowcount
+                > 0
+            )
+            if marked:
+                self._merge(conn, [email])
+            _update_sync_header(conn, source, succeeded=False)
+        return marked
+
+    def record_sync_error(self, source: str, *, code: str, missing_scope: str | None) -> None:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        with self._engine.begin() as conn:
+            _ensure_sync_source(conn, source)
+            conn.execute(
+                sa.text(
+                    """UPDATE org_sources SET
+                         imported_at = now(),
+                         last_error = :code,
+                         last_error_at = now(),
+                         missing_scope = :missing_scope
+                       WHERE source = :source"""
+                ),
+                {"source": source, "code": code, "missing_scope": missing_scope},
+            )
+
+    def sync_state(self) -> dict[str, dict[str, Any]]:
+        sources = list(SYNC_SOURCES)
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                headers = (
+                    conn.execute(
+                        sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE source = ANY(:sources)"),
+                        {"sources": sources},
+                    )
+                    .mappings()
+                    .all()
+                )
+                if not headers:
+                    return {}
+                latest: dict[str, Any] = {
+                    r[0]: r[1]
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT source, max(reported_at) FROM directory_sync_rows "
+                            "WHERE source = ANY(:sources) GROUP BY source"
+                        ),
+                        {"sources": sources},
+                    ).all()
+                }
+                owned: dict[str, Any] = {
+                    r[0]: r[1]
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT source, count(*) FROM user_org_attributes "
+                            "WHERE source = ANY(:sources) GROUP BY source"
+                        ),
+                        {"sources": sources},
+                    ).all()
+                }
+                filled_rows = conn.execute(
+                    sa.text("SELECT filled_from FROM user_org_attributes WHERE filled_from IS NOT NULL")
+                ).all()
+                pairs = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT r.source, r.email, r.unit, r.unit_path, r.manager_email, r.title, r.stale_since, "
+                            "a.source AS visible_source, a.unit AS visible_unit, "
+                            "a.unit_path AS visible_unit_path, a.manager_email AS visible_manager_email, "
+                            "a.title AS visible_title, a.filled_from AS visible_filled_from "
+                            "FROM directory_sync_rows r LEFT JOIN user_org_attributes a ON a.email = r.email "
+                            "WHERE r.source = ANY(:sources)"
+                        ),
+                        {"sources": sources},
+                    )
+                    .mappings()
+                    .all()
+                )
+        filled: dict[str, int] = {}
+        for (value,) in filled_rows:
+            mapping = json.loads(value) if isinstance(value, str) else value or {}
+            for source in set(mapping.values()):
+                filled[source] = filled.get(source, 0) + 1
+        people: dict[str, int] = {}
+        stale: dict[str, int] = {}
+        shadowed: dict[str, int] = {}
+        for pair in pairs:
+            source = pair["source"]
+            bucket = stale if pair["stale_since"] is not None else people
+            bucket[source] = bucket.get(source, 0) + 1
+            visible_source = pair["visible_source"]
+            if visible_source is None or str(visible_source).startswith(SYNC_PREFIX):
+                continue
+            reported = _row({f: pair[f] for f in ("unit", "unit_path", "manager_email", "title")})
+            shown = _row(
+                {
+                    "unit": pair["visible_unit"],
+                    "unit_path": pair["visible_unit_path"],
+                    "manager_email": pair["visible_manager_email"],
+                    "title": pair["visible_title"],
+                    "filled_from": pair["visible_filled_from"],
+                }
+            )
+            provenance = shown.get("filled_from") or {}
+            if any(
+                _field_value(reported, f) is not None
+                and _field_value(reported, f) != _field_value(shown, f)
+                and f not in provenance
+                for f in SYNC_FIELDS
+            ):
+                shadowed[source] = shadowed.get(source, 0) + 1
+        state: dict[str, dict[str, Any]] = {}
+        for header in headers:
+            source = header["source"]
+            state[source] = {
+                **dict(header),
+                "last_success_at": latest.get(source),
+                "counts": {
+                    "people": people.get(source, 0),
+                    "stale": stale.get(source, 0),
+                    "owned": owned.get(source, 0),
+                    "filled": filled.get(source, 0),
+                    "shadowed": shadowed.get(source, 0),
+                },
+            }
+        return {source: state[source] for source in SYNC_SOURCES if source in state}
+
+    def due_for_sync(self, clock_source: str, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT u.id, u.email FROM users u
+                           LEFT JOIN group_sync_state s ON s.user_id = u.id AND s.source = :clock
+                           WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human'
+                             AND u.email IS NOT NULL
+                           ORDER BY s.attempted_at NULLS FIRST, u.id
+                           LIMIT :limit"""
+                    ),
+                    {"clock": clock_source, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def count_due(self, clock_source: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """SELECT count(*) FROM users u
+                           LEFT JOIN group_sync_state s ON s.user_id = u.id AND s.source = :clock
+                           WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human'
+                             AND u.email IS NOT NULL"""
+                    ),
+                    {"clock": clock_source},
+                ).scalar_one()
+            )

@@ -115,6 +115,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "ratchet); require_people answers the typed 501 on DuckDB and 409 people_disabled on Postgres while "
         "the `people` switch is off, both before body validation; see app/api/people_corrections.py"
     ),
+    "POST /api/admin/directory/sync/run": (
+        "directory_repo() is PG-only (0525_directory_sync, A3 ratchet); the gate dependency answers the typed "
+        "501 on DuckDB, and 409 directory_sync_disabled on Postgres while the `directory_sync` switch is at its "
+        "default (off); see app/api/admin_directory_sync.py; the gate resolves before body validation"
+    ),
     "POST /api/telemetry/web-journeys": (
         "storing a journey sample writes `web_journey_samples`, a PG-only table "
         "(0172_web_journey_samples, #2951, A3 ratchet); the gate resolves before body validation"

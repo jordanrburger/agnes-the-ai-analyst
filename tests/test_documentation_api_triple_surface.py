@@ -35,6 +35,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/directory/person": ("directory person", "directory_person"),
     "/api/directory/unit": ("directory unit", "directory_unit"),
+    "/api/admin/directory/sync": ("admin directory sync status", "admin_directory_sync_status"),
+    "/api/admin/directory/sync/run": ("admin directory sync run", "admin_directory_sync_run"),
     "/api/directory/people": ("directory search", "directory_search"),
     "/api/directory/units": ("directory units", "directory_units"),
     "/api/directory/me/job-description": ("directory job-description show", "directory_job_description"),

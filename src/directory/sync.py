@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from src.user_identity import normalize_email
+
+PROVIDERS = ("entra", "okta", "google")
+SYNC_PREFIX = "sync:"
+SYNC_SOURCES = ("sync:entra", "sync:okta", "sync:google")
+CLOCK_PREFIX = "directory_sync:"
+LABELS = {"entra": "Microsoft Entra ID", "okta": "Okta", "google": "Google Workspace"}
+MISSING_SCOPE = {
+    "entra": "User.Read.All",
+    "okta": "okta.users.read",
+    "google": "https://www.googleapis.com/auth/admin.directory.user.readonly",
+}
+SYNC_FIELDS = ("unit", "manager_email", "title")
+
+UNIT_PART_MAX = 200
+UNIT_PATH_MAX_PARTS = 16
+TITLE_MAX = 200
+EMAIL_MAX = 320
+
+
+def source_for(provider: str) -> str:
+    if provider not in PROVIDERS:
+        raise ValueError(f"unknown directory sync provider {provider!r}")
+    return SYNC_PREFIX + provider
+
+
+def clock_source(provider: str) -> str:
+    if provider not in PROVIDERS:
+        raise ValueError(f"unknown directory sync provider {provider!r}")
+    return CLOCK_PREFIX + provider
+
+
+def directory_sync_enabled() -> bool:
+    from app.switches import switch_value
+    from src.directory.resolve import directory_enabled
+
+    return bool(switch_value("directory_sync")) and directory_enabled()
+
+
+@dataclass(frozen=True)
+class OrgProfile:
+    external_id: str
+    unit_path: list[str] | None
+    manager_email: str | None
+    title: str | None
+
+
+@dataclass(frozen=True)
+class ProfileGone:
+    pass
+
+
+@dataclass(frozen=True)
+class ProfileUnavailable:
+    code: str
+    missing_scope: str | None = None
+
+
+ReadResult = OrgProfile | ProfileGone | ProfileUnavailable
+
+
+def _text(value: object, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()[:limit].strip()
+    return cleaned or None
+
+
+def clean_profile(
+    external_id: str,
+    *,
+    unit_path: list[str] | None,
+    manager: str | None,
+    title: str | None,
+) -> OrgProfile:
+    parts: list[str] = []
+    for part in unit_path or []:
+        cleaned = _text(part, UNIT_PART_MAX)
+        if cleaned:
+            parts.append(cleaned)
+    parts = parts[:UNIT_PATH_MAX_PARTS]
+    manager_email = normalize_email(manager) if isinstance(manager, str) else ""
+    if "@" not in manager_email or len(manager_email) > EMAIL_MAX:
+        manager_email = ""
+    return OrgProfile(
+        external_id=str(external_id or "").strip(),
+        unit_path=parts or None,
+        manager_email=manager_email or None,
+        title=_text(title, TITLE_MAX),
+    )

@@ -9,6 +9,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_get, api_post, api_put
+from cli.commands.admin_directory_sync import admin_directory_sync_app
 from cli.lib.user_input import read_user_text
 
 BASE = "/api/admin/directory"
@@ -227,3 +228,6 @@ def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable
                 f"  {candidate['role']}: {_who(person)}; transfer with: "
                 f"agnes admin agents transfer {agent['id']} --to {person['email']}"
             )
+
+
+admin_directory_app.add_typer(admin_directory_sync_app, name="sync")

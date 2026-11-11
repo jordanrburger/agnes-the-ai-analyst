@@ -21,6 +21,11 @@ import {
 } from '../../features/admin-directory/api'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
 import { sourceColumns } from '../../features/admin-directory/sources'
+import {
+  DirectorySyncSection,
+  directorySyncNoticeItems,
+} from '../../features/admin-directory/SyncStatus'
+import { useDirectorySync } from '../../features/admin-directory/syncApi'
 import { TransferDialog } from '../../features/admin-directory/TransferDialog'
 
 const SUBTITLE =
@@ -42,6 +47,7 @@ function AdminDirectoryRoute() {
   const sources = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
   const corrections = useQuery({ queryKey: correctionsKey, queryFn: client.corrections })
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans })
+  const directorySync = useDirectorySync()
 
   const openReports = corrections.data?.open_count ?? 0
   const orphanRows = orphans.data?.items ?? []
@@ -76,6 +82,7 @@ function AdminDirectoryRoute() {
       title: 'The agents without an active owner did not load',
       action: { label: 'Try again', onClick: () => void orphans.refetch() },
     })
+  items.push(...directorySyncNoticeItems(directorySync.data))
 
   return (
     <IndexPage
@@ -96,44 +103,47 @@ function AdminDirectoryRoute() {
         content: <CorrectionsPanel client={client} query={corrections} />,
       }}
       sections={
-        <IndexSection
-          anchorId="sources"
-          title="Sources"
-          query={sources}
-          toolbarLabel="Search sources"
-          search={{
-            label: 'Search sources',
-            placeholder: 'Search sources…',
-            value: term,
-            onChange: setTerm,
-            searchText: (row) => row.source,
-          }}
-          count={{ noun: 'source' }}
-          empty={
-            <StateView
-              state="empty"
-              size="page"
-              title="No directory imported yet"
-              message={
-                <>
-                  Import one from your HR system or workspace with{' '}
-                  <code>agnes admin directory import</code>; it shows here with how many of its
-                  people have an account.
-                </>
-              }
-            />
-          }
-          nothingFound="No sources match this search."
-          body={{
-            columns: sourceColumns,
-            rowKey: (row) => row.source,
-            messages: {
-              loading: 'Loading sources…',
-              empty: '',
-              failed: 'The directory sources did not load. Reload the page to try again.',
-            },
-          }}
-        />
+        <>
+          <IndexSection
+            anchorId="sources"
+            title="Sources"
+            query={sources}
+            toolbarLabel="Search sources"
+            search={{
+              label: 'Search sources',
+              placeholder: 'Search sources…',
+              value: term,
+              onChange: setTerm,
+              searchText: (row) => row.source,
+            }}
+            count={{ noun: 'source' }}
+            empty={
+              <StateView
+                state="empty"
+                size="page"
+                title="No directory imported yet"
+                message={
+                  <>
+                    Import one from your HR system or workspace with{' '}
+                    <code>agnes admin directory import</code>; it shows here with how many of its
+                    people have an account.
+                  </>
+                }
+              />
+            }
+            nothingFound="No sources match this search."
+            body={{
+              columns: sourceColumns,
+              rowKey: (row) => row.source,
+              messages: {
+                loading: 'Loading sources…',
+                empty: '',
+                failed: 'The directory sources did not load. Reload the page to try again.',
+              },
+            }}
+          />
+          <DirectorySyncSection query={directorySync} />
+        </>
       }
     >
       {transferring && (

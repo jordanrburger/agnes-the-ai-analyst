@@ -928,6 +928,7 @@ flowchart LR
       subgraph b3["Identity and access"]
         e_apiAuthProviders["Sign-in providers<br/>[Component: Python, OIDC]"]
         e_apiGroupSync["Identity-provider group sync<br/>[Component: Python]"]
+        e_apiDirectorySync["Directory sync<br/>[Component: Python]"]
         e_apiPatResolver["Caller resolution<br/>[Component: Python]"]
         e_apiAccess["Access gates<br/>[Component: Python]"]
         e_apiGrants["Grant resolution<br/>[Component: Python]"]
@@ -952,6 +953,11 @@ flowchart LR
   e_apiGroupSync -->|"transitiveMemberOf with the sign-in token or app-only client credentials…"| e_entra
   e_apiGroupSync -->|"Okta users and groups [HTTPS]"| e_oidcIdp
   e_apiGroupSync -->|"Source-owned groups, memberships and sync snapshots [SQL]"| e_appState
+  e_apiGroupSync -->|"Runs the directory read on the same staleness check [in-process]"| e_apiDirectorySync
+  e_apiDirectorySync -->|"User profile and manager [Microsoft Graph]"| e_entra
+  e_apiDirectorySync -->|"Okta user profile [HTTPS]"| e_oidcIdp
+  e_apiDirectorySync -->|"Directory users.get [HTTPS]"| e_googleWorkspace
+  e_apiDirectorySync -->|"directory_sync_rows, user_org_attributes and org_sources [SQL]"| e_appState
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiPatResolver -->|"Owner and viewer intersection for data-app viewers [in-process]"| e_apiGrants
   e_apiPatResolver -->|"Schedules a group resync when stale [in-process]"| e_apiGroupSync
@@ -1008,7 +1014,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaAdminStore,e_apiConfig,e_apiMiddleware,e_apiAuthProviders,e_apiGroupSync,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiPeople,e_apiRepositories,e_apiQuery,e_apiSqlGate,e_apiPolicies,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiAgentAuthority,e_apiMcp,e_apiArtifactKnowledgeSpaces,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsLiveData,e_apiContentSystems,e_apiLibraryModels,e_apiMarketplaceServer,e_apiSessionTelemetry,e_apiProductEvents,e_apiWeb,e_gwChatApi,e_gwChatChannels,e_gwGrounding,e_wkRuntime,e_wkCrawler,e_cliAuth,e_cliSharedContracts,e_cliClients,e_cliAdminData component
+  class e_spaAdminData,e_spaAdminStore,e_apiConfig,e_apiMiddleware,e_apiAuthProviders,e_apiGroupSync,e_apiDirectorySync,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiPeople,e_apiRepositories,e_apiQuery,e_apiSqlGate,e_apiPolicies,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiAgentAuthority,e_apiMcp,e_apiArtifactKnowledgeSpaces,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsLiveData,e_apiContentSystems,e_apiLibraryModels,e_apiMarketplaceServer,e_apiSessionTelemetry,e_apiProductEvents,e_apiWeb,e_gwChatApi,e_gwChatChannels,e_gwGrounding,e_wkRuntime,e_wkCrawler,e_cliAuth,e_cliSharedContracts,e_cliClients,e_cliAdminData component
   class e_appState datastore
   class e_keboola,e_entra,e_googleWorkspace,e_oidcIdp,e_smtpRelay external
   class e_coordination infra

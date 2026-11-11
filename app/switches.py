@@ -3341,6 +3341,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="directory_sync",
+        purpose="rollout",
+        issue=6826,
+        introduced="2026-11-07",
+        config_keys=("features", "directory_sync"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Directory sync: each signed-in person's manager, title and department are read from the identity "
+            "provider whose Group Source the instance already uses (Microsoft Entra ID through Microsoft Graph "
+            "with `User.Read.All`, Okta with `okta.users.read`, Google Workspace through the Admin SDK with "
+            "`admin.directory.user.readonly` added to the domain-wide delegation), on the same staleness check "
+            "that keeps groups fresh, into the directory as the sources `sync:entra`, `sync:okta` and "
+            "`sync:google`. An admin edit and an import win per field; the sync fills only what they leave empty. "
+            "Adds `GET /api/admin/directory/sync`, `POST /api/admin/directory/sync/run`, "
+            "`agnes admin directory sync status|run` and the MCP tools `admin_directory_sync_status` and "
+            "`admin_directory_sync_run`. Needs `directory` on. Off: nothing is read from any provider, those "
+            "routes answer `409 directory_sync_disabled`, the MCP tools are hidden, and rows already stored stay "
+            "stored. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="activity_skills",
         purpose="rollout",
         issue=4795,
