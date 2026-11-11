@@ -621,9 +621,10 @@ def test_channel_mentions_answer_in_the_thread_and_keep_notices_private(outbox, 
     ]
     assert mgr.attached[0][1].conversation_id == "19:general@thread.tacv2;messageid=100"
     assert mgr.sent[-1][:2] == ("sess-1", "what is MRR?")
+    assert len(outbox.posted) == 1 and outbox.deleted == []
 
     asyncio.run(_dispatch(events.parse_activity(_shared_payload("eve", "me too", activity_id="m-2")), _app(mgr)))
-    assert len(mgr.created) == 1 and len(mgr.sent) == 1
+    assert len(mgr.created) == 1 and len(mgr.sent) == 1 and len(outbox.posted) == 1
     assert (outbox.to[-1], outbox.sent[-1]) == ("dm:29:eve", events.thread_taken_message("Agnes"))
 
     monkeypatch.setattr(events.binding, "issue_code", lambda account: "secret-code")
@@ -637,20 +638,24 @@ def test_channel_mentions_answer_in_the_thread_and_keep_notices_private(outbox, 
 
 def test_a_channel_thread_shows_a_working_note_the_answer_replaces(outbox):
     async def run():
-        bridge = sink_mod.TeamsSinkBridge(
-            service_url=SERVICE_URL, conversation_id="19:general@thread.tacv2;messageid=1", chat_id="c1"
-        )
+        conversation = "19:general@thread.tacv2;messageid=1"
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id=conversation, chat_id="c1")
+
+        def note():
+            return asyncio.ensure_future(sender.post_activity(SERVICE_URL, conversation, {"text": "working"}))
+
+        assert bridge.adopt_working(note()) and not bridge.adopt_working(note())
         await bridge.send_json({"type": "token", "text": "he"})
         await bridge.send_json({"type": "assistant_message", "content": "the answer"})
-        await bridge.send_json({"type": "token", "text": "more"})
+        await bridge.send_json({"type": "assistant_message", "content": "more"})
+        assert bridge.adopt_working(note())
         await bridge.send_json({"type": "done", "turn_id": "t1"})
         await bridge.close()
 
     asyncio.run(run())
-    assert outbox.typing == [] and outbox.sent == []
-    assert len(outbox.posted) == 2
-    assert outbox.updated == [("note-1", "the answer")]
-    assert outbox.deleted == ["note-2"]
+    assert outbox.typing == []
+    assert outbox.updated == [("note-1", "the answer")] and outbox.sent == ["more"]
+    assert outbox.deleted == ["note-3"]
 
 
 def test_group_chat_mentions_keep_one_conversation_per_person(outbox, shared):
