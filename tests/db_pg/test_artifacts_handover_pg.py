@@ -1,0 +1,326 @@
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+
+import pytest
+
+from tests.artifacts.fakes import FakeObjectStore
+
+pytestmark = pytest.mark.pg_only
+
+BASE = "/api/admin/artifacts"
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def _artifacts_env(monkeypatch):
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+
+
+@pytest.fixture
+def world(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("Artifacts are Postgres-only (A3 ratchet)")
+    from src.repositories import users_repo
+
+    users_repo().create(id="new1", email="new1@test.com", name="New One")
+    users_repo().create(id="new2", email="new2@test.com", name="New Two")
+    client = seeded_app_both["client"]
+    owner = _auth(seeded_app_both["analyst_token"])
+
+    def make(n: int) -> list[str]:
+        return [
+            client.post("/api/artifacts", json={"markdown": f"# Doc {i}"}, headers=owner).json()["id"] for i in range(n)
+        ]
+
+    return {
+        "c": client,
+        "admin": _auth(seeded_app_both["admin_token"]),
+        "owner": owner,
+        "make": make,
+    }
+
+
+def _reassign(w, ids=None, to="new1", **extra):
+    body = {"from_user_id": "analyst1", "new_owner_user_id": to, **extra}
+    if ids is not None:
+        body["artifact_ids"] = ids
+    return w["c"].post(f"{BASE}/reassign", json=body, headers=w["admin"])
+
+
+def _outcomes(response) -> dict[str, str]:
+    assert response.status_code == 200, response.text
+    return {r["artifact_id"]: r["outcome"] for r in response.json()["results"]}
+
+
+def _generation(artifact_id: str) -> int:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo().get(artifact_id)["share_generation"]
+
+
+def _transfer_rows(artifact_id: str) -> int:
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="artifact.ownership.transfer", resource=artifact_id, limit=50)
+    return len(rows)
+
+
+def test_partial_success_then_retry_with_the_same_ids_writes_nothing_twice(world):
+    a, b = world["make"](2)
+    ids = [a, b, "art_missing"]
+    first = _reassign(world, ids)
+    assert _outcomes(first) == {a: "moved", b: "moved", "art_missing": "failed"}
+    assert (first.json()["moved"], first.json()["failed"]) == (2, 1)
+    generation, rows = _generation(a), _transfer_rows(a)
+
+    second = _reassign(world, ids)
+    assert _outcomes(second) == {a: "already_owned", b: "already_owned", "art_missing": "failed"}
+    assert _generation(a) == generation
+    assert _transfer_rows(a) == rows == 1
+
+
+def test_a_drain_retried_after_a_lost_response_selects_only_what_is_still_owned(world):
+    ids = world["make"](3)
+    first = _reassign(world)
+    assert set(_outcomes(first)) == set(ids) and first.json()["next_after"] is None
+    retry = _reassign(world)
+    assert retry.json()["results"] == [] and retry.json()["remaining_owned"] == 0
+
+
+def test_a_drain_larger_than_one_batch_continues_through_next_after(world, monkeypatch):
+    monkeypatch.setattr("app.api.artifacts_handover.DRAIN_BATCH", 2)
+    ids = world["make"](5)
+    seen, after, calls = [], None, 0
+    while True:
+        extra = {"after": after} if after else {}
+        body = _reassign(world, **extra).json()
+        seen += [r["artifact_id"] for r in body["results"]]
+        after, calls = body["next_after"], calls + 1
+        if not after:
+            break
+    assert sorted(seen) == sorted(ids) and calls == 3 and body["remaining_owned"] == 0
+
+
+def test_an_artifact_already_owned_by_the_target_causes_no_write_and_no_workflow_handover(world, monkeypatch):
+    (a,) = world["make"](1)
+    moved = world["c"].post(
+        f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=world["admin"]
+    )
+    assert moved.status_code == 200
+    generation, rows = _generation(a), _transfer_rows(a)
+    calls = []
+    monkeypatch.setattr("src.workflows.lifecycle.handover_in", lambda *args, **kw: calls.append(args) or {})
+
+    response = _reassign(world, [a])
+    assert _outcomes(response) == {a: "already_owned"}
+    assert calls == [] and _generation(a) == generation and _transfer_rows(a) == rows
+
+
+def test_an_artifact_another_admin_moved_first_is_owner_changed(world):
+    (a,) = world["make"](1)
+    world["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new2"}, headers=world["admin"])
+    assert _outcomes(_reassign(world, [a])) == {a: "owner_changed"}
+
+
+def test_a_trashed_artifact_named_by_id_is_refused(world):
+    a, b = world["make"](2)
+    assert world["c"].delete(f"/api/artifacts/{a}", headers=world["owner"]).status_code == 204
+    assert _outcomes(_reassign(world, [a, b])) == {a: "trashed", b: "moved"}
+
+
+def test_the_target_deactivated_between_items_stops_the_rest(world, monkeypatch):
+    from app.api import artifacts_handover as mod
+    from src.repositories import users_repo
+
+    ids = sorted(world["make"](3))
+    real = mod.transfer_ownership_locked
+
+    def deactivate_after_first(*args, **kwargs):
+        out = real(*args, **kwargs)
+        users_repo().update(id="new1", active=False, deactivated_at=datetime.now(UTC))
+        return out
+
+    monkeypatch.setattr(mod, "transfer_ownership_locked", deactivate_after_first)
+    response = _reassign(world, ids)
+    assert _outcomes(response) == {ids[0]: "moved", ids[1]: "new_owner_inactive", ids[2]: "new_owner_inactive"}
+    assert response.json()["remaining_owned"] == 2
+
+
+def test_audience_exceeded_on_one_item_is_reported_with_its_gap_and_the_loop_continues(world, monkeypatch):
+    a, b, c = sorted(world["make"](3))
+    real = __import__("src.artifacts.audience", fromlist=["audience_covers"]).audience_covers
+    monkeypatch.setattr(
+        "src.artifacts.audience.audience_covers",
+        lambda pub, **kw: False if pub["id"] == b else real(pub, **kw),
+    )
+    response = _reassign(world, [a, b, c])
+    assert _outcomes(response) == {a: "moved", b: "failed", c: "moved"}
+    error = next(r["error"] for r in response.json()["results"] if r["artifact_id"] == b)
+    assert error["error"] == "audience_exceeded"
+
+
+def test_an_unexpected_error_in_one_item_does_not_stop_the_others_and_warning_errors_never_unmove(world, monkeypatch):
+    from app.api import artifacts_handover as mod
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    a, b, c = sorted(world["make"](3))
+    real = mod.transfer_ownership_locked
+
+    def boom_on_b(repo, artifact_id, *args, **kwargs):
+        if artifact_id == b:
+            raise RuntimeError("boom")
+        return real(repo, artifact_id, *args, **kwargs)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no context")
+
+    monkeypatch.setattr(mod, "transfer_ownership_locked", boom_on_b)
+    monkeypatch.setattr("src.artifacts.handover_warnings.handover_warnings", broken)
+    monkeypatch.setattr(ArtifactsPgRepository, "handover_rows", broken)
+    response = _reassign(world, [a, b, c])
+    assert _outcomes(response) == {a: "moved", b: "failed", c: "moved"}
+    assert next(r["error"]["error"] for r in response.json()["results"] if r["artifact_id"] == b) == "internal"
+    assert next(r["warnings"] for r in response.json()["results"] if r["artifact_id"] == a) == []
+
+
+def test_an_exhausted_request_budget_reports_not_attempted_and_a_drain_cursor(world, monkeypatch):
+    from app.api import artifacts_handover as mod
+
+    ids = sorted(world["make"](3))
+    real = mod.transfer_ownership_locked
+
+    def slow(*args, **kwargs):
+        out = real(*args, **kwargs)
+        time.sleep(0.2)
+        return out
+
+    monkeypatch.setattr(mod, "transfer_ownership_locked", slow)
+    monkeypatch.setattr(mod, "_budget_s", lambda: 0.1)
+    explicit = _reassign(world, ids)
+    assert _outcomes(explicit) == {ids[0]: "moved", ids[1]: "not_attempted", ids[2]: "not_attempted"}
+
+    drained = _reassign(world, to="new2")
+    assert drained.json()["moved"] == 1 and drained.json()["next_after"] == drained.json()["results"][0]["artifact_id"]
+
+
+def test_an_empty_id_list_is_refused_and_not_treated_as_a_drain(world):
+    assert _reassign(world, []).status_code == 422
+
+
+def test_an_unknown_or_inactive_target_moves_nothing(world):
+    from src.repositories import users_repo
+
+    (a,) = world["make"](1)
+    assert _reassign(world, [a], to="ghost").status_code == 422
+    users_repo().update(id="new2", active=False, deactivated_at=datetime.now(UTC))
+    assert _reassign(world, [a], to="new2").status_code == 422
+    assert _transfer_rows(a) == 0 and _outcomes(_reassign(world, [a])) == {a: "moved"}
+
+
+def test_the_lists_show_deactivated_owners_and_warning_counts(world):
+    from src.repositories import users_repo
+
+    world["make"](2)
+    users_repo().update(id="analyst1", active=False, deactivated_at=datetime.now(UTC))
+    owners = world["c"].get(f"{BASE}/deactivated-owners", headers=world["admin"]).json()
+    assert [o["owner"]["id"] for o in owners["owners"]] == ["analyst1"]
+    assert owners["owners"][0]["artifact_count"] == 2 and owners["owners"][0]["can_reassign"] is True
+    owned = world["c"].get(f"{BASE}/owned-by/analyst1", headers=world["admin"]).json()
+    assert owned["artifact_count"] == 2 and len(owned["artifacts"]) == 2 and owned["warning_counts"] == {}
+    assert world["c"].get(f"{BASE}/owned-by/ghost", headers=world["admin"]).status_code == 404
+
+
+def test_an_agent_surface_credential_is_refused_by_reassign_and_the_reads_need_admin(world):
+    from tests.db_pg.test_artifact_admin_surface_pg import _connector_token
+
+    (a,) = world["make"](1)
+    refused = world["c"].post(
+        f"{BASE}/reassign",
+        json={"from_user_id": "analyst1", "new_owner_user_id": "new1", "artifact_ids": [a]},
+        headers=_connector_token(),
+    )
+    assert refused.status_code == 403
+    assert world["c"].get(f"{BASE}/deactivated-owners", headers=world["owner"]).status_code == 403
+
+
+def _hold_transcript_access(user_id: str) -> None:
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name=f"Compliance {user_id}", description="test", created_by="test")
+    user_group_members_repo().add_member(user_id=user_id, group_id=group["id"], source="admin", added_by="test")
+    right = ResourceType.TRANSCRIPT_ACCESS.value
+    resource_grants_repo().create(group_id=group["id"], resource_type=right, resource_id=right, assigned_by="test")
+
+
+@pytest.fixture
+def content_admin_mode(world, super_admin_on):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id="root1", email="root@test.com", name="Root")
+    super_admin_on(["root@test.com"])
+    world["root"] = _auth(create_access_token("root1", "root@test.com"))
+    return world
+
+
+def test_a_content_admin_may_hand_an_ordinary_persons_artifact_to_someone_else_but_never_to_themselves(
+    content_admin_mode,
+):
+    w = content_admin_mode
+    (a,) = w["make"](1)
+    to_self = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "admin1"}, headers=w["admin"])
+    assert to_self.status_code == 403 and to_self.json()["detail"]["error"] == "super_admin_required"
+    assert _outcomes(_reassign(w, [a], to="admin1")) == {a: "forbidden"}
+    elsewhere = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
+    assert elsewhere.status_code == 200 and elsewhere.json()["owner_user_id"] == "new1"
+
+
+def test_a_protected_owners_artifacts_need_a_super_admin_but_the_list_still_loads(content_admin_mode):
+    w = content_admin_mode
+    (a,) = w["make"](1)
+    _hold_transcript_access("analyst1")
+    refused = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
+    assert refused.status_code == 403
+    assert _outcomes(_reassign(w, [a])) == {a: "forbidden"}
+    listing = w["c"].get(f"{BASE}/owned-by/analyst1", headers=w["admin"])
+    assert listing.status_code == 200 and listing.json()["can_reassign"] is False
+    allowed = w["c"].post(
+        f"{BASE}/reassign", json={"from_user_id": "analyst1", "new_owner_user_id": "new1"}, headers=w["root"]
+    )
+    assert allowed.status_code == 200 and allowed.json()["moved"] == 1
+
+
+def test_titles_of_artifacts_a_content_admin_cannot_read_are_hidden(content_admin_mode):
+    w = content_admin_mode
+    created = w["c"].post(
+        "/api/artifacts", json={"markdown": "# Secret plan", "title": "Secret plan"}, headers=w["owner"]
+    )
+    a = created.json()["id"]
+    owned = w["c"].get(f"{BASE}/owned-by/analyst1", headers=w["admin"]).json()["artifacts"]
+    assert owned[0]["title_hidden"] is True and owned[0]["title"] is None
+    moved = _reassign(w, [a]).json()["results"][0]
+    assert moved["title_hidden"] is True and moved["title"] is None
+    assert "Secret plan" not in str(moved)
+
+
+def test_cli_deactivate_with_an_unknown_or_inactive_target_deactivates_nobody(world, cli_client_both):
+    from src.repositories import users_repo
+
+    invoke = cli_client_both["invoke"]
+    world["make"](1)
+    unknown = invoke(["admin", "deactivate", "analyst1", "--reassign-artifacts-to", "ghost"])
+    assert unknown.exit_code == 1
+    users_repo().update(id="new2", active=False, deactivated_at=datetime.now(UTC))
+    inactive = invoke(["admin", "deactivate", "analyst1", "--reassign-artifacts-to", "new2"])
+    assert inactive.exit_code == 1
+    assert users_repo().get_by_id("analyst1")["active"] is True

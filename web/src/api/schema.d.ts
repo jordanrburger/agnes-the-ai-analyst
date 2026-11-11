@@ -1305,6 +1305,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/deactivated-owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deactivated Owners
+         * @description Deactivated people who still own at least one artifact, newest
+         *     deactivation first, with how many. Trashed and importing artifacts are not
+         *     counted. ``can_reassign`` is false for an owner only a super admin may move.
+         *     Page with ``next_after``.
+         */
+        get: operations["deactivated_owners_api_admin_artifacts_deactivated_owners_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/gc": {
         parameters: {
             query?: never;
@@ -1333,6 +1356,57 @@ export interface paths {
          *     when the switch is off.
          */
         post: operations["trigger_artifacts_gc_api_admin_artifacts_gc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/owned-by/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Owned By
+         * @description The artifacts one person owns (any account, active or not), ordered by
+         *     id, with the warnings a handover to someone else would raise.
+         *     ``warning_counts`` covers everything the person owns, not just this page.
+         *     Artifacts the caller cannot read have their title hidden.
+         */
+        get: operations["owned_by_api_admin_artifacts_owned_by__user_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reassign
+         * @description Move artifacts from one person to another owner, one artifact at a time.
+         *
+         *     Give ``artifact_ids`` (1 to 100) to move exactly those, or leave it out to
+         *     drain: the next up to 100 artifacts the source still owns, after the
+         *     ``after`` cursor, in id order; continue with ``next_after`` until it is
+         *     null. Answers ``200`` with a per-artifact outcome even when some failed.
+         *     A retry of explicit ids reports the moved ones as ``already_owned`` without
+         *     writing again; a retried drain selects only what the source still owns.
+         *     The request stops starting new artifacts once its time budget is used.
+         */
+        post: operations["reassign_api_admin_artifacts_reassign_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -54718,6 +54792,25 @@ export interface components {
             /** Url Redacted */
             url_redacted?: string | null;
         };
+        /** DeactivatedOwnerOut */
+        DeactivatedOwnerOut: {
+            /** Artifact Count */
+            artifact_count: number;
+            /** Can Reassign */
+            can_reassign: boolean;
+            owner: components["schemas"]["OwnerOut"];
+        };
+        /** DeactivatedOwnersResponse */
+        DeactivatedOwnersResponse: {
+            /** Next After */
+            next_after?: string | null;
+            /** Owners */
+            owners: components["schemas"]["DeactivatedOwnerOut"][];
+            /** Total Artifacts */
+            total_artifacts: number;
+            /** Total Owners */
+            total_owners: number;
+        };
         /** DecisionBody */
         DecisionBody: {
             /**
@@ -69870,6 +69963,40 @@ export interface components {
             /** Tone */
             tone?: string | null;
         };
+        /** OwnedArtifactOut */
+        OwnedArtifactOut: {
+            /** Data Mode */
+            data_mode: string;
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Title Hidden
+             * @default false
+             */
+            title_hidden: boolean;
+            /** Warnings */
+            warnings: components["schemas"]["WarningOut"][];
+        };
+        /** OwnedByResponse */
+        OwnedByResponse: {
+            /** Artifact Count */
+            artifact_count: number;
+            /** Artifacts */
+            artifacts: components["schemas"]["OwnedArtifactOut"][];
+            /** Can Reassign */
+            can_reassign: boolean;
+            /** Next After */
+            next_after?: string | null;
+            owner: components["schemas"]["OwnerOut"];
+            /** Warning Counts */
+            warning_counts: {
+                [key: string]: number;
+            };
+        };
         /** OwnerAssignment */
         OwnerAssignment: {
             /**
@@ -69896,6 +70023,19 @@ export interface components {
             entity_count: number;
             /** User Id */
             user_id: string;
+        };
+        /** OwnerOut */
+        OwnerOut: {
+            /** Active */
+            active?: boolean | null;
+            /** Deactivated At */
+            deactivated_at?: string | null;
+            /** Email */
+            email?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
         };
         /** OwnerRef */
         OwnerRef: {
@@ -72670,6 +72810,61 @@ export interface components {
         ReasonBody: {
             /** Reason */
             reason?: string | null;
+        };
+        /** ReassignBody */
+        ReassignBody: {
+            /** After */
+            after?: string | null;
+            /** Artifact Ids */
+            artifact_ids?: string[] | null;
+            /** From User Id */
+            from_user_id: string;
+            /** New Owner User Id */
+            new_owner_user_id: string;
+        };
+        /** ReassignResponse */
+        ReassignResponse: {
+            /** Already Owned */
+            already_owned: number;
+            /** Failed */
+            failed: number;
+            /** Moved */
+            moved: number;
+            /** Next After */
+            next_after?: string | null;
+            /** Remaining Owned */
+            remaining_owned: number;
+            /** Results */
+            results: components["schemas"]["ReassignResultOut"][];
+            /** Skipped */
+            skipped: number;
+        };
+        /** ReassignResultOut */
+        ReassignResultOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Error */
+            error?: {
+                [key: string]: unknown;
+            } | null;
+            /** Outcome */
+            outcome: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Title Hidden
+             * @default false
+             */
+            title_hidden: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: components["schemas"]["WarningOut"][];
+            /** Workflow Handover */
+            workflow_handover?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ReattachRequest */
         ReattachRequest: {
@@ -85980,6 +86175,13 @@ export interface components {
             /** Task */
             task: string | null;
         };
+        /** WarningOut */
+        WarningOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
         /**
          * WatchChannel
          * @description A watch channel without its signing key; ``secret`` only on create.
@@ -90221,6 +90423,54 @@ export interface operations {
             };
         };
     };
+    deactivated_owners_api_admin_artifacts_deactivated_owners_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                after?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeactivatedOwnersResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     trigger_artifacts_gc_api_admin_artifacts_gc_post: {
         parameters: {
             query?: never;
@@ -90239,6 +90489,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactsGcResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    owned_by_api_admin_artifacts_owned_by__user_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                after?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedByResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reassign_api_admin_artifacts_reassign_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReassignBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReassignResponse"];
                 };
             };
             /** @description Not authenticated */

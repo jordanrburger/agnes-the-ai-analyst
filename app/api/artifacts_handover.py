@@ -1,0 +1,470 @@
+"""Artifacts handover — find the artifacts a deactivated person still owns and
+move them to another owner in bulk (TEAG-1650).
+
+**Postgres-only**: ``artifacts_repo()`` resolves first in every route, so a
+DuckDB-backed instance answers the typed ``501`` before anything runs; that
+error is never turned into per-artifact failures.
+
+Admin-only. A bulk reassign calls ``transfer_ownership_locked`` once per
+artifact, sequentially: each call takes its own reach lock and commits its own
+write transaction, so there is no batch transaction and no lock is held while
+the next artifact is processed.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.artifacts_admin import transfer_ownership_locked
+from app.artifacts.access import effective_levels, human_id
+from app.auth.access import require_admin, require_admin_not_agent_token
+from app.auth.super_admin import guard_ownership_transfer, guard_protected_account
+from src.artifacts.handover_warnings import Lookups, safe_handover_warnings
+from src.audit_helpers import log_safe
+from src.repositories import RequiresPostgresBackend
+
+log = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/admin/artifacts", tags=["artifacts"])
+
+DRAIN_BATCH = 100
+_DEFAULT_BUDGET_S = 20.0
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _repo() -> Any:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo()
+
+
+class WarningOut(BaseModel):
+    code: str
+    message: str
+
+
+class OwnerOut(BaseModel):
+    id: str
+    email: str | None = None
+    name: str | None = None
+    active: bool | None = None
+    deactivated_at: datetime | None = None
+
+
+class DeactivatedOwnerOut(BaseModel):
+    owner: OwnerOut
+    artifact_count: int
+    can_reassign: bool
+
+
+class DeactivatedOwnersResponse(BaseModel):
+    owners: list[DeactivatedOwnerOut]
+    total_owners: int
+    total_artifacts: int
+    next_after: str | None = None
+
+
+class OwnedArtifactOut(BaseModel):
+    id: str
+    title: str | None = None
+    title_hidden: bool = False
+    status: str
+    data_mode: str
+    warnings: list[WarningOut]
+
+
+class OwnedByResponse(BaseModel):
+    owner: OwnerOut
+    artifact_count: int
+    can_reassign: bool
+    artifacts: list[OwnedArtifactOut]
+    warning_counts: dict[str, int]
+    next_after: str | None = None
+
+
+class ReassignBody(BaseModel):
+    from_user_id: str = Field(min_length=1)
+    new_owner_user_id: str = Field(min_length=1)
+    artifact_ids: list[str] | None = Field(default=None, min_length=1, max_length=DRAIN_BATCH)
+    after: str | None = None
+
+
+class ReassignResultOut(BaseModel):
+    artifact_id: str
+    title: str | None = None
+    title_hidden: bool = False
+    outcome: str
+    error: dict[str, Any] | None = None
+    warnings: list[WarningOut] = []
+    workflow_handover: dict[str, Any] | None = None
+
+
+class ReassignResponse(BaseModel):
+    results: list[ReassignResultOut]
+    moved: int
+    already_owned: int
+    skipped: int
+    failed: int
+    remaining_owned: int
+    next_after: str | None = None
+
+
+class _Outcome(Exception):
+    def __init__(self, outcome: str, error: dict[str, Any] | None = None):
+        super().__init__(outcome)
+        self.outcome = outcome
+        self.error = error
+
+
+def _error_dict(exc: HTTPException) -> dict[str, Any]:
+    detail = exc.detail
+    if isinstance(detail, dict):
+        return dict(detail)
+    return {"error": f"http_{exc.status_code}", "message": str(detail)}
+
+
+def _is_active(user: dict | None) -> bool:
+    return bool(user and user.get("active", True) and not user.get("deactivated_at"))
+
+
+def _may_reassign_from(actor: Any, owner_id: str) -> bool:
+    try:
+        guard_protected_account(owner_id, actor)
+    except HTTPException:
+        return False
+    return True
+
+
+def _owner_out(user: dict) -> OwnerOut:
+    return OwnerOut(
+        id=str(user["id"]),
+        email=user.get("email"),
+        name=user.get("name"),
+        active=_is_active(user),
+        deactivated_at=user.get("deactivated_at"),
+    )
+
+
+def _budget_s() -> float:
+    from app.instance_config import get_value
+
+    try:
+        value = float(get_value("artifacts", "handover", "request_budget_s", default=_DEFAULT_BUDGET_S))
+    except (TypeError, ValueError):
+        return _DEFAULT_BUDGET_S
+    return value if value > 0 else _DEFAULT_BUDGET_S
+
+
+def _title_view(repo: Any, actor: Any, artifact_ids: list[str]) -> dict[str, tuple[str | None, bool]]:
+    pubs = repo.get_many(artifact_ids)
+    levels = effective_levels(actor, pubs, repo=repo)
+    return {
+        aid: ((pub.get("title"), False) if levels.get(aid) is not None else (None, True)) for aid, pub in pubs.items()
+    }
+
+
+def _encode_owner_cursor(row: dict[str, Any]) -> str:
+    when = row.get("deactivated_at") or _EPOCH
+    return f"{when.isoformat()}|{row['id']}"
+
+
+def _decode_owner_cursor(raw: str | None) -> tuple[datetime | None, str] | None:
+    if not raw:
+        return None
+    stamp, sep, owner_id = raw.partition("|")
+    if not sep or not owner_id:
+        raise HTTPException(status_code=422, detail={"error": "invalid_cursor", "message": "invalid after cursor"})
+    try:
+        when = datetime.fromisoformat(stamp)
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail={"error": "invalid_cursor", "message": "invalid after cursor"}
+        ) from None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return when, owner_id
+
+
+@router.get("/deactivated-owners", response_model=DeactivatedOwnersResponse)
+def deactivated_owners(
+    limit: int = Query(100, ge=1, le=500),
+    after: str | None = Query(None),
+    user: Any = Depends(require_admin),
+    repo: Any = Depends(_repo),
+) -> DeactivatedOwnersResponse:
+    """Deactivated people who still own at least one artifact, newest
+    deactivation first, with how many. Trashed and importing artifacts are not
+    counted. ``can_reassign`` is false for an owner only a super admin may move.
+    Page with ``next_after``."""
+    cursor = _decode_owner_cursor(after)
+    rows = repo.inactive_owner_summary(after=cursor, limit=limit + 1)
+    page = rows[:limit]
+    totals = repo.inactive_owner_totals()
+    return DeactivatedOwnersResponse(
+        owners=[
+            DeactivatedOwnerOut(
+                owner=OwnerOut(
+                    id=str(r["id"]),
+                    email=r.get("email"),
+                    name=r.get("name"),
+                    active=False,
+                    deactivated_at=r.get("deactivated_at"),
+                ),
+                artifact_count=int(r["artifact_count"]),
+                can_reassign=_may_reassign_from(user, str(r["id"])),
+            )
+            for r in page
+        ],
+        total_owners=totals["owners"],
+        total_artifacts=totals["artifacts"],
+        next_after=_encode_owner_cursor(page[-1]) if len(rows) > limit and page else None,
+    )
+
+
+def _warning_counts(repo: Any, owner_id: str, lookups: Lookups) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    cursor: str | None = None
+    while True:
+        rows = repo.owned_artifact_rows(owner_id, after=cursor, limit=1000)
+        for row in rows:
+            for warning in safe_handover_warnings(row, lookups):
+                counts[warning["code"]] = counts.get(warning["code"], 0) + 1
+        if len(rows) < 1000:
+            return counts
+        cursor = rows[-1]["id"]
+
+
+@router.get("/owned-by/{user_id}", response_model=OwnedByResponse)
+def owned_by(
+    user_id: str,
+    limit: int = Query(200, ge=1, le=500),
+    after: str | None = Query(None),
+    user: Any = Depends(require_admin),
+    repo: Any = Depends(_repo),
+) -> OwnedByResponse:
+    """The artifacts one person owns (any account, active or not), ordered by
+    id, with the warnings a handover to someone else would raise.
+    ``warning_counts`` covers everything the person owns, not just this page.
+    Artifacts the caller cannot read have their title hidden."""
+    from src.repositories import users_repo
+
+    owner = users_repo().get_by_id(user_id)
+    if owner is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such user"})
+    rows = repo.owned_artifact_rows(user_id, after=after, limit=limit + 1)
+    page = rows[:limit]
+    lookups = Lookups()
+    titles = _title_view(repo, user, [r["id"] for r in page])
+    artifacts = []
+    for row in page:
+        title, hidden = titles.get(row["id"], (row.get("title"), False))
+        artifacts.append(
+            OwnedArtifactOut(
+                id=row["id"],
+                title=title,
+                title_hidden=hidden,
+                status=row["status"],
+                data_mode=row.get("data_mode") or "none",
+                warnings=safe_handover_warnings(row, lookups),
+            )
+        )
+    return OwnedByResponse(
+        owner=_owner_out(owner),
+        artifact_count=repo.count_owned_live(user_id),
+        can_reassign=_may_reassign_from(user, user_id),
+        artifacts=artifacts,
+        warning_counts=_warning_counts(repo, user_id, lookups),
+        next_after=page[-1]["id"] if len(rows) > limit and page else None,
+    )
+
+
+def _transfer_one(
+    repo: Any, actor: Any, artifact_id: str, from_user_id: str, new_owner: str
+) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]]:
+    from app.auth.access import is_user_admin
+    from src.repositories import users_repo
+
+    seen: dict[str, Any] = {}
+
+    def precheck() -> None:
+        if not _is_active(users_repo().get_by_id(new_owner)):
+            raise _Outcome(
+                "new_owner_inactive",
+                {"error": "new_owner_inactive", "message": "the new owner is no longer an active account"},
+            )
+        if not is_user_admin(human_id(actor)):
+            raise HTTPException(status_code=403, detail={"error": "forbidden", "message": "admin access required"})
+
+    def check(pub: dict) -> None:
+        seen["pub"] = pub
+        if pub.get("status") == "trashed":
+            raise _Outcome("trashed", {"error": "trashed", "message": "the artifact is in the trash"})
+        owner = str(pub.get("owner_user_id") or "")
+        if owner == new_owner:
+            raise _Outcome("already_owned")
+        if owner != from_user_id:
+            raise _Outcome(
+                "owner_changed",
+                {"error": "owner_changed", "message": "the artifact is no longer owned by the source person"},
+            )
+        guard_ownership_transfer(actor, owner, new_owner)
+
+    try:
+        handover = transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
+    except _Outcome as exc:
+        return exc.outcome, exc.error, None, seen
+    except RequiresPostgresBackend:
+        raise
+    except HTTPException as exc:
+        outcome = "forbidden" if exc.status_code == 403 else "failed"
+        return outcome, _error_dict(exc), None, seen
+    except Exception:
+        log.exception("artifact handover: unexpected failure moving %s", artifact_id)
+        return "failed", {"error": "internal", "message": "unexpected error; the artifact was not moved"}, None, seen
+    return "moved", None, handover or None, seen
+
+
+def _select_drain(repo: Any, from_user_id: str, after: str | None) -> tuple[list[str], bool]:
+    rows = repo.owned_artifact_rows(from_user_id, after=after, limit=DRAIN_BATCH + 1)
+    return [r["id"] for r in rows[:DRAIN_BATCH]], len(rows) > DRAIN_BATCH
+
+
+@router.post("/reassign", response_model=ReassignResponse)
+def reassign(
+    body: ReassignBody, user: Any = Depends(require_admin_not_agent_token), repo: Any = Depends(_repo)
+) -> ReassignResponse:
+    """Move artifacts from one person to another owner, one artifact at a time.
+
+    Give ``artifact_ids`` (1 to 100) to move exactly those, or leave it out to
+    drain: the next up to 100 artifacts the source still owns, after the
+    ``after`` cursor, in id order; continue with ``next_after`` until it is
+    null. Answers ``200`` with a per-artifact outcome even when some failed.
+    A retry of explicit ids reports the moved ones as ``already_owned`` without
+    writing again; a retried drain selects only what the source still owns.
+    The request stops starting new artifacts once its time budget is used.
+    """
+    from src.repositories import users_repo
+
+    users = users_repo()
+    if body.artifact_ids is not None and body.after is not None:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_request", "message": "after applies to a drain, not to artifact_ids"},
+        )
+    if users.get_by_id(body.from_user_id) is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such source user"})
+    new_owner = body.new_owner_user_id
+    target = users.get_by_id(new_owner)
+    if target is None:
+        raise HTTPException(status_code=422, detail={"error": "new_owner_not_found", "message": "no such new owner"})
+    if not _is_active(target):
+        raise HTTPException(
+            status_code=422, detail={"error": "new_owner_inactive", "message": "the new owner is not active"}
+        )
+    if new_owner == body.from_user_id:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "same_owner", "message": "the new owner is the person the artifacts come from"},
+        )
+
+    drain = body.artifact_ids is None
+    more_after_batch = False
+    if drain:
+        ids, more_after_batch = _select_drain(repo, body.from_user_id, body.after)
+    else:
+        ids = list(dict.fromkeys(body.artifact_ids or []))
+
+    titles = _title_view(repo, user, ids)
+    deadline = time.monotonic() + _budget_s()
+    lookups = Lookups()
+    results: list[ReassignResultOut] = []
+    counts = {"moved": 0, "already_owned": 0, "skipped": 0, "failed": 0}
+    last_attempted: str | None = None
+    stopped_early = False
+    inactive_stop = False
+
+    def add(artifact_id: str, outcome: str, error: dict[str, Any] | None = None, **extra: Any) -> None:
+        title, hidden = titles.get(artifact_id, (None, False))
+        results.append(
+            ReassignResultOut(
+                artifact_id=artifact_id, title=title, title_hidden=hidden, outcome=outcome, error=error, **extra
+            )
+        )
+
+    for index, artifact_id in enumerate(ids):
+        if inactive_stop:
+            add(
+                artifact_id,
+                "new_owner_inactive",
+                {"error": "new_owner_inactive", "message": "the new owner is no longer an active account"},
+            )
+            counts["failed"] += 1
+            continue
+        if time.monotonic() >= deadline:
+            stopped_early = True
+            if not drain:
+                for rest in ids[index:]:
+                    add(rest, "not_attempted")
+                    counts["skipped"] += 1
+            break
+        last_attempted = artifact_id
+        outcome, error, handover, seen = _transfer_one(repo, user, artifact_id, body.from_user_id, new_owner)
+        if outcome == "moved":
+            counts["moved"] += 1
+            warnings: list[dict[str, str]] = []
+            try:
+                pub = seen.get("pub") or {}
+                context = repo.handover_rows([artifact_id]).get(artifact_id) or {}
+                warnings = safe_handover_warnings({**context, **pub}, lookups)
+            except Exception:
+                log.exception("artifact handover: could not read warning context for %s", artifact_id)
+            add(artifact_id, "moved", None, warnings=warnings, workflow_handover=handover)
+            log_safe(
+                user_id=human_id(user),
+                action="artifact.ownership.transfer",
+                resource=artifact_id,
+                params={
+                    "new_owner_user_id": new_owner,
+                    "from_user_id": body.from_user_id,
+                    "bulk": True,
+                    "actor_is_admin": True,
+                },
+            )
+            continue
+        add(artifact_id, outcome, error)
+        if outcome == "already_owned":
+            counts["already_owned"] += 1
+        elif outcome in ("owner_changed", "trashed"):
+            counts["skipped"] += 1
+        else:
+            counts["failed"] += 1
+        if outcome == "new_owner_inactive":
+            inactive_stop = True
+
+    remaining = repo.count_owned_live(body.from_user_id)
+    next_after: str | None = None
+    if drain and not inactive_stop and last_attempted is not None and (more_after_batch or stopped_early):
+        next_after = last_attempted
+    elif drain and stopped_early and last_attempted is None:
+        next_after = body.after
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.ownership.bulk_reassign",
+        resource=body.from_user_id,
+        params={
+            "from_user_id": body.from_user_id,
+            "new_owner_user_id": new_owner,
+            "moved": counts["moved"],
+            "already_owned": counts["already_owned"],
+            "skipped": counts["skipped"],
+            "failed": counts["failed"],
+            "mode": "drain" if drain else "explicit",
+        },
+    )
+    return ReassignResponse(results=results, remaining_owned=remaining, next_after=next_after, **counts)

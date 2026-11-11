@@ -27,8 +27,8 @@ from app.api.artifacts_models import (
     SummariesSettingsResponse,
 )
 from app.artifacts.access import human_id
-from app.auth.access import require_admin
-from app.auth.super_admin import guard_protected_account, require_super_admin, require_super_admin_not_agent_token
+from app.auth.access import require_admin, require_admin_not_agent_token
+from app.auth.super_admin import guard_ownership_transfer, require_super_admin
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/artifacts", tags=["artifacts"])
@@ -130,7 +130,7 @@ def transfer_ownership_locked(
 
 @router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
 def transfer_ownership(
-    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_super_admin_not_agent_token), repo: Any = Depends(_repo)
+    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin_not_agent_token), repo: Any = Depends(_repo)
 ) -> dict:
     """Hand an artifact to another user (spec §1 API, Ownership transfer).
 
@@ -150,7 +150,7 @@ def transfer_ownership(
             raise HTTPException(status_code=403, detail={"error": "forbidden", "message": "admin access required"})
 
     def check(pub: dict) -> None:
-        guard_protected_account(str(pub.get("owner_user_id") or ""), user)
+        guard_ownership_transfer(user, str(pub.get("owner_user_id") or ""), new_owner)
 
     transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
     updated = repo.get(artifact_id)

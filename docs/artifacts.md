@@ -1601,6 +1601,64 @@ artifact is *already* shared too widely rather than that the change would
 widen it. The detail page shows that text in place of a generic error. The
 live-data refusals a reader's own data call gets stay generic.
 
+### Ownership: handing over a deactivated person's artifacts
+
+Deactivating a person leaves their artifacts with them. `GET /api/admin/
+artifacts/deactivated-owners` lists who still owns some (trashed and importing
+artifacts are not counted), `GET /api/admin/artifacts/owned-by/{user_id}` lists
+one person's, and `POST /api/admin/artifacts/reassign` moves them to another
+active owner (`agnes admin artifacts reassign`, `agnes admin deactivate
+--reassign-artifacts-to`, the `admin_artifacts_*` MCP tools). Any admin may do
+it; with super admin mode on, a content admin may not hand an artifact to
+themselves and may not move a protected account's artifacts, and sees no title
+for an artifact they cannot read.
+
+Each artifact is moved by the single-transfer core (`transfer_ownership_locked`)
+under its own reach lock and its own transaction; there is no batch
+transaction and no lock is held across artifacts. A request moves at most 100
+artifacts, stops starting new ones after `artifacts.handover.request_budget_s`
+seconds (default 20, read per call; one artifact waiting on a contested lock can
+still take as long as a single transfer), and reports the per-artifact outcome
+with HTTP `200` even when some failed. Without `artifact_ids` the request
+drains: the next up to 100 the source still owns after the `after` cursor, so a
+failing head never starves later artifacts; a drain retried after a lost
+response selects only what is still owned. With explicit ids a retry reports the
+moved ones as `already_owned`: no write, no second `share_generation` bump, no
+second audit row, no second workflow handover. `already_owned` states the
+current owner, not that this operation moved it. The summary row
+`artifact.ownership.bulk_reassign` and each `artifact.ownership.transfer` row
+are written through `log_safe`, which is best effort: a crash between the commit
+and the audit write loses that row.
+
+What moves and what does not:
+
+- **Moves:** `owner_user_id`; the new owner's own direct share is dropped
+  (ownership supersedes it); the expiry reminder agent is cleared;
+  `share_generation` is bumped so data tokens minted under the old owner stop.
+- **Never changes (ART-1, ART-2):** the data mode, the data identity and the
+  versions. A move neither widens what the page reads under another person's
+  grants nor attributes code to someone who did not write it, and it never
+  republishes. A `viewer` version whose author is no longer an approved
+  live-data author stays held until an approved author publishes a new version,
+  which gets its own security review. A `shared` artifact whose backing account
+  is inactive stays held until someone with manage rights picks another account
+  in data settings; a `shared` artifact whose account does not cover the new
+  owner's reach is refused with `audience_exceeded` and its gap.
+- **Workflows** are paused, their authority epoch advances, open approvals and
+  tasks are voided, consents lapse, deputies are removed, and the event webhook
+  and trigger configuration is dropped; the result of each moved artifact
+  carries what the lifecycle did as `workflow_handover`. Ordinary artifact
+  webhooks are not touched.
+- **Agent content grants** the old owner gave become ineffective (they only
+  apply while granted by the current owner); the new owner grants them again.
+- **Watches** stay tied to the person who set them up. **Spaces:** a member is
+  checked individually, so a Space whose members the new owner cannot open
+  stays hard to curate. A personal Home pin loses its owner-only data.
+
+Every result and every list row carries `warnings` computed from the row read
+under the lock; a failure computing them never turns a committed move into a
+failure.
+
 ## The artifacts list
 
 `/artifacts` (and `GET /api/artifacts`, `agnes artifact list`, MCP
@@ -4628,7 +4686,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -6430,6 +6488,10 @@ agnes content-system import-examples                       # admin: publish the 
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts transfer <id> --to <user-id>
+agnes admin artifacts deactivated-owners [--json]
+agnes admin artifacts owned-by <user> [--json]
+agnes admin artifacts reassign --from <user> --to <user> [--artifact <id> ...] [--json]
+agnes admin deactivate <user> --reassign-artifacts-to <user>
 agnes admin artifacts code-review <id> --approve|--revoke --reason "…" [--version N]
 agnes admin artifacts gc
 ```

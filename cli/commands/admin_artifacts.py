@@ -3,6 +3,7 @@ service-account live-data audience (wave 2 Task 7) and the viewer-data
 security review override (`code-review`).
 
 Thin wrappers over `app/api/artifacts_admin.py` (usage, transfer-ownership),
+`app/api/artifacts_handover.py` (deactivated-owners, owned-by, reassign),
 `app/api/artifacts_gc.py` (gc), and
 `app/api/admin_service_accounts.py::set_service_account_artifact_audience`
 (audience) — `require_admin` on every route.
@@ -76,6 +77,161 @@ def transfer(
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"{artifact_id} now owned by {to}")
+
+
+def resolve_user_id(ref: str) -> str:
+    if "@" not in ref:
+        return ref
+    resp = api_get("/api/users", params={"search": ref})
+    if resp.status_code != 200:
+        typer.echo(f"Could not list users: {resp.text}", err=True)
+        raise typer.Exit(1)
+    for u in resp.json():
+        if (u.get("email") or "").lower() == ref.lower():
+            return u["id"]
+    typer.echo(f"User not found: {ref}", err=True)
+    raise typer.Exit(1)
+
+
+def _page_all(path: str, key: str, params: dict | None = None) -> tuple[list[dict], dict]:
+    items: list[dict] = []
+    after: str | None = None
+    last: dict = {}
+    while True:
+        query = dict(params or {})
+        if after:
+            query["after"] = after
+        resp = api_get(path, params=query)
+        if resp.status_code != 200:
+            _fail(resp)
+        last = resp.json()
+        items.extend(last.get(key) or [])
+        after = last.get("next_after")
+        if not after:
+            return items, last
+
+
+def _owner_label(owner: dict) -> str:
+    return owner.get("email") or owner.get("name") or owner.get("id") or ""
+
+
+@admin_artifacts_app.command("deactivated-owners")
+def deactivated_owners(as_json: bool = typer.Option(False, "--json")):
+    """Deactivated people who still own artifacts, and how many.
+
+    Calls `GET /api/admin/artifacts/deactivated-owners`."""
+    owners, last = _page_all(f"{_BASE}/deactivated-owners", "owners")
+    if as_json:
+        typer.echo(json.dumps({"owners": owners, "total_artifacts": last.get("total_artifacts", 0)}, indent=2))
+        return
+    if not owners:
+        typer.echo("No deactivated person owns an artifact.")
+        return
+    typer.echo(f"{'PERSON':<40} {'ID':<38} {'ARTIFACTS':<10}REASSIGN")
+    for row in owners:
+        owner = row["owner"]
+        typer.echo(
+            f"{_owner_label(owner):<40} {owner['id']:<38} {row['artifact_count']:<10}"
+            f"{'yes' if row.get('can_reassign') else 'super admin only'}"
+        )
+    typer.echo(f"{last.get('total_artifacts', 0)} artifact(s) in total.")
+
+
+@admin_artifacts_app.command("owned-by")
+def owned_by(
+    user: str = typer.Argument(..., help="User id or email"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """The artifacts one person owns, with what a handover would change.
+
+    Calls `GET /api/admin/artifacts/owned-by/{user_id}`."""
+    uid = resolve_user_id(user)
+    artifacts, last = _page_all(f"{_BASE}/owned-by/{uid}", "artifacts", {"limit": 500})
+    if as_json:
+        typer.echo(json.dumps({**last, "artifacts": artifacts, "next_after": None}, indent=2, default=str))
+        return
+    owner = last.get("owner") or {}
+    typer.echo(f"{_owner_label(owner)}: {last.get('artifact_count', 0)} artifact(s)")
+    typer.echo(f"{'ID':<40} {'STATUS':<8} {'DATA':<8} TITLE / WARNINGS")
+    for row in artifacts:
+        title = row.get("title") if not row.get("title_hidden") else "(title hidden)"
+        codes = ", ".join(w["code"] for w in row.get("warnings") or [])
+        typer.echo(
+            f"{row['id']:<40} {row['status']:<8} {row['data_mode']:<8} {title or ''}"
+            + (f"  [{codes}]" if codes else "")
+        )
+    for code, count in sorted((last.get("warning_counts") or {}).items()):
+        typer.echo(f"warning {code}: {count} artifact(s)")
+
+
+def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None) -> dict:
+    results: list[dict] = []
+    totals = {"moved": 0, "already_owned": 0, "skipped": 0, "failed": 0}
+    remaining = 0
+    pending = list(dict.fromkeys(artifact_ids)) if artifact_ids else None
+    after: str | None = None
+    while True:
+        body: dict = {"from_user_id": from_id, "new_owner_user_id": to_id}
+        if pending is not None:
+            body["artifact_ids"] = pending[:100]
+        elif after:
+            body["after"] = after
+        resp = api_post(f"{_BASE}/reassign", json=body, timeout=120.0)
+        if resp.status_code != 200:
+            _fail(resp)
+        data = resp.json()
+        remaining = data.get("remaining_owned", 0)
+        batch = data.get("results") or []
+        retry = [r["artifact_id"] for r in batch if r["outcome"] == "not_attempted"]
+        results.extend(r for r in batch if r["outcome"] != "not_attempted")
+        for key in totals:
+            totals[key] += data.get(key, 0)
+        totals["skipped"] -= len(retry)
+        if pending is not None:
+            sent = pending[:100]
+            pending = retry + pending[100:]
+            if not pending or len(retry) == len(sent):
+                break
+            continue
+        after = data.get("next_after")
+        if not after:
+            break
+    unattempted = len(pending or [])
+    return {"results": results, **totals, "remaining_owned": remaining, "not_attempted": unattempted}
+
+
+def print_reassign_summary(summary: dict) -> bool:
+    typer.echo(f"{'ARTIFACT':<40} {'OUTCOME':<18} DETAIL")
+    for row in summary["results"]:
+        error = row.get("error") or {}
+        detail = error.get("message") or error.get("error") or ""
+        codes = ", ".join(w["code"] for w in row.get("warnings") or [])
+        typer.echo(f"{row['artifact_id']:<40} {row['outcome']:<18} {detail or codes}")
+    typer.echo(
+        f"moved {summary['moved']}, already owned {summary['already_owned']}, skipped {summary['skipped']}, "
+        f"failed {summary['failed']}, still owned by the source {summary['remaining_owned']}"
+    )
+    return not (summary["failed"] or summary["skipped"] or summary["remaining_owned"] or summary["not_attempted"])
+
+
+@admin_artifacts_app.command("reassign")
+def reassign(
+    from_user: str = typer.Option(..., "--from", help="User id or email the artifacts come from"),
+    to: str = typer.Option(..., "--to", help="User id or email of the new owner (must be active)"),
+    artifact: list[str] = typer.Option(None, "--artifact", help="Move only this artifact (repeatable); default: all"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Move one person's artifacts to another owner. Exits 1 when any artifact failed or remains.
+
+    Calls `POST /api/admin/artifacts/reassign` in batches of up to 100."""
+    summary = reassign_artifacts(resolve_user_id(from_user), resolve_user_id(to), list(artifact) if artifact else None)
+    if as_json:
+        typer.echo(json.dumps(summary, indent=2, default=str))
+        ok = not (summary["failed"] or summary["skipped"] or summary["remaining_owned"] or summary["not_attempted"])
+    else:
+        ok = print_reassign_summary(summary)
+    if not ok:
+        raise typer.Exit(1)
 
 
 @admin_artifacts_app.command("code-review")

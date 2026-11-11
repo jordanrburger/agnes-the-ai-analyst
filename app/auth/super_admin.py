@@ -299,6 +299,18 @@ def guard_protected_account(target_user_id: str, actor: dict, conn: Any = None) 
         _refuse(SUPER_ADMIN_REQUIRED)
 
 
+def guard_ownership_transfer(actor: dict, locked_owner_id: str, new_owner_id: str, conn: Any = None) -> None:
+    guard_protected_account(locked_owner_id, actor, conn)
+    if admin_reaches_private_content(actor, conn):
+        return
+    actor_id = actor.get("id") if isinstance(actor, dict) else None
+    if actor_id and str(actor_id) == str(new_owner_id):
+        raise super_admin_refusal(
+            "With super admin mode on, only a super admin may hand an artifact to themselves; "
+            "choose another owner or ask a super admin."
+        )
+
+
 def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:
     listed = listed_super_admin_emails()
     if (email or "").strip().lower() not in listed:
