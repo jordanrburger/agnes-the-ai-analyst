@@ -221,9 +221,19 @@ def contacts_on(conn: Connection, agent_id: str) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def clear_backup_on(conn: Connection, agent_id: str) -> None:
+def clear_backup_on(conn: Connection, agent_id: str, keep_user_id: str | None = None) -> None:
     conn.execute(
-        sa.text("UPDATE agent_contacts SET is_backup = false WHERE agent_id = :a AND is_backup"), {"a": agent_id}
+        sa.text(
+            "DELETE FROM agent_contacts WHERE agent_id = :a AND is_backup AND NOT added_as_contact "
+            "AND user_id IS DISTINCT FROM :keep"
+        ),
+        {"a": agent_id, "keep": keep_user_id},
+    )
+    conn.execute(
+        sa.text(
+            "UPDATE agent_contacts SET is_backup = false WHERE agent_id = :a AND is_backup AND user_id IS DISTINCT FROM :keep"
+        ),
+        {"a": agent_id, "keep": keep_user_id},
     )
 
 
@@ -264,7 +274,8 @@ class AgentQuestionsPgRepository:
             res = conn.execute(
                 sa.text(
                     "INSERT INTO agent_contacts (agent_id, user_id, added_by_user_id, added_at) "
-                    "VALUES (:a, :u, :by, :now) ON CONFLICT (agent_id, user_id) DO NOTHING"
+                    "VALUES (:a, :u, :by, :now) ON CONFLICT (agent_id, user_id) "
+                    "DO UPDATE SET added_as_contact = true WHERE NOT agent_contacts.added_as_contact"
                 ),
                 {"a": agent_id, "u": user_id, "by": added_by_user_id, "now": now},
             )
@@ -288,7 +299,7 @@ class AgentQuestionsPgRepository:
                     sa.text(
                         "SELECT c.agent_id, c.user_id, u.email, u.name "
                         "FROM agent_contacts c JOIN users u ON u.id = c.user_id "
-                        "WHERE c.is_backup AND c.agent_id = ANY(:ids) ORDER BY c.agent_id, c.added_at"
+                        "WHERE c.is_backup AND u.active AND c.agent_id = ANY(:ids) ORDER BY c.agent_id, c.added_at"
                     ),
                     {"ids": ids},
                 )
@@ -302,16 +313,34 @@ class AgentQuestionsPgRepository:
 
     def set_backup(self, agent_id: str, user_id: str | None, *, added_by_user_id: str, now: datetime) -> None:
         with self._engine.begin() as conn:
-            clear_backup_on(conn, agent_id)
+            clear_backup_on(conn, agent_id, keep_user_id=user_id)
             if user_id:
                 conn.execute(
                     sa.text(
-                        "INSERT INTO agent_contacts (agent_id, user_id, added_by_user_id, added_at, is_backup) "
-                        "VALUES (:a, :u, :by, :now, true) "
+                        "INSERT INTO agent_contacts "
+                        "(agent_id, user_id, added_by_user_id, added_at, is_backup, added_as_contact) "
+                        "VALUES (:a, :u, :by, :now, true, false) "
                         "ON CONFLICT (agent_id, user_id) DO UPDATE SET is_backup = true"
                     ),
                     {"a": agent_id, "u": user_id, "by": added_by_user_id, "now": now},
                 )
+
+    def clear_backups_of_user(self, user_id: str) -> list[str]:
+        with self._engine.begin() as conn:
+            removed = conn.execute(
+                sa.text(
+                    "DELETE FROM agent_contacts WHERE user_id = :u AND is_backup AND NOT added_as_contact "
+                    "RETURNING agent_id"
+                ),
+                {"u": user_id},
+            ).all()
+            kept = conn.execute(
+                sa.text(
+                    "UPDATE agent_contacts SET is_backup = false WHERE user_id = :u AND is_backup RETURNING agent_id"
+                ),
+                {"u": user_id},
+            ).all()
+        return sorted({r[0] for r in [*removed, *kept]})
 
     def delete_for_agent(self, agent_id: str) -> None:
         with self._engine.begin() as conn:

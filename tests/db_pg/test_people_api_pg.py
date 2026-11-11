@@ -335,7 +335,7 @@ class TestAgentPlace:
                 sa.text("SELECT count(*) FROM agent_contacts WHERE agent_id = :a AND user_id = 'petra1'"),
                 {"a": ids["A"]},
             ).scalar()
-        assert kept == 1
+        assert kept == 0
 
         agent_c = f"/api/v1/agents/{ids['C']}"
         put = world.client.put(agent_c, json={"unit_path": ["Finance", "Treasury"]}, headers=_auth(world.owner))

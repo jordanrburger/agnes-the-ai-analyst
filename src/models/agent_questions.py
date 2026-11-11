@@ -18,6 +18,7 @@ class AgentContact(Base):
     added_by_user_id: Mapped[str] = mapped_column(String, nullable=False)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     is_backup: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    added_as_contact: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
 
     __table_args__ = (PrimaryKeyConstraint("agent_id", "user_id"), Index("ix_agent_contacts_user", "user_id"))
 
