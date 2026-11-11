@@ -479,11 +479,13 @@ run_grow_scenario() {
 }
 
 run_scenario I
-FAKE_MOUNT_SRC="$tmp/google-data" FAKE_BLKID_TYPE=ext4 \
+touch "$tmp/sdb"
+ln -s "$tmp/sdb" "$tmp/google-data"
+FAKE_MOUNT_SRC="$tmp/sdb" FAKE_BLKID_TYPE=ext4 \
     FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
     run_grow_scenario
-grep -qF "resize2fs $tmp/google-data" "$transcript" \
-    || fail "I: a device larger than its filesystem must be grown"
+grep -qF "resize2fs $tmp/sdb" "$transcript" \
+    || fail "I: a device larger than its filesystem must be grown, resolved through the by-id symlink"
 log_file | grep -qF "DISK: $tmp/data grew from 20480 MiB to 51200 MiB" \
     || fail "I: the growth must be reported once as an info line"
 echo "OK: I — a device larger than its filesystem is grown online and reported"
@@ -518,7 +520,7 @@ FAKE_MOUNT_SRC="$tmp/other-device" FAKE_BLKID_TYPE=ext4 \
 grep -qF "resize2fs" "$transcript" \
     && fail "L: /data mounted from another device must never be resized"
 rm -rf "$tmp"
-run_scenario L
+run_scenario L2
 FAKE_MOUNT_SRC="$tmp/google-data" FAKE_BLKID_TYPE=xfs \
     FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
     run_grow_scenario
