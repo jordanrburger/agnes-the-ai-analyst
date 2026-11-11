@@ -223,6 +223,11 @@ Run them from the CLI as an admin.
    `agnes admin change-email <old address> <new address>`. Everything stored
    under the old address follows, and the first sign-in attaches to the
    original account. `--dry-run` shows what would move and changes nothing.
+   The new address must be a plain address (no spaces or control
+   characters, exactly one `@`, a domain with a dot); otherwise the rename
+   is refused with `invalid_email`. It is also refused with
+   `workdir_collision` when another account's address maps to the same chat
+   workspace folder, for example `a+b@example.com` and `a_b@example.com`.
 2. **An account under the new address already exists** (the person signed in
    before you renamed them). Run
    `agnes admin merge-accounts <duplicate> --into <original> --keep-email merged --dry-run`,
@@ -241,15 +246,35 @@ What to know before you run them:
   cannot be reactivated.
 - **Running conversations stop.** A rename or a merge stops the person's
   running conversations; the conversations themselves are kept.
-- **Agent tokens.** An agent the duplicate owned keeps working only after you
-  create its token again, because the merged account's agent tokens stop
-  authenticating. Connected MCP clients of the duplicate sign in
-  again; their access tokens keep partly working only until they refresh.
+- **Tokens after a merge.** The duplicate's personal access tokens, the
+  tokens of its agents that moved to the original, and its connected MCP
+  clients keep working, as the original account. The duplicate's web
+  sessions end, and so do short-lived tokens tied to one of them, such as
+  the token of a chat that was running. An agent that stayed with the
+  duplicate (the report counts it as kept, for example because the original
+  already has an agent with the same slug) stays with the deactivated
+  account, and its tokens stop working. An MCP access token issued before
+  the duplicate's sessions were last ended (a sign-out, a password change or
+  reset, or an admin revoking its sessions) is revoked by the merge, so the
+  merge does not bring it back; the report counts these in
+  `oauth_tokens_revoked`, and the client gets a new one by refreshing.
+- **Conversations both accounts took part in.** The original stays a
+  participant and the duplicate's participation ends.
+- **Reading the report.** Per column, the report counts the rows moved and
+  the rows that stayed on the duplicate: `kept` when the original already has
+  an equal row (the original's wins), `invalid` (`kept_invalid`) when moving
+  the row would break a check, foreign key or not-null rule. Nothing is
+  deleted. `duration_ms` says how long each phase took (`database`, `files`);
+  a dry run reports the database phase too, so it times the merge before you
+  run it.
 - **Workflows.** A workflow that names the person (a bound person or a
   consent) waits until its owner saves it again.
 - **Finishing a merge.** When the report says the files step ended
   `partial`, repeat the merge with the user ids the CLI prints, not the
-  addresses: they changed in the merge.
+  addresses: they changed in the merge. The repeat prints the original
+  merge's counts, labelled as such, and the files this run moved. If the
+  original account was itself merged into a third one since, repeat it into
+  that account: the refusal (`account_merged`) names it.
 - **Row-level policies.** A policy that compares the caller's email
   (`eq_caller_email`) sees the new address after a rename, so the person
   sees rows that carry the new address and stops seeing rows that carry the

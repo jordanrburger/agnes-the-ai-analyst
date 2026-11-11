@@ -5,7 +5,9 @@
   `agnes admin change-email` (everything stored under the old address follows,
   `--relink` for an identity provider that created a new user) and fold a
   duplicate account into the original with `agnes admin merge-accounts`
-  (dry run first; a merge cannot be undone). An account signed in through
-  single sign-on now follows the email its identity provider asserts, and the
-  audit log records the cases where it keeps its email and why. The admin
-  guide has the runbook.
+  (dry run first; a merge cannot be undone). After a merge, the duplicate's
+  personal access tokens, the tokens of the agents that moved with it and its
+  connected MCP clients keep working as the original account. An account
+  signed in through single sign-on now follows the email its identity
+  provider asserts, and the audit log records the cases where it keeps its
+  email and why. The admin guide has the runbook.

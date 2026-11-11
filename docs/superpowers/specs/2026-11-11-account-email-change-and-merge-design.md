@@ -465,10 +465,43 @@ Where the build deviated from this design:
   kill reason, not the account delete's. A rename fences only the person's
   own conversations; a merge fences every run of the merged account and also
   stops the survivor's sessions when the survivor's address changes.
-- A merge revokes the merged account's web sessions before the transaction.
-- A personal access token of a merged account resolves to the survivor (a
-  narrow resolver rule); agent tokens of agents the duplicate owned must be
-  minted again.
+- A merge revokes the merged account's web sessions inside its transaction,
+  where it sets the session floor. Before it does, it revokes the merged
+  account's live MCP OAuth access tokens issued before its previous floor (a
+  sign-out, a password change or reset, an admin revoking its sessions), so
+  the merge does not bring back a token those had ended; the report and the
+  audit row count them (`oauth_tokens_revoked`). Refresh tokens are left
+  alone, as revoking sessions leaves them.
+- A personal access token, an agent token of an agent that moved, and an MCP
+  OAuth access token of a merged account, including the chat-session token
+  the kai bridge caches, resolve to the survivor under one narrow resolver
+  rule: a recorded merge, and the token's own row now belongs to that exact
+  survivor (for an agent token, its agent too). The chat user-memory tools
+  accept such a token as the survivor. Browser sessions and the chat-sandbox
+  and agent-session tokens of the merged account stay refused.
+- Part 3's order changed: the survivor's `users.email` becomes `F` right
+  after step 2, before the id moves, so the email-key moves of step 3 know
+  who owns `F`.
+- A row that cannot move is counted by why: `kept_conflict` for a unique or
+  exclusion violation, `kept_invalid` for a check, foreign-key or not-null
+  failure. After a failed bulk update the fallback bisects the rows in
+  savepoints instead of going row by row.
+- Repeating a merge (a replay) targets the current survivor and returns only
+  what it moved itself (the files step); the row counts are the original
+  merge's. Chained merges re-point records: merging B into C moves the
+  record of A (merged into B before) to C, so repeating A into B is refused
+  with `409 account_merged` naming C, and repeating A into C finishes A's
+  files under C's address with B's former address treated as the merged side.
+- `chat_session_participants` rows move as whole rows: the address handler
+  moves `user_email` and, when an account already holds the new address,
+  sets `user_id` to that account; an id handler moves `user_id`. A merged account's row in a conversation the
+  survivor already takes part in stays, is counted, and is marked left. The
+  self-check counts both columns.
+- A rename refuses a malformed new address with `422 invalid_email`
+  (whitespace or control characters, not exactly one `@`, an empty local
+  part, a domain without a dot, more than 320 characters) and refuses with
+  `409 workdir_collision` when another account's address maps to the same
+  chat workspace folder.
 - The identity swap keeps the most recently used identity, falling back to
   link time.
 - `chat_sessions.shared_reads` lists are unioned on a merge.
@@ -477,4 +510,8 @@ Where the build deviated from this design:
 - The workflow person-binding rewrite keeps the workflow's digest, so its
   owner must save it again.
 - `telegram_links` is an identity table.
-- The SSO follow checks the guards again before it stops anything.
+- The SSO follow checks the guards again before it stops anything. The
+  background rename reads the switch before stopping the person's
+  conversations and again right before the rename. A refusal found only in
+  the background, including losing the address to a concurrent change, writes
+  the same `sso.identity.email_drift` row.
