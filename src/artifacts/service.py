@@ -1593,7 +1593,7 @@ class ArtifactsService:
                     "created_by_context": actor.get("context") if isinstance(actor, dict) else None,
                 },
                 patch=data_patch,
-                manifest=manifest,
+                manifest=lambda: manifest,
                 grants=lambda: ([], []),
             )
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
@@ -2533,7 +2533,7 @@ class ArtifactsService:
         actor: Any,
         artifact: dict,
         patch: dict[str, Any],
-        manifest: Manifest | None,
+        manifest: Callable[[], Manifest | None],
         grants: Callable[[], tuple[list[str], list[str]]],
     ) -> None:
         artifact_id = artifact["id"]
@@ -2556,7 +2556,7 @@ class ArtifactsService:
             groups, users = grants()
             self._require_audience_covers(artifact, groups, users, identity, actor)
             if "data_mode" in patch or "data_identity_user_id" in patch:
-                self._require_identity_reads(identity, manifest)
+                self._require_identity_reads(identity, manifest())
 
     def _write_data_settings(
         self,
@@ -2579,7 +2579,7 @@ class ArtifactsService:
                 actor=actor,
                 artifact=artifact,
                 patch=patch,
-                manifest=manifest_of(artifact),
+                manifest=lambda: manifest_of(artifact),
                 grants=lambda: (self.share_group_ids(artifact_id), self.share_user_ids(artifact_id)),
             )
             self.repo.set_data_settings(artifact_id, **patch)
