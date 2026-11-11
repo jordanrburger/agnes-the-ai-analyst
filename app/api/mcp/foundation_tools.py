@@ -17195,10 +17195,12 @@ def register_foundation_tools(
         names = ", ".join(f"{p.get('name') or p['email']} <{p['email']}>" for p in found.values())
         raise ValueError(f"{ref!r} fits several people: {names}. Ask which one and pass their email.")
 
-    async def _artifact_call(method: str, path: str, *, json: dict | None = None, params: dict | None = None) -> dict:
+    async def _artifact_call(
+        method: str, path: str, *, json: dict | None = None, params: dict | None = None, timeout: float = 30
+    ) -> dict:
         """One REST call; a ``204`` (no body) answers ``{"ok": True}``."""
         async with _self_call_client() as c:
-            kwargs: dict[str, Any] = {"headers": headers_fn(), "timeout": 30}
+            kwargs: dict[str, Any] = {"headers": headers_fn(), "timeout": timeout}
             if json is not None:
                 kwargs["json"] = json
             if params is not None:
@@ -18834,7 +18836,7 @@ def register_foundation_tools(
             params["after"] = after
         return await _artifact_call("get", f"/api/admin/artifacts/owned-by/{_path_segment(user_id)}", params=params)
 
-    @tool(read_only=False, idempotent=False, title="Reassign a Person's Artifacts")
+    @tool(read_only=False, idempotent=False, title="Update Owner Of A Person's Artifacts (Reassign)")
     async def admin_artifacts_reassign(
         from_user_id: str,
         new_owner_user_id: str,
@@ -18864,7 +18866,7 @@ def register_foundation_tools(
             body["artifact_ids"] = artifact_ids
         if after:
             body["after"] = after
-        return await _artifact_call("post", "/api/admin/artifacts/reassign", json=body)
+        return await _artifact_call("post", "/api/admin/artifacts/reassign", json=body, timeout=120)
 
     @tool(read_only=False, idempotent=False, title="Update Agent Owner (Transfer)")
     async def admin_agents_transfer(agent_id: str, new_owner_user_id: str) -> dict:

@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import (
@@ -160,6 +161,10 @@ def transfer_ownership(
         resource=artifact_id,
         params={"new_owner_user_id": new_owner, "actor_is_admin": True},
     )
+    from app.artifacts.access import effective_level
+
+    if effective_level(user, updated) is None:
+        return JSONResponse({"id": artifact_id, "owner_user_id": new_owner, "title": None, "title_hidden": True})
     return updated
 
 

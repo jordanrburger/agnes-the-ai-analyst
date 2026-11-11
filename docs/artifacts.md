@@ -1617,7 +1617,7 @@ Each artifact is moved by the single-transfer core (`transfer_ownership_locked`)
 under its own reach lock and its own transaction; there is no batch
 transaction and no lock is held across artifacts. A request moves at most 100
 artifacts, stops starting new ones after `artifacts.handover.request_budget_s`
-seconds (default 20, read per call; one artifact waiting on a contested lock can
+seconds (default 20, at most 60, read per call; one artifact waiting on a contested lock can
 still take as long as a single transfer), and reports the per-artifact outcome
 with HTTP `200` even when some failed. Without `artifact_ids` the request
 drains: the next up to 100 the source still owns after the `after` cursor, so a
@@ -1655,9 +1655,13 @@ What moves and what does not:
   checked individually, so a Space whose members the new owner cannot open
   stays hard to curate. A personal Home pin loses its owner-only data.
 
-Every result and every list row carries `warnings` computed from the row read
-under the lock; a failure computing them never turns a committed move into a
-failure.
+Every result and every list row carries `warnings`. For a reassign they are
+computed from the state read under the reach lock before anything is written
+(so the agent content grants and the owner-only pin rule are judged against the
+old owner), for every artifact the lock was taken on, whatever its outcome; a
+failure computing them leaves the outcome as it was and returns `[]`. One
+request always attempts at least one artifact, so a drain makes progress even
+when the budget is already spent.
 
 ## The artifacts list
 

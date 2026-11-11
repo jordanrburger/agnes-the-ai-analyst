@@ -25,7 +25,7 @@ from app.api.artifacts_admin import transfer_ownership_locked
 from app.artifacts.access import effective_levels, human_id
 from app.auth.access import require_admin, require_admin_not_agent_token
 from app.auth.super_admin import guard_ownership_transfer, guard_protected_account
-from src.artifacts.handover_warnings import Lookups, safe_handover_warnings
+from src.artifacts.handover_warnings import Lookups, safe_handover_warnings, warning_context, with_pin_flag
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
 
@@ -35,6 +35,7 @@ router = APIRouter(prefix="/api/admin/artifacts", tags=["artifacts"])
 
 DRAIN_BATCH = 100
 _DEFAULT_BUDGET_S = 20.0
+_MAX_BUDGET_S = 60.0
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -158,7 +159,7 @@ def _budget_s() -> float:
         value = float(get_value("artifacts", "handover", "request_budget_s", default=_DEFAULT_BUDGET_S))
     except (TypeError, ValueError):
         return _DEFAULT_BUDGET_S
-    return value if value > 0 else _DEFAULT_BUDGET_S
+    return min(value, _MAX_BUDGET_S) if value > 0 else _DEFAULT_BUDGET_S
 
 
 def _title_view(repo: Any, actor: Any, artifact_ids: list[str]) -> dict[str, tuple[str | None, bool]]:
@@ -233,7 +234,7 @@ def _warning_counts(repo: Any, owner_id: str, lookups: Lookups) -> dict[str, int
     while True:
         rows = repo.owned_artifact_rows(owner_id, after=cursor, limit=1000)
         for row in rows:
-            for warning in safe_handover_warnings(row, lookups):
+            for warning in safe_handover_warnings(with_pin_flag(repo, row), lookups):
                 counts[warning["code"]] = counts.get(warning["code"], 0) + 1
         if len(rows) < 1000:
             return counts
@@ -271,7 +272,7 @@ def owned_by(
                 title_hidden=hidden,
                 status=row["status"],
                 data_mode=row.get("data_mode") or "none",
-                warnings=safe_handover_warnings(row, lookups),
+                warnings=safe_handover_warnings(with_pin_flag(repo, row), lookups),
             )
         )
     return OwnedByResponse(
@@ -303,6 +304,10 @@ def _transfer_one(
 
     def check(pub: dict) -> None:
         seen["pub"] = pub
+        try:
+            seen["context"] = warning_context(repo, artifact_id)
+        except Exception:
+            log.exception("artifact handover: could not read warning context for %s", artifact_id)
         if pub.get("status") == "trashed":
             raise _Outcome("trashed", {"error": "trashed", "message": "the artifact is in the trash"})
         owner = str(pub.get("owner_user_id") or "")
@@ -322,8 +327,12 @@ def _transfer_one(
     except RequiresPostgresBackend:
         raise
     except HTTPException as exc:
-        outcome = "forbidden" if exc.status_code == 403 else "failed"
-        return outcome, _error_dict(exc), None, seen
+        error = _error_dict(exc)
+        if error.get("error") == "artifact_trashed":
+            outcome = "trashed"
+        else:
+            outcome = "forbidden" if exc.status_code == 403 else "failed"
+        return outcome, error, None, seen
     except Exception:
         log.exception("artifact handover: unexpected failure moving %s", artifact_id)
         return "failed", {"error": "internal", "message": "unexpected error; the artifact was not moved"}, None, seen
@@ -406,7 +415,7 @@ def reassign(
             )
             counts["failed"] += 1
             continue
-        if time.monotonic() >= deadline:
+        if last_attempted is not None and time.monotonic() >= deadline:
             stopped_early = True
             if not drain:
                 for rest in ids[index:]:
@@ -415,15 +424,9 @@ def reassign(
             break
         last_attempted = artifact_id
         outcome, error, handover, seen = _transfer_one(repo, user, artifact_id, body.from_user_id, new_owner)
+        warnings = safe_handover_warnings(seen.get("context"), lookups)
         if outcome == "moved":
             counts["moved"] += 1
-            warnings: list[dict[str, str]] = []
-            try:
-                pub = seen.get("pub") or {}
-                context = repo.handover_rows([artifact_id]).get(artifact_id) or {}
-                warnings = safe_handover_warnings({**context, **pub}, lookups)
-            except Exception:
-                log.exception("artifact handover: could not read warning context for %s", artifact_id)
             add(artifact_id, "moved", None, warnings=warnings, workflow_handover=handover)
             log_safe(
                 user_id=human_id(user),
@@ -437,7 +440,7 @@ def reassign(
                 },
             )
             continue
-        add(artifact_id, outcome, error)
+        add(artifact_id, outcome, error, warnings=warnings)
         if outcome == "already_owned":
             counts["already_owned"] += 1
         elif outcome in ("owner_changed", "trashed"):

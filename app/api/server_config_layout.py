@@ -1025,7 +1025,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "A request that hands a person's artifacts to another owner stops starting new artifacts after "
-        "this long and reports the rest as not attempted. 1 to 120.",
+        "this long and reports the rest as not attempted. 1 to 60.",
     },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",

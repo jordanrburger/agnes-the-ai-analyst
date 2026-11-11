@@ -324,3 +324,110 @@ def test_cli_deactivate_with_an_unknown_or_inactive_target_deactivates_nobody(wo
     inactive = invoke(["admin", "deactivate", "analyst1", "--reassign-artifacts-to", "new2"])
     assert inactive.exit_code == 1
     assert users_repo().get_by_id("analyst1")["active"] is True
+
+
+def _warning_codes(result: dict) -> set[str]:
+    return {w["code"] for w in result["warnings"]}
+
+
+def test_a_moved_artifact_reports_the_agent_content_grant_of_its_old_owner(world):
+    from src.repositories import agents_repo, artifact_agent_content_grants_repo
+
+    (a,) = world["make"](1)
+    agents_repo().create(id="agt_g", owner_user_id="analyst1", name="Bot", slug="g-bot")
+    artifact_agent_content_grants_repo().grant(a, "agt_g", "analyst1")
+    result = _reassign(world, [a]).json()["results"][0]
+    assert result["outcome"] == "moved" and "agent_content_grants" in _warning_codes(result)
+
+
+def test_a_refused_shared_artifact_still_carries_its_warnings(world, monkeypatch):
+    from src.repositories import artifacts_repo
+
+    (a,) = world["make"](1)
+    artifacts_repo().set_data_settings(a, data_mode="shared", data_identity_user_id="new2")
+    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda pub, **kw: False)
+    result = _reassign(world, [a]).json()["results"][0]
+    assert result["outcome"] == "failed"
+    assert {"live_data", "shared_audience"} <= _warning_codes(result)
+
+
+def test_a_drain_with_a_spent_budget_still_attempts_one_artifact(world, monkeypatch):
+    monkeypatch.setattr("app.api.artifacts_handover._budget_s", lambda: 0.0)
+    ids = sorted(world["make"](2))
+    body = _reassign(world).json()
+    assert body["moved"] == 1 and body["next_after"] == body["results"][0]["artifact_id"]
+    assert body["remaining_owned"] == 1 and ids[0] == body["next_after"]
+
+
+def test_the_request_budget_is_capped_at_sixty_seconds(monkeypatch):
+    from app.api import artifacts_handover as mod
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: 999)
+    assert mod._budget_s() == 60.0
+
+
+def test_a_content_admin_gets_no_title_back_from_the_single_transfer(content_admin_mode):
+    w = content_admin_mode
+    created = w["c"].post(
+        "/api/artifacts", json={"markdown": "# Secret plan", "title": "Secret plan"}, headers=w["owner"]
+    )
+    a = created.json()["id"]
+    response = w["c"].post(f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=w["admin"])
+    assert response.status_code == 200
+    assert response.json() == {"id": a, "owner_user_id": "new1", "title": None, "title_hidden": True}
+
+
+def test_a_trashed_refusal_from_the_transfer_core_is_a_trashed_outcome(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api import artifacts_handover as mod
+
+    def refuse(*args, **kwargs):
+        raise HTTPException(status_code=409, detail={"error": "artifact_trashed", "message": "in the trash"})
+
+    monkeypatch.setattr(mod, "transfer_ownership_locked", refuse)
+    outcome, error, handover, _ = mod._transfer_one(object(), {"id": "admin1"}, "art1", "analyst1", "new1")
+    assert (outcome, error["error"], handover) == ("trashed", "artifact_trashed", None)
+
+
+class _Lookups:
+    def __init__(self, active: bool = True, approved: bool = True):
+        self._active, self._approved = active, approved
+
+    def user_active(self, user_id):
+        return self._active
+
+    def author_approved(self, user_id):
+        return self._approved
+
+
+def test_the_warning_codes_follow_the_artifacts_live_data_setup():
+    from src.artifacts.handover_warnings import handover_warnings
+
+    def codes(row, lookups=None):
+        return {w["code"] for w in handover_warnings(row, lookups or _Lookups())}
+
+    assert codes({"data_mode": "none"}) == set()
+    assert codes({"data_mode": "viewer"}) == {"live_data"}
+    assert codes({"data_mode": "shared", "data_identity_user_id": "x"}, _Lookups(active=False)) == {
+        "live_data",
+        "shared_identity_inactive",
+        "shared_audience",
+    }
+    assert codes({"data_mode": "viewer"}, _Lookups(approved=False)) == {"live_data", "viewer_author_not_approved"}
+    assert codes({"data_mode": "none", "expiry_reminder_agent_id": "agt"}) == {"expiry_reminder_agent"}
+
+
+def test_viewer_author_approval_follows_activity_and_the_authors_group(world):
+    from src.artifacts.handover_warnings import Lookups
+    from src.artifacts.viewer_authors import authors_group_id
+    from src.repositories import user_group_members_repo, users_repo
+
+    group = authors_group_id()
+    user_group_members_repo().add_member("new1", group, source="admin", added_by="test")
+    assert Lookups().author_approved("new1") is True
+    user_group_members_repo().remove_member("new1", group)
+    assert Lookups().author_approved("new1") is False
+    user_group_members_repo().add_member("new1", group, source="admin", added_by="test")
+    users_repo().update(id="new1", active=False, deactivated_at=datetime.now(UTC))
+    assert Lookups().author_approved("new1") is False

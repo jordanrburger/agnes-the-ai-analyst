@@ -15,11 +15,12 @@ import json
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, api_put
+from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put
 
 admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC, store credentials", no_args_is_help=True)
 
 _BASE = "/api/admin/artifacts"
+REASSIGN_TIMEOUT_S = 120.0
 
 
 def _fail(resp) -> None:
@@ -176,7 +177,15 @@ def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None)
             body["artifact_ids"] = pending[:100]
         elif after:
             body["after"] = after
-        resp = api_post(f"{_BASE}/reassign", json=body, timeout=120.0)
+        try:
+            resp = api_post(f"{_BASE}/reassign", json=body, timeout=REASSIGN_TIMEOUT_S)
+        except AgnesTransportError as exc:
+            typer.echo(
+                f"Error: {exc}\nThe server may still be moving artifacts; run the same command again, "
+                "it is safe to retry.",
+                err=True,
+            )
+            raise typer.Exit(1) from exc
         if resp.status_code != 200:
             _fail(resp)
         data = resp.json()
