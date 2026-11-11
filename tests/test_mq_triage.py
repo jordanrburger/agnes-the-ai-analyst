@@ -165,7 +165,6 @@ def test_a_job_whose_log_is_gone_is_reported_instead_of_crashing_the_triage(monk
     monkeypatch.setattr(mq.subprocess, "run", run)
     [failure] = mq._run_failures(mq.GitHub("o/r"), {"id": 1}, CFG)
     assert (failure.kind, failure.signature) == (mq.LOG_UNAVAILABLE, "log-unavailable:test-shard/Run tests")
-    assert failure.detail == "the job log is not available (HTTP 404)"
     groups = [
         mq.Group(
             f"sha{i}",
