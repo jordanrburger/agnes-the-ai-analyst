@@ -1858,9 +1858,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="session_analysis_skill_proposals",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-10-21",
+        purpose="config",
         config_keys=("session_analysis", "skill_proposals", "enabled"),
         env_var="",
         kind="bool",
@@ -1873,14 +1871,13 @@ SWITCHES: tuple[Switch, ...] = (
             "Topic Finding whether its failures are procedural (how to do something) and, when they are, "
             "drafts a skill proposal for an admin to review on the Improvement page. A skill proposal is "
             "never applied in this release. Needs `session_analysis` on. Postgres-only. "
-            "One LLM call per finding, to the instance's configured provider. Off by default."
+            "One LLM call per finding, to the instance's configured provider. Off by default. A permanent "
+            "admin choice, because it spends on every finding."
         ),
     ),
     Switch(
         name="session_analysis_skill_apply",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-10-22",
+        purpose="config",
         config_keys=("session_analysis", "skill_proposals", "apply"),
         env_var="",
         kind="bool",
@@ -1895,7 +1892,7 @@ SWITCHES: tuple[Switch, ...] = (
             "skill and installed for the groups the admin picks, an update to a Store skill becomes a pending "
             "Store version, and an update to a curated-marketplace skill is handed to its maintainers. Never "
             "applied automatically. Needs `session_analysis_skill_proposals` and corporate memory checks. "
-            "Postgres-only. Off by default."
+            "Postgres-only. Off by default. A permanent admin choice, because an approval publishes to the Store."
         ),
     ),
     Switch(
