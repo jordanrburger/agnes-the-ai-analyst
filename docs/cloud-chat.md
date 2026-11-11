@@ -194,7 +194,12 @@ was cut), each chart as an inline PNG (`app/chat/chart_image.py` at zoom 1,
 quantised to 32 colours, sent as a `data:` URL of at most 18,000 bytes, else
 the chart's text rendering), code in a `CodeBlock` with a monospace fallback for
 mobile, the suggested questions as `messageBack` buttons that send the question
-back as an ordinary message, and an "Open in web chat" button. One card stays
+back as an ordinary message, and an "Open in web chat" button. A button's data carries
+`agnes_prompt` with the session ID, so a click counts as addressed to the bot (in a
+channel it has no mention) and is refused privately when the clicker's current session
+in that conversation is a different one (someone else's thread, or a session `new`
+replaced), as the Slack bot refuses a foreign or stale prompt. A text answer links to
+the web chat once per turn. One card stays
 under 26,000 bytes of UTF-8 JSON including the image and 38,000 bytes of UTF-16
 without it, below the 28 KB webhook limit and the 40 KB bot figure Microsoft
 gives; a longer answer is split across several cards by element, and the
@@ -207,10 +212,24 @@ channel, so a mention in a channel is acknowledged the way the Slack bot's :eyes
 message of the answer, and the note is deleted if no answer follows. A redelivered activity posts no
 second note (a `teams:ack:` lease on its ID). When the session is owned by another gateway, the
 message is forwarded and the note deleted, so that answer arrives without one. A message that waits for its
-session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) before the bot asks for a resend.
+session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) for the bot's own sink to be
+seated on the session, and gives up early when `attach()` ends without seating it; the question
+is sent only once the sink is seated, so an early answer cannot miss it. Sink setup is
+serialized per chat, and a sink that never seated is closed so a late seat posts nothing.
 It sends one
 nudge with a link to the chat on the web when a tool approval, a question or the
-tool-call budget needs an answer (the sink takes no part in approvals). When the
+tool-call budget needs an answer (the sink takes no part in approvals): the nudge
+names the command, the plan or the change preview and the questions, as the Slack
+bot's does, and the outcome is reported in words once decided. In a channel or a
+group chat the budget nudge asks for a mention with `continue`, since a plain reply
+does not reach the bot. A sender-limit refusal of a message the bot is sending is
+explained by the handler in a private note, so the sink drops that error frame while the
+send runs (`explaining_limits`); a refusal outside it still reaches the conversation. `stop` (or `/stop`) cancels the
+running turn through `ChatManager.cancel`, which forwards to the owning gateway.
+On `done`, files the run produced are posted as signed download links in a personal
+chat (`app/chat/session_file_delivery.py`, surface `teams`), and only counted with a
+link to the web chat in a shared one; a `teams:file:` lease per conversation and file
+keeps a re-attached sink from announcing them again. When the
 webhook lands on a gateway that does not own the session, the message is
 forwarded with a `reply_origin` (`{"kind": "teams", "service_url", "conversation_id"}`);
 the owner builds the sink through `app/chat/reply_origins.py`, which maps a
