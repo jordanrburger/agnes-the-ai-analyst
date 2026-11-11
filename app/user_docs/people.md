@@ -39,9 +39,10 @@ top of the company comes fifty cards at a time, the biggest branches first, with
 way, and Back returns to where you were. The tree is one stop for the Tab key:
 the arrow keys move between cards, Right opens a card or moves into it, Left
 closes it or goes to the card above, Home and End jump to the first and last
-card. Someone at the top whose manager is not listed, or whose reporting line
-loops back to them, including someone recorded as their own manager, says so on
-their card. **Show their reporting line** in the ⋯ of a lead's card starts the
+card, and typing a letter jumps to the next name starting with it. Someone at
+the top whose manager is not in the directory, or whose reporting line loops
+back to them, including someone recorded as their own manager, says so on their
+card. **Show their reporting line** in the ⋯ of a lead's card starts the
 tree from them, **From the top** goes back and **Collapse all** closes every
 card except the open line: yours, or the person you found. The **People and
 agents** view adds each agent under the agent it sits under or the person who
@@ -97,9 +98,9 @@ their own columns; resting on a face shows their title, unit, manager and
 Responsibilities without opening the card. A search for an agent-led unit's
 name finds the person who answers for it, and with agents shown, its agents.
 
-The facts column holds their name, unit, title and manager, each with the
-source it came from (their account, an import, an admin edit or the directory
-sync), their email, when
+The facts column holds their unit, title and manager, each with the source it
+came from (an import, an admin edit or the directory sync), where their name
+comes from when it is not their account's (**Name from**), their email, when
 the directory last changed them, and the backup for their agents.
 
 **Ask ‹agent›** starts a chat with one of their agents you may run. **Report a

@@ -165,7 +165,7 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
     return <StateView state="empty" message="No correction reports wait for a decision." />
   const busy = decide.isPending ? decide.variables?.row.id : undefined
   return (
-    <>
+    <div className="tw:flex tw:flex-col tw:gap-6">
       {items.map((row) => (
         <SidePanelSection
           key={row.id}
@@ -204,6 +204,6 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
         busyLabel="Loading more reports…"
         shown={{ count: items.length, noun: `of ${String(total)} reports` }}
       />
-    </>
+    </div>
   )
 }

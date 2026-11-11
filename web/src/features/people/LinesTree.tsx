@@ -1,14 +1,6 @@
 import { Button } from '@keboola/design'
 import { ChevronDown, ChevronRight } from '@keboola/design/icons'
-import {
-  BranchItem,
-  BranchList,
-  IconButton,
-  ListRow,
-  StateView,
-  StatusMark,
-  useBranchTabIndex,
-} from '../../patterns'
+import { BranchItem, BranchList, IconButton, ListRow, StateView, StatusMark } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
@@ -28,7 +20,7 @@ import { AgentBadge, PersonFace } from './PeopleTable'
 import { AgentLedBadge } from './UnitTreePane'
 
 const ROOT_NOTES: Record<string, string> = {
-  manager_not_listed: 'Their manager is not listed',
+  manager_not_listed: 'Their manager is not in the directory',
   manager_cycle: 'Their reporting line loops back to them',
   accountable_not_listed: 'Who answers for it is not in the directory',
 }
@@ -43,7 +35,6 @@ export interface LinesTreeProps {
   path: ReadonlySet<string>
   you?: string
   active?: string
-  rootsTotal: number
   rootsMissing: number
   rootsLoading: boolean
   rootsError: unknown
@@ -123,7 +114,6 @@ function Title({ node, you }: { node: LinesNode; you: boolean }) {
 }
 
 function Card({ node, props }: { node: LinesNode; props: LinesTreeProps }) {
-  const tabIndex = useBranchTabIndex()
   const { isOpen, onToggle, you } = props
   const open = node.children_count > 0 && isOpen(node.id)
   const name = linesName(node)
@@ -132,7 +122,6 @@ function Card({ node, props }: { node: LinesNode; props: LinesTreeProps }) {
       card
       size="large"
       href={nodeHref(node)}
-      tabIndex={tabIndex}
       data-lines-id={node.id}
       mark={<Mark node={node} />}
       title={<Title node={node} you={node.id === you} />}
@@ -144,8 +133,8 @@ function Card({ node, props }: { node: LinesNode; props: LinesTreeProps }) {
             variant="invisible"
             size="icon"
             tabIndex={-1}
+            aria-hidden
             label={`Who is under ${name}`}
-            aria-expanded={open}
             onClick={() => onToggle(node, !open)}
           >
             {open ? <ChevronDown aria-hidden size={16} /> : <ChevronRight aria-hidden size={16} />}
@@ -156,22 +145,60 @@ function Card({ node, props }: { node: LinesNode; props: LinesTreeProps }) {
   )
 }
 
-function MoreRow({ label, onClick }: { label: string; onClick: () => void }) {
-  const tabIndex = useBranchTabIndex()
-  return <ListRow muted title={label} tabIndex={tabIndex} onClick={onClick} />
+function failedMessage(error: unknown): string {
+  return `These people could not be loaded. ${humanError(error)}`
 }
 
 function Failed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <StateView
       state="failed"
-      message={`These people could not be loaded. ${humanError(error)}`}
+      message={failedMessage(error)}
       action={
-        <Button variant="secondary" size="small" onClick={onRetry}>
+        <Button variant="secondary" size="small" tabIndex={-1} onClick={onRetry}>
           Try again
         </Button>
       }
     />
+  )
+}
+
+function StateItem({
+  itemKey,
+  level,
+  setSize,
+  posInSet,
+  loadingMessage,
+  error,
+  onRetry,
+}: {
+  itemKey: string
+  level: number
+  setSize: number
+  posInSet: number
+  loadingMessage: string
+  error?: unknown
+  onRetry: () => void
+}) {
+  const failed = error !== undefined
+  return (
+    <BranchItem
+      tree={{
+        key: itemKey,
+        level,
+        setSize,
+        posInSet,
+        label: failed ? `${failedMessage(error)} Press Enter to try again.` : loadingMessage,
+        busy: !failed,
+        onActivate: failed ? onRetry : undefined,
+      }}
+    >
+      {failed ? (
+        <Failed error={error} onRetry={onRetry} />
+      ) : (
+        <StateView state="loading" message={loadingMessage} />
+      )}
+    </BranchItem>
   )
 }
 
@@ -189,17 +216,18 @@ function Rest({
   props: LinesTreeProps
 }) {
   const { loading, failed, onLoadAll } = props
-  if (loading.has(node.id))
+  const key = `more:${node.id}`
+  if (loading.has(node.id) || failed.has(node.id))
     return (
-      <BranchItem>
-        <StateView state="loading" message={`Loading who is under ${linesName(node)}`} />
-      </BranchItem>
-    )
-  if (failed.has(node.id))
-    return (
-      <BranchItem>
-        <Failed error={failed.get(node.id)} onRetry={() => onLoadAll(node)} />
-      </BranchItem>
+      <StateItem
+        itemKey={key}
+        level={level}
+        setSize={shown + 1}
+        posInSet={shown + 1}
+        loadingMessage={`Loading who is under ${linesName(node)}`}
+        error={failed.has(node.id) ? failed.get(node.id) : undefined}
+        onRetry={() => onLoadAll(node)}
+      />
     )
   const [one, other] = under(node)
   const label =
@@ -207,16 +235,8 @@ function Rest({
       ? `Show ${formatNumber(missing)} more ${pluralWord(missing, one, other)}`
       : `Show ${pluralize(missing, one, other)}`
   return (
-    <BranchItem
-      tree={{
-        key: `more:${node.id}`,
-        label,
-        level,
-        setSize: node.children_count,
-        posInSet: shown + 1,
-      }}
-    >
-      <MoreRow label={label} onClick={() => onLoadAll(node)} />
+    <BranchItem tree={{ key, level, setSize: shown + 1, posInSet: shown + 1 }}>
+      <ListRow muted title={label} onClick={() => onLoadAll(node)} />
     </BranchItem>
   )
 }
@@ -234,7 +254,7 @@ function Branch({
   posInSet: number
   props: LinesTreeProps
 }) {
-  const { tree, isOpen, path, you } = props
+  const { tree, isOpen, path } = props
   const node = tree.nodes.get(id)
   if (!node) return null
   const open = node.children_count > 0 && isOpen(id)
@@ -246,7 +266,6 @@ function Branch({
       current={path.has(id)}
       tree={{
         key: id,
-        label: id === you ? `${name} (you)` : name,
         level,
         setSize,
         posInSet,
@@ -261,7 +280,7 @@ function Branch({
               key={child}
               id={child}
               level={level + 1}
-              setSize={node.children_count}
+              setSize={shown.length + (missing > 0 ? 1 : 0)}
               posInSet={index + 1}
               props={props}
             />
@@ -282,8 +301,11 @@ function Branch({
 }
 
 export function LinesTree(props: LinesTreeProps) {
-  const { tree, onToggle, active, rootsTotal, rootsMissing, rootsLoading, rootsError } = props
+  const { tree, onToggle, active, rootsMissing, rootsLoading, rootsError } = props
   const more = Math.min(rootsMissing, 50)
+  const extra = rootsLoading || rootsError !== undefined || more > 0
+  const size = tree.roots.length + (extra ? 1 : 0)
+  const label = `Show ${formatNumber(more)} more at the top`
   return (
     <BranchList
       tree="root"
@@ -295,37 +317,21 @@ export function LinesTree(props: LinesTreeProps) {
       }}
     >
       {tree.roots.map((id, index) => (
-        <Branch
-          key={id}
-          id={id}
-          level={1}
-          setSize={Math.max(rootsTotal, tree.roots.length)}
-          posInSet={index + 1}
-          props={props}
-        />
+        <Branch key={id} id={id} level={1} setSize={size} posInSet={index + 1} props={props} />
       ))}
-      {rootsLoading ? (
-        <BranchItem>
-          <StateView state="loading" message="Loading more people at the top" />
-        </BranchItem>
-      ) : rootsError ? (
-        <BranchItem>
-          <Failed error={rootsError} onRetry={props.onMoreRoots} />
-        </BranchItem>
+      {rootsLoading || rootsError !== undefined ? (
+        <StateItem
+          itemKey="more:top"
+          level={1}
+          setSize={size}
+          posInSet={size}
+          loadingMessage="Loading more people at the top"
+          error={rootsLoading ? undefined : rootsError}
+          onRetry={props.onMoreRoots}
+        />
       ) : more > 0 ? (
-        <BranchItem
-          tree={{
-            key: 'more:top',
-            label: `Show ${formatNumber(more)} more at the top`,
-            level: 1,
-            setSize: rootsTotal,
-            posInSet: tree.roots.length + 1,
-          }}
-        >
-          <MoreRow
-            label={`Show ${formatNumber(more)} more at the top`}
-            onClick={props.onMoreRoots}
-          />
+        <BranchItem tree={{ key: 'more:top', level: 1, setSize: size, posInSet: size }}>
+          <ListRow muted title={label} onClick={props.onMoreRoots} />
         </BranchItem>
       ) : null}
     </BranchList>

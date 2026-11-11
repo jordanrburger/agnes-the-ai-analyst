@@ -15,7 +15,6 @@ import {
   linesOpenByDefault,
   mergeLines,
   personHref,
-  type LinesAnswer,
   type LinesNode,
 } from './model'
 import { emptyAdminAction } from './PeopleIndex'
@@ -27,16 +26,6 @@ const FIND_LIMIT = 8
 const ROOTS_PAGE = 50
 const OUTSIDE_HREF = `/people/units?unit=${encodeURIComponent(NOT_IN_DIRECTORY_PARAM)}`
 
-type FirstAnswer = LinesAnswer & { viewerOutside: boolean }
-
-function personId(email: string): string {
-  return `person:${email.trim().toLowerCase()}`
-}
-
-function status(error: unknown): number | undefined {
-  return error instanceof ApiError ? error.status : undefined
-}
-
 function missingParam(error: unknown): string | undefined {
   if (!(error instanceof ApiError) || error.status !== 404) return undefined
   const detail = error.detail
@@ -45,14 +34,12 @@ function missingParam(error: unknown): string | undefined {
     : undefined
 }
 
-async function firstAnswer(query: LinesQuery, implicitFocus: boolean): Promise<FirstAnswer> {
-  try {
-    return { ...(await reportingLines(query)), viewerOutside: false }
-  } catch (error) {
-    if (implicitFocus && missingParam(error) === 'focus')
-      return { ...(await reportingLines({ ...query, focus: undefined })), viewerOutside: true }
-    throw error
-  }
+function personId(email: string): string {
+  return `person:${email.trim().toLowerCase()}`
+}
+
+function status(error: unknown): number | undefined {
+  return error instanceof ApiError ? error.status : undefined
 }
 
 async function findPeople(term: string): Promise<PersonOption[]> {
@@ -92,7 +79,7 @@ export function ReportingTree({
   }
   const first = useQuery({
     queryKey: linesKey(base),
-    queryFn: () => firstAnswer(base, focus === undefined),
+    queryFn: () => reportingLines(base),
   })
   const [loadAll, setLoadAll] = useState<readonly string[]>([])
   const [rootPages, setRootPages] = useState(0)
@@ -241,7 +228,9 @@ export function ReportingTree({
       titleAs="h2"
       description={
         <>
-          {first.data.viewerOutside &&
+          {first.data.viewer_outside_directory &&
+            !focus &&
+            !from &&
             'You are not in the directory yet, so the tree opens from the top. '}
           A card is a person; <b>Agent</b> marks an agent under the person who answers for it and{' '}
           <b>Agent-led</b> an agent that leads a unit. A collapsed card says how many sit under it;
@@ -307,7 +296,6 @@ export function ReportingTree({
         path={path}
         you={you}
         active={focusId ?? (you && tree.nodes.has(you) ? you : undefined)}
-        rootsTotal={rootsTotal}
         rootsMissing={rootsMissing}
         rootsLoading={Boolean(lastPage?.isPending)}
         rootsError={lastPage?.isError ? lastPage.error : undefined}

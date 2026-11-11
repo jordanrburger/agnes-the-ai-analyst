@@ -10,7 +10,6 @@ const SYNC_PROVIDERS: Record<string, string> = {
 
 export function fieldSourceWord(source: string): string {
   if (source === 'admin') return 'an admin edit'
-  if (source === 'account') return 'their account'
   if (source.startsWith('sync:')) {
     const provider = source.slice('sync:'.length)
     return `${SYNC_PROVIDERS[provider] ?? provider} sync`
@@ -46,11 +45,8 @@ function facts(person: DirectoryPerson): Fact[] {
   const path = person.unit_path ?? (person.unit ? [person.unit] : [])
   const list: Fact[] = []
   const sources = person.field_sources ?? {}
-  if (person.name)
-    list.push({
-      label: 'Name',
-      value: <Sourced source={sources.name}>{person.name}</Sourced>,
-    })
+  if (sources.name && sources.name !== 'account')
+    list.push({ label: 'Name from', value: fieldSourceWord(sources.name) })
   if (path.length > 0)
     list.push({
       label: 'Unit',

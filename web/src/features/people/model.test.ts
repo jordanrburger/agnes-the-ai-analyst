@@ -194,6 +194,7 @@ const answer = (nodes: LinesNode[]): LinesAnswer => ({
   total: nodes.length,
   outside_directory_count: 0,
   directory_empty: false,
+  viewer_outside_directory: false,
 })
 
 const at = (...answers: LinesAnswer[]) => answers.map((a, index) => ({ answer: a, at: index + 1 }))
