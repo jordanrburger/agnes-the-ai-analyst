@@ -1162,8 +1162,18 @@ which clones `agnes-live`, then the app's `keboola-config/setup.sh`) and
 worker runs. Each run gets its own `AGNES_TOKEN` and git credential, minted at
 start like the web container's (`mint_job_credentials`): for an app bound to a
 service account they belong to the account; any other app's run gets the owner's,
-with the normal data-app token limits, and a viewer-mode app's job has no viewer
-and reads as the owner, like the web container's own calls. They are named
+and a viewer-mode app's job has no viewer
+and reads as the owner, like the web container's own calls. The run's
+`AGNES_TOKEN` carries the token scopes `data-app:<slug>` plus the job rights
+(`users.job_scopes`) of the bound service account (none for an owner-run app)
+and a `job_run` claim with the run id. Its token scopes are its whole reach:
+the hosted-app data surface and this app's own tables and files routes, plus
+the routes its job rights name, never another app's. `resolve_token_to_user`
+refuses it as soon as its run row is no longer `running`, looked up on every
+request; the web container's runtime token has no token scopes and is checked
+as before. Audit rows that the `/api/sync/groups` writes and `PUT
+/api/service-problems` write with a job run token carry `data_app_slug` and
+`job_run_id`. The run's two tokens are named
 `data-app-job:<slug>` and `data-app-git:<slug> (job <run_id>)`, live `timeout_s`
 plus ten minutes, and their ids are stored on the run row. They are deleted when
 the run is recorded, when the start fails, when the app is stopped or deleted, on

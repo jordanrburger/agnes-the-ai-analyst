@@ -1209,9 +1209,16 @@ interactive session and never Admin-group-eligible.
   id `404 group_not_found`) and `create_group` (default true: a `svc:<slug>`
   group with the account as its only member, `409 group_name_taken` when the
   name exists); with it off, `purpose` or `owner_group_id` is `409
-  service_accounts_v2_disabled`.
+  service_accounts_v2_disabled`. `job_scopes` (default `[]`) sets the
+  account's job rights, any of `write:sync-groups` and
+  `write:service-problems`: what the jobs of the apps bound to it may do
+  beyond reading data. It needs the `data_app_jobs` switch (`409
+  data_app_jobs_disabled`, with `setting_href`); any other value is `422
+  job_scope_invalid` (with `allowed`). Audited as
+  `user.service_account_create` with `job_scopes` in `params`. The response
+  carries `job_scopes`.
 - `GET /api/admin/service-accounts/{service_account_id}` — the account with
-  its owner group, purpose, groups (`is_own_group`), every grant those groups
+  its owner group, purpose, job rights (`job_scopes`), groups (`is_own_group`), every grant those groups
   hold (`rights`), its tokens with their token scopes and the hosted apps
   bound to it (`bound_apps`: `slug`, `name`, `state`, `state_label`). `409
   service_accounts_v2_disabled` while the switch is off.
@@ -1233,10 +1240,12 @@ interactive session and never Admin-group-eligible.
   protected account: minting for it and the `PATCH` below need a super admin
   (`403 super_admin_required`).
 - `PATCH /api/admin/service-accounts/{service_account_id}` — body
-  `{"active"?: bool, "purpose"?: str, "owner_group_id"?: str | null}`, at
-  least one; `purpose` and `owner_group_id` need `service_accounts_v2` (`409
-  service_accounts_v2_disabled`), `owner_group_id: null` gives the account
-  back to Admin. `active` is the same `users.active` flip
+  `{"active"?: bool, "purpose"?: str, "owner_group_id"?: str | null,
+  "job_scopes"?: [str]}`, at least one; `purpose` and `owner_group_id` need
+  `service_accounts_v2` (`409 service_accounts_v2_disabled`),
+  `owner_group_id: null` gives the account back to Admin. `job_scopes`
+  replaces the account's job rights (`[]` clears them), with the same checks
+  as on create, and the audit row carries `job_scopes`. `active` is the same `users.active` flip
   `POST /api/users/{user_id}/deactivate` uses (deactivating stops every PAT
   the account holds; re-activation clears `deactivated_at`/`deactivated_by`).
   Deactivating, here or through `/api/users`, also revokes the runtime and
@@ -1260,8 +1269,9 @@ the guards (no interactive session, no Admin group, PAT-only minting).
 
 Machine endpoints of the Power BI row rules sync job. The caller must be a
 service account whose token carries the `write:sync-groups` token scope;
-anything else is `403 token_scope_required`. Agnes mints that scope only for
-a job run: the hand-mint path (`POST /api/admin/service-accounts/{id}/tokens`,
+anything else is `403 token_scope_required`. Agnes puts that scope only on the
+token of a job run of an app bound to a service account that has it as a job
+right (`job_scopes`): the hand-mint path (`POST /api/admin/service-accounts/{id}/tokens`,
 the CLI, the Mint dialog) refuses it with `422 token_scope_invalid`. Needs the
 `synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
 and Postgres app-state.
@@ -1294,7 +1304,9 @@ is skipped and counted in `unmatched`. Each call is one transaction.
   with their members and grants. The last phase.
 
 Each answers `{groups: [{name, group_id, created, deleted, added, removed,
-unmatched}]}`. `DELETE /api/users/{user_id}` of a service account that owns
+unmatched}]}`. The writes are audited per group as `user_group.*` actions; a
+write made with a job run token adds `data_app_slug` and `job_run_id` to
+`params`. `DELETE /api/users/{user_id}` of a service account that owns
 such groups is `409 owns_sync_groups` (with `group_count`) unless
 `delete_sync_groups=true`, which deletes the groups, their members and grants
 first.
@@ -1303,8 +1315,9 @@ first.
 
 Machine endpoint of a service app job. The caller must be a service account
 whose token carries the `write:service-problems` token scope; anything else is
-`403 token_scope_required`. Agnes mints that scope only for a job run: the
-hand-mint path refuses it with `422 token_scope_invalid`. Needs the
+`403 token_scope_required`. Agnes puts that scope only on the token of a job
+run of an app bound to a service account that has it as a job right
+(`job_scopes`): the hand-mint path refuses it with `422 token_scope_invalid`. Needs the
 `synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
 and Postgres app-state.
 
@@ -1321,7 +1334,9 @@ and Postgres app-state.
   fold into single spaces, any other control character is refused;
   otherwise `422 service_problem_invalid` and nothing changes. Answers
   `{open, new, handled}`, each a list of keys. Problems are kept per
-  account: one account cannot close another's.
+  account: one account cannot close another's. Audited as
+  `service_problem.report`; a report made with a job run token adds
+  `data_app_slug` and `job_run_id` to `params`.
 
 ### `/api/admin/users` — User management
 
@@ -8777,7 +8792,17 @@ requires_postgres_backend`. CLI: `agnes app jobs list|run|runs|show`. MCP:
 one run with its `log_tail`). Each run gets its own runtime token and clone
 token, minted at start for the app's data identity (the bound service account,
 otherwise the owner) and living `timeout_s` plus 10 minutes; they are deleted
-when the run is recorded, and the run shows as finished only after that. With
+when the run is recorded, and the run shows as finished only after that. The
+runtime token carries the token scopes `data-app:<slug>` plus the job rights
+(`job_scopes`) of the bound service account (none for an app that runs as its
+owner) and a `job_run` claim with the run id. Its token scopes are its whole
+reach: `data-app:<slug>` admits the hosted-app data surface (query, catalog,
+semantic models, metrics, glossary, v2 catalog, schema and sample, data
+downloads) and the tables and files routes of this app only, never another
+app's. It is refused (`401 pat_scope_forbidden`) as soon as its run is no
+longer `running`, checked on every request, and when the app's identity
+changes. The web container's runtime token carries no token scopes and is
+unchanged. `data-app:<slug>` cannot be minted by hand. With
 the switch off a run already running is still recorded, stopped at its time
 limit and removed with its tokens.
 

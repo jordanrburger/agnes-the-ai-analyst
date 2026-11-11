@@ -328,7 +328,11 @@ app. The tokens stop working at the run's time limit plus 10 minutes, and
 bound to a [service account](/documentation/service-accounts) works with that
 account's grants. Any other app runs its jobs as its owner, with the owner's
 grants, also when the app shows each viewer their own data, because a job has
-no viewer. The command runs in the app's code
+no viewer. A run's token reaches data and its own app's tables and files,
+never another app's, and stops working as soon as the run ends. A job of an
+app bound to a service account also gets the account's
+[job rights](/documentation/service-accounts#job-rights), if an admin gave it
+any, such as reporting a problem to every admin. The command runs in the app's code
 directory after the app's
 `keboola-config/setup.sh`. A run reaches the internet only through the same
 proxy as the app, which allows any public host and refuses private networks;

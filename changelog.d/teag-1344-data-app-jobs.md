@@ -25,6 +25,15 @@
   next good run. Off: no new run starts and starting one answers `409 data_app_jobs_disabled`, but runs already
   running are still recorded and their containers and tokens removed. Postgres-backed instances only. See
   `/documentation/data-apps`.
+- **A service account can give its apps' jobs job rights.** With App jobs on, an admin ticks **Job rights** when
+  creating or editing a service account (`job_scopes` on `POST` and `PATCH /api/admin/service-accounts`,
+  `agnes admin service-account create|update --job-right <right>`, `--no-job-rights` to clear): **Manage its own
+  groups** (`write:sync-groups`) and **Report service problems** (`write:service-problems`). None is given by default,
+  and the change is audited. Each job run's token now carries the token scopes `data-app:<slug>` (data and the app's
+  own tables and files, never another app's) plus the job rights of the service account the app is bound to, and
+  stops working as soon as its run ends. Two apps bound to the same account get the same job rights. Audit rows of
+  group sync writes and service problem reports made by a job name the app and the run. See
+  `/documentation/service-accounts`.
 - The data-app-builder plugin (1.1.0) explains `agnes-config/jobs.json` to the agent that builds an app
   (`references/jobs.md`).
 
