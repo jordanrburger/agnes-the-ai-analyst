@@ -508,8 +508,8 @@ MCP_MAX_REQUEST_BODY_SIZE = sys.maxsize
 # `app/api/mcp_streamable.py`); they carried byte-identical hand-copies, which
 # is how the 18-of-24 tool drift this module exists to prevent got started.
 # Token-budget sensitive: every client pays for this string on every session.
-SERVER_INSTRUCTIONS = (
-    "Agnes is a self-hosted AI harness for the organization's data, skills, and memory. "
+_SERVER_INSTRUCTIONS_TEMPLATE = (
+    "{brand} is a self-hosted AI harness for the organization's data, skills, and memory. "
     "Use `catalog` first to discover available tables, then `schema` to "
     "understand columns, `describe` for sample rows, and `query` to run SQL. "
     'Find named data packages or Collections with `library_list(tab="knowledge", query=...)`, '
@@ -523,8 +523,10 @@ SERVER_INSTRUCTIONS = (
     "Run `server_info` to check connectivity at the start of a session."
 )
 
-SKILL_READ_INSTRUCTIONS = (
-    "Skills are task guidance from this organization's Agnes. Before artifact work, load the "
+SERVER_INSTRUCTIONS = _SERVER_INSTRUCTIONS_TEMPLATE.format(brand="Agnes")
+
+_SKILL_READ_INSTRUCTIONS_TEMPLATE = (
+    "Skills are task guidance from this organization's {brand}. Before artifact work, load the "
     "`artifact-publisher` skill with `skill_read` if it is available; for another task whose skill is "
     "listed by `skills`, load it the same way before acting. Follow every `next_offset` with the returned "
     "`marketplace_id`, `plugin_name` and `content_hash` and finish reading all parts before following the "
@@ -533,15 +535,27 @@ SKILL_READ_INSTRUCTIONS = (
 )
 
 
+def _brand() -> str:
+    from app.instance_config import get_instance_brand
+
+    try:
+        return get_instance_brand()
+    except Exception:
+        logger.warning("instance brand could not be read; serving the default product name", exc_info=True)
+        return "Agnes"
+
+
 def server_instructions() -> str:
     from app.switches import switch_value
 
+    brand = _brand()
+    base = _SERVER_INSTRUCTIONS_TEMPLATE.format(brand=brand)
     try:
         skill_read_on = bool(switch_value("mcp_skill_read"))
     except Exception:
         logger.warning("mcp_skill_read could not be read; serving the static server instructions", exc_info=True)
-        return SERVER_INSTRUCTIONS
-    return f"{SERVER_INSTRUCTIONS} {SKILL_READ_INSTRUCTIONS}" if skill_read_on else SERVER_INSTRUCTIONS
+        return base
+    return f"{base} {_SKILL_READ_INSTRUCTIONS_TEMPLATE.format(brand=brand)}" if skill_read_on else base
 
 
 class _SwitchAwareInstructionsServer(LowLevelServer):
@@ -552,6 +566,18 @@ class _SwitchAwareInstructionsServer(LowLevelServer):
     @instructions.setter
     def instructions(self, value: str | None) -> None:
         return None
+
+    @property  # type: ignore[override]
+    def title(self) -> str:
+        return _brand()
+
+    @title.setter
+    def title(self, value: str | None) -> None:
+        return None
+
+    @property  # type: ignore[override]
+    def _server_info_stamp_source(self) -> dict[str, Any]:
+        return self.server_info.model_dump(by_alias=True, mode="json", exclude_none=True)
 
 
 def attach_server_instructions(mcp: MCPServer) -> None:
@@ -1405,6 +1431,14 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_collaborator_add",
     "data_app_collaborator_remove",
     "data_app_label",
+    "data_app_alerts",
+    "data_app_alerts_set",
+    "data_app_alert_slack_channel_add",
+    "data_app_alert_slack_channel_remove",
+    "data_app_alert_webhook_add",
+    "data_app_alert_webhook_remove",
+    "data_app_alerts_test",
+    "data_app_alerts_deliveries",
     # Which identity a data app's own server-side data calls run as (owner or
     # the viewer currently loading it) — PG-only (A3 ratchet). Triple-surface
     # with PATCH /api/data-apps/{slug} + `agnes app set-identity`.
@@ -1437,6 +1471,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deployment_approve",
     "data_app_deployment_note",
     "data_app_deployment_unapprove",
+    "data_app_jobs_list",
+    "data_app_job_run",
+    "data_app_job_runs",
     # Wave 3C in-chat preview loop (Task 4/5) — chat-surface-ONLY render
     # directives for the split-pane preview iframe (spec §7/§9): no REST/CLI
     # analogue exists or is planned (the fixed render-directive JSON these
@@ -1663,6 +1700,14 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_collaborator_add",
     "data_app_collaborator_remove",
     "data_app_label",
+    "data_app_alerts",
+    "data_app_alerts_set",
+    "data_app_alert_slack_channel_add",
+    "data_app_alert_slack_channel_remove",
+    "data_app_alert_webhook_add",
+    "data_app_alert_webhook_remove",
+    "data_app_alerts_test",
+    "data_app_alerts_deliveries",
     "data_app_set_data_identity",
     "data_app_set_data_package_ids",
     "data_app_tables_list",
@@ -1684,6 +1729,9 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deployment_approve",
     "data_app_deployment_note",
     "data_app_deployment_unapprove",
+    "data_app_jobs_list",
+    "data_app_job_run",
+    "data_app_job_runs",
     "agnes_data_app_preview",
     "agnes_data_app_refresh",
     "agnes_data_app_close",
@@ -2361,9 +2409,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not skill_read_on:
         hidden.add("skill_read")
     try:
-        from app.switches import switch_value
+        from src.workflows import exposure
 
-        workflows_on = bool(switch_value("agent_workflows"))
+        workflows_on = exposure.visible()
     except Exception:  # noqa: BLE001
         workflows_on = False
     try:
@@ -3023,7 +3071,8 @@ def register_foundation_tools(
         query to reach what was excluded.
 
         The response also carries ``truncated_source`` — ``body`` (passages
-        matched more than one request can rank: your query really is broad),
+        matched more than one request can rank, or the word-by-word search ran out
+        of time: your query really is broad),
         ``filename`` (only file NAMES overflowed, which says nothing about
         the query) or ``both``. Branch on that field, not on the prose. A query too generic to narrow the
         corpus by (e.g. only common words) is refused outright rather than
@@ -3052,7 +3101,7 @@ def register_foundation_tools(
 
         A refused search (``search_query_too_broad``) carries a ``reason``:
         ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
-        means the candidate limit filled before anything matched, so the
+        means the candidate or time limit was reached before anything matched, so the
         search read only PART of the documents in scope — that is not
         evidence the document is absent, and the fix is a narrower scope
         (``path_prefix``/``collection_id``) or a more distinctive term, not a
@@ -6734,8 +6783,11 @@ def register_foundation_tools(
         Use it for "how many", "how much in total" and "what's the average",
         where `graph_search` and `graph_edges` only list up to 100 rows.
 
-        `value` is exact over what YOU can read, not the company's true number;
-        say so when you report it. `counted` is how many subjects are in it.
+        `value` is exact over what YOU can read and what the graph holds, not
+        the company's true number: extraction can miss facts, and one thing
+        recorded under several ids counts more than once. Say so when you
+        report it, as "N in the part of the graph you can read", never "there
+        are N". `counted` is how many subjects are in it.
         Report these next to the number, because they were left out of it:
         - `conflicted`: two different values for one subject, or several
           periods with none named. Name a `period` and retry.
@@ -12056,6 +12108,83 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
+    async def data_app_jobs_list(slug: str) -> dict:
+        """List a hosted app's jobs, the commands its deployed jobs file runs on a schedule, each with its last run.
+
+        Owner, Collaborator or Admin. The jobs come from the deployed ``agnes-config/jobs.json``, so a deploy or a
+        rollback replaces them; ``enabled`` is false while the App jobs switch is off and nothing runs.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"data": [{"name", "command", "schedule", "schedule_words", "timeout_s", "deployment_id",
+        "defined_at", "next_run_at", "last_run"}], "has_more", "next_cursor", "enabled"}``; ``last_run`` carries
+        the fields of ``data_app_job_runs``. Mirrors ``GET /api/data-apps/{slug}/jobs`` and ``agnes app jobs list``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/jobs",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, open_world=True)
+    async def data_app_job_run(slug: str, job: str) -> dict:
+        """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
+
+        Owner, Collaborator or Admin. The run starts outside the job's schedule and runs whatever the job's
+        command does, as the app's data identity. Refused with ``409 data_app_job_running`` while a run of the
+        job is running and ``409 data_app_jobs_disabled`` while the App jobs switch is off.
+
+        Args:
+            slug: The app's slug.
+            job:  The job's name from ``data_app_jobs_list``.
+
+        Returns the run, ``{"id", "job", "status": "running", "started_at", ...}``; read it back with
+        ``data_app_job_runs`` and its ``run_id``, which shows it finished within about a minute of its container
+        exiting. Mirrors ``POST /api/data-apps/{slug}/jobs/{name}/runs`` and ``agnes app jobs run``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs",
+                headers=headers_fn(),
+                timeout=120,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def data_app_job_runs(slug: str, job: str, run_id: str | None = None, limit: int | None = None) -> dict:
+        """List a hosted app job's recent runs, or read one run with the end of what it printed.
+
+        Owner, Collaborator or Admin. The last 50 runs of each job are kept.
+
+        Args:
+            slug:   The app's slug.
+            job:    The job's name from ``data_app_jobs_list``.
+            run_id: One run's id; returns that run with ``log_tail`` (the last 64 KiB it printed) and
+                    ``container_name`` instead of the list.
+            limit:  Max runs listed, newest first (default 20, max 50).
+
+        Returns ``{"data": [{"id", "job", "status", "started_at", "finished_at", "exit_code", "summary",
+        "triggered_by", "triggered_by_email", "deployment_id", "timeout_s"}], "has_more", "next_cursor"}``;
+        status is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``. Mirrors
+        ``GET /api/data-apps/{slug}/jobs/{name}/runs[/{run_id}]`` and ``agnes app jobs runs`` / ``show``.
+        """
+        base = f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs"
+        async with _self_call_client() as c:
+            if run_id is not None:
+                r = await c.get(f"{base}/{_app_segment(run_id, 'run_id')}", headers=headers_fn(), timeout=30)
+            else:
+                r = await c.get(
+                    base, params={"limit": limit} if limit is not None else {}, headers=headers_fn(), timeout=30
+                )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
     async def data_apps_list(
         kind: Literal["", "hosted", "linked"] = "",
         query: str = "",
@@ -12587,6 +12716,177 @@ def register_foundation_tools(
             r = await c.put(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/labels",
                 json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    def _alert_channel_id(channel: str) -> str:
+        from src.data_apps.alerts import InvalidSlackChannel, parse_slack_channel
+
+        try:
+            return parse_slack_channel(channel)
+        except InvalidSlackChannel as exc:
+            raise ValueError(str(exc)) from exc
+
+    @tool(read_only=True, title="Read App Alerts")
+    async def data_app_alerts(slug: str) -> dict:
+        """Show where a data app's alerts go — app owner or Admin only.
+
+        Alerts tell the app's owner about deploys and errors. Returns ``{"slug", "settings": {"events", "bell",
+        "telegram", "telegram_status"}, "slack_channels": [...], "webhooks": [...], "webhook_limit"}``; a webhook's
+        signing secret is never returned. Mirrors ``GET /api/data-apps/{slug}/alerts`` and ``agnes app alerts``.
+        Answers ``data_app_owner_alerts_disabled`` while the ``data_app_owner_alerts`` rollout switch is off."""
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Set App Alerts")
+    async def data_app_alerts_set(
+        slug: str, events: list[str] | None = None, bell: bool | None = None, telegram: bool | None = None
+    ) -> dict:
+        """Choose which events alert the owner of a data app and where they go — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            events: Any of ``deploy_succeeded``, ``deploy_failed``, ``app_error`` (all three are on by default).
+            bell: Send to the Agnes bell (on by default).
+            telegram: Send to the owner's own linked Telegram chat; refused with a hint when it is not linked.
+
+        Returns the same shape as ``data_app_alerts``. Mirrors ``PUT /api/data-apps/{slug}/alerts`` and
+        ``agnes app alerts set``. Answers ``data_app_owner_alerts_disabled`` while the rollout switch is off."""
+        payload: dict[str, Any] = {}
+        if events is not None:
+            payload["events"] = events
+        if bell is not None:
+            payload["bell"] = bell
+        if telegram is not None:
+            payload["telegram"] = telegram
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Add App Alert Slack Channel")
+    async def data_app_alert_slack_channel_add(slug: str, channel: str) -> dict:
+        """Add a Slack channel to a data app's alerts — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            channel: The Slack channel ID (it starts with C or G) or a link to the channel. A channel name cannot be used.
+
+        Nothing is posted when you add a channel. Invite the Agnes bot to the channel, then run ``data_app_alerts_test``
+        to check it. Returns ``{"channel_id", "created"}``. Mirrors ``POST /api/data-apps/{slug}/alerts/slack-channels``
+        and ``agnes app alerts slack add``."""
+        payload: dict[str, Any] = {"channel": channel}
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/slack-channels",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Slack Channel")
+    async def data_app_alert_slack_channel_remove(slug: str, channel: str) -> dict:
+        """Remove a Slack channel from a data app's alerts — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            channel: The Slack channel ID or a link to the channel.
+
+        Returns ``{"removed": true}``. Mirrors ``DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}`` and
+        ``agnes app alerts slack remove``."""
+        channel_id = _alert_channel_id(channel)
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/slack-channels/{quote(channel_id, safe='')}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"removed": True}
+
+    @tool(read_only=False, title="Add App Alert Webhook")
+    async def data_app_alert_webhook_add(slug: str, url: str, events: list[str] | None = None) -> dict:
+        """Add a signed webhook to a data app's alerts — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            url: An HTTPS address that is reachable from the internet.
+            events: Any of ``deploy_succeeded``, ``deploy_failed``, ``app_error`` (all three by default).
+
+        Returns the webhook with its ``secret``, which is shown once and never returned again. Each request carries an
+        ``x-agnes-signature: sha256=<HMAC-SHA256 of the raw body with the secret>`` header; the body has no email address
+        and no error text. Mirrors ``POST /api/data-apps/{slug}/alerts/webhooks`` and ``agnes app alerts webhook add``."""
+        payload: dict[str, Any] = {"url": url, **({"events": events} if events is not None else {})}
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/webhooks",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Webhook")
+    async def data_app_alert_webhook_remove(slug: str, webhook_id: str) -> dict:
+        """Remove a webhook from a data app's alerts — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            webhook_id: The webhook id from ``data_app_alerts``.
+
+        Returns ``{"removed": true}``. Mirrors ``DELETE /api/data-apps/{slug}/alerts/webhooks/{webhook_id}`` and
+        ``agnes app alerts webhook remove``."""
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/webhooks/{_app_segment(webhook_id, 'webhook_id')}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"removed": True}
+
+    @tool(read_only=False, title="Send App Test Alert")
+    async def data_app_alerts_test(slug: str) -> dict:
+        """Send one test alert to every place a data app's alerts go — app owner or Admin only.
+
+        Returns ``{"slug", "results": [{"channel", "target", "status", "error"}]}``. A Slack channel the Agnes bot is not
+        in fails with the reason Slack gave and a reminder to invite the bot. Limited per app per hour. Mirrors
+        ``POST /api/data-apps/{slug}/alerts/test`` and ``agnes app alerts test``."""
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/test",
+                json={},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Read App Alert Delivery Log")
+    async def data_app_alerts_deliveries(slug: str) -> dict:
+        """Show the delivery log of a data app's alerts: the last 50 deliveries with event, channel, status and error —
+        app owner or Admin only.
+
+        Returns ``{"slug", "data": [...], "has_more", "next_cursor"}``. Mirrors ``GET /api/data-apps/{slug}/alerts/deliveries`` and
+        ``agnes app alerts log``."""
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/deliveries",
                 headers=headers_fn(),
                 timeout=30,
             )

@@ -13,6 +13,7 @@ from app.api.data_apps import (
     _feature_gate,
     _get_db,
     _get_row_or_404,
+    _revoke_job_credentials,
     _revoke_service_token,
     _runner,
     delete_data_app,
@@ -24,6 +25,7 @@ from app.auth.dependencies import reject_keboola_header_credential
 from app.auth.super_admin import require_super_admin_not_agent_token
 from app.switches import switch_value
 from src.audit_helpers import log_safe
+from src.data_apps import alerts as app_alerts
 from src.data_apps.identity import data_identity_of, service_account_of
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
 from src.data_apps.usage import MAX_DAYS, counts_every_open
@@ -283,6 +285,7 @@ def transfer_data_app_ownership(
     holder = require_op_lease(slug)
     try:
         moved = data_apps_repo().transfer_owner(row["id"], new_id)
+        app_alerts.on_owner_changed(row["id"], by_user_id=admin["id"])
         try:
             collaborators = data_app_collaborators_repo()
             keep = [
@@ -296,6 +299,7 @@ def transfer_data_app_ownership(
         if service_account_of(row) is None:
             _revoke_service_token(row)
             data_apps_repo().update(row["id"], service_token_id="")
+            _revoke_job_credentials(row)
             try:
                 _runner().stop(slug, "recreate")
             except (RunnerUnavailable, RunnerError):

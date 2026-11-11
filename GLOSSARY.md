@@ -270,7 +270,7 @@ The part of a Connection, a drive or a folder, whose Documents Document Intake b
 _Avoid_: Source scope, mapping
 
 **Token scope**:
-A limit an admin puts on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants.
+A limit on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants. An admin puts `read:data` on a token they mint; Agnes puts the App's own scope and the account's Job rights on the token of a Job run.
 _Avoid_: Permission, role, token role, grant
 
 **Permission Zone**:
@@ -590,6 +590,10 @@ _Avoid_: Custom header, API key (Agnes does not issue it), signing secret (a dif
 A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel.
 _Avoid_: Subscribe, bookmark
 
+**App alert**:
+A message to the owner of a hosted app, and only the owner, that a production deploy succeeded or failed or that the app errored. The owner chooses per app which events alert and where they go: the Agnes bell, their own Telegram chat, Slack channels, signed webhooks. The same app error alerts once per cooldown. Not a Watch, which is a reader's subscription to an Artifact's changes.
+_Avoid_: App notification, deploy notification
+
 **Watch channel**:
 A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram or Slack, or a URL of theirs that gets a signed POST. It lives on their watches page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
 _Avoid_: Channel (on its own), delivery target
@@ -652,6 +656,18 @@ _Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
 A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name once its catalog view refresh finishes, a few moments after it is declared or changed; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
 _Avoid_: Data app table, app database, form table
 
+**Job** (of an App):
+A command an App's deployed `agnes-config/jobs.json` declares, with a schedule (an interval of at least 5 minutes, daily times, a cron expression, or by hand only) and a time limit. Each time it runs, Agnes starts a one-off container from the App's deployed code with the App's secrets, tokens made for that run only and the App's network limits. A Job of a Service app works with that account's grants; a Job of any other App runs as the App's owner. One run of a Job runs at a time. The Jobs come with the code: a deploy or a rollback replaces them with those of the version it deploys. Not a background job of the server (one unit of work in the job queue) and not an agent's scheduled run.
+_Avoid_: Cron job, task, scheduled task, worker job, background job
+
+**Job run**:
+One execution of a Job of an App, started by its schedule or by the App's owner, a Collaborator or an Admin. It records when it started and ended, how it ended (succeeded, failed, timed out at its time limit, or lost when its container disappeared), its exit code, the last line it printed and the last 64 KiB of its output; the last 50 Job runs of each Job are kept. Its tokens are deleted before it is marked finished. When the last finished Job run of a Service app's Job did not succeed, every Admin gets a Service problem notification until the Job's next good run.
+_Avoid_: Execution, build, deployment, job (alone)
+
+**Job right**:
+Something an admin lets the Jobs of the Apps bound to a Service account do beyond reading data: manage the groups it owns, or report service problems to every Admin. Agnes puts the Job rights only on the token of one Job run of a Service app, never on the App's web part or on a token an admin mints. They belong to the account, so two Apps bound to the same account get the same Job rights.
+_Avoid_: Job permission, job scope, job role
+
 **App usage**:
 The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Who opened it is recorded only while Usage tracking is on, which the owner, a Collaborator or an Admin switches on per App, and only they see it. How many times it was opened, without names, is its Open count. Not Access analytics, which is the Artifact equivalent.
 _Avoid_: Telemetry, readership, views, hits, page views
@@ -667,6 +683,10 @@ _Avoid_: Auto-resize, scaler, optimizer
 **Autoscaling mode**:
 What Autoscaling does with a decision: Dry run records it, Notify only also tells the Admins, Automatic also changes the App's size and redeploys it. New instances start in Dry run.
 _Avoid_: Autoscaling level, scale policy
+
+**App Page**:
+One page of an App, identified by the first part of its path in the App's address (`/tab-1`), counted in App usage while the instance counts every open. Not an Artifact Page, which is a page within an Artifact.
+_Avoid_: Sub-page, tab (the browser can switch tabs without the App's server seeing a page), route, screen
 
 **Open count**:
 How many times an Artifact or an App was opened and by how many different people, without names, shown in the Opens column of the Artifacts list, the Apps list and Admin › Apps. Where the instance counts every open, every item has one and everyone who can see the item sees it; otherwise only items with Access analytics or Usage tracking on have one, and only their owner, managers and Admins see it. Who opened an item is Access analytics for an Artifact and App usage for an App.
@@ -733,7 +753,7 @@ Who a memory item is kept for and delivered to: everyone, one group, one person,
 _Avoid_: Audience (the field's old name), visibility, share
 
 **Audience Hint**:
-Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: it never decides who an item reaches. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
+Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: on its own it never decides who an item reaches. While the `memory_team_hint_scope` switch is on, a new proposal hinted `team` is proposed for its author's one group (a group not everyone belongs to), or waits for a person to choose when the author is in several; only a person can widen it. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
 _Avoid_: Audience (alone), audience tier, scope
 
 **Improvement Proposal**:
@@ -785,7 +805,7 @@ Something people needed the organisation to have decided or written down, and it
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Memory Check**:
-A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks. A proposal's check state is *Queued*, *Checking*, *Verified*, *No clear gain* (it gained less than the required improvement; when every answer failed both with and without the change, even after its checks were drafted again once, the reason reads *checks could not show this helps*), *Failed* (a check got worse with it; that check is marked *Got worse*) or *Couldn't check*, shown beside its decision state (Waiting, Applied, Rejected) and never mixed into it. A new item whose checks the assistant already passes without it, and no better with it, is *already known*: under automatic approval it can be rejected by the policy instead of waiting for a person. A check *stopped early* ended once the proposal could no longer pass, without running its remaining attempts; it settles only on what the answers already given prove, and its page says which runs finished.
+A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse (with fair check scoring on, worse by at least the required improvement). With fair check scoring on, a neighbouring item's check counts only when it last passed cleanly with its own item, and a check whose question holds most of its answer is flagged as one that *may give away its answer*. When the proposal is applied, its checks become the item's checks. A proposal's check state is *Queued*, *Checking*, *Verified*, *No clear gain* (it gained less than the required improvement; when every answer failed both with and without the change, even after its checks were drafted again once, the reason reads *checks could not show this helps*), *Failed* (a check got worse with it; that check is marked *Got worse*) or *Couldn't check*, shown beside its decision state (Waiting, Applied, Rejected) and never mixed into it. A new item whose checks the assistant already passes without it, and no better with it, is *already known*: under automatic approval it can be rejected by the policy instead of waiting for a person. A check *stopped early* ended once the proposal could no longer pass, without running its remaining attempts; it settles only on what the answers already given prove, and its page says which runs finished.
 _Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
 
 **Memory Reach Comparison**:
@@ -1754,6 +1774,10 @@ Processes written in a declarative language, stored as Artifacts, checked before
 **Workflow**:
 A process written in the Agnes workflow language: a goal, a trigger, bindings and steps. It is a kind of Artifact, so it has versions, sharing and comments. Agents decide freely inside a step; the shape of the process and its goal are fixed by the definition. It is not an Agent Task and not a Report action.
 _Avoid_: Flow, pipeline, automation, playbook
+
+**Instance Workflow**:
+A Workflow owned by the Agnes system identity rather than by a person; admins operate it for the whole instance. While only `agent_workflows_engine` is on, it is the only kind of Workflow anyone sees, and only admins see it.
+_Avoid_: System workflow, admin workflow, global workflow
 
 **Workflow Version**:
 One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.

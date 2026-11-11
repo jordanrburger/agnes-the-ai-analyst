@@ -376,7 +376,10 @@ clean Devin verdict (`.github/workflows/devin-clean-approves.yml`, added in #233
 issues), so the gate reads **CI green + Devin clean = the author queues**. An
 outside collaborator's PR needs a human approval; the release-cut PR is
 approved by `release-cut-approve.yml`, and by a human only while its token is
-missing — a human always queues it.
+missing — a human queues it, except a back-merge from `release-branch-cut.yml`,
+which the release orchestrator (`agnes-release`) may queue itself; either way
+only once its required checks are green and the approval names the current
+head (`gh pr merge <N> --merge --match-head-commit <approved sha>`).
 
 A same-repository PR targeting `main` by the pinned Keboola Development Runtime
 App is also eligible: actor `348476270` (`BOT_kgDOFMVTbg`), App `5484898`.
@@ -769,8 +772,8 @@ Locally, run the smoke lane and the tests that name what you changed, and push.
 
 | Event | Scope |
 |---|---|
-| `pull_request`, ready (`opened`, `synchronize`, `reopened`, `labeled`, `ready_for_review`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build` runs only when the diff touches a path inside the Docker build context (not excluded by `.dockerignore`; `scripts/ci/ci_scope.py` applies its patterns) or `Dockerfile`, `docker-compose.ci.yml`, `scripts/smoke-test.sh` or `ci.yml`, and reads layer cache from `ghcr.io/<repo>:stable`; a skipped `docker-build` is a pass for the required check, and the merge queue always runs it. `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
-| `pull_request`, draft | **the light lane** — `scripts/ci/draft_lane.py` drops every test shard and the `Web` checks, so a draft runs `lint`, `lock-check`, `agent-rules`, `suite-cost`, the `guards` lane and the markdown lane, with no `test-shard`, `test-pg`, `docker-build` or `cli-wheel-clean-install`; `frontend-gates.yml` runs no gate on a draft either. Run the smoke lane and, for `web/`, `pnpm --dir web check` locally while the PR is a draft. Marking the PR ready runs the full pull-request lane and the frontend gates (`ready_for_review` is a trigger of both), and the `full-ci` label opts a draft into the full suite. A draft can never enter the merge queue, so the skipped `docker-build` required check costs nothing; the queue runs everything. |
+| `pull_request`, ready (`opened`, `synchronize`, `reopened`, `labeled`, `ready_for_review`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build` runs only when the diff touches a path inside the Docker build context (not excluded by `.dockerignore`; `scripts/ci/ci_scope.py` applies its patterns) or `Dockerfile`, `docker-compose.ci.yml`, `scripts/smoke-test.sh` or `ci.yml`, and reads layer cache from `ghcr.io/<repo>:stable`; a skipped `docker-build` is a pass for the required check, and the merge queue always runs it. `cli-wheel-clean-install`, `lock-check`, `ruff`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
+| `pull_request`, draft | **the light lane** — `scripts/ci/draft_lane.py` drops every test shard and the `Web` checks, so a draft runs `lint`, `ruff`, `lock-check`, `agent-rules`, `suite-cost`, the `guards` lane and the markdown lane, with no `test-shard`, `test-pg`, `docker-build` or `cli-wheel-clean-install`; `frontend-gates.yml` runs no gate on a draft either. Run the smoke lane and, for `web/`, `pnpm --dir web check` locally while the PR is a draft. Marking the PR ready runs the full pull-request lane and the frontend gates (`ready_for_review` is a trigger of both), and the `full-ci` label opts a draft into the full suite. A draft can never enter the merge queue, so the skipped `docker-build` required check costs nothing; the queue runs everything. |
 | `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane or sample skipped still gates the merge. With the repository variable `MERGE_QUEUE_SCOPE=selected` the entry instead runs the coverage selector's selection of its own diff (the selection a PR gets under `PR_SELECTION=coverage`; a full-suite trigger still runs everything), a failing selected test is re-run on the queue's base commit by `base-recheck` (at most 10 tests, 12 minutes) and ejects the entry unless it fails there too, and about 10% of entries (a hash of the head SHA; `MERGE_QUEUE_CQ_PLUS_PERCENT`) also run the full suite in the non-blocking `cq-plus-shard` / `cq-plus-pg` jobs. Unset, or any other value, keeps the full suite. See `docs/RELEASING.md` → *The merge queue's test set*. |
 | `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested (under `MERGE_QUEUE_SCOPE=selected` that queue run was a selection, so the full suite on `main` is the post-merge run). |
 
@@ -968,6 +971,26 @@ endpoint is neither classified as triple-surface (`_COHORT`, CLI + MCP verified)
 nor consciously REST-only (`_EXEMPT`). Existing endpoints are grandfathered. The
 review check below catches wiring *quality* the gates can't see (e.g. a CLI
 command that exists but calls the wrong endpoint).
+
+### Python lint (ruff)
+
+The `ruff` job in `ci.yml` (part of the required `test` check, on a pull
+request and in the merge queue) runs `ruff check .` over the whole tree with
+the ruff version `uv.lock` pins, and the tree must be clean. It blocks a small,
+explicit rule set, `[tool.ruff.lint] select` in `pyproject.toml`: pyflakes
+(`F`: undefined names, unused imports and variables, redefinitions, repeated
+dictionary keys) and three bugbear rules (`B006` mutable default arguments,
+`B017` `pytest.raises(Exception)`, `B023` closures over a loop variable).
+`B008` (calls in default arguments) is left out: FastAPI dependencies and typer
+options are declared that way, so it only flags correct code. The rule set does
+not follow ruff's defaults, so a ruff upgrade does not change what blocks. An
+exception that covers a whole file is a `per-file-ignores` entry in
+`pyproject.toml`; one line takes `# noqa: <code>` with the code named
+([`REVIEW.md`](REVIEW.md) §1). Style (import order and modern annotations,
+ruff's `I` and `UP` rules, and `ruff format`) is not gated: the post-edit hook
+fixes it in every file an agent edits without blocking the edit, and
+reformatting the whole tree would conflict with every open PR. `make lint` runs the same check. mypy stays advisory in the `lint` job;
+type checking that blocks covers the typed core (`scripts/typecheck-core.sh`).
 
 ### Frontend toolchain (web/)
 

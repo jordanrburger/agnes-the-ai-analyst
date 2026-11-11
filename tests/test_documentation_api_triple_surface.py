@@ -509,6 +509,22 @@ _COHORT: dict[str, tuple[str, str]] = {
     ),
     "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
     "/api/data-apps/{slug}/labels": ("app label", "data_app_label"),
+    "/api/data-apps/{slug}/alerts": ("app alerts show", "data_app_alerts_set"),
+    "/api/data-apps/{slug}/alerts/slack-channels": ("app alerts slack add", "data_app_alert_slack_channel_add"),
+    "/api/data-apps/{slug}/alerts/slack-channels/{channel_id}": (
+        "app alerts slack remove",
+        "data_app_alert_slack_channel_remove",
+    ),
+    "/api/data-apps/{slug}/alerts/webhooks": ("app alerts webhook add", "data_app_alert_webhook_add"),
+    "/api/data-apps/{slug}/alerts/webhooks/{webhook_id}": (
+        "app alerts webhook remove",
+        "data_app_alert_webhook_remove",
+    ),
+    "/api/data-apps/{slug}/alerts/test": ("app alerts test", "data_app_alerts_test"),
+    "/api/data-apps/{slug}/alerts/deliveries": ("app alerts log", "data_app_alerts_deliveries"),
+    "/api/data-apps/{slug}/jobs": ("app jobs list", "data_app_jobs_list"),
+    "/api/data-apps/{slug}/jobs/{name}/runs": ("app jobs run", "data_app_job_run"),
+    "/api/data-apps/{slug}/jobs/{name}/runs/{run_id}": ("app jobs show", "data_app_job_runs"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
@@ -1674,10 +1690,6 @@ _EXEMPT: dict[str, str] = {
         "`agnes cos rule`; an agent captures a rule through `remember_standing_instruction`, which keeps its own "
         "confirmation step"
     ),
-    "/api/v1/conversational-agents": (
-        "only a verified human turn inside an owner agent session may create through this route, so it is "
-        "MCP-only (`create_agent_from_conversation`); people create directly with `agnes agent create`"
-    ),
     "/api/v1/own-settings": (
         "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
         "(`my_settings_get`, `my_settings_update`); a CLI or a person token is refused "
@@ -2158,8 +2170,7 @@ _EXEMPT: dict[str, str] = {
         "call, so an agent must not hold that lever"
     ),
     "/api/admin/session-analysis/facets/chat/{thread_id}/capture": (
-        "admin operator action behind the session_analysis_manual_capture "
-        "switch: sends ONE chat conversation's stored signals to corporate "
+        "admin operator action: sends ONE chat conversation's stored signals to corporate "
         "memory, for a conversation re-extracted after it was captured. Same "
         "reasoning as /reextract above -- a single-row repair, not a "
         "scriptable task; and it SPENDS MONEY per call and rewrites stored "
@@ -2539,6 +2550,12 @@ _EXEMPT: dict[str, str] = {
         "class as the credential-provisioning writes above, since deactivating "
         "is what makes the account's already-minted PATs stop authenticating, "
         "and the GET lists those tokens with where they were last used"
+    ),
+    "/api/admin/service-accounts/{service_account_id}/bound-apps": (
+        "UI support for the service account's Deactivate and Delete dialogs "
+        "(TEAG-1344 W11c): the same bound apps `agnes admin service-account show` "
+        "already lists, served without the service accounts v2 gate so the web "
+        "warning works while only Service apps is on"
     ),
     "/api/sync/groups": (
         "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
@@ -4445,6 +4462,24 @@ _EXEMPT: dict[str, str] = {
         "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
         "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/source-gaps": (
+        "admin reads source gaps with their domain, status and linked questions; CLI only "
+        "(agnes admin memory gaps list), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/source-gaps/{gap_id}/domain": (
+        "admin sets an open source gap's domain; CLI only (agnes admin memory gaps domain), never MCP (spec §7)"
+    ),
+    "/api/memory/source-gaps/domain-confirmations": (
+        "admin confirms the suggested domains of open source gaps; CLI only "
+        "(agnes admin memory gaps confirm-domains), never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/domain-confirmations": (
+        "admin confirms the suggested domains of open knowledge questions; CLI only "
+        "(agnes admin memory questions confirm-domains), never MCP (spec §7)"
+    ),
+    "/api/memory/source-gaps/merge": (
+        "admin merges open source gaps into one; CLI only (agnes admin memory gaps merge), never MCP (spec §7)"
+    ),
     "/api/memory/curated-questions": (
         "a curator reads the open knowledge questions in their domains; CLI only "
         "(agnes admin memory questions curated), never MCP: an agent never curates (spec §7)"
@@ -4754,6 +4789,7 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/anthropic": _BROKER_REASON,
     "/api/broker/anthropic/{subpath}": _BROKER_REASON,
     "/api/broker/openai/chat/completions": _BROKER_REASON,
+    "/api/broker/openai/responses": _BROKER_REASON,
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,

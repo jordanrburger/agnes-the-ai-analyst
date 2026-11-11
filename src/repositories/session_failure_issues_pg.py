@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from src.models.session_failure_issues import SessionFailureIssue
+from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
 
 _RUN_LOCK_NAME = "session-failure-issues"
 
@@ -35,11 +35,12 @@ class SessionFailureIssuesPgRepository:
         finally:
             conn.close()
 
-    def open_issue_for(self, cluster_key: str, created_by: str) -> dict[str, Any] | None:
+    def open_issue_for(self, cluster_key: str, created_by: str, source_surface: str) -> dict[str, Any] | None:
         stmt = sa.text(
             """
             SELECT * FROM issue_reports
             WHERE created_by = :created_by
+              AND source_surface = :source_surface
               AND context_json ->> 'session_analysis_cluster' = :cluster_key
               AND status <> 'resolved'
               AND NOT external_replies_closed
@@ -48,15 +49,24 @@ class SessionFailureIssuesPgRepository:
             """
         )
         with self._engine.connect() as conn:
-            row = conn.execute(stmt, {"created_by": created_by, "cluster_key": cluster_key}).mappings().first()
+            row = (
+                conn.execute(
+                    stmt, {"created_by": created_by, "source_surface": source_surface, "cluster_key": cluster_key}
+                )
+                .mappings()
+                .first()
+            )
         return dict(row) if row else None
 
-    def attached_to_open_issues(self, created_by: str, failure_types: Sequence[str], since: datetime) -> dict[str, str]:
+    def attached_to_open_issues(
+        self, created_by: str, source_surface: str, failure_types: Sequence[str], since: datetime
+    ) -> dict[str, str]:
         stmt = sa.text(
             """
             SELECT l.cluster_key, l.attached FROM session_failure_issues l
             JOIN issue_reports r ON r.id = l.issue_id
             WHERE r.created_by = :created_by
+              AND r.source_surface = :source_surface
               AND l.failure_type = ANY(:failure_types)
               AND r.status <> 'resolved'
               AND NOT r.external_replies_closed
@@ -65,12 +75,48 @@ class SessionFailureIssuesPgRepository:
         )
         taken: dict[str, str] = {}
         with self._engine.connect() as conn:
-            rows = conn.execute(stmt, {"created_by": created_by, "failure_types": list(failure_types)}).mappings()
+            params = {"created_by": created_by, "source_surface": source_surface, "failure_types": list(failure_types)}
+            rows = conn.execute(stmt, params).mappings()
             for row in rows:
                 for key, seen in (row["attached"] or {}).items():
                     if datetime.fromisoformat(seen) >= since:
                         taken.setdefault(key, row["cluster_key"])
         return taken
+
+    def record_conversations(self, issue_id: str, conversations: Sequence[dict[str, Any]], *, now: datetime) -> None:
+        if not conversations:
+            return
+        values = [
+            {
+                "issue_id": issue_id,
+                "source": row["source"],
+                "thread_id": row["thread_id"],
+                "ended_at": row["ended_at"],
+                "attached_at": now,
+            }
+            for row in conversations
+        ]
+        insert = pg_insert(SessionFailureIssueConversation).values(values)
+        stmt = insert.on_conflict_do_update(
+            index_elements=["issue_id", "source", "thread_id"],
+            set_={
+                "ended_at": sa.func.greatest(SessionFailureIssueConversation.ended_at, insert.excluded.ended_at),
+                "attached_at": insert.excluded.attached_at,
+            },
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    def conversations_for_issue(self, issue_id: str, limit: int) -> list[dict[str, Any]]:
+        table = SessionFailureIssueConversation.__table__
+        stmt = (
+            sa.select(table.c.source, table.c.thread_id, table.c.ended_at)
+            .where(table.c.issue_id == issue_id)
+            .order_by(table.c.ended_at.desc(), table.c.thread_id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
 
     def get(self, cluster_key: str) -> dict[str, Any] | None:
         table = SessionFailureIssue.__table__

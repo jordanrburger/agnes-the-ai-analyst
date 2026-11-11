@@ -461,12 +461,12 @@ class WorkflowApprovalGate:
         self._clock = clock or _now
 
     def evaluate(self, ctx: StepContext, invocation: Mapping[str, Any], plan: EffectPlan) -> ApprovalState:
-        from app.instance_config import get_agent_workflows_enabled
+        from app.instance_config import get_agent_workflows_works
         from src.repositories import workflow_approvals_repo
 
         if not plan.approvals:
             return ApprovalState("not_required")
-        if not get_agent_workflows_enabled():
+        if not get_agent_workflows_works():
             return ApprovalState("pending", detail={"reason": "workflows are switched off"})
         escalating = any(spec.escalate_person or spec.offer_escalation for spec in plan.approvals)
         if escalating and not rework_rules.rework_enabled():

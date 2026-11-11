@@ -1184,7 +1184,18 @@ async def test_copilot_request_guard_caps_before_upstream_and_checks_exact_model
 
 
 @pytest.mark.anyio
-async def test_copilot_provider_wire_serves_only_the_turns_model_on_the_completions_path(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("wire", "wire_api", "path", "other_path"),
+    [
+        ("openai_completions", "completions", "/openai/chat/completions", "/openai/responses"),
+        pytest.param(
+            "openai_responses", "responses", "/openai/responses", "/openai/chat/completions", id="TEAG-1758-responses"
+        ),
+    ],
+)
+async def test_copilot_provider_wire_serves_only_the_turns_model_on_its_own_path(
+    tmp_path, monkeypatch, wire, wire_api, path, other_path
+):
     import httpx
     from copilot import CopilotRequestHandler
 
@@ -1198,16 +1209,17 @@ async def test_copilot_provider_wire_serves_only_the_turns_model_on_the_completi
 
     monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
-    frame = {"model": "qwen-3", "reasoning_effort": None, "copilot_wire": "openai_completions"}
+    frame = {"model": "qwen-3", "reasoning_effort": None, "copilot_wire": wire}
     assert _provider(_wire(frame)) == {
         "type": "openai",
-        "wire_api": "completions",
+        "wire_api": wire_api,
         "base_url": "http://127.0.0.1:8765/openai",
         "api_key": "sk-dummy-broker",
     }
-    for unsupported in ({"copilot_routing": {"max_changes": 8}}, {"copilot_wire": "responses"}, {"model": "a b"}):
+    for unsupported in ({"copilot_fast_conversation": True}, {"copilot_wire": "responses"}, {"model": "a b"}):
         with pytest.raises(ValueError):
             _policy({**frame, **unsupported})
+    assert _policy({**frame, "copilot_routing": {"max_changes": 8}}) == ("qwen-3", None)
 
     async def status(url, model="qwen-3"):
         bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
@@ -1216,11 +1228,12 @@ async def test_copilot_provider_wire_serves_only_the_turns_model_on_the_completi
         return (await _model_request_handler(bridge).send_request(request, None)).status_code
 
     relay = "http://127.0.0.1:8765"
-    assert await status(relay + "/openai/chat/completions") == 200
-    assert await status(relay + "/openai/chat/completions", model="another-model") == 403
+    assert await status(relay + path) == 200
+    assert await status(relay + path, model="another-model") == 403
+    assert await status(relay + other_path) == 403
     assert await status(relay + "/anthropic/v1/messages") == 403
     assert await status(relay + "/openai/models") == 403
-    assert forwarded == [relay + "/openai/chat/completions"]
+    assert forwarded == [relay + path]
 
 
 @pytest.mark.anyio

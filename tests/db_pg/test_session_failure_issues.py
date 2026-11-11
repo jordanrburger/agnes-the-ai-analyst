@@ -55,6 +55,12 @@ def _failure(
     )
 
 
+def _threads(issue):
+    from src.repositories import session_failure_issues_repo
+
+    return {row["thread_id"] for row in session_failure_issues_repo().conversations_for_issue(issue["id"], 200)}
+
+
 def _issues():
     from src.repositories import issue_reports_repo
 
@@ -70,10 +76,11 @@ def test_recurring_tool_failure_files_one_evidenced_issue(pg_app):
     [issue] = _issues()
     assert issue["kind"] == "bug"
     assert issue["created_by"] == SYSTEM_REPORTER_ID
-    assert issue["source_surface"] == "session_analysis"
+    assert issue["source_surface"] == "session_analysis_signals"
     assert issue["context_json"]["session_analysis_cluster"] == "tool_error:run_query"
     assert issue["context_json"]["conversations"] == 3
-    assert "https://agnes.example.com/admin/session-analysis?thread=t0&source=chat" in issue["body"]
+    assert _threads(issue) == {"t0", "t1", "t2"}
+    assert "t0" not in issue["body"]
     assert MODEL_TEXT not in json.dumps(issue, default=str)
 
 
@@ -103,8 +110,8 @@ def test_later_failures_append_to_the_open_issue_and_recur_after_close(pg_app):
     [issue] = _issues()
     [comment] = issue_reports_repo().list_comments(issue["id"])
     assert comment["author_kind"] == "reporter"
-    assert "thread=t-new" in comment["body"]
-    assert "thread=t0" not in comment["body"]
+    assert "1 more conversation" in comment["body"]
+    assert "t-new" in _threads(issue)
 
     issue_reports_repo().resolve(issue["id"], resolved_by="admin", resolution_note="fixed")
     assert job.run(now=NOW)["filed"] == 0
@@ -118,7 +125,7 @@ def test_later_failures_append_to_the_open_issue_and_recur_after_close(pg_app):
     assert len(issues) == 2
     fresh = next(row for row in issues if row["id"] != issue["id"])
     assert f"#{issue['number']}" in fresh["body"]
-    assert "thread=t0" not in fresh["body"]
+    assert "t0" not in _threads(fresh)
 
 
 def test_platform_codes_file_by_code_whatever_the_failure_type_and_capability_gaps_do_not(pg_app):
@@ -138,7 +145,7 @@ def test_platform_codes_file_by_code_whatever_the_failure_type_and_capability_ga
     assert platform["context_json"]["tools"] == ["mcp__agnes__crm_search"]
     assert platform["context_json"]["other_codes"] == {"not_declared_read_only": 3}
     assert platform["context_json"]["started_by"] == {"person": 3}
-    assert "thread=gap0" not in json.dumps(list(clusters.values()), default=str)
+    assert not any("gap0" in _threads(issue) for issue in clusters.values())
     assert MODEL_TEXT not in json.dumps(list(clusters.values()), default=str)
 
 
@@ -156,7 +163,7 @@ def test_a_conversation_already_in_an_open_report_is_not_attached_to_another(pg_
 
     platform = next(i for i in _issues() if i["context_json"]["failure_type"] == "platform")
     assert platform["context_json"]["conversations"] == 3
-    assert "thread=t0" not in platform["body"]
+    assert "t0" not in _threads(platform)
     [tool_issue] = [i for i in _issues() if i["context_json"]["failure_type"] == "tool_error"]
     assert issue_reports_repo().list_comments(tool_issue["id"]) == []
 
@@ -203,10 +210,42 @@ def test_a_report_filed_before_its_link_was_written_is_adopted_not_filed_again(p
         kind="bug",
         created_by=SYSTEM_REPORTER_ID,
         created_by_email=None,
-        source_surface="session_analysis",
+        source_surface="session_analysis_signals",
         page_url=None,
         context={"session_analysis_cluster": "tool_error:run_query"},
     )
 
     assert job.run(now=NOW)["filed"] == 0
     assert [row["id"] for row in _issues()] == [orphan["id"]]
+
+
+def test_a_report_filed_with_links_before_this_change_is_frozen(pg_app):
+    from src.repositories import issue_reports_repo, session_failure_issues_repo
+
+    old = issue_reports_repo().create(
+        title="Recurring tool failure: run_query",
+        body="links",
+        kind="bug",
+        created_by=SYSTEM_REPORTER_ID,
+        created_by_email=None,
+        source_surface="session_analysis",
+        page_url=None,
+        context={"session_analysis_cluster": "tool_error:run_query"},
+    )
+    session_failure_issues_repo().link(
+        cluster_key="tool_error:run_query",
+        failure_type="tool_error",
+        subject="run_query",
+        issue_id=old["id"],
+        attached={"chat:t0": (NOW - timedelta(days=2)).isoformat()},
+        now=NOW,
+    )
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        _failure(f"t{i}", user, ended=NOW - timedelta(days=2))
+
+    assert job.run(now=NOW)["filed"] == 1
+
+    fresh = next(issue for issue in _issues() if issue["id"] != old["id"])
+    assert fresh["source_surface"] == "session_analysis_signals"
+    assert _threads(fresh) == {"t0", "t1", "t2"}
+    assert issue_reports_repo().list_comments(old["id"]) == []

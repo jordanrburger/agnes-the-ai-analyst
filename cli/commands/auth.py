@@ -1002,9 +1002,7 @@ def import_token(
         typer.echo(f"Could not decode token as JWT: {e}", err=True)
         raise typer.Exit(1)
 
-    # 1) Seed server URL so the verify call below uses the right base URL.
     if server:
-        save_config({"server": server})
         os.environ["AGNES_SERVER"] = server
     else:
         cfg = load_config()
@@ -1026,7 +1024,7 @@ def import_token(
     #    from an overloaded endpoint — must NOT fail a token that already decoded
     #    locally: that turned a slow verify into a failed install. Those cases
     #    warn and proceed, exactly as --skip-verify would.
-    verify_url = get_server_url()
+    verify_url = server or get_server_url()
     if not skip_verify:
         headers = {"Authorization": f"Bearer {token}"}
         resp = None
@@ -1081,7 +1079,7 @@ def import_token(
         raise typer.Exit(1)
 
     # 6) Persist in the canonical on-disk format used by cli/config.py.
-    save_token(token, resolved_email)
+    save_token(token, resolved_email, server=server)
     typer.echo(f"Imported token for {resolved_email}.")
 
 

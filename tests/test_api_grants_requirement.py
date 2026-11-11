@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
 
 
 def _auth(token):

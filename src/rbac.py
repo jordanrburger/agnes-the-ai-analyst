@@ -7,12 +7,43 @@ authorization itself flows through ``app.auth.access`` — this file is a
 shim mapping the table-grain helpers onto the generic resource_grants check.
 """
 
+import logging
+import uuid
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import duckdb
 from fastapi import HTTPException
 
 from src.db import get_system_db
+
+logger = logging.getLogger(__name__)
+
+
+NEXT_STEPS = {
+    "retired": "use_successor",
+    "retired_no_successor": "check_name",
+    "retired_successor_unreadable": "ask_admin",
+    "outside_scope": "widen_scope",
+    "internal_unavailable": "none",
+    "internal_not_granted": "ask_admin",
+    "package_addable": "add_package",
+    "in_no_package": "ask_admin",
+    "package_not_granted": "ask_admin",
+    "not_in_stack": "ask_admin",
+    "unregistered": "check_name",
+}
+
+
+SCOPE_REASONS = frozenset({"internal_not_granted", "package_not_granted"})
+
+
+@dataclass(frozen=True)
+class TableDenial:
+    reason: str
+    message: str
+    table_id: str | None = None
+    addable_packages: int = 0
 
 
 def _credential_surface(user) -> str:
@@ -32,14 +63,25 @@ def _credential_surface(user) -> str:
     return "all" if value == "all" else "stack"
 
 
-def table_not_in_stack_message(
-    table_id: str, user=None, conn: Optional[duckdb.DuckDBPyConnection] = None, lookup: Optional[str] = None
-) -> str:
-    """Standardized 403 detail string for table-access denial.
+def table_denial(
+    table_id: str, user=None, conn: duckdb.DuckDBPyConnection | None = None, lookup: str | None = None
+) -> TableDenial:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    denial = _stack_denial(table_id, user, conn, lookup)
+    if isinstance(user, PRINCIPAL_TYPES) and denial.reason in SCOPE_REASONS:
+        return replace(denial, reason="outside_scope")
+    return denial
+
+
+def _stack_denial(
+    table_id: str, user=None, conn: duckdb.DuckDBPyConnection | None = None, lookup: str | None = None
+) -> TableDenial:
+    """Standardized 403 decision for table-access denial: why, what to do next, and the message.
 
     All CLI surfaces (`agnes query`, `agnes snapshot create`,
     `agnes data <id>/download`, `/api/v2/schema`, `/api/v2/sample`)
-    funnel through ``can_access_table`` and return this same string so
+    funnel through ``can_access_table`` and return the same message so
     the analyst's mental model stays consistent: "the table I asked
     about isn't in my stack — admin needs to add it to a Data Package".
 
@@ -57,11 +99,15 @@ def table_not_in_stack_message(
     for a grant they may already hold and that could never surface the table.
     """
     from connectors.internal.access import is_aggregate_table, is_internal_table, is_switch_gated
-    from src.table_retirement import retired_refusal
+    from src.table_retirement import retired_denial
 
-    retired = retired_refusal(table_id, user, conn, lookup)
+    retired = retired_denial(table_id, user, conn, lookup)
     if retired is not None:
-        return retired
+        message, has_successor, readable = retired
+        reason = (
+            "retired" if readable else "retired_successor_unreadable" if has_successor else "retired_no_successor"
+        )
+        return TableDenial(reason, message, _registered_id(lookup or table_id))
 
     if is_internal_table(table_id):
         from connectors.internal.registry import (
@@ -73,52 +119,147 @@ def table_not_in_stack_message(
 
         if is_aggregate_table(table_id):
             if not internal_table_available(table_id):
-                return (
+                return TableDenial(
+                    "internal_unavailable",
                     f"Table '{table_id}' is not available on this instance: the maintainer ops tables need "
-                    f"a Postgres-backed instance with the `maintainer_ops` switch turned on."
+                    f"a Postgres-backed instance with the `maintainer_ops` switch turned on.",
+                    table_id,
                 )
-            return (
+            return TableDenial(
+                "internal_not_granted",
                 f"Table '{table_id}' is not in your stack. It carries instance-wide operating numbers — "
                 f"ask an admin to add you to the '{MAINTAINER_GROUP}' group, which holds the "
                 f"'{OPS_PACKAGE_SLUG}' Data Package. It is queryable server-side only (`agnes query`), "
-                f"never synced to your laptop."
+                f"never synced to your laptop.",
+                table_id,
             )
 
         if not internal_table_available(table_id) and is_switch_gated(table_id):
-            return (
+            return TableDenial(
+                "internal_unavailable",
                 f"Table '{table_id}' is not available on this instance: it lists everyone's sessions and "
                 f"needs the `usage_visible_to_everyone` switch turned on. Your own sessions are in "
-                f"'agnes_sessions'."
+                f"'agnes_sessions'.",
+                table_id,
             )
 
         if not internal_table_available(table_id):
-            return (
+            return TableDenial(
+                "internal_unavailable",
                 f"Table '{table_id}' is not available on this instance: it "
                 f"projects app state that exists only on the Postgres backend, "
                 f"and this server runs the DuckDB backend. Run `agnes catalog` "
-                f"for the tables this instance does serve."
+                f"for the tables this instance does serve.",
+                table_id,
             )
 
-        return (
+        return TableDenial(
+            "internal_not_granted",
             f"Table '{table_id}' is not in your stack. It carries your own "
             f"Agnes usage data — ask an admin to grant you the "
             f"'{USAGE_PACKAGE_SLUG}' Data Package that carries this table. "
             f"It is queryable server-side only (`agnes query`), never synced "
-            f"to your laptop."
+            f"to your laptop.",
+            table_id,
         )
-    addable = addable_packages_of_table(user, lookup or table_id, conn) if user is not None else []
+    row = _safe_registry_row(lookup or table_id)
+    registered_id = str(row["id"]) if row else None
+    addable = _addable_packages_of_row(user, row, conn)
     if addable:
         names = ", ".join(f"'{p['name']}'" for p in addable)
-        return (
+        return TableDenial(
+            "package_addable",
             f"Table '{table_id}' is not in your stack, but it is in a Data Package you can add: {names}. "
-            f"Run `agnes stack add data_package {addable[0]['id']}`, then `agnes catalog --refresh`."
+            f"Run `agnes stack add data_package {addable[0]['id']}`, then `agnes catalog --refresh`.",
+            registered_id,
+            len(addable),
         )
-    return (
+    message = (
         f"Table '{table_id}' is not in your stack, or does not exist. Run `agnes catalog` "
         f"to see the tables you can query. If you need this one, ask an admin to add it "
         f"to a Data Package you have access to (Required or in your stack), "
         f"then run `agnes pull` to refresh."
     )
+    if registered_id is None:
+        return TableDenial("unregistered", message)
+    return TableDenial(_unreachable_reason(registered_id), message, registered_id)
+
+
+def table_not_in_stack_message(
+    table_id: str, user=None, conn: Optional[duckdb.DuckDBPyConnection] = None, lookup: Optional[str] = None
+) -> str:
+    return table_denial(table_id, user, conn, lookup).message
+
+
+def refuse_table(
+    user,
+    table_id: str,
+    *,
+    surface: str,
+    conn: duckdb.DuckDBPyConnection | None = None,
+    lookup: str | None = None,
+) -> TableDenial:
+    denial = table_denial(table_id, user, conn, lookup)
+    _record_denial(user, denial, surface)
+    return denial
+
+
+def deny_table(
+    user,
+    table_id: str,
+    *,
+    surface: str,
+    conn: duckdb.DuckDBPyConnection | None = None,
+    lookup: str | None = None,
+) -> HTTPException:
+    denial = refuse_table(user, table_id, surface=surface, conn=conn, lookup=lookup)
+    return HTTPException(status_code=403, detail=denial.message)
+
+
+def _record_denial(user, denial: TableDenial, surface: str) -> None:
+    try:
+        from app.switches import switch_value
+        from src.product_events import emit as product_events
+
+        if not (product_events.enabled() and switch_value("product_events_access_denials")):
+            return
+        product_events.record(
+            "data.access_denied",
+            actor=user,
+            object_id=denial.table_id,
+            ok=False,
+            error_type="access_denied",
+            tool_name=surface,
+            attrs={
+                "denial_reason": denial.reason,
+                "next_step": NEXT_STEPS[denial.reason],
+                "addable_packages": denial.addable_packages,
+            },
+            source_ref=("table_denial", uuid.uuid4().hex),
+        )
+    except Exception:
+        logger.warning("product events: could not record data.access_denied", exc_info=True)
+
+
+def _safe_registry_row(table_ref: str) -> dict | None:
+    try:
+        return _registry_row_of(table_ref)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _registered_id(table_ref: str) -> str | None:
+    row = _safe_registry_row(table_ref)
+    return str(row["id"]) if row else None
+
+
+def _unreachable_reason(registered_id: str) -> str:
+    from src.repositories import data_packages_repo
+
+    try:
+        return "package_not_granted" if data_packages_repo().list_packages_of_table(registered_id) else "in_no_package"
+    except Exception:  # noqa: BLE001
+        return "not_in_stack"
 
 
 def _registry_row_of(table_ref: str) -> dict | None:
@@ -133,6 +274,12 @@ def _registry_row_of(table_ref: str) -> dict | None:
 def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> list[dict]:
     if not isinstance(user, dict) or not user.get("id"):
         return []
+    return _addable_packages_of_row(user, _safe_registry_row(table_ref), conn)
+
+
+def _addable_packages_of_row(user, row: dict | None, conn: duckdb.DuckDBPyConnection | None = None) -> list[dict]:
+    if not isinstance(user, dict) or not user.get("id"):
+        return []
     from app.resource_types import ResourceType
     from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
     from src.repositories import data_packages_repo
@@ -140,7 +287,6 @@ def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDB
     from src.table_retirement import retirement_of
 
     try:
-        row = _registry_row_of(table_ref)
         if not row or retirement_of(str(row["id"])) is not None:
             return []
         entries = StackResolver(conn).browse(str(user["id"]), ResourceType.DATA_PACKAGE)
@@ -172,16 +318,16 @@ def require_table_access(
     user: dict,
     table_id: str,
     conn: Optional[duckdb.DuckDBPyConnection] = None,
+    surface: str | None = None,
 ) -> None:
     """Convenience: ``can_access_table`` or raise 403 with the standard
     message. Centralizes the deny path so every CLI surface returns the
     same actionable error.
     """
     if not can_access_table(user, table_id, conn):
-        raise HTTPException(
-            status_code=403,
-            detail=table_not_in_stack_message(table_id, user, conn),
-        )
+        if surface is None:
+            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table_id, user, conn))
+        raise deny_table(user, table_id, surface=surface, conn=conn)
 
 
 def can_access_table(

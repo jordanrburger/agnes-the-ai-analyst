@@ -141,3 +141,47 @@ describe('RunDetail · facts beside the chat', () => {
     expect(screen.queryByRole('heading', { level: 3 })).toBeNull()
   })
 })
+
+describe('RunDetail · Continue in chat', () => {
+  const done = (over: Partial<AgentRun>) =>
+    failed({ status: 'completed', error_message: null, session_id: 'sess 1', ...over })
+
+  it('links a finished run to its conversation', () => {
+    mount(done({}))
+    expect(screen.getByRole('link', { name: 'Continue in chat' })).toHaveAttribute(
+      'href',
+      '/chat?session=sess%201',
+    )
+  })
+
+  it('offers it beside the facts too', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RunDetail
+          run={done({})}
+          schedule={SCHEDULE}
+          owner="Dana"
+          slug="pipeline-digest"
+          client={{} as AgentsListApi}
+          onBack={vi.fn()}
+          onRunAgain={vi.fn()}
+          facts
+        />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('link', { name: 'Continue in chat' })).toHaveAttribute(
+      'href',
+      '/chat?session=sess%201',
+    )
+  })
+
+  it('is absent when the run kept no conversation', () => {
+    mount(done({ session_id: null }))
+    expect(screen.queryByRole('link', { name: 'Continue in chat' })).toBeNull()
+  })
+
+  it('is absent when the conversation is private to whoever ran it', () => {
+    mount(done({ content_withheld: true }))
+    expect(screen.queryByRole('link', { name: 'Continue in chat' })).toBeNull()
+  })
+})

@@ -332,7 +332,7 @@ def test_token_expiry_states():
 
     far = now + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS + 30)
     assert token_expiry({"token_expires_at": far}, now)["status"] == "ok"
-    assert token_warning({"token_expires_at": (datetime.now(UTC) + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS + 30)).isoformat()}) is None
+    assert token_warning({"token_expires_at": far.isoformat()}, now) is None
 
     soon = now + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS, hours=-1)
     state = token_expiry({"token_expires_at": soon.isoformat()}, now)
@@ -341,7 +341,7 @@ def test_token_expiry_states():
 
     gone = now - timedelta(hours=1)
     assert token_expiry({"token_expires_at": gone}, now)["status"] == "expired"
-    assert "expired on" in token_warning({"token_expires_at": gone})
+    assert "expired on" in token_warning({"token_expires_at": gone}, now)
 
     row = {"id": "m", "token_env": "AGNES_MARKETPLACE_M_TOKEN", "token_expires_at": gone}
     assert describe_token(row, {"set_by": "ops@example.com", "set_at": "2026-09-01T00:00:00+00:00"}) == (

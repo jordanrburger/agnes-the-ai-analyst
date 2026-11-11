@@ -142,25 +142,6 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
     assert body["limit"] == 50 and body["offset"] == 0
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/api/admin/session-analysis/summary?started_by=automated",
-        "/api/admin/session-analysis/summary?user_id=u1",
-        "/api/admin/session-analysis/summary?agent_id=a1",
-        "/api/admin/session-analysis/facets?started_by=automated",
-        "/api/admin/session-analysis/facets?user_id=u1",
-    ],
-)
-def test_audience_filters_need_the_switch(seeded_app, monkeypatch, path):
-    import app.api.admin_session_analysis as mod
-
-    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
-    resp = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 404
-    assert resp.json()["detail"]["code"] == "session_analysis_started_by_disabled"
-
-
 def test_facets_defaults_leave_every_filter_unset(seeded_app, monkeypatch):
     """A bare call must not silently apply a window or the flagged filter.
 
@@ -331,6 +312,9 @@ class _FakeRepo:
             {"day": "2026-09-14", "total": 1, "succeeded": 1},
             {"day": "2026-09-15", "total": 1, "succeeded": 0},
         ]
+
+    def audience(self, since, source, **_audience):
+        return {}
 
     def list_facets(
         self,
@@ -1211,10 +1195,6 @@ def test_capture_runs_the_jobs_capture_on_the_stored_signals(seeded_app, monkeyp
     url = "/api/admin/session-analysis/facets/chat/th-1/capture"
     headers = _auth(seeded_app["admin_token"])
 
-    monkeypatch.setattr(mod, "manual_capture_enabled", lambda: False)
-    assert seeded_app["client"].post(url, headers=headers).status_code == 404
-
-    monkeypatch.setattr(mod, "manual_capture_enabled", lambda: True)
     resp = seeded_app["client"].post(url, headers=headers)
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"status": "stored", "stored_signals": 1}

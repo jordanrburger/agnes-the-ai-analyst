@@ -144,9 +144,14 @@ const evidencePhrase = (kind: string, addedBy: readonly string[]): string =>
     ? `Added by ${listInWords(addedBy)}`
     : (EVIDENCE_VERBS[kind] ?? kind)
 
+export const EVIDENCE_WITHDRAWN = 'Its only evidence was withdrawn'
+
 export const whyText = (
-  proposal: EvidenceCounts & Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by' | 'skill'>,
+  proposal: EvidenceCounts &
+    Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by' | 'skill'> &
+    Partial<Pick<ProposalSummary, 'evidence_withdrawn_at'>>,
 ): string => {
+  if (proposal.evidence_withdrawn_at) return EVIDENCE_WITHDRAWN
   if (proposal.skill)
     return `Work keeps failing in ${proposal.skill.topic_name || 'a Conversation Topic'}`
   const kinds = Object.entries(proposal.signal_kinds ?? {})
