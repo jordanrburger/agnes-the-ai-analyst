@@ -1296,6 +1296,30 @@ def _admin_transfer(ctx: _Ctx) -> None:
     ctx.fact("New owner", _user_label(ctx, ctx.get("new_owner_user_id")))
 
 
+def _admin_reassign(ctx: _Ctx) -> None:
+    source = _user_label(ctx, ctx.get("from_user_id"))
+    target = _user_label(ctx, ctx.get("new_owner_user_id"))
+    ids = ctx.get("artifact_ids")
+    cursor = ctx.get("after")
+    ctx.strong("reassign artifacts")
+    ctx.text(" from ")
+    ctx.text(source or "a person")
+    ctx.text(" to ")
+    ctx.text(target or "a new owner")
+    ctx.fact("From", source)
+    ctx.fact("New owner", target)
+    if isinstance(ids, list) and ids:
+        ctx.fact("Artifacts", f"{len(ids)} named artifact{'s' if len(ids) != 1 else ''}")
+    else:
+        ctx.fact("Artifacts", "The next batch of up to 100 that the person still owns")
+    if isinstance(cursor, str) and cursor.strip():
+        ctx.fact("Continues after", _bounded(cursor.strip()))
+    ctx.warn(
+        "Sharing is kept, but live-data settings, workflows, reminders and agent grants the previous owner set up "
+        "may stop working or need setup again."
+    )
+
+
 def _admin_code_review(ctx: _Ctx) -> None:
     _resolve(ctx)
     decision = ctx.get("decision")
@@ -1771,6 +1795,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_webhook_test_url": ("Send a test update", _webhook_test_url),
     "artifact_create": ("Publish a new artifact", _create),
     "admin_artifacts_transfer": ("Transfer an artifact", _admin_transfer),
+    "admin_artifacts_reassign": ("Reassign a person's artifacts", _admin_reassign),
     "admin_artifacts_code_review": ("Approve live data that failed its check", _admin_code_review),
     "admin_artifacts_audience": ("Choose who a service account shows data to", _admin_audience),
     "admin_artifacts_gc": ("Clean up artifacts", _admin_gc),
