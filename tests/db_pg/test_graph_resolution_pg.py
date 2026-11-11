@@ -336,3 +336,30 @@ def test_a_reader_of_one_collection_learns_nothing_from_another_after_resolution
     assert hidden not in persona.saw_facts
     body = client.get(f"/api/graph/{shown}/claims", headers=_bearer(token)).text
     assert "41.3" not in body and "rowanby-alloys-ltd" not in body
+
+
+def test_the_plan_lists_rule_matches_and_write_keys_records_them(pg_env, graph, tmp_path):
+    import json
+
+    from scripts.facts_resolution_plan import main as plan_main
+
+    doc = _doc("d1", "Rowanby Alloys Ltd ships. Rowanby Alloys Limited sells. OMTP-6952106 | USD 640 |")
+    graph.ingest_batch(
+        nodes=[
+            _node("supplier:rowanby-alloys-ltd", doc, "Rowanby Alloys Ltd ships."),
+            _node("supplier:rowanby-alloys-limited", doc, "Rowanby Alloys Limited sells."),
+            _node("product:omtp-6952106", doc, "OMTP-6952106 | USD 640 |", sku="OMTP-6952106"),
+        ]
+    )
+    out = tmp_path / "plan.json"
+    dsn = str(pg_env.url.render_as_string(hide_password=False))
+    code = plan_main(["--dsn", dsn, "--out", str(out), "--identity", "product.sku=true", "--write-keys"])
+
+    plan = json.loads(out.read_text())
+    assert code == 0
+    assert plan["totals"] == {"merges": 1, "nodes_to_remove": 1, "disjoint": 0}
+    assert plan["merges"][0]["rules"] == ["strict_name"]
+    assert _owners(pg_env)["supplier:rowanby-alloys-ltd"] != _owners(pg_env)["supplier:rowanby-alloys-limited"]
+    with pg_env.connect() as conn:
+        keys = conn.execute(sa.text("SELECT COUNT(DISTINCT natural_key) FROM node_match_keys")).scalar()
+    assert keys == 3

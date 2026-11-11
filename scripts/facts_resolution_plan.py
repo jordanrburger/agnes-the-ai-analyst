@@ -40,15 +40,11 @@ from src.facts.match_keys import TypeIdentity, identity_from_mapping, identity_f
 from src.facts.merge_plan import build_resolution_plan, plan_to_csv, redact_plan
 
 
-def _identity(dsn: str, overrides: list[str]) -> dict[str, TypeIdentity]:
-    from src.repositories.graph_resolution_pg import _load_ontology_models
+def _identity(conn, overrides: list[str]) -> dict[str, TypeIdentity]:
+    from src.repositories.graph_resolution_pg import ontology_models_from_rows
 
-    os.environ["DATABASE_URL"] = dsn
-    try:
-        found = identity_from_models(_load_ontology_models())
-    except Exception as exc:  # noqa: BLE001 — a graph without a stored ontology still gets a plan
-        print(f"warning: could not read the ontology's identity flags: {exc}", file=sys.stderr)
-        found = {}
+    rows = conn.execute(sa.text("SELECT document_json FROM semantic_models")).mappings().all()
+    found = identity_from_models(ontology_models_from_rows(rows))
     if not overrides:
         return found
     raw: dict[str, dict[str, str]] = {}
@@ -87,9 +83,9 @@ def main(argv: list[str] | None = None) -> int:
         print("error: no DSN — pass --dsn or set DATABASE_URL", file=sys.stderr)
         return 2
     try:
-        identity = _identity(args.dsn, args.identity)
         engine = read_only_engine(args.dsn)
         with engine.connect() as conn:
+            identity = _identity(conn, args.identity)
             plan = build_resolution_plan(conn, identity=identity)
     except Exception as exc:  # noqa: BLE001 — operator-facing: a clean message, never a traceback
         print(f"error: could not build the plan: {exc}", file=sys.stderr)

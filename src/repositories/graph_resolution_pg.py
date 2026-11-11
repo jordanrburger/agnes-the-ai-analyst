@@ -53,12 +53,9 @@ def reconcile_enabled() -> bool:
     return bool(switch_value(RECONCILE_SWITCH))
 
 
-def _load_ontology_models() -> list[dict[str, Any]]:
-    from src.repositories import semantic_model_repo
-    from src.semantic.effective import effective_rows
-
+def ontology_models_from_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for row in effective_rows(semantic_model_repo().list_all()):
+    for row in rows:
         document = row.get("document_json")
         if isinstance(document, str):
             try:
@@ -69,6 +66,13 @@ def _load_ontology_models() -> list[dict[str, Any]]:
             continue
         out.extend({"model": m} for m in document.get("semantic_model") or [] if isinstance(m, dict))
     return out
+
+
+def _load_ontology_models() -> list[dict[str, Any]]:
+    from src.repositories import semantic_model_repo
+    from src.semantic.effective import effective_rows
+
+    return ontology_models_from_rows(effective_rows(semantic_model_repo().list_all()))
 
 
 def identity_config() -> dict[str, TypeIdentity]:
