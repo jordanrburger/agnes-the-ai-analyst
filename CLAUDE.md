@@ -111,6 +111,16 @@ structure (a type, a guard in CI) before it becomes another rule —
     [`docs/feature-flags.md`](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 20. **Images come only from private registries** — review ·
     [`container-images.md`](docs/container-images.md).
+21. **Design for one app process.** An instance serves web and API from one
+    process with in-memory coordination and no Redis; the shipped shapes add
+    Redis only for the opt-in extraction worker lane (still one web process)
+    and the `mtier` role-split profile (the only one with more). Add
+    cross-process fan-out only where a producer and consumer can run in
+    different processes — extraction-worker job code, or a feature that must
+    work in that profile — and pin a route that must reach one process through
+    the `@gateway` matcher in both Caddyfiles, because a design for several
+    servers is cost nobody runs — review ·
+    [Runtime shape](docs/architecture.md#runtime-shape-one-app-process-no-redis).
 
 ## Where the rules for each area live
 
