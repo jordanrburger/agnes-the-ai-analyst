@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0525_artifact_owner_transfers"
+    "0525_artifact_owner_transfers",
+    "0526_artifact_access_ends"
   ],
-  "stamp": "0526_account_merges"
+  "stamp": "0527_account_merges"
 }
