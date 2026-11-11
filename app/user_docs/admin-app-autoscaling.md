@@ -20,11 +20,12 @@ nothing. Choose the mode in **data_app_autoscaling_mode**:
 - **dry_run**: records each decision.
 - **notify_only**: also sends every Admin a notification in Agnes.
 - **auto**: also changes the App's size by one step and redeploys it. If the
-  redeploy fails, or the Agnes runner reports that the App does not answer
-  within about 90 seconds of starting, the old size is put back. The decision
-  then shows as not applied, with the reason `redeploy_failed`,
+  redeploy fails, the size is restored and the decision shows as not applied
+  with the reason `redeploy_failed`; the notification says the App could not be
+  scaled. If the App starts but the Agnes runner reports that it does not answer
+  within about 90 seconds, the old size is put back, the reason is
   `app_failed_to_start` or `app_not_serving`, and the notification says the
-  size was put back. If putting it back fails too, the reason is
+  size was put back. If restoring the size fails too, the reason is
   `rollback_failed` and the App needs a person to look at it. When the runner
   cannot be reached for the whole 90 seconds, the new size is kept.
 

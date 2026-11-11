@@ -265,7 +265,7 @@ def _wording(item: dict[str, Any], current_mode: str) -> str:
         sizes_text = f" ({item['from_size']} to {item['to_size']})" if item["to_size"] else ""
         reason = item["reason"].replace("_", " ")
         if item["reason"] == "rollback_failed":
-            return f"{item['name']} was scaled {direction}{sizes_text} and could not be put back to {item['from_size']}, it needs a person to look at it"
+            return f"{item['name']} tried to scale {direction}{sizes_text} and could not be put back to {item['from_size']}, it needs a person to look at it"
         if item["reason"] in _REVERTED_REASONS:
             return f"{item['name']} was scaled {direction}{sizes_text} and put back to {item['from_size']}: {reason}"
         return f"{item['name']} could not be scaled {direction}{sizes_text}: {reason}"
