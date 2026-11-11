@@ -51,6 +51,11 @@ def transfer_ownership(
             pub = repo.get(artifact_id) if locked else None
             if pub is None:
                 raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+            if pub.get("status") == "trashed":
+                raise HTTPException(
+                    status_code=409,
+                    detail={"error": "artifact_trashed", "message": "the artifact is in the bin; restore it first"},
+                )
             check(pub)
             hook_result: Any = None
             if in_transaction is not None:

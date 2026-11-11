@@ -202,3 +202,14 @@ def test_concurrent_share_and_transfer_do_not_deadlock(env):
     assert not t1.is_alive() and not t2.is_alive()
     assert out["transfer"].applied
     assert env["repo"].get(pid)["owner_user_id"] == "bob1"
+
+
+def test_trashed_artifact_is_refused_for_admin_transfer(env):
+    from fastapi import HTTPException
+
+    with env["repo"].engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = :p"), {"p": env["pid"]})
+    with pytest.raises(HTTPException) as caught:
+        transfer_ownership_locked(env["repo"], env["pid"], "bob1", precheck=lambda: None, check=lambda pub: None)
+    assert caught.value.status_code == 409 and caught.value.detail["error"] == "artifact_trashed"
+    assert env["repo"].get(env["pid"])["owner_user_id"] == env["owner"]
