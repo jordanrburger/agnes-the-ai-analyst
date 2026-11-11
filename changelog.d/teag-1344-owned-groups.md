@@ -12,6 +12,6 @@
   groups asks for confirmation first and deletes them with it.
 
 ### Changed
-- **The job right `write:sync-groups` is now `write:own-groups`**, and
-  `/api/sync/groups` is replaced by `/api/own-groups`. Existing job rights are
-  renamed by the migration.
+- **The job right for synced groups is now `write:own-groups`**, and its
+  endpoints are now `/api/own-groups`. Existing job rights are renamed by the
+  migration.

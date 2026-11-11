@@ -1277,7 +1277,7 @@ An **owned group** is a group with an owner (`user_groups.owner_id`): only the
 owner changes its members, name or deletion. An admin creates one with `owned:
 true` on `POST /api/admin/groups` (CLI `agnes admin group create --owned`); a
 service app job creates its own through `/api/own-groups`. Another admin's
-write to it (`PATCH`/`DELETE /api/admin/groups/{id}`, members add and remove,
+write to it (`PATCH`/`DELETE /api/admin/groups/{group_id}`, members add and remove,
 and the user page's membership routes) is `409 group_owned` (with `owner_id`)
 unless the request carries `confirm_owned=true` (CLI `--force`, a confirm
 dialog in the web). Directory syncs (Google, Entra, Okta, SharePoint, Keboola)
@@ -1298,13 +1298,13 @@ group the caller does not own is `404 group_not_found`.
 - `POST /api/own-groups` — body `{name, description?}`; creates an owned group
   with the caller as owner. `409 group_name_taken` when any group has the name,
   `409 group_name_reserved` for the super admin group's name.
-- `GET /api/own-groups/{id}/members` — `{user_ids}`.
-- `POST /api/own-groups/{id}/members/add` — body `{user_ids}` (at most
+- `GET /api/own-groups/{group_id}/members` — `{user_ids}`.
+- `POST /api/own-groups/{group_id}/members/add` — body `{user_ids}` (at most
   20 000); adds, never removes. Answers `{added, removed: [], skipped}`;
   `skipped` holds ids that are not an active person's account.
-- `POST /api/own-groups/{id}/members/remove` — body `{user_ids}`; removes,
+- `POST /api/own-groups/{group_id}/members/remove` — body `{user_ids}`; removes,
   never adds. Answers `{added: [], removed, skipped: []}`.
-- `DELETE /api/own-groups/{id}` — deletes the group with its members and
+- `DELETE /api/own-groups/{group_id}` — deletes the group with its members and
   grants.
 
 `POST /api/users/lookup` needs the `read:user-lookup` job right and the

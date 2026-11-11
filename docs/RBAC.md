@@ -1501,7 +1501,7 @@ refuses it (`401 pat_scope_forbidden`) as soon as its run is no longer
 `running` or belongs to another app, checked against `data_app_job_runs` on
 every request, and it stops working when the app's identity changes. The
 web container's runtime token carries no `scopes` and is checked as before.
-Audit rows of the `/api/sync/groups` writes (`user_group.*`) and of `PUT
+Audit rows of the `/api/own-groups` writes (`user_group.*`) and of `PUT
 /api/service-problems` (`service_problem.report`) made with a job run token
 carry `data_app_slug` and `job_run_id`.
 
