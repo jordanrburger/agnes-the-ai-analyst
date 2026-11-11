@@ -1046,6 +1046,15 @@ FIELDS: dict[str, _Field] = {
         "Attempts to set a different number of days are then "
         "refused.",
     },
+    "artifacts.access_end_reminder_hours": {
+        "label": "Remind owners before an access end",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How many hours before an access end date on an artifact its owner "
+        "is reminded. 0 turns the reminder off.",
+    },
     "artifacts.usage_telemetry.enabled": {
         "label": "Send artifact usage telemetry",
         "area": "integrations",
