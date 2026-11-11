@@ -2627,18 +2627,22 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
         # These leave the row's state untouched — but a container still
         # running the old mode IS the failure here, so record it.
         await run_in_threadpool(
-            lambda: app_alerts.mark_error(
-                repo, row["id"], f"data_identity redeploy failed: {exc}", reason_code="data_identity_redeploy_failed"
-            )
+            app_alerts.mark_error,
+            repo,
+            row["id"],
+            f"data_identity redeploy failed: {exc}",
+            reason_code="data_identity_redeploy_failed",
         )
         return {"triggered": True, "ok": False, "detail": str(exc)}
     repo.set_state(row["id"], "deploying", "starting")
     readiness = await run_in_threadpool(_await_container_ready, row["slug"], _deploy_wait_seconds())
     if readiness == "failed":
         await run_in_threadpool(
-            lambda: app_alerts.mark_error(
-                repo, row["id"], "container exited during redeploy", reason_code="container_exited_during_redeploy"
-            )
+            app_alerts.mark_error,
+            repo,
+            row["id"],
+            "container exited during redeploy",
+            reason_code="container_exited_during_redeploy",
         )
         return {"triggered": True, "ok": False, "detail": "app_failed_to_start"}
     if readiness == "ready":
@@ -3524,9 +3528,11 @@ async def _deploy_locked(
         readiness = await run_in_threadpool(_await_container_ready, slug, _deploy_wait_seconds())
         if readiness == "failed":
             await run_in_threadpool(
-                lambda: app_alerts.mark_error(
-                    repo, row["id"], "container exited during deploy", reason_code="container_exited_during_deploy"
-                )
+                app_alerts.mark_error,
+                repo,
+                row["id"],
+                "container exited during deploy",
+                reason_code="container_exited_during_deploy",
             )
             _audit(
                 conn, user["id"], audit_action, f"data_app:{slug}", {"sha": sha, "outcome": "failed", **audit_params}
@@ -4462,9 +4468,11 @@ async def reap_idle_data_apps(
         except (RunnerUnavailable, RunnerError) as exc:
             detail = getattr(exc, "detail", None) or str(exc)
             await run_in_threadpool(
-                lambda: app_alerts.mark_error(
-                    repo, row["id"], f"reap-idle stop failed: {detail}", reason_code="reap_idle_stop_failed"
-                )
+                app_alerts.mark_error,
+                repo,
+                row["id"],
+                f"reap-idle stop failed: {detail}",
+                reason_code="reap_idle_stop_failed",
             )
             logger.warning("reap-idle: runner stop failed for %s: %s", row["slug"], detail)
         finally:
@@ -4514,9 +4522,12 @@ async def reap_idle_data_apps(
             continue
         reported = await run_in_threadpool(_fail_pending_deployment, row, "wake/deploy timed out")
         await run_in_threadpool(
-            lambda: app_alerts.mark_error(
-                repo, row["id"], "wake/deploy timed out", reason_code="start_timeout", reported_by_deploy=reported
-            )
+            app_alerts.mark_error,
+            repo,
+            row["id"],
+            "wake/deploy timed out",
+            reason_code="start_timeout",
+            reported_by_deploy=reported,
         )
         logger.warning("reap-idle: %s stuck in deploying past %ds; marked error", row["slug"], _DEPLOY_STALE_TIMEOUT_S)
         timed_out.append(row["slug"])
@@ -4659,9 +4670,11 @@ async def reap_idle_data_apps(
                 )
                 continue
             await run_in_threadpool(
-                lambda: app_alerts.mark_error(
-                    repo, row["id"], f"container {container} while state=running", reason_code="container_not_running"
-                )
+                app_alerts.mark_error,
+                repo,
+                row["id"],
+                f"container {container} while state=running",
+                reason_code="container_not_running",
             )
             logger.warning("reap-idle: %s state=running but container %s; marked error", row["slug"], container)
             reconciled.append(row["slug"])
