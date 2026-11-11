@@ -1,7 +1,7 @@
 """chat_session_model: the model a person chose for a conversation.
 
-Revision ID: 0526_chat_session_model
-Revises: 0525_artifact_owner_transfers
+Revision ID: 0527_chat_session_model
+Revises: 0526_artifact_access_ends
 Create Date: 2026-11-11
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0526_chat_session_model"
-down_revision: str | Sequence[str] | None = "0525_artifact_owner_transfers"
+revision: str = "0527_chat_session_model"
+down_revision: str | Sequence[str] | None = "0526_artifact_access_ends"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

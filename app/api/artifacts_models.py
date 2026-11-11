@@ -104,6 +104,10 @@ class ArtifactOut(ArtifactReaderUrls):
     status: str | None = None
     trashed_at: Stamp | None = None
     expires_at: Stamp | None = None
+    public_link_ends_at: Stamp | None = None
+    public_link_ended: bool | None = None
+    everyone_ends_at: Stamp | None = None
+    everyone_ended: bool | None = None
     presentation: str | None = None
     # Expiry-reminder settings (migration 0168, spec §1 Settings).
     # `expiry_reminder_days` NULL = the instance default, 0 = off, 1-365 an

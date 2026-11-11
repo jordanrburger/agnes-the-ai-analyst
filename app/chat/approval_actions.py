@@ -38,6 +38,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
 logger = logging.getLogger(__name__)
 
 #: Header copy for an action card, replacing the engine's "This tool is not
@@ -115,6 +117,24 @@ def _yes_no(value: Any) -> str | None:
     if isinstance(value, bool):
         return "Yes" if value else "No"
     return None
+
+
+def _as_bool(value: Any) -> bool | None:
+    if value is None:
+        return None
+    try:
+        return TypeAdapter(bool).validate_python(value)
+    except ValidationError:
+        return None
+
+
+def _as_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return TypeAdapter(int).validate_python(value)
+    except ValidationError:
+        return None
 
 
 def _list(value: Any) -> list[str]:
@@ -618,29 +638,37 @@ _DATA_MODE = {
 }
 
 
+_DATA_SETTING_NAMES = (
+    "data_mode",
+    "data_identity_user_id",
+    "refresh_min_interval_s",
+    "remote_allowed",
+    "public_snapshot_allowed",
+)
+
+
 def _data_settings(ctx: _Ctx) -> None:
     _resolve(ctx)
-    names = (
-        "data_mode",
-        "data_identity_user_id",
-        "refresh_min_interval_s",
-        "remote_allowed",
-        "public_snapshot_allowed",
-    )
-    changing = any(ctx.has(n) for n in names)
+    changing = any(ctx.has(n) for n in _DATA_SETTING_NAMES)
     ctx.strong("change the live-data settings" if changing else "read the live-data settings")
     ctx.text(" of ")
     ctx.target()
-    mode = ctx.get("data_mode")
+    _data_settings_facts(ctx, ctx.get, "Live data")
+
+
+def _data_settings_facts(ctx: _Ctx, get: Callable[[str], Any], mode_label: str) -> None:
+    mode = get("data_mode")
     if mode is not None:
-        ctx.fact("Live data", _pick(_DATA_MODE, mode) or _raw(mode))
-    ctx.fact("Queries run as", _user_label(ctx, ctx.get("data_identity_user_id")))
-    interval = _int(ctx.get("refresh_min_interval_s"))
+        ctx.fact(mode_label, _pick(_DATA_MODE, mode) or _raw(mode))
+    ctx.fact("Queries run as", _user_label(ctx, get("data_identity_user_id")))
+    interval = _as_int(get("refresh_min_interval_s"))
     if interval is not None:
         ctx.fact("Minimum time between refreshes", _duration(interval))
-    ctx.fact("May query tables that aren't stored on this server", _yes_no(ctx.get("remote_allowed")))
-    ctx.fact("People on the public link see the data", _yes_no(ctx.get("public_snapshot_allowed")))
-    if ctx.args.get("public_snapshot_allowed") is True:
+    remote = _as_bool(get("remote_allowed"))
+    ctx.fact("May query tables that aren't stored on this server", None if remote is None else _yes_no(remote))
+    public = _as_bool(get("public_snapshot_allowed"))
+    ctx.fact("People on the public link see the data", None if public is None else _yes_no(public))
+    if public is True:
         ctx.warn("People who open the public link without signing in will see this data.")
 
 
@@ -1208,6 +1236,17 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    settings = ctx.get("data_settings")
+    if isinstance(settings, str):
+        try:
+            settings = json.loads(settings)
+        except ValueError:
+            settings = None
+    if isinstance(settings, dict) and settings:
+        _data_settings_facts(ctx, settings.get, "Live data runs")
+        for key in sorted(set(settings) - set(_DATA_SETTING_NAMES), key=str):
+            ctx.fact(f"Not a live-data setting: {key}", _raw(settings[key]))
+            ctx.refuse(f"{key} is not a live-data setting, so the create will be refused")
     declared = ctx.get("actions")
     if isinstance(declared, list) and declared:
         for position, action in enumerate(declared[:8], start=1):

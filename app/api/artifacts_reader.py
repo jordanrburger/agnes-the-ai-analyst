@@ -833,10 +833,11 @@ def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
 
 
 def _anonymous_may_read(artifact: dict) -> bool:
+    from app.artifacts.access import public_link_active
     from app.instance_config import artifacts_config
 
     return (
-        artifact.get("visibility") == "public"
+        public_link_active(artifact)
         and artifacts_config().get("external_access") != "deny"
         and not password_active(artifact)
         and artifact.get("status") != "trashed"
