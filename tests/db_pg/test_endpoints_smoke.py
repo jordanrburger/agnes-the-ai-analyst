@@ -1152,7 +1152,10 @@ class TestArtifactOwnershipTransferSmoke:
                 assert r.status_code == 501, (path, r.text)
                 assert r.json()["error"] == "requires_postgres_backend"
             return
-        assert c.get("/api/me/artifact-ownership-transfers", headers=owner).json() == {"items": []}
+        assert c.get("/api/me/artifact-ownership-transfers", headers=owner).json() == {
+            "items": [],
+            "has_more": False,
+        }
         assert c.get("/api/artifacts/x/ownership-transfer", headers=owner).json() is None
         assert (
             c.post("/api/artifacts/x/ownership-transfer", json={"to_email": "a@test.com"}, headers=owner).status_code

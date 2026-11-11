@@ -250,7 +250,11 @@ def present(row: dict, viewer: Any = None) -> dict:
     sender = users.get_by_id(row["from_user_id"])
     receiver = users.get_by_id(row["to_user_id"])
     title = (artifact or {}).get("title")
-    if row["status"] != "pending" and not (artifact and viewer is not None and _can_read(viewer, artifact)):
+    current = _transfers().get(row["id"])
+    still_pending = current is not None and current["status"] == "pending"
+    if row["status"] == "pending" and not still_pending:
+        row = current or row
+    if not still_pending and not (artifact and viewer is not None and _can_read(viewer, artifact)):
         title = None
     return {
         "id": row["id"],

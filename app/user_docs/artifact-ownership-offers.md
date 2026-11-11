@@ -22,8 +22,7 @@ In the web app, open the artifact's sharing and choose **Transfer ownership**. F
 agnes artifact transfer offer <artifact> --to colleague@example.com --message "You run this report now"
 ```
 
-In chat, ask Agnes to offer it; the card asks you to confirm first. The note is optional and at most
-1000 characters.
+The note is optional and at most 1000 characters.
 
 The person you offer it to is told in their Inbox, by email and in chat. They see the artifact's
 title, your name, your note and the date, even if they cannot open the artifact today. They do not see

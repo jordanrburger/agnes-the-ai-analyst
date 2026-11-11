@@ -587,28 +587,6 @@ def _sync_owned_agent_declines(user_id: str) -> None:
         logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
 
 
-def _pending_offer_ids_for(user_id: str) -> list[str]:
-    try:
-        from src.repositories import artifact_ownership_transfers_repo
-
-        repo = artifact_ownership_transfers_repo()
-        return [
-            row["id"]
-            for row in repo.list_pending(to_user_id=user_id, limit=1000)
-            + repo.list_pending(from_user_id=user_id, limit=1000)
-        ]
-    except Exception:
-        return []
-
-
-def _settle_deleted_offers(offer_ids: list[str]) -> None:
-    if not offer_ids:
-        return
-    from src.artifacts.ownership_offers import settle_closed
-
-    settle_closed(list(dict.fromkeys(offer_ids)), "deactivated")
-
-
 def _cancel_ownership_offers(user_id: str) -> None:
     try:
         from src.artifacts.ownership_offers import cancel_for_user
@@ -864,9 +842,8 @@ async def delete_user(
     if sync_group_count:
         sync_groups.delete_all_for_owner(target["id"], user["id"])
     try:
-        offer_ids = _pending_offer_ids_for(user_id)
+        _cancel_ownership_offers(user_id)
         repo.delete(user_id)
-        _settle_deleted_offers(offer_ids)
     except sa_exc.IntegrityError:
         owned = _owned_content(target["id"])
         if not owned:

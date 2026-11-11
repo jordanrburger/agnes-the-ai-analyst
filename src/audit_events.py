@@ -4652,8 +4652,9 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.ownership.offer_accept": AuditEvent(
         "artifact.ownership.offer_accept",
         "mutation",
-        "The person an artifact was offered to accepted it (written once; a repeated accept by the same person does "
-        "not write it again, and a refused attempt is recorded by the audit fallback with the response status).",
+        "The person an artifact was offered to accepted it, or called accept again: a same-actor replay is logged "
+        "again as offer_accept with status 200 (and a refused attempt with its error status) by the audit fallback, "
+        "but no second artifact.ownership.transfer row is written.",
     ),
     "artifact.ownership.offer_decline": AuditEvent(
         "artifact.ownership.offer_decline",

@@ -215,6 +215,7 @@ def notify_blocked(transfer_id: str) -> None:
 
 def _notify_blocked(transfer_id: str) -> None:
     from app.notifications import publish_notification
+    from src.artifacts.ownership_offers import resolve_offer_notice
     from src.repositories import artifact_ownership_transfers_repo, artifacts_repo
 
     row = artifact_ownership_transfers_repo().get(transfer_id)
@@ -237,3 +238,6 @@ def _notify_blocked(transfer_id: str) -> None:
             "target_id": transfer_id,
         },
     )
+    current = artifact_ownership_transfers_repo().get(transfer_id)
+    if current is None or current["status"] != "pending":
+        resolve_offer_notice(transfer_id, "No longer open", None)

@@ -227,7 +227,7 @@ def test_trash_closes_the_offer_for_good_and_restore_does_not_reopen_it(env):
     assert row["status"] == "cancelled" and row["close_reason"] == "trashed"
     assert c.post(f"/api/artifacts/{env['pid']}/restore", headers=env["h"]["owner"]).status_code == 200
     assert _error(_act(env, "accept", tid, "bob1")) == "transfer_closed"
-    assert c.get("/api/me/artifact-ownership-transfers", headers=env["h"]["bob1"]).json() == {"items": []}
+    assert c.get("/api/me/artifact-ownership-transfers", headers=env["h"]["bob1"]).json() == {"items": [], "has_more": False}
     assert len(_audit(env, "artifact.ownership.offer_close")) == 1
 
 
@@ -459,7 +459,7 @@ def test_declining_keeps_the_owner_and_tells_them(env):
     assert env["repo"].get(env["pid"])["owner_user_id"] == env["owner"]
     assert env["calls"]["outcome"] == [tid]
     listed = env["c"].get("/api/me/artifact-ownership-transfers?direction=outgoing", headers=env["h"]["owner"])
-    assert listed.json() == {"items": []}
+    assert listed.json() == {"items": [], "has_more": False}
 
 
 def test_a_public_artifact_gives_the_target_no_link_and_not_open(env):
