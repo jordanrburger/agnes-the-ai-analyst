@@ -20,9 +20,9 @@ const PREDATES_THE_GUARD = new Set([
 
 const DECIDED: Record<string, string> = {
   'routes/people/index.tsx':
-    'D72: People keeps its section tabs (People, Units, Reporting lines) and its views (Everyone, My unit, Leads, Agents), as the approved People design draws them.',
-  'routes/people/reporting-lines.tsx':
-    'D72: Reporting lines keeps the People section tabs and its views (People, People and agents).',
+    'D72: People opens on its reporting lines with the section tabs (Reporting lines, People, Units) and its views (People, People and agents).',
+  'routes/people/list.tsx':
+    'D72: The People list keeps the section tabs and its views (Everyone, My unit, Leads, Agents), as the approved People design draws them.',
 }
 
 const withBoth = () =>

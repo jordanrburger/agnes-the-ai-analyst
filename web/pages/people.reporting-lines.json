@@ -5,11 +5,13 @@
   },
   "route": {
     "spa": true,
-    "title": "Reporting lines",
+    "title": "People",
     "chrome": "app",
     "admin": false,
     "guard": "people",
     "sheet": true
   },
-  "gate": {}
+  "gate": {
+    "skip": "Retired: the route only redirects to /people, which now opens on the reporting lines, keeping ?from and ?show. /people is gated directly."
+  }
 }

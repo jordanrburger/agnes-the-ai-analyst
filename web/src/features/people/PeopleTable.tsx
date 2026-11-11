@@ -26,8 +26,10 @@ import {
   type RowChip,
 } from './model'
 
-export function rowHref(row: PeopleSearchRow): string {
-  return row.kind === 'agent' ? agentHref(row.key) : personHref(row.email ?? row.key)
+export function rowHref(row: PeopleSearchRow, back?: string): string {
+  if (row.kind === 'agent') return agentHref(row.key)
+  const href = personHref(row.email ?? row.key)
+  return back ? `${href}?back=${encodeURIComponent(back)}` : href
 }
 
 export function PersonFace({
@@ -138,8 +140,8 @@ function agentMeta(row: PeopleSearchRow): ReactNode {
   )
 }
 
-function NameCell({ row }: { row: PeopleSearchRow }) {
-  const href = rowHref(row)
+function NameCell({ row, back }: { row: PeopleSearchRow; back?: string }) {
+  const href = rowHref(row, back)
   if (row.kind === 'agent') {
     return (
       <ResourceName
@@ -167,12 +169,12 @@ function ReportsTo({ row }: { row: PeopleSearchRow }) {
   return row.manager ? <>{personName(row.manager)}</> : null
 }
 
-export function peopleColumns(): Column<PeopleSearchRow>[] {
+export function peopleColumns(back?: string): Column<PeopleSearchRow>[] {
   return [
     {
       id: 'person',
       header: 'Person',
-      cell: (row) => <NameCell row={row} />,
+      cell: (row) => <NameCell row={row} back={back} />,
     },
     {
       id: 'answers_for',

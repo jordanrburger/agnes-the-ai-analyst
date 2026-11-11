@@ -17,19 +17,20 @@ an admin from the system that knows the organization, usually HR. A person the
 import does not know appears as **Not in the directory**: they have a card, but
 no unit and no manager.
 
-## People, Units and Reporting lines
+## Reporting lines, People and Units
 
-Three tabs sit under the page title. **People** is the list of everyone.
-**Units** lists the company's units beside the one you open, with **Find a
-unit** above them and **Not in the directory** at the end for the accounts the
-directory does not know yet. **Reporting lines** shows who reports to whom as a
-tree of cards from the top; **Show their reporting line** in the ⋯ of a lead's
-card starts it from them, and **From the top** goes back. **Expand all** and
-**Collapse all** open or close every branch, and the **People and agents** view adds
-each agent under the person who answers for it and each agent-led unit under
-the agent that leads it. A card opens the person's page; a wrong line is fixed
-with **Report a correction** there. **My card** in the header opens your own
-card.
+Three tabs sit under the page title. **Reporting lines** is what opening
+People shows: who reports to whom as a tree of cards from the top. **Show their
+reporting line** in the ⋯ of a lead's card starts it from them, and **From the
+top** goes back. **Expand all** and **Collapse all** open or close every branch,
+and the **People and agents** view adds each agent under the person who answers
+for it and each agent-led unit under the agent that leads it. A card opens the
+person's page; a wrong line is fixed with **Report a correction** there.
+**People** is the list of everyone, with search and the Everyone, My unit,
+Leads and Agents views. **Units** lists the company's units beside the one you
+open, with **Find a unit** above them and **Not in the directory** at the end
+for the accounts the directory does not know yet. **My card** in the header
+opens your own card.
 
 ## Finding someone
 

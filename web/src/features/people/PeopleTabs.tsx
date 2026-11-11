@@ -1,14 +1,16 @@
 import { useNavigate } from '@tanstack/react-router'
 import { SectionTabs, type SectionTab } from '../../patterns'
 
-export type PeopleTab = 'people' | 'units' | 'reporting-lines'
+export type PeopleTab = 'reporting-lines' | 'people' | 'units'
 
-export const REPORTING_LINES_PATH = '/people/reporting-lines'
+export const REPORTING_LINES_PATH = '/people'
+
+export const PEOPLE_LIST_PATH = '/people/list'
 
 const TABS: readonly { id: PeopleTab; label: string; href: string }[] = [
-  { id: 'people', label: 'People', href: '/people' },
-  { id: 'units', label: 'Units', href: '/people/units' },
   { id: 'reporting-lines', label: 'Reporting lines', href: REPORTING_LINES_PATH },
+  { id: 'people', label: 'People', href: PEOPLE_LIST_PATH },
+  { id: 'units', label: 'Units', href: '/people/units' },
 ]
 
 export function PeopleTabs({ active }: { active: PeopleTab }) {

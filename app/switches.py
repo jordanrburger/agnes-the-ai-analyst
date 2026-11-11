@@ -3308,8 +3308,8 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The People section: `/people` to find a colleague by name, title, unit or responsibility, a "
-            "person's card, the units as a list or a tree of people and agents, and `/admin/directory`. "
+            "The People section: `/people` opening on the reporting lines, `/people/list` to find a colleague by "
+            "name, title, unit or responsibility, a person's card, the units as a list or a tree of people and agents, and `/admin/directory`. "
             "Adds `GET /api/directory/people|units`, Job Descriptions (`/api/directory/me/job-description`, "
             "`agnes directory job-description`, the MCP tool `directory_job_description_set`), an agent's "
             "place (parent agent, unit, backup) through Settings Changes, and correction reports and "

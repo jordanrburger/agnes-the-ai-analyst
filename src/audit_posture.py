@@ -2816,6 +2816,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/directory/me/capabilities": "capability.mine_read",
     "GET /api/v1/capability-evidence/{evidence_key}": "capability_evidence.read",
     "GET /people": "exempt:ui_support",
+    "GET /people/list": "exempt:ui_support",
     "GET /people/units": "exempt:ui_support",
     "GET /people/reporting-lines": "exempt:ui_support",
     "GET /people/{id}": "exempt:ui_support",

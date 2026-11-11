@@ -1,169 +1,91 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { useMemo } from 'react'
-import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
-import { useUrlSearchTerm } from '../../patterns/listState'
-import { PEOPLE_PAGE, peopleApi, peopleKey, unitsKey } from '../../features/people/api'
+import { createFileRoute, defaultStringifySearch, redirect } from '@tanstack/react-router'
+import { IndexPage, ViewTabs } from '../../patterns'
 import {
-  ACCOUNTS_ONLY,
-  AccountsOnlyNote,
-  PEOPLE_SUBTITLE,
-  emptyMessage,
-  emptyAdminAction,
-  peopleFacets,
-  PEOPLE_VIEWS,
-  peopleViewHref,
-  viewCount,
-  type PeopleSearch,
-} from '../../features/people/PeopleIndex'
-import { peopleColumns, rowHref } from '../../features/people/PeopleTable'
-import { PeopleTabs } from '../../features/people/PeopleTabs'
-import { personHref, type PeopleSearchRow } from '../../features/people/model'
+  PEOPLE_LIST_PATH,
+  PeopleTabs,
+  REPORTING_LINES_PATH,
+} from '../../features/people/PeopleTabs'
+import { ReportingTree } from '../../features/people/ReportingTree'
+import { personHref } from '../../features/people/model'
 
-const VIEWS = ['my_unit', 'leads', 'agents'] as const
+type ReportingLinesSearch = { from?: string; show?: 'agents' }
 
-function validateSearch(raw: Record<string, unknown>): PeopleSearch {
-  const view = VIEWS.find((value) => value === raw.view)
-  const text = (value: unknown) =>
-    typeof value === 'string' && value.trim() !== '' ? value : undefined
-  const agents = raw.agents === true || raw.agents === 'true' || raw.agents === '1'
+function validateSearch(raw: Record<string, unknown>): ReportingLinesSearch {
+  const from = typeof raw.from === 'string' && raw.from.trim() !== '' ? raw.from : undefined
   return {
-    ...(text(raw.q) && { q: text(raw.q) }),
-    ...(view && { view }),
-    ...(text(raw.unit) && { unit: text(raw.unit) }),
-    ...(agents && { agents: true }),
+    ...(from && { from }),
+    ...(raw.show === 'agents' && { show: 'agents' as const }),
   }
 }
 
+const LIST_KEYS = ['q', 'view', 'unit', 'agents'] as const
+
 export const Route = createFileRoute('/people/')({
   validateSearch,
+  beforeLoad: ({ location }) => {
+    const raw = location.search as Record<string, unknown>
+    if (!LIST_KEYS.some((key) => raw[key] !== undefined)) return
+    throw redirect({
+      href:
+        PEOPLE_LIST_PATH +
+        defaultStringifySearch(
+          Object.fromEntries(
+            LIST_KEYS.filter((key) => raw[key] !== undefined).map((key) => [key, raw[key]]),
+          ),
+        ),
+      replace: true,
+    })
+  },
   component: PeopleRoute,
 })
 
+function showHref(search: ReportingLinesSearch, show: 'people' | 'agents'): string {
+  return (
+    REPORTING_LINES_PATH +
+    defaultStringifySearch({ ...search, show: show === 'agents' ? 'agents' : undefined })
+  )
+}
+
 function PeopleRoute() {
   const { bootstrap } = Route.useRouteContext()
-  const routed = Route.useSearch()
-  const search = useMemo(() => validateSearch(routed), [routed])
+  const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const { term, setTerm } = useUrlSearchTerm()
-  const isAdmin = bootstrap.user.is_admin
-
-  const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units })
-  const query = {
-    q: search.q,
-    view: search.view,
-    unit: search.unit,
-    includeAgents: search.agents === true || search.view === 'agents',
-  }
-  const list = useInfiniteQuery({
-    queryKey: peopleKey(query),
-    queryFn: ({ pageParam }) => peopleApi.search({ ...query, offset: pageParam }),
-    initialPageParam: 0,
-    getNextPageParam: (last) =>
-      last.offset + last.items.length < last.total ? last.offset + PEOPLE_PAGE : undefined,
-  })
-  const first = list.data?.pages[0]
-  const directoryEmpty = first?.directory_empty === true
-  const unavailable = first?.view_unavailable ?? null
-  const rows = useMemo<PeopleSearchRow[] | undefined>(
-    () => list.data?.pages.flatMap((page) => page.items),
-    [list.data],
-  )
-  const nobody =
-    directoryEmpty && rows?.length === 0 && !search.q && !search.unit && search.agents !== true
-  const facets = peopleFacets(units.data?.units ?? [], search)
-  const open = (row: PeopleSearchRow) => void navigate({ href: rowHref(row) })
-  const setSelection = (next: FacetSelection) =>
+  const set = (next: Partial<ReportingLinesSearch>) =>
     void navigate({
-      resetScroll: false,
+      search: (prev) => ({ ...prev, ...next }),
       replace: true,
-      search: (prev) => ({
-        ...prev,
-        unit: next.unit?.[0] ?? undefined,
-        agents: (next.agents ?? []).length > 0 ? true : undefined,
-      }),
+      resetScroll: false,
     })
-
   return (
     <IndexPage
       header={{
         title: 'People',
-        subtitle: directoryEmpty && !isAdmin && !nobody ? ACCOUNTS_ONLY : PEOPLE_SUBTITLE,
-        count: nobody ? undefined : 'auto',
+        subtitle:
+          'Who reports to whom, from one person down. An agent sits under the person who answers for it and may lead agents and a unit of its own; nobody reports to an agent.',
       }}
-      tabs={<PeopleTabs active="people" />}
       secondaryAction={
         bootstrap.user.email
           ? { label: 'My card', href: personHref(bootstrap.user.email) }
           : undefined
       }
-      notice={directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined}
+      tabs={<PeopleTabs active="reporting-lines" />}
       views={
-        directoryEmpty ? undefined : (
-          <ViewTabs
-            views={PEOPLE_VIEWS.map((view) => ({
-              id: view.id,
-              label: view.label,
-              href: peopleViewHref(search, view.id),
-              count: viewCount(first?.view_counts, view.id),
-            }))}
-            activeId={search.view ?? 'everyone'}
-            onSelect={(id) =>
-              void navigate({
-                resetScroll: false,
-                search: (prev) => ({
-                  ...prev,
-                  view: VIEWS.find((value) => value === id),
-                }),
-              })
-            }
-          />
-        )
+        <ViewTabs
+          views={[
+            { id: 'people', label: 'People', href: showHref(search, 'people') },
+            { id: 'agents', label: 'People and agents', href: showHref(search, 'agents') },
+          ]}
+          activeId={search.show ?? 'people'}
+          onSelect={(id) => set({ show: id === 'agents' ? 'agents' : undefined })}
+        />
       }
-      chrome={nobody ? 'none' : undefined}
-      search={{
-        label: 'Search people',
-        placeholder: 'Search by name, title, unit or responsibility',
-        value: term,
-        onChange: setTerm,
-        server: true,
-      }}
-      facets={{
-        label: 'Filter people',
-        list: facets.list,
-        selection: facets.selection,
-        onChange: setSelection,
-      }}
-      query={{
-        data: rows,
-        isPending: list.isPending,
-        isError: list.isError,
-        error: list.error,
-        refetch: () => void list.refetch(),
-        total: nobody ? undefined : first?.total,
-        truncated: list.hasNextPage,
-        more: list.hasNextPage
-          ? {
-              busy: list.isFetchingNextPage,
-              auto: false,
-              error: list.isFetchNextPageError,
-              onLoad: () => void list.fetchNextPage(),
-            }
-          : undefined,
-      }}
-      body={{
-        columns: peopleColumns(),
-        rowKey: (row: PeopleSearchRow) => `${row.kind}:${row.key}`,
-        onRowActivate: open,
-        sharedCells: true,
-        emptyAction: directoryEmpty && isAdmin ? emptyAdminAction() : undefined,
-        messages: {
-          loading: 'Loading people…',
-          empty: emptyMessage({ directoryEmpty, unavailable }),
-          nothingFound: 'Nobody matches.',
-          failed: 'People could not be loaded.',
-        },
-      }}
+      sections={
+        <ReportingTree
+          show={search.show ?? 'people'}
+          from={search.from}
+          onFrom={(from) => set({ from })}
+        />
+      }
     />
   )
 }

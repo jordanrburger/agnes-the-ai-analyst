@@ -18,7 +18,7 @@ export interface PeopleSearch {
   agents?: true
 }
 
-export const PEOPLE_PATH = '/people'
+export const PEOPLE_PATH = '/people/list'
 
 export const PEOPLE_SUBTITLE =
   'Who is who, who reports to whom and what each person answers for. Someone the directory does not know yet reads “Not in the directory”.'
