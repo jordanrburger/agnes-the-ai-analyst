@@ -466,21 +466,26 @@ async def _send_or_explain(app: Any, activity: TeamsActivity, make_send: Callabl
     try:
         await send_retrying_claim_busy(app, make_send)
         return True
-    except ChatShuttingDown:
-        await _tell(activity, chat_unavailable_message())
-        return False
-    except ConcurrencyCapHit:
-        await _tell(activity, at_capacity_message())
-        return False
-    except SessionRuntimeUnavailable as exc:
-        await _tell(activity, str(exc))
-        return False
-    except RuntimeError as exc:
-        message = sender_limit_message(str(exc), activity)
+    except (ChatShuttingDown, ConcurrencyCapHit, SessionRuntimeUnavailable, RuntimeError) as exc:
+        message = refusal_message(exc, activity)
         if message is None:
             raise
         await _tell(activity, message)
         return False
+
+
+def refusal_message(exc: BaseException, activity: TeamsActivity) -> str | None:
+    from app.chat.manager import ChatShuttingDown, ConcurrencyCapHit, SessionRuntimeUnavailable
+
+    if isinstance(exc, ChatShuttingDown):
+        return chat_unavailable_message()
+    if isinstance(exc, ConcurrencyCapHit):
+        return at_capacity_message()
+    if isinstance(exc, SessionRuntimeUnavailable):
+        return str(exc)
+    if isinstance(exc, RuntimeError):
+        return sender_limit_message(str(exc), activity)
+    return None
 
 
 def _thread_sessions(conversation_id: str) -> list[Any]:
@@ -553,12 +558,22 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: s
         web_base=get_public_url() or "",
         brand=get_instance_brand(),
     )
-    attach = schedule(mgr.attach(chat_id, sink))
+    failures: list[BaseException] = []
+    attach = schedule(_attach(mgr, chat_id, sink, failures))
     if not await _seated(mgr, chat_id, sink, attach):
         await sink.close()
-        await _tell(activity, starting_message(get_instance_brand()))
+        refusal = refusal_message(failures[0], activity) if failures else None
+        await _tell(activity, refusal or starting_message(get_instance_brand()))
         return None
     return sink
+
+
+async def _attach(mgr: Any, chat_id: str, sink: TeamsSinkBridge, failures: list[BaseException]) -> None:
+    try:
+        await mgr.attach(chat_id, sink)
+    except Exception as exc:
+        failures.append(exc)
+        raise
 
 
 async def _seated(mgr: Any, chat_id: str, sink: TeamsSinkBridge, attach: asyncio.Task[None]) -> bool:

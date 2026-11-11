@@ -1305,6 +1305,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/deactivated-owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deactivated Owners
+         * @description Deactivated people who still own at least one artifact, newest
+         *     deactivation first, with how many. Trashed and importing artifacts are not
+         *     counted. ``can_reassign`` is false for an owner only a super admin may move.
+         *     Page with ``next_cursor``.
+         */
+        get: operations["deactivated_owners_api_admin_artifacts_deactivated_owners_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/gc": {
         parameters: {
             query?: never;
@@ -1333,6 +1356,59 @@ export interface paths {
          *     when the switch is off.
          */
         post: operations["trigger_artifacts_gc_api_admin_artifacts_gc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/owned-by/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Owned By
+         * @description The artifacts one person owns (any account, active or not), ordered by
+         *     id, with the warnings a handover to someone else would raise.
+         *     ``warning_counts`` covers every readable artifact the person owns, not just
+         *     this page. An artifact the caller cannot read is listed by id only
+         *     (``details_hidden``) and counted in ``hidden_count``. Page with
+         *     ``next_cursor``.
+         */
+        get: operations["owned_by_api_admin_artifacts_owned_by__user_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reassign
+         * @description Move artifacts from one person to another owner, one artifact at a time.
+         *
+         *     Give ``artifact_ids`` (1 to 100) to move exactly those, or leave it out to
+         *     drain: the next up to 100 artifacts the source still owns, after the
+         *     ``after`` cursor, in id order; continue with ``next_after`` until it is
+         *     null. Answers ``200`` with a per-artifact outcome even when some failed.
+         *     A retry of explicit ids reports the moved ones as ``already_owned`` without
+         *     writing again; a retried drain selects only what the source still owns.
+         *     The request stops starting new artifacts once its time budget is used.
+         */
+        post: operations["reassign_api_admin_artifacts_reassign_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17708,6 +17784,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Model Choices
+         * @description The models a person may choose for a conversation, and how long a provider keeps a conversation cached.
+         */
+        get: operations["list_model_choices_api_chat_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/overview": {
         parameters: {
             query?: never;
@@ -18187,6 +18283,26 @@ export interface paths {
          */
         get: operations["list_messages_api_chat_sessions__chat_id__messages_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Session Model
+         * @description Choose the model of one of the caller's conversations, or clear the choice with ``null``.
+         */
+        put: operations["set_session_model_api_chat_sessions__chat_id__model_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -50295,6 +50411,16 @@ export interface components {
             /** Seen At */
             seen_at: string;
         };
+        /**
+         * ChatModelChoices
+         * @description ``GET /api/chat/models``: the models a person may choose for a conversation.
+         */
+        ChatModelChoices: {
+            /** Cache Seconds */
+            cache_seconds: number;
+            /** Models */
+            models: string[];
+        };
         /** ChatOut */
         ChatOut: {
             /**
@@ -50458,6 +50584,8 @@ export interface components {
             agent_is_default: boolean;
             /** Agent Label */
             agent_label: string;
+            /** Agent Model */
+            agent_model?: string | null;
             /** Agent Name */
             agent_name?: string | null;
             /** Agent Thread */
@@ -50477,6 +50605,8 @@ export interface components {
             memory_off: boolean;
             /** Message Count */
             message_count?: number | null;
+            /** Model */
+            model?: string | null;
             /** Paused */
             paused: boolean;
             /** Pinned */
@@ -53579,6 +53709,8 @@ export interface components {
              * @default false
              */
             memory_off: boolean;
+            /** Model */
+            model?: string | null;
             preview_skill?: components["schemas"]["PreviewSkill"] | null;
             /** Profile */
             profile?: string | null;
@@ -55770,6 +55902,27 @@ export interface components {
             current_job_id?: string | null;
             /** Url Redacted */
             url_redacted?: string | null;
+        };
+        /** DeactivatedOwnerOut */
+        DeactivatedOwnerOut: {
+            /** Artifact Count */
+            artifact_count: number;
+            /** Can Reassign */
+            can_reassign: boolean;
+            owner: components["schemas"]["OwnerOut"];
+        };
+        /** DeactivatedOwnersResponse */
+        DeactivatedOwnersResponse: {
+            /** Data */
+            data: components["schemas"]["DeactivatedOwnerOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Total Artifacts */
+            total_artifacts: number;
+            /** Total Owners */
+            total_owners: number;
         };
         /** DecisionBody */
         DecisionBody: {
@@ -71155,6 +71308,49 @@ export interface components {
             /** Tone */
             tone?: string | null;
         };
+        /** OwnedArtifactOut */
+        OwnedArtifactOut: {
+            /** Data Mode */
+            data_mode?: string | null;
+            /**
+             * Details Hidden
+             * @default false
+             */
+            details_hidden: boolean;
+            /** Id */
+            id: string;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /**
+             * Title Hidden
+             * @default false
+             */
+            title_hidden: boolean;
+            /** Warnings */
+            warnings?: components["schemas"]["WarningOut"][] | null;
+        };
+        /** OwnedByResponse */
+        OwnedByResponse: {
+            /** Artifact Count */
+            artifact_count: number;
+            /** Can Reassign */
+            can_reassign: boolean;
+            /** Data */
+            data: components["schemas"]["OwnedArtifactOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Hidden Count */
+            hidden_count: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            owner: components["schemas"]["OwnerOut"];
+            /** Warning Counts */
+            warning_counts: {
+                [key: string]: number;
+            };
+        };
         /** OwnerAssignment */
         OwnerAssignment: {
             /**
@@ -71181,6 +71377,19 @@ export interface components {
             entity_count: number;
             /** User Id */
             user_id: string;
+        };
+        /** OwnerOut */
+        OwnerOut: {
+            /** Active */
+            active?: boolean | null;
+            /** Deactivated At */
+            deactivated_at?: string | null;
+            /** Email */
+            email?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
         };
         /** OwnerRef */
         OwnerRef: {
@@ -73955,6 +74164,63 @@ export interface components {
         ReasonBody: {
             /** Reason */
             reason?: string | null;
+        };
+        /** ReassignBody */
+        ReassignBody: {
+            /** After */
+            after?: string | null;
+            /** Artifact Ids */
+            artifact_ids?: string[] | null;
+            /** From User Id */
+            from_user_id: string;
+            /** New Owner User Id */
+            new_owner_user_id: string;
+        };
+        /** ReassignResponse */
+        ReassignResponse: {
+            /** Already Owned */
+            already_owned: number;
+            /** Failed */
+            failed: number;
+            /** Moved */
+            moved: number;
+            /** Next After */
+            next_after?: string | null;
+            /** Remaining Owned */
+            remaining_owned: number;
+            /** Results */
+            results: components["schemas"]["ReassignResultOut"][];
+            /** Skipped */
+            skipped: number;
+        };
+        /** ReassignResultOut */
+        ReassignResultOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Details Hidden
+             * @default false
+             */
+            details_hidden: boolean;
+            /** Error */
+            error?: {
+                [key: string]: unknown;
+            } | null;
+            /** Outcome */
+            outcome: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Title Hidden
+             * @default false
+             */
+            title_hidden: boolean;
+            /** Warnings */
+            warnings?: components["schemas"]["WarningOut"][] | null;
+            /** Workflow Handover */
+            workflow_handover?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ReattachRequest */
         ReattachRequest: {
@@ -79519,6 +79785,21 @@ export interface components {
             reply_to_message_id?: string | null;
             /** Seq */
             seq: number;
+        };
+        /** SessionModelBody */
+        SessionModelBody: {
+            /** Model */
+            model?: string | null;
+        };
+        /**
+         * SessionModelResponse
+         * @description ``PUT /api/chat/sessions/{chat_id}/model``: the conversation's chosen model, ``null`` for none.
+         */
+        SessionModelResponse: {
+            /** Id */
+            id: string;
+            /** Model */
+            model?: string | null;
         };
         /** SessionOut */
         SessionOut: {
@@ -87511,6 +87792,13 @@ export interface components {
             /** Task */
             task: string | null;
         };
+        /** WarningOut */
+        WarningOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
         /**
          * WatchChannel
          * @description A watch channel without its signing key; ``secret`` only on create.
@@ -91774,6 +92062,54 @@ export interface operations {
             };
         };
     };
+    deactivated_owners_api_admin_artifacts_deactivated_owners_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeactivatedOwnersResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     trigger_artifacts_gc_api_admin_artifacts_gc_post: {
         parameters: {
             query?: never;
@@ -91792,6 +92128,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactsGcResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    owned_by_api_admin_artifacts_owned_by__user_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedByResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reassign_api_admin_artifacts_reassign_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReassignBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReassignResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -127347,6 +127782,51 @@ export interface operations {
             };
         };
     };
+    list_model_choices_api_chat_models_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatModelChoices"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_chats_overview_api_chat_overview_get: {
         parameters: {
             query?: never;
@@ -128177,6 +128657,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatMessage"][] | components["schemas"]["MessagesPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_session_model_api_chat_sessions__chat_id__model_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionModelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionModelResponse"];
                 };
             };
             /** @description Not authenticated */

@@ -685,7 +685,7 @@ def copilot_runner_policy(
     agent_id: str | None, *, surface: str = "web", session_id: str | None = None, config: Any = None
 ) -> dict[str, Any]:
     from app.chat.copilot_policy import ANTHROPIC_WIRE, current_model_policy, current_routing_policy, purpose_for
-    from src.repositories import agents_repo
+    from src.repositories import agents_repo, chat_session_repo
 
     if session_id is not None and surface == Surface.API.value:
         from app.chat.copilot_background_runs import worker_policy
@@ -696,6 +696,10 @@ def copilot_runner_policy(
     repo = agents_repo()
     agent = repo.get_by_id(agent_id, include_managed=True) if agent_id else None
     pinned = agent.get("model") if agent and agent.get("deleted_at") is None else None
+    if agent and agent.get("deleted_at") is None and session_id is not None and surface == Surface.WEB.value:
+        from app.chat.copilot_choice import effective_agent
+
+        pinned = (effective_agent(agent, chat_session_repo().get_session(session_id), config) or {}).get("model")
     selected = current_model_policy(purpose=purpose_for(surface), pinned_model=pinned, config=config)
     policy: dict[str, Any] = selected.as_dict()
     automatic = current_routing_policy(config) if not pinned and selected.wire == ANTHROPIC_WIRE else None
@@ -6044,6 +6048,7 @@ class ChatManager:
             current_routing_policy,
             fast_conversation_allowed,
         )
+        from app.chat.copilot_choice import chosen_model
         from app.chat.copilot_providers import default_model
         from app.chat.copilot_routing import current_ready
         from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
@@ -6075,7 +6080,11 @@ class ChatManager:
             and current_routing_policy(self._config) is not None
         ):
             agent = agents_repo().get_by_id(session.agent_id, include_managed=True) if session.agent_id else None
-            if (agent is not None and agent.get("model")) or default_model(session.surface) is not None:
+            if (
+                (agent is not None and agent.get("model"))
+                or default_model(session.surface) is not None
+                or chosen_model(session, self._config) is not None
+            ):
                 return (session.relay_protocol_version or 0) >= RELAY_PROTOCOL_VERSION
             if session.relay_protocol_version != COPILOT_ROUTING_PROTOCOL_VERSION:
                 return False
@@ -9754,16 +9763,19 @@ class ChatManager:
             live.native_exec_fingerprint = current
 
     async def _leave_fast_conversation_for_fixed_model(self, live: LiveSession) -> None:
+        from app.chat.copilot_choice import chosen_model
         from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, claude_tiers
         from app.chat.copilot_providers import default_model
 
         if live.expected_runner_protocol != FAST_CONVERSATION_PROTOCOL_VERSION or not live.agent_id:
             return
         agent = await asyncio.to_thread(agents_repo().get_by_id, live.agent_id, include_managed=True)
+        row = await asyncio.to_thread(self._repo.get_session, live.chat_id)
         if (
             not (agent and agent.get("model"))
             and await asyncio.to_thread(default_model, live.surface) is None
             and await asyncio.to_thread(claude_tiers, self._config)
+            and await asyncio.to_thread(chosen_model, row, self._config) is None
         ):
             return
         logger.info("%s no longer runs on Claude's tiers; replacing its fast executor before this turn", live.chat_id)

@@ -667,6 +667,12 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin artifacts transfer",
         "admin_artifacts_transfer",
     ),
+    "/api/admin/artifacts/deactivated-owners": (
+        "admin artifacts deactivated-owners",
+        "admin_artifacts_deactivated_owners",
+    ),
+    "/api/admin/artifacts/owned-by/{user_id}": ("admin artifacts owned-by", "admin_artifacts_owned_by"),
+    "/api/admin/artifacts/reassign": ("admin artifacts reassign", "admin_artifacts_reassign"),
     "/api/design-systems/{ref}/versions": ("design-system version", "design_system_version_add"),
     "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
     "/api/design-systems/{ref}/versions/{number}": ("design-system delete", "design_system_delete"),
@@ -4925,6 +4931,15 @@ _EXEMPT: dict[str, str] = {
         "web chat history-panel affordance — hoists one of the caller's own "
         "conversations into the Pinned group in the rendered list; no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/chat/sessions/{chat_id}/model": (
+        "web chat composer affordance — holds one of the caller's own "
+        "conversations to a model the admin allowed; `agnes chat sessions "
+        "model` reaches it, and it has no MCP analogue"
+    ),
+    "/api/chat/models": (
+        "the list behind the web chat composer's model choice; `agnes chat "
+        "sessions model <id>` prints it, and it has no MCP analogue"
     ),
     "/api/chat/sessions/{chat_id}/title": (
         "web chat history-panel affordance — renames one of the caller's own "

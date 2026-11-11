@@ -721,6 +721,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
     "PUT /api/chat/sessions/{chat_id}/title": "chat.session.title_update",
+    "PUT /api/chat/sessions/{chat_id}/model": "chat.session.model_set",
     # -- app.api.chat_copresence -----------------------------------------------
     "POST /api/chat/{session_id}/fork": "chat.copresence.fork",
     "POST /api/chat/{session_id}/invite": "chat.copresence.invite",
@@ -1309,6 +1310,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.status",
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
+    "POST /api/admin/artifacts/reassign": "artifact.ownership.bulk_reassign",
     "POST /api/admin/artifacts/{artifact_id}/code-review": "artifact.code_review.override",
     # The automatic-summaries switch — one overlay leaf with its own route
     # because the `artifacts` section is not editable as a whole; the handler
@@ -2073,6 +2075,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}": "exempt:self",
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}/conversation": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    "GET /api/chat/models": "exempt:ui_support",
     "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
     # (TEAG-28) -- ownership-gated in the handler the same way as the
@@ -2709,6 +2712,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /api/admin/artifacts/usage": "artifact.usage",
+    "GET /api/admin/artifacts/deactivated-owners": "artifact.ownership.deactivated_owners",
+    "GET /api/admin/artifacts/owned-by/{user_id}": "artifact.ownership.owned_list",
     # The switch's state + the configured provider/model name (never a key).
     "GET /api/admin/artifacts/summaries": "exempt:ui_support",
     # The model picker's options: provider name and model ids, never a key.
@@ -3762,6 +3767,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "design_system_import_examples": "design_system.create",
     "admin_artifacts_usage": "artifact.usage",
     "admin_artifacts_transfer": "artifact.ownership.transfer",
+    "admin_artifacts_reassign": "artifact.ownership.bulk_reassign",
+    "admin_artifacts_owned_by": "artifact.ownership.owned_list",
+    "admin_artifacts_deactivated_owners": "artifact.ownership.deactivated_owners",
     "admin_agents_transfer": "agent.admin_transfer",
     # Readers' watches: the caller's own channels and watches.
     "artifact_webhook_test_url": "artifact.webhook.test_url",

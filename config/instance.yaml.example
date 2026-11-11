@@ -2629,6 +2629,9 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   handover:                         # bulk reassign of a leaver's artifacts; editable in
+#                                     # /admin/server-config, read per call
+#     request_budget_s: 20            # seconds one request keeps starting new artifacts
 #   engagement:                       # time and scroll on public links of artifacts with Access
 #                                     # analytics on; editable in /admin/server-config, read per call
 #     idle_seconds: 60                # no input for this long stops active time

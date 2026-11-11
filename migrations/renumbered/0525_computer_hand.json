@@ -2,7 +2,8 @@
   "apply": [
     "0524_sync_state_disk_wait",
     "0525_artifact_owner_transfers",
-    "0526_artifact_access_ends"
+    "0526_artifact_access_ends",
+    "0527_chat_session_model"
   ],
-  "stamp": "0528_computer_hand"
+  "stamp": "0529_computer_hand"
 }

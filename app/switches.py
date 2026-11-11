@@ -1450,6 +1450,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="copilot_model_choice",
+        purpose="rollout",
+        issue=7205,
+        introduced="2026-11-11",
+        config_keys=("features", "copilot_model_choice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person's model choice for a Copilot conversation. On, a web conversation on the Copilot chat "
+            "engine whose agent pins no model can be held to one of the models `chat.copilot.choice.models` "
+            "lists: `PUT /api/chat/sessions/{chat_id}/model` sets or clears the choice, `POST /api/chat/sessions` "
+            "takes it on creation, and `GET /api/chat/models` lists what may be chosen. A conversation with a "
+            "chosen model runs on it as one fixed model, like an agent that pins it, and the broker refuses its "
+            "model calls for any other model. A change is refused while a reply is in progress. Off: no model "
+            "can be chosen and a stored choice is ignored. Read on every call."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         purpose="rollout",
         introduced="2026-10-09",
@@ -1858,9 +1880,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="session_analysis_skill_proposals",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-10-21",
+        purpose="config",
         config_keys=("session_analysis", "skill_proposals", "enabled"),
         env_var="",
         kind="bool",
@@ -1873,14 +1893,13 @@ SWITCHES: tuple[Switch, ...] = (
             "Topic Finding whether its failures are procedural (how to do something) and, when they are, "
             "drafts a skill proposal for an admin to review on the Improvement page. A skill proposal is "
             "never applied in this release. Needs `session_analysis` on. Postgres-only. "
-            "One LLM call per finding, to the instance's configured provider. Off by default."
+            "One LLM call per finding, to the instance's configured provider. Off by default. A permanent "
+            "admin choice, because it spends on every finding."
         ),
     ),
     Switch(
         name="session_analysis_skill_apply",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-10-22",
+        purpose="config",
         config_keys=("session_analysis", "skill_proposals", "apply"),
         env_var="",
         kind="bool",
@@ -1895,7 +1914,7 @@ SWITCHES: tuple[Switch, ...] = (
             "skill and installed for the groups the admin picks, an update to a Store skill becomes a pending "
             "Store version, and an update to a curated-marketplace skill is handed to its maintainers. Never "
             "applied automatically. Needs `session_analysis_skill_proposals` and corporate memory checks. "
-            "Postgres-only. Off by default."
+            "Postgres-only. Off by default. A permanent admin choice, because an approval publishes to the Store."
         ),
     ),
     Switch(

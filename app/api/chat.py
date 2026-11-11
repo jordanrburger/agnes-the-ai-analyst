@@ -29,6 +29,7 @@ from app.api.chat_models import (
     ChatCost,
     ChatLanding,
     ChatMessage,
+    ChatModelChoices,
     ChatSessionRow,
     ChatSessionsPage,
     ChatSkillsCatalog,
@@ -40,6 +41,7 @@ from app.api.chat_models import (
     MessagesPage,
     NextActionRecorded,
     PrepareStarted,
+    SessionModelResponse,
     SessionRuntimeUnavailableError,
     StatusStreamTicket,
 )
@@ -350,6 +352,7 @@ class CreateSessionBody(BaseModel):
     #: wired to it, which is why agents could be configured but not used.
     agent_slug: str | None = None
     memory_off: bool = False
+    model: str | None = Field(default=None, max_length=128)
     attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
@@ -628,6 +631,12 @@ async def create_session(
         action_run = await asyncio.to_thread(_action_preview_for_create, body.action_preview, user, request)
         agent_slug = str(action_run["agent_id"])
     agent_id = _resolve_agent_id(agent_slug, user)
+    wanted = body.model.strip() if body.model else ""
+    chosen = (
+        await asyncio.to_thread(_checked_model_choice, wanted, agent_id=agent_id, surface=body.surface)
+        if wanted
+        else None
+    )
     carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
         s = await mgr.create_session(
@@ -649,9 +658,13 @@ async def create_session(
         raise HTTPException(status_code=403, detail={"kind": exc.code, "hint": str(exc)}) from exc
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
+    if chosen is not None:
+        await asyncio.to_thread(_get_repo(request).set_model, s.id, chosen)
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"], by_person=is_person_credential(request, user))
     audit_params: dict[str, Any] = {"surface": body.surface}
+    if chosen is not None:
+        audit_params["model"] = chosen
     if action_run is not None:
         audit_params.update(
             {
@@ -1272,9 +1285,55 @@ def _project_sessions(
     the floor because that endpoint filters tombstones out. See
     `app.chat.agent_display` for why that mattered.
     """
+    from app.chat import copilot_choice
+
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
-    return [_session_row(s, agent_label_cache, subject_of) | _attribution_fields(s, display, unattended) for s in rows]
+    offered = frozenset(copilot_choice.models())
+    return [
+        _session_row(s, agent_label_cache, subject_of)
+        | _attribution_fields(s, display, unattended)
+        | _model_fields(s, display, offered)
+        for s in rows
+    ]
+
+
+def _model_fields(s: Any, display: dict[str, AgentDisplay], offered: frozenset[str]) -> dict:
+    from app.chat import copilot_choice
+
+    shown = display.get(s.agent_id) if s.agent_id else None
+    fixed = shown.model if shown is not None and not shown.deleted else None
+    return {
+        "model": None if fixed else copilot_choice.chosen_model(s, offered=offered),
+        "agent_model": fixed,
+    }
+
+
+def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> str:
+    from app.chat import copilot_choice
+    from src.repositories import agents_repo
+
+    offered = copilot_choice.models()
+    agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
+    if not offered or agent is None or agent.get("deleted_at") is not None or surface != Surface.WEB.value:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "model_choice_unavailable",
+                "hint": "A model can be chosen only for a web conversation with an agent, while model choice is on.",
+            },
+        )
+    if agent.get("model"):
+        raise HTTPException(
+            status_code=409,
+            detail={"kind": "model_choice_locked", "hint": f"This agent always runs on {agent['model']}."},
+        )
+    if model not in offered:
+        raise HTTPException(
+            status_code=422,
+            detail={"kind": "model_not_allowed", "hint": "Choose one of: " + ", ".join(offered)},
+        )
+    return model
 
 
 def _with_answered(rows: list[dict], heads: dict[str, ConversationHead] | None) -> list[dict]:
@@ -2190,6 +2249,45 @@ class SessionRenamedResponse(BaseModel):
 
     id: str
     title: str
+
+
+@router.get("/models", response_model=ChatModelChoices)
+def list_model_choices(user: dict = Depends(require_chat_access)):
+    """The models a person may choose for a conversation, and how long a provider keeps a conversation cached."""
+    from app.chat import copilot_choice
+
+    return {"models": copilot_choice.models(), "cache_seconds": copilot_choice.CACHE_SECONDS}
+
+
+class SessionModelBody(BaseModel):
+    model: str | None = Field(default=None, max_length=128)
+
+
+@router.put("/sessions/{chat_id}/model", response_model=SessionModelResponse)
+def set_session_model(
+    chat_id: str,
+    body: SessionModelBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Choose the model of one of the caller's conversations, or clear the choice with ``null``."""
+    from app.chat.session_status import read_executing_turn
+
+    _reject_restricted_principal(user, "choose a conversation's model")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    model = body.model.strip() if body.model and body.model.strip() else None
+    if model is not None:
+        model = _checked_model_choice(model, agent_id=s.agent_id, surface=s.surface.value)
+    if read_executing_turn(chat_id) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={"kind": "turn_in_progress", "hint": "Wait for the reply to finish, then change the model."},
+        )
+    repo.set_model(chat_id, model)
+    return {"id": chat_id, "model": model}
 
 
 @router.put("/sessions/{chat_id}/title", response_model=SessionRenamedResponse)
