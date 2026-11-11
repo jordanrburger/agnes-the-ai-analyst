@@ -20,7 +20,13 @@ export function AccessEndNote({ endsAt }: { endsAt: string | null | undefined })
   )
 }
 
-export function AccessEndField({ target, endsAt, disabled, problem, onChange }: AccessEndFieldProps) {
+export function AccessEndField({
+  target,
+  endsAt,
+  disabled,
+  problem,
+  onChange,
+}: AccessEndFieldProps) {
   const today = new Date()
   today.setHours(0, 0, 0, 0)
   const last = new Date(today)

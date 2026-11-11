@@ -102,7 +102,8 @@ export function sharingDraft(snapshot: SharingSnapshot): SharingDraft {
     ],
   }
 }
-const endKey = (value: string | null | undefined): number | null => (value ? Date.parse(value) : null)
+const endKey = (value: string | null | undefined): number | null =>
+  value ? Date.parse(value) : null
 export const grantsKey = (draft: SharingDraft): string =>
   JSON.stringify(
     draft.grants
@@ -188,18 +189,20 @@ export class SharingSaveFailure extends Error {
     readonly committedAudience: Reach | undefined,
     readonly endField?: EndFieldProblem,
   ) {
-    super(
-      endField?.message ?? (error instanceof Error ? error.message : 'Could not save sharing.'),
-    )
+    super(endField?.message ?? (error instanceof Error ? error.message : 'Could not save sharing.'))
   }
 }
 const targetKey = (error: unknown): string | null => {
   const detail = (error as { detail?: unknown } | null)?.detail
   if (!detail || typeof detail !== 'object') return null
-  const { target_kind: kind, target_id: id } = detail as { target_kind?: unknown; target_id?: unknown }
+  const { target_kind: kind, target_id: id } = detail as {
+    target_kind?: unknown
+    target_id?: unknown
+  }
   if (kind === 'public_link') return 'public'
   if (kind === 'everyone') return 'everyone'
-  if (kind === 'group' && typeof id === 'string') return id === 'everyone' ? 'everyone' : `group:${id}`
+  if (kind === 'group' && typeof id === 'string')
+    return id === 'everyone' ? 'everyone' : `group:${id}`
   if (kind === 'user' && typeof id === 'string') return `person:${id}`
   return null
 }
@@ -360,7 +363,13 @@ export async function saveSharing(
     return await readSharing(client, id)
   } catch (error) {
     const candidates =
-      stage === 'sharing' ? sharingKeys : stage === 'everyone' ? ['everyone'] : stage === 'public' ? ['public'] : []
+      stage === 'sharing'
+        ? sharingKeys
+        : stage === 'everyone'
+          ? ['everyone']
+          : stage === 'public'
+            ? ['public']
+            : []
     throw new SharingSaveFailure(error, committedAudience, endProblem(error, candidates))
   }
 }

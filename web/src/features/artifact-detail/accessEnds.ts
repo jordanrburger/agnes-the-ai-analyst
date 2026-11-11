@@ -69,7 +69,8 @@ export function endChange(
 const CODES: Record<string, string> = {
   invalid_access_end: 'Pick a valid date.',
   access_end_in_past: 'Pick a date that is still ahead.',
-  access_end_without_access: 'Share with this target first. An access end date needs access to end.',
+  access_end_without_access:
+    'Share with this target first. An access end date needs access to end.',
   access_end_owner_only: 'Only the owner or an admin can change an access end date.',
 }
 
