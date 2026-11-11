@@ -4384,7 +4384,7 @@ def data_token_renew(request: Request, share_id: str) -> Response:
 
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
 @read_once_per_request
-def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
+def data_snapshot(name: str, request: Request, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
 
     ``viewer`` mode answers ``409 refresh_required`` rather than ``404`` when
@@ -4396,6 +4396,9 @@ def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Respo
         from src.artifacts.code_review import hold_error
 
         raise hold_error(hold)
+    if ctx.user is not None and (ctx.artifact.get("data_mode") or "none") == "viewer":
+        if live.manifest(ctx.artifact).fetches:
+            live.require_person_session(ctx.artifact, ctx.user, request)
     snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
     if snapshot is None:
         if (ctx.artifact.get("data_mode") or "none") == "viewer":
@@ -4410,7 +4413,7 @@ def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Respo
 
 
 @router.post("/p/{share_id}/data/refresh", dependencies=[Depends(_require_host_scope)])
-def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
+def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """Ask for fresh data, in whichever way this artifact's mode allows.
 
     ``shared`` never runs the queries on the request thread: it enqueues ONE
@@ -4435,6 +4438,8 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
             from src.artifacts.code_review import hold_error
 
             raise hold_error(hold)
+        if live.manifest(ctx.artifact).fetches:
+            live.require_person_session(ctx.artifact, ctx.user, request)
         return _data_json(live.refresh_viewer(ctx.artifact, viewer=ctx.user))
     from src.artifacts.live_data import shared_refresh_pending
 

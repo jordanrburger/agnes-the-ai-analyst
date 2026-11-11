@@ -447,7 +447,8 @@ def read_query(
         if http_request is not None:
             live.require_person_session(artifact, viewer, http_request)
         snapshot = live.snapshot(artifact, name, viewer=viewer)
-        if snapshot is None and compute:
+        fetched = live.manifest(artifact).get(name)
+        if snapshot is None and compute and not getattr(fetched, "over_fetches", False):
             refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
             snapshot = (refreshed.get("results") or {}).get(name)
     else:

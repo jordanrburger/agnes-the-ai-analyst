@@ -173,6 +173,12 @@ class FilteredRuns:
         query = manifest.get(name)
         if query is None:
             raise ArtifactError("no_such_query", 404, f"this artifact has no query named {name!r}")
+        if query.over_fetches:
+            raise ArtifactError(
+                "not_filterable",
+                422,
+                f"query {name!r} reads MCP tool fetches, which readers cannot filter or run with their own values",
+            )
         if query.parameters:
             return self._plan_params(artifact, manifest.hash, query, raw_filters, raw_range, raw_params, viewer)
         if raw_params is not None:

@@ -1,0 +1,363 @@
+# ruff: noqa: F811
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import threading
+import time
+from datetime import date
+
+import pytest
+
+from app.api.mcp_policy import CallerAuthority
+from app.services.passthrough_call import (
+    FORBIDDEN,
+    NEEDS_CONNECTION,
+    OK,
+    UPSTREAM_ERROR,
+    PassthroughContext,
+    PassthroughOutcome,
+)
+from src.artifacts.errors import ArtifactError
+from tests.artifacts.test_live_data import (  # noqa: F401
+    VIEWER,
+    _artifact,
+    access,
+    audience,
+    limits,
+    live,
+    repos,
+    runner,
+    store,
+    svc,
+)
+
+OTHER = {"id": "u1", "email": "a@example.com", "groups": ["Sales"]}
+
+BUNDLE = {
+    "schema": 1,
+    "fetches": [
+        {
+            "name": "issues",
+            "source": "github",
+            "tool": "search_issues",
+            "arguments": {"q": "is:open", "since": {"$relative_date": {"days_ago": 7}}},
+            "rows_path": "items",
+            "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+            "incomplete_path": "incomplete_results",
+        }
+    ],
+    "queries": [
+        {"name": "open_issues", "sql": "SELECT count(*) AS n, sum(id) AS total FROM issues", "over": "fetches"},
+        {"name": "revenue", "sql": "SELECT 1 AS n FROM orders"},
+    ],
+}
+
+
+@pytest.fixture
+def cache():
+    from app.coordination.memory import MemoryCoordinationBackend
+
+    return MemoryCoordinationBackend()
+
+
+class Upstream:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self.answer: PassthroughOutcome = self.ok()
+        self.delay = 0.0
+        self.budget_ok = True
+        self.check: PassthroughOutcome = PassthroughOutcome(OK, "admitted", source_id="src-gh")
+        self.refused: dict[str, tuple[str, str]] = {}
+        self.switch = True
+        self.binding = "b1"
+
+    @staticmethod
+    def ok(incomplete: bool = False) -> PassthroughOutcome:
+        data = {"items": [{"id": 101, "title": "a"}, {"id": 102}], "incomplete_results": incomplete}
+        text = json.dumps(data)
+        return PassthroughOutcome(OK, "ok", source_id="src-gh", text=text, data=data, response_bytes=len(text))
+
+    async def call(self, tool_id, arguments, ctx, *, before_dispatch=None):
+        if before_dispatch is not None:
+            held = before_dispatch()
+            if held is not None:
+                return held
+        self.calls.append({"tool_id": tool_id, "arguments": dict(arguments), "user": ctx.authority.user_id})
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return self.answer
+
+
+@pytest.fixture
+def upstream(monkeypatch):
+    from src.artifacts import fetch_live, mcp_fetch, mcp_fetch_admission
+
+    state = Upstream()
+
+    def admit_all(fetches, **_kw):
+        out = []
+        for fetch in fetches:
+            code, message = state.refused.get(fetch.name, (None, None))
+            out.append(mcp_fetch_admission.Admission(fetch.name, code, message, tool={"tool_id": "t-search"}))
+        return out
+
+    monkeypatch.setattr(mcp_fetch_admission, "enabled", lambda: state.switch)
+    monkeypatch.setattr(mcp_fetch_admission, "admit_all", admit_all)
+    monkeypatch.setattr("app.services.passthrough_call.check_passthrough", lambda *_a, **_k: state.check)
+    monkeypatch.setattr(fetch_live, "binding", lambda _manifest, user_id: f"{state.binding}:{user_id}")
+    monkeypatch.setattr(mcp_fetch, "_default_call", state.call)
+    monkeypatch.setattr(mcp_fetch, "resolve_tool_id", lambda _source, _tool: "t-search")
+    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda _artifact_id, _cap: state.budget_ok)
+    monkeypatch.setattr(
+        mcp_fetch,
+        "_default_context",
+        lambda principal, attribution: PassthroughContext(
+            authority=CallerAuthority(user_id=principal["id"]), reader_credential_only=True, attribution=attribution
+        ),
+    )
+    return state
+
+
+@pytest.fixture
+def pub(svc, repos, upstream):
+    return _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BUNDLE))
+
+
+def _refresh(live, pub, viewer=VIEWER):
+    return live.refresh_viewer(pub, viewer=viewer)["results"]
+
+
+def _due_now(live, monkeypatch):
+    monkeypatch.setattr(live, "next_allowed_at", lambda *_a, **_k: None)
+
+
+def test_a_refresh_fetches_as_the_reader_runs_the_sql_and_serves_completeness(live, pub, upstream, runner, cache):
+    results = _refresh(live, pub)
+
+    fetched = results["open_issues"]
+    assert fetched["rows"] == [[2, 203]] and fetched["error"] is None
+    assert [c["user"] for c in upstream.calls] == ["u2"]
+    assert upstream.calls[0]["arguments"]["q"] == "is:open"
+    assert results["revenue"]["rows"] == [[1]] and len(runner.calls) == 1
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert snapshot["rows"] == [[2, 203]]
+    assert snapshot["complete"] is True and "refusal" not in snapshot
+    assert snapshot["completeness"]["fetches"]["issues"] == {"complete": True, "pages": 1, "rows": 2, "reason": None}
+    manifest = live.manifest_for(pub, viewer=VIEWER)
+    entry = next(q for q in manifest["queries"] if q["name"] == "open_issues")
+    assert entry["over"] == "fetches" and entry["complete"] is True and entry["row_count"] == 1
+
+
+def test_the_cache_keeps_query_outputs_and_completeness_never_fetched_rows(live, pub, upstream, cache):
+    _refresh(live, pub)
+
+    raw = cache.kv_get(live._viewer_cache_key(pub, VIEWER))
+    assert raw is not None
+    assert "101" not in raw and "102" not in raw and '"title"' not in raw
+    stored = json.loads(raw)["results"]["open_issues"]
+    assert stored["rows"] == [[2, 203]] and stored["completeness"]["complete"] is True
+
+
+def test_an_upstream_incomplete_answer_marks_every_fetch_query_incomplete(live, pub, upstream):
+    upstream.answer = Upstream.ok(incomplete=True)
+    _refresh(live, pub)
+
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert snapshot["rows"] == [[2, 203]]
+    assert snapshot["complete"] is False
+    assert snapshot["completeness"]["reason"] == "upstream_incomplete"
+
+
+def test_two_readers_never_share_a_cached_fetch(live, pub, upstream):
+    _refresh(live, pub)
+
+    assert live.snapshot(pub, "open_issues", viewer=OTHER) is None
+    _refresh(live, pub, viewer=OTHER)
+    assert [c["user"] for c in upstream.calls] == ["u2", "u1"]
+    assert live._viewer_cache_key(pub, VIEWER) != live._viewer_cache_key(pub, OTHER)
+
+
+def test_a_reconnect_is_a_cache_miss(live, pub, upstream):
+    _refresh(live, pub)
+    assert live.snapshot(pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 203]]
+
+    upstream.binding = "b2"
+    assert live.snapshot(pub, "open_issues", viewer=VIEWER) is None
+
+
+@pytest.mark.parametrize("revoke", ["grant", "credential", "tool_disabled", "allowlist", "switch"])
+def test_an_agnes_side_revocation_drops_cached_rows_on_the_next_serve(live, pub, upstream, revoke):
+    _refresh(live, pub)
+    if revoke == "grant":
+        upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant for this tool", source_id="src-gh")
+    elif revoke == "credential":
+        upstream.check = PassthroughOutcome(NEEDS_CONNECTION, "credential_missing", "connect", source_id="src-gh")
+    elif revoke == "tool_disabled":
+        upstream.refused["issues"] = ("fetch_tool_unavailable", "github/search_issues is not an enabled tool")
+    elif revoke == "allowlist":
+        upstream.refused["issues"] = ("fetch_tool_not_allowed", "not on the list")
+    else:
+        upstream.switch = False
+
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert snapshot["rows"] == [] and snapshot["row_count"] == 0
+    assert snapshot["last_error"]
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+
+def test_needs_connection_names_the_source_to_connect(live, pub, upstream):
+    upstream.check = PassthroughOutcome(NEEDS_CONNECTION, "credential_missing", "connect github", source_id="src-gh")
+    results = _refresh(live, pub)
+
+    assert results["open_issues"]["error_connection"] == "github"
+    assert results["open_issues"]["rows"] == []
+    assert upstream.calls == []
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert snapshot["error_connection"] == "github"
+    assert snapshot["refusal"]["kind"] == "needs_connection"
+    assert snapshot["refusal"]["connect_url"].endswith("/settings/connections?source=src-gh")
+
+
+def test_forbidden_never_offers_to_connect(live, pub, upstream):
+    upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
+    results = _refresh(live, pub)
+
+    assert "error_connection" not in results["open_issues"]
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert "error_connection" not in snapshot
+    assert snapshot["refusal"] == {"kind": "forbidden", "source": "github"}
+
+
+def test_a_transient_failure_carries_the_last_rows_forward_with_their_original_time(live, pub, upstream, monkeypatch):
+    first = _refresh(live, pub)["open_issues"]
+    _due_now(live, monkeypatch)
+    upstream.answer = PassthroughOutcome(UPSTREAM_ERROR, "upstream_failed", "upstream is down", source_id="src-gh")
+
+    again = _refresh(live, pub)["open_issues"]
+    assert again["rows"] == [[2, 203]]
+    assert again["refreshed_at"] == first["refreshed_at"]
+    assert again["stale"] is True and "upstream is down" in again["error"]
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert snapshot["stale"] is True and snapshot["refreshed_at"] == first["refreshed_at"]
+    assert snapshot["run_date"] == first["run_date"]
+
+
+def test_an_exhausted_budget_is_transient_and_says_so(live, pub, upstream, monkeypatch):
+    _refresh(live, pub)
+    _due_now(live, monkeypatch)
+    upstream.budget_ok = False
+
+    again = _refresh(live, pub)["open_issues"]
+    assert again["rows"] == [[2, 203]] and again["stale"] is True
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert snapshot["refusal"]["kind"] == "budget_exhausted"
+    assert snapshot["rows"] == [[2, 203]]
+
+
+def test_an_authorization_failure_on_refresh_drops_the_last_rows(live, pub, upstream, monkeypatch):
+    _refresh(live, pub)
+    _due_now(live, monkeypatch)
+    upstream.answer = PassthroughOutcome(NEEDS_CONNECTION, "upstream_auth_rejected", "sign in again")
+
+    again = _refresh(live, pub)["open_issues"]
+    assert again["rows"] == [] and again["error_connection"] == "github"
+
+
+def test_a_run_before_midnight_is_kept_under_its_own_day(live, pub, upstream, monkeypatch):
+    from src.artifacts import fetch_live
+
+    monkeypatch.setattr(fetch_live, "today", lambda: date(2026, 11, 10))
+    results = _refresh(live, pub)
+    assert results["open_issues"]["run_date"] == "2026-11-10"
+    assert upstream.calls[0]["arguments"]["since"] == "2026-11-03"
+
+    monkeypatch.setattr(fetch_live, "today", lambda: date(2026, 11, 11))
+    assert live.snapshot(pub, "open_issues", viewer=VIEWER) is None
+
+    monkeypatch.setattr(fetch_live, "today", lambda: date(2026, 11, 10))
+    assert live.snapshot(pub, "open_issues", viewer=VIEWER)["run_date"] == "2026-11-10"
+
+
+def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream):
+    upstream.delay = 1.0
+    out: dict[str, dict] = {}
+
+    def refresh(tag: str) -> None:
+        out[tag] = _refresh(live, pub)["open_issues"]
+
+    first = threading.Thread(target=refresh, args=("a",))
+    second = threading.Thread(target=refresh, args=("b",))
+    first.start()
+    time.sleep(0.3)
+    second.start()
+    first.join(30)
+    second.join(30)
+
+    assert len(upstream.calls) == 1
+    assert out["a"]["rows"] == out["b"]["rows"] == [[2, 203]]
+
+
+def test_nothing_is_kept_after_the_deadline(live, pub, upstream, limits, cache):
+    limits["query_timeout_s"] = 1
+    upstream.delay = 2.5
+
+    results = _refresh(live, pub)
+    assert results["open_issues"]["rows"] == [] and results["open_issues"]["refreshed_at"] is None
+    stored = json.loads(cache.kv_get(live._viewer_cache_key(pub, VIEWER)))["results"]["open_issues"]
+    assert stored["rows"] == [] and stored["refreshed_at"] is None and stored["state"] == "deadline"
+
+
+def test_ask_agnes_reads_fetched_numbers_from_the_cache_only(live, pub, upstream, runner, monkeypatch):
+    from src.artifacts import agent_access
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+    with pytest.raises(ArtifactError) as missing:
+        agent_access.read_query(pub, "open_issues", level="read", viewer=VIEWER, live=live, schedule_review=False)
+    assert missing.value.code == "no_snapshot"
+    assert upstream.calls == [] and runner.calls == []
+
+    _refresh(live, pub)
+    upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
+    read = agent_access.read_query(pub, "open_issues", level="read", viewer=VIEWER, live=live, schedule_review=False)
+    assert read["rows"] == [] and read["error"]
+
+
+def test_view_as_cannot_refresh_or_read_fetched_numbers(live, pub, upstream, monkeypatch):
+    from src.source_access.refusals import SourceAccessRefusal
+
+    monkeypatch.setattr("src.source_access.principal.is_view_as", lambda _user: True)
+    with pytest.raises(SourceAccessRefusal):
+        live.refresh_viewer(pub, viewer=VIEWER)
+    with pytest.raises(SourceAccessRefusal):
+        live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert upstream.calls == []
+
+
+def test_an_agent_driven_session_cannot_read_fetched_numbers(live, pub, upstream, monkeypatch):
+    from src.source_access.refusals import SourceAccessRefusal
+
+    def refuse(_request, _user):
+        raise SourceAccessRefusal("principal_unresolvable")
+
+    monkeypatch.setattr("app.auth.session_binding.request_chat_session_id", lambda _request, _user: "s1")
+    monkeypatch.setattr("src.source_access.session_origin.assert_session_reads_as_person", refuse)
+    with pytest.raises(SourceAccessRefusal):
+        live.require_person_session(pub, VIEWER, object())
+
+
+def test_a_refresh_without_a_reader_id_is_refused(live, pub, upstream):
+    with pytest.raises(ArtifactError) as exc:
+        live.refresh_viewer(pub, viewer={"email": "b@example.com"})
+    assert exc.value.code == "principal_not_supported"
+    assert upstream.calls == []
+
+
+def test_filtered_runs_never_run_a_query_over_fetches(live, pub, upstream):
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    with pytest.raises(ArtifactError) as exc:
+        FilteredRuns(live).plan(pub, "open_issues", {"state": "open"}, None, VIEWER)
+    assert exc.value.code == "not_filterable"
+    assert upstream.calls == []
