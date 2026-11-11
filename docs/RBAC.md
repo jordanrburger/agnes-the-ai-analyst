@@ -675,11 +675,12 @@ the historical behavior and none can grant a non-admin anything.
 Agents ask it too, with the caller's id. `_load_agent`
 (`app/api/agents_admin.py`), which every `/api/v1/agents/{agent_id}` route
 passes through, the agent panel, the usage and runs fallback
-(`require_agent_usage_principal`), run cancel and the voice and instruction
-settings all decide with `admin_reach`, so a paused admin reaches another
-person's agent only as far as it is shared with them, gets `404
-agent_not_found` otherwise like anyone else, and cannot manage a system-owned
-profile. The card's `management` block reads `AuthContext.admin_elevated`, so
+(`require_agent_usage_principal`) and the voice and instruction settings all
+decide with `admin_reach`, so a paused admin reaches another person's agent
+only as far as it is shared with them, gets `404 agent_not_found` otherwise
+like anyone else, and cannot manage a system-owned profile. Run cancel asks
+it too: a paused admin stops a run they started or a run of their own agent,
+and gets `404 run_not_found` for any other. The card's `management` block reads `AuthContext.admin_elevated`, so
 it never offers what the route refuses. A `surface='stack'` credential keeps
 the agent metadata it had.
 
