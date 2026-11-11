@@ -51,6 +51,11 @@ export function runDirectorySync(body: DirectorySyncRunIn): Promise<DirectorySyn
   return call('POST', `${SYNC_PATH}/run`, body)
 }
 
-export function useDirectorySync() {
-  return useQuery({ queryKey: DIRECTORY_SYNC_KEY, queryFn: directorySyncStatus, retry: false })
+export function useDirectorySync(enabled: boolean) {
+  return useQuery({
+    queryKey: DIRECTORY_SYNC_KEY,
+    queryFn: directorySyncStatus,
+    retry: false,
+    enabled,
+  })
 }

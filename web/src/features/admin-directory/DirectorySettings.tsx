@@ -118,7 +118,7 @@ function agentRows(units: readonly UnitNode[]): SettingRow[] {
   ]
 }
 
-function useSettingValues(api: ApiClient) {
+export function useSettingValues(api: ApiClient) {
   return useQuery({
     queryKey: DIRECTORY_SETTINGS_KEY,
     queryFn: async () => {

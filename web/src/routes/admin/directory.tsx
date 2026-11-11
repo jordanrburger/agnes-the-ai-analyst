@@ -20,7 +20,10 @@ import {
   sourcesKey,
 } from '../../features/admin-directory/api'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
-import { DirectorySettings } from '../../features/admin-directory/DirectorySettings'
+import {
+  DirectorySettings,
+  useSettingValues,
+} from '../../features/admin-directory/DirectorySettings'
 import { ImportDialog } from '../../features/admin-directory/ImportDialog'
 import { directorySourceRows, sourceColumns } from '../../features/admin-directory/sources'
 import { directorySyncNoticeItems, useSyncNow } from '../../features/admin-directory/SyncStatus'
@@ -67,7 +70,10 @@ function AdminDirectoryRoute() {
   const sources = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
   const corrections = useQuery({ queryKey: correctionsKey, queryFn: client.corrections })
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans })
-  const directorySync = useDirectorySync()
+  const settingValues = useSettingValues(api)
+  const directorySync = useDirectorySync(
+    settingValues.isError || settingValues.data?.get('features.directory_sync') === true,
+  )
   const { available: canSync, sync } = useSyncNow(directorySync.data)
   const rows = useMemo(
     () => (sources.data ? directorySourceRows(sources.data, directorySync.data) : undefined),
