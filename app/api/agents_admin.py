@@ -592,6 +592,12 @@ def _serialize(
         return caller_admin() and admin_reaches_item(row.get("owner_user_id"), str(uid))
 
     out = dict(row)
+    parent_id = out.get("parent_agent_id")
+    if parent_id and uid is not None and str(row.get("owner_user_id")) != str(uid):
+        from src.people.place import nameable_agent_ids
+
+        if parent_id not in nameable_agent_ids(str(uid), [parent_id], admin=bool(auth and auth.admin_elevated)):
+            out["parent_agent_id"] = None
     for key in ("created_at", "updated_at", "deleted_at"):
         if out.get(key) is not None:
             out[key] = str(out[key])

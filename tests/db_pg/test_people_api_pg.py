@@ -416,6 +416,16 @@ class TestAgentPlace:
         owners = world.client.put(agent_c, json={"unit_path": None}, headers=_auth(world.owner))
         assert owners.json()["accountability"]["unit_path"] == ["Finance", "Controlling"]
 
+        from src.repositories import resource_grants_repo
+
+        with get_engine().connect() as conn:
+            everyone = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Everyone'")).scalar()
+        resource_grants_repo().create(everyone, "agent", ids["B"], assigned_by="test")
+        petra = create_access_token("petra1", "petra@test.com")
+        shared = world.client.get(f"/api/v1/agents/{ids['B']}", headers=_auth(petra)).json()
+        own = world.client.get(f"/api/v1/agents/{ids['B']}", headers=_auth(world.owner)).json()
+        assert (shared["parent_agent_id"], own["parent_agent_id"]) == (None, ids["A"])
+
     def test_place_keys_are_refused_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         world = self._world(tmp_path, monkeypatch, pg_engine)
         _set_people_switch(tmp_path, False)
