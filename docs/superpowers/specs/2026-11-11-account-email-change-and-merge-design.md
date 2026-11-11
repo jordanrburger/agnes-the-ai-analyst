@@ -1,0 +1,458 @@
+# An account survives a change of its email at the identity provider
+
+Status: design, 2026-11-11. Decisions marked **(user)** were made by the person
+this was built for; **(my call)** marks a choice made in the design that they
+can override; everything else is a fact about the codebase or a consequence.
+
+## Why
+
+Organisations convert people's accounts at the identity provider (IdP) all
+the time. The typical case is a contractor who becomes an employee: the IdP
+changes the person's username and primary email, and the old address lives
+on only as a mail alias. One instance moving its sign-in from the Google
+button to Okta found seven accounts under addresses the new IdP no longer
+knows; five of those people already had a second, newer account under their
+new address. The IdP's IT team offered to send notices of every conversion,
+which only helps if Agnes has something to do with them.
+
+Agnes keys accounts by email in three ways, and each one breaks here:
+
+1. **Sign-in.** The Google, Microsoft, magic-link and password doors find the
+   account with `ensure_user(email)` (`app/auth/provisioning.py`), which
+   creates a new account when the address is unknown. A person who signs in
+   with their new address gets a second, empty account; their history,
+   artifacts, tokens and group memberships stay on the first.
+2. **External SSO Sign-in** (the `sso` slot: Entra, Okta, any OIDC provider)
+   already stores a Linked identity — `(provider_type, realm, subject)`, where
+   the subject is the IdP's stable user id (`oid` for Entra, `sub` for Okta and
+   OIDC) — and matches it before email (`bind_external_identity` in
+   `app/auth/providers/sso.py`). A renamed person therefore lands on the right
+   account, but the account keeps the old email: the design of 2026-08-28
+   chose "drift is logged, never rewritten".
+3. **Email as a storage key.** Changing `users.email` alone does not work,
+   because about seventeen stores use the email, not the user id, as a live
+   key: `chat_sessions.user_email` (and the 64 call sites that map a chat back
+   to its user with `get_by_email`), `chat_session_participants`,
+   `chat_messages.sender_email`, `chat_uploads.owner_email`,
+   `chat_upload_conversions`, `user_workdirs` (primary key), `teams_threads`,
+   `chat_turns`, `agent_exchange_policies.allowed_emails` (JSON),
+   `user_org_attributes` (primary key) and `manager_email`,
+   `authoring_suggestions.created_by`, person bindings inside
+   `workflow_versions.definition`, `source_connections.config.user_email`,
+   and the per-user workdir on disk (`DATA_DIR/users/<slug of email>`,
+   `app/chat/workdir.py`) plus `user_local_md/<sha256(email)>.md`. Privilege
+   is also granted by address: `access.super_admins` in `instance.yaml` and
+   `SEED_ADMIN_EMAIL`. Sessions, PATs and MCP OAuth tokens resolve by user id
+   and survive a rename.
+
+What already works and is kept: the Okta and Entra group sources hold the
+IdP's user id in `group_sync_state.external_id` after the first link, so
+synced groups follow a renamed person; the Google group source looks the
+person up by the account's current email on every sync, so it follows a
+rename made in Agnes.
+
+## Goals
+
+- When the IdP renames a person who signs in through the External SSO Sign-in,
+  the account follows the new email by itself, with nothing lost.
+- An admin can change an account's email, and merge a duplicate account into
+  the person's original account, completely, from the CLI and the REST API —
+  so a conversion notice from IT, or a duplicate that already exists, has a
+  fix.
+- Vendor-neutral: the same behaviour for Entra, Okta and any OIDC provider
+  (Google Workspace can be configured as an OIDC provider in the generic
+  preset).
+
+## Decisions
+
+- **(user) Merge is complete.** Everything that references the duplicate
+  account moves to the surviving account, not only the things a person uses
+  daily.
+- **(user) The account follows the IdP's email automatically**, when that is
+  safe (rules below); otherwise the sign-in proceeds unchanged and the admin
+  is told.
+- **(user) Only the External SSO Sign-in stores the IdP's stable id.** The
+  deploy-time Google and Microsoft buttons keep matching by email; a
+  conversion there is fixed with the admin tools.
+- **(my call) Postgres only.** Rename and merge answer `501` on a
+  DuckDB-backed instance (`RequiresPostgresBackend`), like every other new
+  app-state feature after A3. The SSO slot is Postgres-only already.
+- **(my call) No web UI in this change.** REST and CLI only; an action on the
+  admin person page (`/admin/users/{user_id}`) is a follow-up. The operators
+  who run conversions today use the CLI.
+- **(my call) Not exposed as MCP tools.** Both operations change which person
+  an account signs in as and who owns what; they get the same
+  never-MCP-exposed classification as `POST /api/users/{user_id}/identity-relink`
+  and `DELETE /api/admin/sso/identities/{user_id}`, with a reason in
+  `tests/test_documentation_api_triple_surface.py`.
+- **(my call) The audit trail is never rewritten.** `audit_log` rows of the
+  merged account keep its id; the merged account stays in `users`
+  (deactivated) so those rows still resolve, and the merge record points to
+  the survivor.
+- **(my call) One rollout switch**, `account_email_change_and_merge`
+  (`purpose="rollout"`, `default=False`, `effect="live"`; `issue` is the
+  feature's GitHub issue, or the PR number where there is none, as #7102
+  did), gates all three parts. Off: the SSO callback behaves exactly as today, and the two admin
+  endpoints answer `404 feature_disabled` (builder: use the codebase's
+  existing convention for a switched-off endpoint).
+
+## Part 1 — Change an account's email
+
+One function, used by the admin endpoint, by the SSO sign-in and by merge:
+`change_account_email(user_id, new_email, *, actor, source, relink=False,
+dry_run=False) -> report`, in a new module (suggested `src/accounts/`).
+
+**Refusals** (each a distinct error code):
+
+- the new address is not a valid email, or equals the current one
+  case-insensitively;
+- another account holds it (`get_by_email_ci`) → `email_taken`; the message
+  names merge as the fix;
+- the account is not a person (`kind` is `system` or a service account), or
+  is a merged account;
+- either the old or the new address is privileged by address — listed in
+  `access.super_admins` or equal to `SEED_ADMIN_EMAIL` → `privileged_address`,
+  **for every actor (my call)**. Startup recreates a missing seed admin with
+  the configured password and Admin membership (`app/main.py`), so renaming
+  onto or away from that address hands out or recreates an admin;
+  `guard_listed_email` alone is not enough, because it lets a listed actor
+  through when super admin mode is off. The fix is to change the list or the
+  environment first, which is its own audited act.
+
+**Effect**, in one Postgres transaction under `pg_advisory_xact_lock` on the
+user id:
+
+1. Every **live email key** in the reference registry (Part 4) is rewritten
+   from the old stored value to the new one (exact match on the stored value;
+   the new value is `normalize_email(new_email)`). JSON-held emails
+   (`agent_exchange_policies.allowed_emails`, workflow person bindings,
+   `source_connections.config.user_email`) are rewritten by named handlers in
+   the registry.
+   No account holds the new address (that is a refusal), but a row or file
+   left by an account that once held it can still sit under it. Such an
+   orphan loses to the renamed account **(my call)**: an orphan row in a
+   per-user record table (`user_workdirs`) is replaced, an orphan row
+   elsewhere stays and is counted, and an orphan directory or file is moved
+   aside under `orphaned-<timestamp>`. `user_org_attributes` (and its
+   `manager_email`) is not rewritten at all: the org-directory import owns it
+   and replaces it on every run, so it is classified import-owned.
+2. `users.email` is set.
+3. With `relink=True` — "the IdP created a new user for this person" — the
+   account's Linked identity, its `group_sync_state` rows and its SharePoint
+   membership snapshot are removed, exactly as `identity-relink` does, so the
+   next sign-in links the new IdP user instead of being refused with
+   `sso_identity_conflict`.
+
+Before the transaction, the person's running chat sessions and sandboxes are
+stopped, because a running sandbox has the old workdir path mounted (builder:
+reuse what `delete_user(hard=True)` uses, `_stop_before_purge`). After the
+commit, the on-disk workdir and `user_local_md` file are moved to the new
+email's names (Part 5). Historical **labels** that hold the email (`added_by`,
+`resolved_by`, `issue_reports.created_by_email`, `email_at_link`, …) are left
+as they were.
+
+The report lists rewritten rows per table and column, file moves, and — when
+the account has a Linked identity and `relink` is false — a warning that the
+next SSO sign-in sets whatever email the IdP asserts (the IdP is the source of
+truth for a linked account; an admin who renames ahead of the IdP is
+reverted at the next sign-in, which is intended).
+
+`dry_run=True` runs every refusal check and counts what would change, and
+writes nothing.
+
+## Part 2 — The account follows the IdP at sign-in
+
+In `bind_external_identity`, on a subject hit whose asserted email differs
+from the account's email case-insensitively, and only with the switch on:
+
+- The asserted email has already passed the domain allowlist and
+  `email_verified` in `evaluate_claims`.
+- Rename when all hold: no other account holds the address; neither the old
+  nor the new address is privileged by address (`access.super_admins`,
+  `SEED_ADMIN_EMAIL`) — otherwise whoever administers the IdP could move an
+  account onto, or off, a super-admin address; the account is a person. Call
+  `change_account_email(..., actor=<the account itself>, source="sso")`.
+- **The rename runs after the sign-in response, not inside it (my call).**
+  It stops running sessions and rewrites every chat message the person sent,
+  which can take seconds; the sign-in must not wait for it or time out at the
+  gateway. The callback already hands work to a Starlette `BackgroundTask`
+  (`on_identity_bound`); the rename joins it. This sign-in completes under the
+  old email, and the account carries the new one moments later. If the
+  process dies first, nothing is half-done (one transaction) and the next
+  sign-in detects the same drift and tries again.
+- Otherwise sign in to the account unchanged (today's behaviour), log a
+  WARNING with the user id and the reason code, and write an audit row
+  `sso.identity.email_drift` with `{reason, other_user_id?}` — never the
+  addresses. `email_taken` is the signal an admin acts on with merge.
+- A failed file move never fails the sign-in; it is logged and reported in
+  the audit row.
+- `preview_binding` (the admin SSO test page) mirrors this: a new outcome
+  `rename` ("this sign-in will change the account's email to …") and the
+  refusal reason when the rename would be skipped. The docstring's lockstep
+  rule applies.
+- `docs/auth-sso-okta.md` and `docs/auth-sso-entra.md` replace "drift is
+  logged, never rewritten" with the new rule, stating the switch.
+
+The first-sign-in path (no subject hit → email attach) is unchanged.
+
+## Part 3 — Merge a duplicate account into the original
+
+`merge_accounts(survivor_id, merged_id, *, keep_email: "survivor" |
+"merged", actor, dry_run=False) -> report`.
+
+The typical call keeps the duplicate's address, because the duplicate was
+created under the person's new address: `keep_email="merged"`.
+
+**Refusals:** same account; either account missing; either is not a person
+(system, service account) or is already a merged account; the survivor is
+deactivated; the actor is the merged account; the protected-account and
+listed-address rules of Part 1 for both accounts.
+
+**Effect.** Before the transaction: stop the merged account's running chat
+sessions and sandboxes, and revoke its sessions. Then one Postgres
+transaction, advisory-locked on both ids:
+
+Let `M` be the merged account's address, `S` the survivor's, `F` the final
+one (`S` or `M`), and `T` the tombstone `<merged_id>@merged.invalid`
+(`.invalid` is reserved and never routable).
+
+1. Free the address: the merged account's email becomes `T`,
+   `active=false`, `deactivated_at`, `deactivated_by=actor`, and its **live
+   email keys** move from `M` to `T` (they cannot collide).
+2. When `F` is not `S`, rewrite the survivor's live email keys from `S` to
+   `F` (Part 1, step 1); `F` is free now.
+3. Move every **user-id reference** in the registry (Part 4) from the merged
+   id to the survivor id, and every live email key from `T` to `F`, under the
+   conflict rule below — so the survivor wins for email keys exactly as for
+   ids. Polymorphic references (`resource_grants` and other
+   `principal_type`/`principal_id` pairs with a user principal) and user ids
+   embedded in strings or JSON move through named handlers.
+4. **Links to an outside identity: the most recent one wins (my call).**
+   `user_external_identities` (the Linked identity), `group_sync_state` per
+   source and `teams_identities` hold at most one row per account. When both
+   accounts hold one, the row the person used most recently
+   (`last_login_at`, else the link time; builder picks the column per table)
+   ends up on the survivor and the other on the merged account — the two rows
+   swap. Otherwise the person's next sign-in would hit the deactivated account
+   and be refused, and synced groups would follow a stale IdP user. Columns of
+   the `users` row that link an outside identity (`slack_user_id` and
+   similar; builder lists them) follow the same rule.
+5. Set the survivor's `users.email` to `F`.
+6. Insert the merge record (Part 6).
+
+**Artifact authorship moves too (my call, follows from a complete merge).**
+`docs/artifacts.md` ART-2 says a version's author is the account that
+published it, and ART-3 serves viewer data only while that author is
+approved. The merged account and the survivor are one person, so the
+survivor becomes the author of the merged account's versions, and approval
+and review records follow the same rule. This re-attribution happens in one
+sanctioned method on `ArtifactsService`, which
+`tests/test_artifacts_invariants.py` allows by name, and `docs/artifacts.md`
+records it as the one exception to ART-2. Keeping the old author would stop
+live viewer data on every artifact the person published from the duplicate.
+
+**Conflicts.** A moved row can collide with a row the survivor already has —
+a membership in the same group, a singleton per user such as preferences, a
+unique `(owner, name)`. Rule: **the survivor's row wins; the merged
+account's colliding row stays on the merged account and is counted.** The
+mechanism: each column's bulk `UPDATE` runs inside a savepoint; on an
+integrity error (unique, exclusion or check — e.g. a row that would point a
+user at themselves) it falls back to row-by-row updates in savepoints, and
+the rows that still fail stay. Nothing is deleted. Because the merged account
+stays in `users`, every row left on it remains valid.
+
+**Self-check before commit (my call).** Before the transaction counts
+references to the merged account per registry column; after the moves it
+counts again. For every column, the rows still pointing at the merged account
+must equal the rows the report says were kept, and nothing may point at the
+tombstone address except what was kept. Any mismatch rolls the whole merge
+back with an error naming the column. The dry run runs the same check inside
+a transaction it always rolls back, so the preview is the real merge, not an
+estimate.
+
+After the commit: move files (Part 5), invalidate in-process caches that hold
+memberships, grants or identities (builder: find the existing invalidation
+publishers — RBAC, group membership, SharePoint readability), and write the
+audit row `user.merge`.
+
+The report — also the whole output of `dry_run` — lists, per table and
+column: rows moved, rows kept because of a conflict, and the columns kept by
+policy (the audit trail); plus file moves and anything the handlers could not
+inspect.
+
+A merge cannot be undone; the dry run is the safeguard, and the CLI prints it
+and asks for confirmation unless `--yes`.
+
+## Part 4 — The reference registry, and the guard that keeps it complete
+
+The merge and the rename must know every place an account is referenced, and
+the schema grows every week (522 migrations at the time of writing). One
+declarative registry is the source of truth, and one test fails when the
+schema has a column the registry does not classify.
+
+**Registry** (suggested `src/accounts/references.py`): an entry per
+`(table, column)` with
+
+- `kind`: `user_id` | `email` | `principal` (a type/id pair, with the type
+  column and the value meaning "user") | `json` / `embedded` (a named handler);
+- `policy`: `move` | `keep`, and for `keep` a reason (`audit trail`,
+  `historical label`, `not a user reference`).
+
+Foreign keys to `users(id)` are found in the live catalog at run time
+(`pg_constraint`), so a new FK column moves without an entry; an entry is
+needed only to override (`keep`). Non-FK user references — there are about
+250 candidates today: `created_by`, `owner_user_id`, `*_by`, `actor_user_id`,
+`principal_*`, `*_email`, … — must each have an entry.
+
+Policy defaults: **ids move** (including attribution columns like
+`created_by`, because merged and survivor are one person) except the audit
+trail and records whose integrity forbids a rewrite (builder lists them;
+`audit_log` at least); **email live keys move**; **email labels stay**.
+
+**Guard** (`tests/db_pg/`, exception 5 — a whole-surface guard): migrate a
+Postgres, list every column whose name matches the user-reference patterns
+plus every FK to `users`, and fail on each one the registry does not
+classify, with a message saying how to classify it. A false positive
+(`partition_by`, `email_sent_at`) is classified `keep: not a user reference`.
+The same test asserts every registry entry names a column that exists.
+
+JSON columns cannot be found by name. The builder surveys the repositories
+for user ids or emails stored inside JSON or composite strings (workflow
+definitions, audiences, `user:<id>` resource strings) and gives each a
+handler; the dry-run report lists the JSON columns no handler covers as "not
+inspected" rather than claiming completeness.
+
+## Part 5 — Files
+
+Per-user files live under names derived from the email and from the id:
+
+- email: `DATA_DIR/users/<slug>/…` (`_safe_email_dir`), `user_local_md/<sha256(email)[:24]>.md`;
+- id: `DATA_DIR/user_sessions/<id>`, `DATA_DIR/user_artifacts/<id>`, the
+  session export directory `<session data dir>/<id>` (`app/chat/session_export.py`).
+
+Rename moves the email-named entries to the new names. Merge moves the merged
+account's entries into the survivor's (for the email-named ones, under the
+final address); a name that exists on both sides keeps the survivor's, and
+the merged account's copy goes under a `merged-<merged_id>` subfolder.
+Session symlinks are absolute and are re-created on the next session spawn.
+File moves run after the database commit, are idempotent, and record their
+outcome on the merge record (`files_status`); re-running the same merge call
+on an already merged pair redoes only the files.
+
+## Part 6 — Data model
+
+One new Postgres-only table (Alembic revision, A3 paved path), `account_merges`:
+`merged_user_id` (PK, FK `users`), `survivor_user_id` (FK `users`),
+`merged_by`, `merged_at`, `kept_email` (`survivor` | `merged`),
+`report` (JSONB), `files_status` (`pending` | `done` | `partial`),
+`files_report` (JSONB). No change to `users` or any DuckDB schema.
+
+It lets `GET /api/users/{user_id}` say "merged into …" for a merged account,
+lets `POST /api/users/{user_id}/activate` refuse a merged account
+(`409 account_merged` — reactivating it would split the person again), and
+lets the files phase resume.
+
+## Surfaces
+
+| | Change email | Merge |
+|---|---|---|
+| REST | `POST /api/users/{user_id}/email` `{email, relink, dry_run}` | `POST /api/users/{user_id}/merge` `{merged_user_id, keep_email, dry_run}` (path = survivor) |
+| Authorization | `require_super_admin` (admin when super admin mode is off), as `identity-relink` | same |
+| Audit | `user.email_change` (catalog, mutation; params: user id, source, counts, `relink`) | `user.merge` (survivor, merged, `kept_email`, counts) |
+| CLI | `agnes admin change-email <user> <new-email> [--relink] [--dry-run]` | `agnes admin merge-accounts <duplicate> --into <original> [--keep-email merged\|survivor] [--dry-run] [--yes]` |
+| MCP | exempt, with reason | exempt, with reason |
+
+`<user>` accepts an id or an email, like the existing admin user commands.
+Also: `docs/api-reference.md`, the endpoint smoke in
+`tests/db_pg/test_endpoints_smoke.py` (both backends; DuckDB answers 501),
+`make update-openapi-snapshot`, a changelog fragment, `GLOSSARY.md` entries
+for **Account merge** and **Merged account**, a section in
+`app/user_docs/admin-guide.md` ("When a person's email changes"), and the SSO
+docs above. New audit action `sso.identity.email_drift` goes in the catalog.
+
+## Operator runbook (goes into the admin guide, vendor-neutral)
+
+Before moving an instance to a new IdP, ask the IdP's IT for the people whose
+address changed. For each:
+
+- no account under the new address yet → `agnes admin change-email <old> <new>`
+  before their first sign-in, so the first SSO sign-in attaches to the
+  original account;
+- an account under the new address already exists →
+  `agnes admin merge-accounts <new> --into <old> --keep-email merged --dry-run`,
+  read the report, run it without `--dry-run`.
+
+After the move, conversions where the IdP renames the person need nothing.
+Where the IdP creates a new user instead, IT's notice is acted on with
+`change-email --relink`.
+
+## Non-goals
+
+- Stable-id matching for the deploy-time Google and Microsoft buttons
+  **(user)**.
+- A web UI **(my call, follow-up)**.
+- Detecting candidate duplicates automatically; the `email_drift` audit rows
+  and IT's notices are the inputs.
+- Undoing a merge.
+- DuckDB-backed instances.
+- SCIM provisioning, where the IdP pushes renames and removals to Agnes
+  without a sign-in. Deferred in the group-sources design of 2026-10-03
+  (Google does not offer it, and it needs inbound connectivity from the IdP).
+  When it comes, a SCIM rename calls `change_account_email`.
+
+## Which IdPs follow by themselves
+
+Every IdP behind the External SSO Sign-in follows a rename by itself when it
+keeps the person's subject: Entra (`oid` does not change with the UPN or
+mail), Okta (`sub` is the Okta user id), Google Workspace configured as an
+OIDC provider (`sub` survives a primary-email change). An IdP that creates a
+new user for the person, or that is configured to send the email as `sub`
+(possible with some Keycloak mappers or ADFS claim rules), looks like a new
+person; the admin tools handle it. The deploy-time Google and Microsoft
+buttons, magic link, password, the Keboola door, the Keboola header and the
+MCP edge identity keep matching by email, so after an admin rename they reach
+the account under the new address. Row-level policies of type
+`eq_caller_email` compare the account's current email, so after a rename the
+person sees rows carrying the new address and stops seeing rows carrying the
+old one.
+
+## Anti-goals
+
+- An IdP administrator gains a privileged Agnes account by renaming someone.
+- Rows disappear silently: every row not moved is counted in the report,
+  nothing is deleted.
+- A half-merged account: the database part is one transaction; only the file
+  moves can be partial, and they are recorded and resumable.
+
+## Testing (rule 13)
+
+Basic coverage per feature, through the API on Postgres: change-email main
+case (chats, uploads and the workdir follow), `email_taken` refusal, the
+listed-address boundary; merge main case with a conflicting membership and a
+moved PAT that still authenticates; SSO follow at sign-in plus the
+listed-address refusal (a security property, exception 2); merge atomicity on
+a forced failure (exception 3); the registry guard (exception 5).
+
+Beyond the tests:
+
+- a live run against a local Postgres: two accounts filled with data across
+  the surfaces (chats and uploads, artifacts, PATs, groups and grants,
+  agents, workflows), dry run, merge, then every surface checked through the
+  API and CLI as the survivor — chats listed, the duplicate's PAT
+  authenticating, artifacts owned, group access, files on disk;
+- a rehearsal on a copy of a real instance's database restored into a
+  throwaway Postgres inside that instance's own infrastructure, never on a
+  laptop: dry run and merge of the known duplicates, reports reviewed;
+- SSO follow-at-sign-in against real IdPs: an Entra test tenant, an Okta
+  org, and Google Workspace as OIDC, each by renaming a test user and signing
+  in;
+- rollout: the switch on the internal dev instance first, then the
+  customer's dev instance, then production, with every merge run as a dry
+  run first.
+
+## Left to the builder
+
+The exact registry classification of each column; the list of `users`
+columns that carry an outside identity; JSON/embedded handlers; which caches
+to invalidate; error-code names; CLI argument resolution; how the switch-off
+answer looks; whether the merge needs a raised `statement_timeout`.
