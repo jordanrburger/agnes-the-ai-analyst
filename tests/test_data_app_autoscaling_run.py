@@ -256,7 +256,7 @@ def test_a_container_that_stopped_after_ready_is_reported_down(monkeypatch):
     assert run._serving_after_resize("x") is False
 
 
-def test_a_probe_that_keeps_failing_is_not_taken_as_serving(monkeypatch):
+def test_a_probe_that_cannot_reach_the_runner_does_not_trigger_a_rollback(monkeypatch):
     import app.api.data_apps as data_apps_api
 
     def broken():
@@ -264,6 +264,24 @@ def test_a_probe_that_keeps_failing_is_not_taken_as_serving(monkeypatch):
 
     monkeypatch.setattr(data_apps_api, "_runner", broken)
     monkeypatch.setattr(run, "_SERVING_SETTLE_S", 0.0)
+    assert run._serving_after_resize("x") is True
+
+
+def test_a_runner_that_fails_after_reporting_down_still_means_down(monkeypatch):
+    import app.api.data_apps as data_apps_api
+
+    answers = [{"container": "running", "serving": False}, run.RunnerUnavailable("down")]
+
+    class Runner:
+        def status(self, slug, serving=False):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    monkeypatch.setattr(data_apps_api, "_runner", lambda: Runner())
+    monkeypatch.setattr(run, "_SERVING_SETTLE_S", 0.001)
+    monkeypatch.setattr(run, "_SERVING_POLL_S", 0.01)
     assert run._serving_after_resize("x") is False
 
 

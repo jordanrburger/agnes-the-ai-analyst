@@ -167,7 +167,7 @@ def _stored_size(slug: str) -> str | None:
         return None
 
 
-_SERVING_SETTLE_S = 180.0
+_SERVING_SETTLE_S = 90.0
 _SERVING_POLL_S = 3.0
 
 
@@ -181,14 +181,16 @@ def _serving_after_resize(slug: str) -> bool:
     from app.api.data_apps import _runner
 
     deadline = time.monotonic() + _SERVING_SETTLE_S
+    verdict = True
     while True:
         try:
             if _is_serving(_runner().status(slug, serving=True)):
                 return True
+            verdict = False
         except (RunnerUnavailable, RunnerError):
             logger.warning("autoscaling: could not probe %s after the resize", slug)
         if time.monotonic() >= deadline:
-            return False
+            return verdict
         time.sleep(_SERVING_POLL_S)
 
 
