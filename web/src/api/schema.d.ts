@@ -40041,7 +40041,7 @@ export interface components {
         AccountMergeResponse: {
             /**
              * Access Kept
-             * @description When the merged account was already deactivated before the merge: the access it held that stays with it instead of moving, by name (`group <name>`, marked `(privileged)` for Admin, Super admin and any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, `data app <slug> (<role>)`, `chat channel <id> (<role>)`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance <id>`, `metric owner <id>`). Add any of them to the surviving account deliberately.
+             * @description When the merged account was already deactivated before the merge: the access it held that stays with it instead of moving, by name (`group <name>`, marked `(privileged)` for Admin, Super admin and any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, `data app <slug> (<role>)`, `chat channel <id> (<role>)`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance <id>`, `metric owner <id>`, then its own credentials to outside systems by type and id, never their values, such as `source connection credential <key>` or `MCP source secret <id>`). Add any of them to the surviving account deliberately.
              */
             access_kept: string[];
             /**

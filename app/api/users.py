@@ -1140,7 +1140,9 @@ class AccountMergeResponse(BaseModel):
         "with it instead of moving, by name (`group <name>`, marked `(privileged)` for Admin, Super admin and any "
         "group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, "
         "`data app <slug> (<role>)`, `chat channel <id> (<role>)`, `workflow deputy <id>`, `spending mandate <id>`, "
-        "`wallet allowance <id>`, `metric owner <id>`). Add any of them to the surviving account deliberately."
+        "`wallet allowance <id>`, `metric owner <id>`, then its own credentials to outside systems by type and id, "
+        "never their values, such as `source connection credential <key>` or `MCP source secret <id>`). Add any of "
+        "them to the surviving account deliberately."
     )
     groups_brought: dict[str, bool] = Field(
         description="When the merged account is active: the groups its memberships bring to the surviving account "

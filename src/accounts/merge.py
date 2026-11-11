@@ -67,7 +67,24 @@ GRANT_LABELS: dict[tuple[str, str], str] = {
     ("metric_owners", "owner_user_id"): "SELECT 'metric owner ' || metric_id FROM metric_owners "
     "WHERE owner_user_id = :id ORDER BY metric_id",
 }
+CREDENTIAL_KEPT = "own credential to an outside system of an account deactivated before the merge"
+CREDENTIAL_LABELS: dict[tuple[str, str], str] = {
+    ("source_user_credentials", "user_id"): "SELECT 'source connection credential ' || connection_key "
+    "FROM source_user_credentials WHERE user_id = :id ORDER BY connection_key",
+    ("source_oauth_flows", "user_id"): "SELECT 'source connection sign-in in progress ' || connection_key "
+    "FROM source_oauth_flows WHERE user_id = :id ORDER BY connection_key",
+    ("mcp_user_oauth_tokens", "user_id"): "SELECT 'MCP source OAuth token ' || source_id "
+    "FROM mcp_user_oauth_tokens WHERE user_id = :id ORDER BY source_id",
+    ("mcp_user_secrets", "user_id"): "SELECT 'MCP source secret ' || source_id "
+    "FROM mcp_user_secrets WHERE user_id = :id ORDER BY source_id",
+    ("mcp_oauth_flows", "user_id"): "SELECT 'MCP source sign-in in progress ' || source_id "
+    "FROM mcp_oauth_flows WHERE user_id = :id ORDER BY source_id",
+}
 ACCESS_GRANTS = frozenset({GROUP_MEMBERSHIP, *GRANT_LABELS})
+KEPT_WHEN_INACTIVE = {
+    **{f"{table}.{column}": GRANT_KEPT for table, column in sorted(ACCESS_GRANTS)},
+    **{f"{table}.{column}": CREDENTIAL_KEPT for table, column in sorted(CREDENTIAL_LABELS)},
+}
 
 
 @dataclass
@@ -279,7 +296,7 @@ def _new_groups(conn: Connection, merged_id: str, survivor_id: str) -> dict[str,
 
 def _access_kept(conn: Connection, merged_id: str, groups: dict[str, bool]) -> list[str]:
     labels = [f"group {name}{' (privileged)' if privileged else ''}" for name, privileged in groups.items()]
-    for sql in GRANT_LABELS.values():
+    for sql in (*GRANT_LABELS.values(), *CREDENTIAL_LABELS.values()):
         labels.extend(str(label) for label in conn.execute(sa.text(sql), {"id": merged_id}).scalars())
     return labels
 
@@ -458,7 +475,7 @@ def _merge_rows(
     refs = [
         ref
         for ref in id_refs(conn)
-        if not (inactive and (ref.table in PHONE_CHANNEL or (ref.table, ref.column) in ACCESS_GRANTS))
+        if not (inactive and (ref.table in PHONE_CHANNEL or f"{ref.table}.{ref.column}" in KEPT_WHEN_INACTIVE))
     ]
     by_id = {
         **move_all(conn, refs, merged_id, survivor_id),
@@ -494,7 +511,7 @@ def _merge_rows(
         kept_by_policy={
             **_kept_by_policy(),
             **({f"{table}.user_id": PHONE_CHANNEL_KEPT for table in PHONE_CHANNEL} if inactive else {}),
-            **({f"{table}.{column}": GRANT_KEPT for table, column in sorted(ACCESS_GRANTS)} if inactive else {}),
+            **(KEPT_WHEN_INACTIVE if inactive else {}),
         },
         identity_swaps=swaps,
         user_fields=fields,
@@ -543,17 +560,26 @@ def _move_files(report: MergeReport, merged_side: tuple[str, ...] = ()) -> Merge
     from src.repositories import account_merges_repo
 
     started = time.monotonic()
-    files = merge_user_paths(
-        report.merged_id,
-        report.survivor_id,
-        report.merged_email,
-        report.final_email,
-        report.survivor_email,
-        merged_side=merged_side,
-    )
+    try:
+        files = merge_user_paths(
+            report.merged_id,
+            report.survivor_id,
+            report.merged_email,
+            report.final_email,
+            report.survivor_email,
+            merged_side=merged_side,
+        )
+    except Exception as error:
+        logger.exception("account merge: the files step of %s failed", report.merged_id)
+        files = {"files": f"error:{type(error).__name__}"}
     elapsed = _elapsed_ms(started)
     status = "partial" if any(outcome.startswith("error:") for outcome in files.values()) else "done"
-    account_merges_repo().set_files(report.merged_id, status, files, duration_ms=elapsed)
+    try:
+        account_merges_repo().set_files(report.merged_id, status, files, duration_ms=elapsed)
+    except Exception as error:
+        logger.exception("account merge: could not record the files outcome of %s", report.merged_id)
+        files = {**files, "merge_record": f"error:{type(error).__name__}"}
+        status = "partial"
     return replace(report, files_status=status, files=files, duration_ms={**report.duration_ms, "files": elapsed})
 
 

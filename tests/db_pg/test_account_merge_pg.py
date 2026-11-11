@@ -797,15 +797,23 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
                 "VALUES ('a2', 'dup1', 'read', 'admin1')"
             )
         )
+        conn.execute(
+            sa.text(
+                "INSERT INTO source_user_credentials (connection_key, user_id, access_token_enc, subject, display_key) "
+                "VALUES ('conn1', 'dup1', decode('00', 'hex'), 's', 'd')"
+            )
+        )
     assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
 
     merged = _api_merge(env)
 
     assert merged.status_code == 200, merged.text
-    assert {"group Admin (privileged)", "artifact a2 (read)"} <= set(merged.json()["access_kept"])
+    kept = {"group Admin (privileged)", "artifact a2 (read)", "source connection credential conn1"}
+    assert kept <= set(merged.json()["access_kept"])
     assert merged.json()["groups_brought"] == {}
     assert not is_user_admin("analyst1")
     assert _scalar(env, "SELECT count(*) FROM artifact_user_grants WHERE user_id = 'analyst1'") == 0
+    assert _scalar(env, "SELECT user_id FROM source_user_credentials WHERE connection_key = 'conn1'") == "dup1"
 
 
 def test_merge_dry_run_flags_a_privileged_group_the_duplicate_brings(env):
@@ -835,9 +843,11 @@ def test_merge_whose_files_step_fails_after_the_commit_is_still_audited(env):
             )
         )
 
-    with pytest.raises(sa.exc.DBAPIError, match="files step failed"):
-        _api_merge(env)
+    merged = _api_merge(env)
 
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["files_status"] == "partial"
+    assert merged.json()["files"]["merge_record"].startswith("error:")
     assert _account("dup1") == (TOMBSTONE, False)
     assert _scalar(env, "SELECT count(*) FROM audit_log WHERE action = 'user.merge'") == 1
 
