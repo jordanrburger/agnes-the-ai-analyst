@@ -421,7 +421,7 @@ def test_renewal_failures_past_the_token_expiry_disconnect():
     assert "agnes:data-disconnected" in result["events"]
 
 
-def test_a_pending_refresh_job_is_followed_until_its_snapshot_lands():
+def test_a_pending_refresh_job_or_filtered_run_is_followed_until_it_lands():
     result = _run("pending_job_is_followed")
     assert result["atPending"]["status"] == "pending"
     assert 55 <= result["atPending"]["elapsed_s"] <= 60
@@ -429,18 +429,20 @@ def test_a_pending_refresh_job_is_followed_until_its_snapshot_lands():
     assert result["seen"][-1] == "new"  # onData fired with the landed snapshot
     assert result["maxPollGap"] <= 30000
 
+    run = _run("long_filtered_run_is_followed")
+    assert run["out"] == {"rows": [[42]]}
+    assert 240 < run["landed_s"] <= 260
+    assert run["maxPollGap"] <= 10000
 
-def test_a_filtered_run_longer_than_two_minutes_is_followed_through_a_transient_error_until_it_lands():
-    result = _run("long_filtered_run_is_followed")
-    assert result["out"] == {"rows": [[42]]}
-    assert 240 < result["landed_s"] <= 260
-    assert result["maxPollGap"] <= 10000
+    capped = _run("filtered_run_past_its_ceiling_times_out")
+    assert capped["out"] == {"error": "run_timeout"}
+    assert 590 <= capped["ended_s"] <= 600
 
-
-def test_a_filtered_run_still_running_at_the_server_ceiling_times_out():
-    result = _run("filtered_run_past_its_ceiling_times_out")
-    assert result["out"] == {"error": "run_timeout"}
-    assert 590 <= result["ended_s"] <= 600
+    shown = _run_components()
+    assert not any("unavailable" in text for text in shown["seen"]), shown["seen"]
+    assert "Still running" in shown["at150"]
+    assert shown["final"].startswith("42")
+    assert "Filtered by period: 2026-08-12 to 2026-11-10" in shown["final"]
 
 
 # -- the always-present chrome says so ----------------------------------------
@@ -648,7 +650,7 @@ vm.runInNewContext(COMPONENTS, context);
 """
 
 
-def test_a_period_that_runs_for_minutes_shows_as_still_running_and_then_lands():
+def _run_components() -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is needed to execute the components")
@@ -657,8 +659,4 @@ def test_a_period_that_runs_for_minutes_shows_as_still_running_and_then_lands():
     )
     run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
-    result = json.loads(run.stdout.strip().splitlines()[-1])
-    assert not any("unavailable" in text for text in result["seen"]), result["seen"]
-    assert "Still running" in result["at150"]
-    assert result["final"].startswith("42")
-    assert "Filtered by period: 2026-08-12 to 2026-11-10" in result["final"]
+    return json.loads(run.stdout.strip().splitlines()[-1])
